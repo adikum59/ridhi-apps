@@ -318,6 +318,8 @@ async function stIssueDone(id, info) {
 function stIssueAsk() {
   if (!STORE.busy && !ST_ISSUE_ASKED && typeof ensureStore === 'function') { ST_ISSUE_ASKED = true; Promise.resolve(ensureStore(false)).then(() => { try { if (typeof FLOW_EMB !== 'undefined' && FLOW_EMB.pcut === 'cut' && typeof flowEmbedRender === 'function') flowEmbedRender('pcut'); } catch (e) { /* the list stays as it is */ } }, () => {}); }
 }
+/** How many Fabric issues wait to be cut (the number on the To cut tab); '' until the store book is read. */
+const stIssuedCount = () => (STORE.rows === null ? '' : String((STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) && !r.cutDone).length));
 /** TO CUT (Ravi, 29 Nov: "to cut me sirf ye hi entry aaye ... iske aage hi cutting entry ka option"): the Fabric issues whose cutting has not been entered yet - the cloth the store gave,
  *  against its order - each with Enter cutting. Returns '' when none, or while the store book is being read. */
 function stIssuedListHtml() {

@@ -1025,7 +1025,7 @@ async function flowEmbedRender(tab) {
   /* THE CUTTING DESK (Ravi, 25 Nov, flow-cutting-desk.js): where its switch is on, the To cut tab carries its name and its own list. */
   const desk = k => k === 'cut' && typeof cdkSwitchOn === 'function' && cdkSwitchOn();
   const label = k => (desk(k) ? CDK_NAME : (FLOW_BUCKETS.find(b => b[0] === k) || [, k])[1]);
-  const count = k => { try { if (!FLOW.ppc) return ''; const only = FLOW.testOnly != null ? FLOW.testOnly : flowTestOnly();
+  const count = k => { try { if (k === 'cut' && typeof cdkStoreMode === 'function' && cdkStoreMode() && typeof stIssuedCount === 'function') return stIssuedCount(); if (!FLOW.ppc) return ''; const only = FLOW.testOnly != null ? FLOW.testOnly : flowTestOnly();
     return String(flowRows().filter(x => (!only || x.r.__t) && flowInView(k, x.s)).length); } catch (e) { return ''; } };
   /* ONE PAGE WITH A SWITCH (Ravi, 25 Nov: "I don't want the cutting data to be at separate page than the cutting desk" — one list
    * with a switch, the lines waiting to be cut first): where the desk is on, Cutting's two buttons are "To cut" and "Cut entries". */
