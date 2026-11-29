@@ -165,17 +165,34 @@ async function stAccLoad() {
 }
 /** Pieces of one order + SKU that the cutting master has cut since the cutover and the store has not accepted: they are not issuable yet. 0 while the gate is off. */
 function stCutHeld(orderNo, sku) { return (stCutHeldMap()[obUC(orderNo) + '|' + obUC(sku)] || 0); }
+/* BUILT ONCE PER CHANGE (30 Nov: the UAT froze, "Page Unresponsive"). The map walks every cutting entry and reads a date for each; stCutHeld asks for it once per order line
+ * (soAvailLines, bdOrdersFor, bdGuard — thousands of lines), so with the gate on the screen did 3,000 × a full walk. The map is now kept until its sources change: the cutting
+ * array (identity and length), the acceptance records (always replaced, never edited), the gate and the cutover day; a checksum of the pieces, re-read at most once a
+ * second, catches an entry edited in place. */
+const ST_NO_HELD = Object.freeze({});
+let ST_HELD = { cut: null, n: -1, acc: null, from: '', sum: 0, at: 0, map: ST_NO_HELD };
+const stCutSum = cut => { let t = 0; for (let i = 0; i < cut.length; i++) { const c = cut[i]; t += c ? (parseFloat(c.pieces) || 0) : 0; } return t; };
 function stCutHeldMap() {
+  if (!stGateOn() || ST_ACC === null) return ST_NO_HELD;
+  const cut = PT.cut, from = stGateFrom(), n = cut ? cut.length : 0, now = Date.now(), h = ST_HELD;
+  if (h.cut === cut && h.n === n && h.acc === ST_ACC && h.from === from) {
+    if (now - h.at < 1000) return h.map;
+    const sum = cut ? stCutSum(cut) : 0;
+    h.at = now;
+    if (sum === h.sum) return h.map;
+  }
   const out = {};
-  if (!stGateOn() || ST_ACC === null) return out;
-  const from = stGateFrom();
-  (PT.cut || []).forEach(c => {
+  (cut || []).forEach(c => {
     if (!c || /^TEST-/.test(String(c.orderNo || ''))) return;
-    const d = ptIsoDate(c.addedAt || c.cutDate) || String(c.addedAt || '').slice(0, 10), p = parseFloat(c.pieces) || 0;
-    if (!d || d < from || !(p > 0)) return;
+    const p = parseFloat(c.pieces) || 0;
+    if (!(p > 0)) return;
     const held = Math.max(0, p - stAccQty(ST_ACC[stAccKey('cut/' + (c.id || c._key))]));
-    if (held > 0) { const k = obUC(c.orderNo) + '|' + obUC(c.sku); out[k] = (out[k] || 0) + held; }
+    if (!(held > 0)) return;
+    const d = ptIsoDate(c.addedAt || c.cutDate) || String(c.addedAt || '').slice(0, 10);
+    if (!d || d < from) return;
+    const k = obUC(c.orderNo) + '|' + obUC(c.sku); out[k] = (out[k] || 0) + held;
   });
+  ST_HELD = { cut, n, acc: ST_ACC, from, sum: cut ? stCutSum(cut) : 0, at: now, map: out };
   return out;
 }
 /** Did this PPC plan's printed stock already come off the store (the store took it at the plan)? */

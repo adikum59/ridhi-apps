@@ -589,10 +589,11 @@ const soColKey = c => String(c || '').toLowerCase().replace(/\s+/g, ' ').trim();
 /* THE FABRIC SKUs OF A CLOTH (Ravi, 30 Nov: "fabric ke sku available hain, unko add karo"): the catalogue of fabric SKUs (printing/fabric-catalogue.js fsRows — the ones
  * built from the master and the ones added by hand) matched on colour, then on fabric by the tolerant rule above. A fabric and colour often has several (brand
  * RBP/CPC, vertical/horizontal, voil front/back): all are returned, none is guessed. Indexed by colour once per master load. */
-let SO_FSK = { mdb: null, fs: null, by: null };
+let SO_FSK = { mdb: null, fs: null, by: null, memo: null };
 function soFabSkuIndex() {
   const mdb = PTG.mdb, fsk = (PTG.masters || {}).fabricSku;
   if (SO_FSK.by && SO_FSK.mdb === mdb && SO_FSK.fs === fsk) return SO_FSK.by;
+  SO_FSK = { mdb, fs: fsk, by: null, memo: new Map() };
   const by = new Map();
   try {
     (typeof fsRows === 'function' ? fsRows() : []).forEach(r => {
@@ -602,16 +603,20 @@ function soFabSkuIndex() {
       by.get(k).push(r);
     });
   } catch (e) { /* no catalogue: the column stays blank */ }
-  SO_FSK = { mdb, fs: fsk, by };
+  SO_FSK.by = by;
   return by;
 }
 function soFabSkus(fabric, colour) {
+  const idx = soFabSkuIndex(), mk = soFabNorm(fabric) + '|' + soColKey(colour);
+  if (SO_FSK.memo && SO_FSK.memo.has(mk)) return SO_FSK.memo.get(mk);        // once per fabric + colour per catalogue load, however many rows or redraws ask
   const seen = new Set();
-  return (soFabSkuIndex().get(soColKey(colour)) || []).filter(r => {
+  const out = (idx.get(soColKey(colour)) || []).filter(r => {
     const k = String(r.sku).toUpperCase();
     if (seen.has(k) || !soFabSame(fabric, r.fabric)) return false;
     seen.add(k); return true;
   });
+  if (SO_FSK.memo) SO_FSK.memo.set(mk, out);
+  return out;
 }
 const soFabSkuTip = r => [r.sku, r.brandName || r.brand, r.fabric, r.dir, r.side].filter(Boolean).join(' · ');
 /** The SKU cell of a cloth row: its fabric SKUs as small chips (three shown, the rest in the tooltip); blank when the catalogue has none. */

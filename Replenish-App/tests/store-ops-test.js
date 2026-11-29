@@ -242,4 +242,31 @@ t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to an
 }
 t(src.includes("show('stToolCard', tab !== 'accept')") && !/Ready for Job Work/.test(src.slice(src.indexOf('soRender'))), 'the Acceptance tab has no toolbar and no Ready for Job Work card');
 t(['Accept', 'Part', 'Return', 'Reject'].every(w => src.includes("'" + w + "'")) && /data-so-ret=/.test(st), 'four buttons per acceptance row and a Return on the Printed Fabric row');
+/* ---- SPEED (30 Nov: the UAT showed "Page Unresponsive": the held-cutting map was rebuilt for every order line, 3,000 x a 30,000-row walk) ---- */
+{
+  const cutS = (s, from, to) => { const i = s.indexOf(from); assert(i >= 0, 'missing ' + from); const j = s.indexOf(to, i); assert(j > i, 'missing end ' + to); return s.slice(i, j); };
+  const so = src.replace(/\r\n/g, '\n');
+  const PT = { cut: [] }, ACC = {}, fsk = [];
+  for (let i = 0; i < 30000; i++) PT.cut.push({ id: 'c' + i, orderNo: 'AMZ-' + (i % 300), sku: 'SKU' + (i % 3000), pieces: 10 + (i % 40), addedAt: '2026-11-' + String(1 + (i % 29)).padStart(2, '0') + 'T08:00:00Z' });
+  for (let i = 0; i < 600; i++) ACC['cut_c' + i] = { accepted: 5 };
+  const FABS = ['Voil 92', 'Voil 112', 'Sheeting 92', 'Cambric', 'Canvas', 'Sheeting 62', 'Sheeting 38', '400 Tc'];
+  for (let i = 0; i < 2000; i++) fsk.push({ sku: 'F' + i, fabric: FABS[i % 8], colour: 'Colour ' + (i % 240), brand: 'RBP', imageUrl: '' });
+  let fsCalls = 0;
+  const c2 = { PT, PTG: { mdb: [], masters: { fabricSku: {} } }, ACC_INIT: ACC, console, localStorage: { getItem: k => (k === 'storeAcceptGate' ? '1' : null) }, obUC: s => String(s || '').trim().toUpperCase(),
+    ptDtMs: v => Date.parse(v) || 0, fsRows: () => { fsCalls++; return fsk; } };
+  vm.createContext(c2);
+  vm.runInContext("var ptIsoDate = v => { const ms = ptDtMs(v); return ms ? new Date(ms).toISOString().slice(0, 10) : ''; }; var ST_GATE_FROM_DEFAULT = '2026-11-29';", c2);
+  const stCode = cutS(st, 'let ST_ACC = null;', 'async function stAccLoad').replace('let ST_ACC = null;', 'var ST_ACC = ACC_INIT;').replace('let ST_ACC_BUSY = false;', '').replace('const ST_GATE_FROM_DEFAULT', 'var _x');
+  vm.runInContext(stCode + '\n' + cutS(st, 'function stCutHeld(', '/** Did this PPC plan'), c2);
+  vm.runInContext(cutS(so, 'const SO_FAB_ALIAS', 'const soFabSkuTip').replace(/\blet SO_FSK\b/, 'var SO_FSK') + ';this.api = { stCutHeld, stCutHeldMap, soFabSkus };', c2);
+  const X = c2.api, T0 = () => process.hrtime.bigint(), ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;
+  let t0 = T0(), tot = 0;
+  for (let i = 0; i < 3000; i++) tot += X.stCutHeld('AMZ-' + (i % 300), 'SKU' + (i % 3000));
+  t(ms(t0) < 3000 && tot > 0, 'held pieces for 3,000 order lines over 30,000 cuts stay fast (was minutes): ' + ms(t0).toFixed(0) + ' ms');
+  t(X.stCutHeldMap() === X.stCutHeldMap(), 'the held map is built once and shared until the cuts or acceptances change');
+  t0 = T0(); let n = 0;
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 700; i++) { n += X.soFabSkus(FABS[i % 8], 'Colour ' + (i % 240)).length; X.soFabSkus(FABS[i % 8], 'Colour ' + (i % 240)); }
+  t(ms(t0) < 500 && n > 0, '700 shelf rows x 2 cells x 3 redraws match fabric SKUs inside the budget: ' + ms(t0).toFixed(0) + ' ms');
+  t(fsCalls === 1, 'the fabric-SKU catalogue is read once, not per row: ' + fsCalls);
+}
 console.log(ok + ' passed, 0 failed');
