@@ -199,7 +199,9 @@ function bdGuard(orderNo, sku, qty, exclId, allowExtra) {
     // protects it, so do not freeze real work over missing paperwork.
     const legacyUnknownCut = /^LEG-/.test(obUC(orderNo)) && cutNet <= 0;
     if (!legacyUnknownCut) {
-      const effCut = Math.max(cutNet, obPressQty(orderNo, sku));
+      /* THE STORE'S ACCEPTANCE (inventory/store.js, the gate): from the cutover day, cut pieces the store has not accepted are not issuable yet */
+      if (typeof stGateOn === 'function' && stGateOn() && ST_ACC === null) { stAccLoad(); return 'Reading what the store has accepted — try again in a moment.'; }
+      const effCut = Math.max(cutNet - (typeof stCutHeld === 'function' ? stCutHeld(orderNo, sku) : 0), obPressQty(orderNo, sku));
       const cutUsed = obIssueOfCut(orderNo, sku, exclId);
       const avail = effCut - cutUsed;
       if (want > avail)
@@ -240,7 +242,7 @@ function bdOrdersFor(sku) {
   }).map(l => {
     const ordered = obOrderedQty(l.orderNo, sku), used = obIssueOfOrder(l.orderNo, sku), cutUsed = obIssueOfCut(l.orderNo, sku);
     const cutNet = obCutQty(l.orderNo, sku);
-    const effCut = Math.max(cutNet, obPressQty(l.orderNo, sku));
+    const effCut = Math.max(cutNet - (typeof stCutHeld === 'function' ? stCutHeld(l.orderNo, sku) : 0), obPressQty(l.orderNo, sku));
     const cutReq = bdCutReq(l.orderNo, sku);
     const legacy = /^LEG-/.test(l.orderNo) && cutNet <= 0;
     const byOrder = Math.max(0, ordered - used);

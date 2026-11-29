@@ -134,6 +134,50 @@ const ST_MANUAL_ONLY = (() => { try { return localStorage.getItem('storeAuto') !
  *        (no printing) is cut from RFD, not from here.
  * Built, never stored. Pieces received on a challan go to Raw cutting in store (the flow), not here. */
 const ST_AUTO_FROM = '2026-10-16T08:15:00Z';
+/* THE ACCEPTANCE GATE (Ravi, 30 Nov: "fabric accept karte hi printed fabric me move hoga" — stock counts AFTER the store accepts).
+ *   Off (the live default): a printer's receipt is counted IN at once, as since 16 Oct; an acceptance is only a confirmation.
+ *   On: a receipt dated ON OR AFTER the cutover day makes no IN by itself — it waits on the Acceptance tab, and only the ACCEPTED metres / pieces count
+ *       (pt_storeAccept, accepted so far). What came before the cutover keeps its automatic IN, so nothing is counted twice or lost.
+ *       The same holds for raw cutting: a cutting entry from the cutover day on is issuable to a karigar only as far as it is accepted (stCutHeld).
+ * It is on in the UAT / test pages and off in the live build; one browser can override with localStorage storeAcceptGate = '1' / '0'. The cutover day is
+ * localStorage storeAcceptFrom (YYYY-MM-DD), else ST_GATE_FROM_DEFAULT. A returned or rejected quantity never enters the stock, so there is nothing to take out. */
+const ST_GATE_FROM_DEFAULT = '2026-11-29';
+let ST_ACC = null;        // pt_storeAccept as { <key>: record }; null until it has been read
+let ST_ACC_BUSY = false;
+const stAccKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');
+function stGateOn() {
+  try { const v = localStorage.getItem('storeAcceptGate'); if (v === '1') return true; if (v === '0') return false; } catch (e) { /* no storage */ }
+  const t = typeof window !== 'undefined' ? window.__TEST_ERP : null;
+  return !!(t && t.mode !== 'live');
+}
+function stGateFrom() {
+  try { const v = localStorage.getItem('storeAcceptFrom'); if (/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return v; } catch (e) { /* no storage */ }
+  return ST_GATE_FROM_DEFAULT;
+}
+/** What the store has accepted of one acceptance record (an old record has counted instead of accepted). */
+const stAccQty = r => (!r ? 0 : (r.accepted != null ? (+r.accepted || 0) : (+r.counted || 0)));
+async function stAccLoad() {
+  if (ST_ACC_BUSY) return;
+  ST_ACC_BUSY = true;
+  try { const v = await ptGet('pt_storeAccept'); ST_ACC = v && typeof v === 'object' ? v : {}; } catch (e) { ST_ACC = ST_ACC || {}; }
+  ST_ACC_BUSY = false;
+  if (typeof renderFab === 'function') renderFab();
+}
+/** Pieces of one order + SKU that the cutting master has cut since the cutover and the store has not accepted: they are not issuable yet. 0 while the gate is off. */
+function stCutHeld(orderNo, sku) { return (stCutHeldMap()[obUC(orderNo) + '|' + obUC(sku)] || 0); }
+function stCutHeldMap() {
+  const out = {};
+  if (!stGateOn() || ST_ACC === null) return out;
+  const from = stGateFrom();
+  (PT.cut || []).forEach(c => {
+    if (!c || /^TEST-/.test(String(c.orderNo || ''))) return;
+    const d = ptIsoDate(c.addedAt || c.cutDate) || String(c.addedAt || '').slice(0, 10), p = parseFloat(c.pieces) || 0;
+    if (!d || d < from || !(p > 0)) return;
+    const held = Math.max(0, p - stAccQty(ST_ACC[stAccKey('cut/' + (c.id || c._key))]));
+    if (held > 0) { const k = obUC(c.orderNo) + '|' + obUC(c.sku); out[k] = (out[k] || 0) + held; }
+  });
+  return out;
+}
 /** Did this PPC plan's printed stock already come off the store (the store took it at the plan)? */
 const stPlanTookOut = p => !!(ST_MANUAL_ONLY && p && String(p.at || '') >= ST_AUTO_FROM);
 /** The flow's movements of the store since ST_AUTO_FROM. */
@@ -150,10 +194,17 @@ function stFlowMoves() {
       if (r.test || !(r.qty > 0) || String(r.at || '') < ST_AUTO_FROM) return;
       const pcs = r.unit === 'pcs';
       if (pcs ? !r.sku : (r.unit !== 'm' || !r.fabric)) return;
+      /* THE GATE: from the cutover day a receipt counts only as far as the store has accepted it */
+      let inQty = r.qty;
+      if (stGateOn() && (r.day || day(r.at)) >= stGateFrom()) {
+        if (ST_ACC === null) { stAccLoad(); return; }
+        inQty = stAccQty(ST_ACC[stAccKey(r.key2)]);
+        if (!(inQty > 0)) return;
+      }
       if (pcs) pcsIn.add(obUC(r.sku));
       out.push({ src: 'printer', id: r.key2, unit: pcs ? 'pcs' : 'm', sku: pcs ? obUC(r.sku) : '', fabric: pcs ? '' : r.fabric, colour: r.colour || '', printer: r.vendor || '',
         printerCode: r.vendorCode || '', challan: r.id || '', orderNo: r.ordNo || '',
-        qty: r.qty, what: 'Store receive · from ' + (r.vendor || 'the printer') + ' · ' + r.id, date: r.day || day(r.at), at: r.at, who: r.by || '', remark: r.orderNo || '' });
+        qty: inQty, what: 'Store receive · from ' + (r.vendor || 'the printer') + ' · ' + r.id, date: r.day || day(r.at), at: r.at, who: r.by || '', remark: r.orderNo || '' });
     });
   } catch (e) { /* the challans wait */ }
   /* OUT — pieces given to a karigar, for the SKUs the printers delivered here. An issue takes only what these goods hold (stBalances),
@@ -491,7 +542,7 @@ function renderStoreHand() {
    * is everything that came in (typed in, or received on a challan), Issued is everything that left except what went back to a printer — that is
    * said under the figure, so no number is lost: Received − Issued − Returned = IN Stock. Cloth has no SKU; the Item says what it is. The entries of
    * the item (return to a printer, delete one typed by hand) are one click away, under the Item. */
-  const cols = ['SKU', 'Picture', 'Item', 'IN Stock', 'Issued', 'Received'];
+  const cols = ['SKU', 'Picture', 'Item', 'IN Stock', 'Issued', 'Received', 'Action'];
   const head = '<thead><tr>' + cols.map((h, i) => `<th${i === 0 ? ' class="frz"' : ([3, 4, 5].indexOf(i) >= 0 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
   const drawn = bal;
   const z = v => (v ? nf(Math.round(v * 100) / 100) : '<span class="muted">—</span>');
@@ -502,7 +553,9 @@ function renderStoreHand() {
     + `<div class="muted" style="font-size:11.5px">last entry ${esc(ptIsoDate(r.last) || '—')} · <button type="button" class="ghost" data-st-ent="${esc(r.key)}" title="Every entry of this item — return goods to the printer, or delete one typed by hand" style="width:auto;padding:1px 10px;font-size:11.5px">View ${nf(b.n)} entr${b.n === 1 ? 'y' : 'ies'}</button></div></td>`
     + `<td class="num" style="font-weight:700${r.inStock < 0 ? ';color:var(--bad)' : ''}" title="Received − Issued − Returned"${r.inStock < 0 ? ' data-neg="1"' : ''}>${nf(r.inStock)}</td>`
     + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, out - (b.planOut || 0) - (b.cutOut || 0))))}">${z(r.issued)}${r.returned ? `<div style="font-size:11px;color:#b45309;white-space:nowrap" title="Sent back to the printer it came from">${nf(r.returned)} returned</div>` : ''}</td>`
-    + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(r.received)}</td></tr>`; }).join('') + '</tbody>';
+    + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(r.received)}</td>`
+    + `<td style="white-space:nowrap">${ptCanEdit() ? (r.unit === 'm' ? `<button type="button" class="ghost" data-so-fab="${esc(r.key)}" style="width:auto;padding:5px 14px" title="Issue this printed cloth out of the store">Issue</button>`
+      : `<button type="button" class="ghost" data-so-pcs="${esc(r.sku)}" style="width:auto;padding:5px 14px" title="Issue these pieces to a karigar">Issue</button>`) : ''}</td></tr>`; }).join('') + '</tbody>';
   ptImgFill(drawn.filter(b => b.unit === 'pcs').map(b => b.sku).filter(Boolean), false, ptIfTab('fab', ptImgPatch));
 }
 

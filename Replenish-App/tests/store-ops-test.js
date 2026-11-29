@@ -1,11 +1,11 @@
-/* STORE OPERATIONS (inventory/store-ops.js): what is pending, what is accepted, what is ready to issue, and the four cards. Made-up data only.
+/* THE STORE WINDOW (inventory/store-ops.js + the gate in inventory/store.js): Printed Fabric · Acceptance · Job Work. Made-up data only.
  *   node tests/store-ops-test.js */
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const src = fs.readFileSync(__dirname + '/../src/app/inventory/store-ops.js', 'utf8');
 const a = src.indexOf('/* SO-PURE-BEGIN */'), b = src.indexOf('/* SO-PURE-END */');
 assert(a > 0 && b > a, 'markers');
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(src.slice(a, b) + ';this.api = { soBuild, soView, soFrom, soKey, soTabRows, soAgo, soMoveInfo, SO_TABS };', ctx);
+vm.runInContext(src.slice(a, b) + ';this.api = { soBuild, soView, soFrom, soKey, soTabRows, soAgo, soMoveInfo, soPending, soAccStatus, soAccWords, SO_TABS };', ctx);
 const A = ctx.api;
 const st = fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8').replace(/\r\n/g, '\n'), sa = st.indexOf('function stAllRow('), sb = st.indexOf('\n}\n', sa) + 3;
 assert(sa > 0 && sb > sa, 'stAllRow');
@@ -16,7 +16,21 @@ let ok = 0; const t = (c, m) => { assert(c, m); ok++; };
 const TODAY = '2026-11-29';
 t(A.soFrom(TODAY, 'today') === '2026-11-29' && A.soFrom(TODAY, '7') === '2026-11-23' && A.soFrom(TODAY, '30') === '2026-10-31' && A.soFrom(TODAY, 'all') === '', 'the date windows');
 t(A.soKey('flow/RFD-1/rc.1/k#2') === 'flow_RFD-1_rc_1_k_2', 'a database-safe key');
+t(A.soAgo('2026-11-29T10:00:00Z', Date.parse('2026-11-29T10:12:00Z')) === '12 min ago', 'ago in minutes');
 
+/* ---- the three tabs ---- */
+t(A.SO_TABS.map(x => x[1]).join('|') === 'Printed Fabric|Acceptance|Job Work', 'three tabs, in Ravi\'s order: ' + A.SO_TABS.map(x => x[1]).join('|'));
+
+/* ---- the acceptance maths ---- */
+t(A.soPending(120, null) === 120, 'nothing settled: all 120 pending');
+t(A.soPending(120, { accepted: 70 }) === 50 && A.soAccStatus({ accepted: 70 }, 120) === 'partial', 'accept 70 of 120: 50 left, partial');
+t(A.soPending(120, { accepted: 100, returned: 20 }) === 0 && A.soAccStatus({ accepted: 100, returned: 20 }, 120) === 'partial', 'accept 100 + return 20: nothing left, partly accepted');
+t(A.soAccStatus({ accepted: 120 }, 120) === 'accepted' && A.soAccStatus({ returned: 120, accepted: 0 }, 120) === 'returned' && A.soAccStatus({ rejected: 120, accepted: 0 }, 120) === 'rejected', 'accepted / returned / rejected whole');
+t(A.soAccStatus({ accepted: 0 }, 120) === 'pending', 'a record with nothing settled is still pending');
+t(A.soPending(120, { counted: 120, short: 0 }) === 0 && A.soAccStatus({ counted: 110, short: 10 }, 120) === 'partial' && A.soAccStatus({ counted: 120, short: 0 }, 120) === 'accepted', 'an old confirmation record (counted / short) counts as settled');
+t(A.soAccWords({ accepted: 100, returned: 15.5, rejected: 4.5 }, 'm') === 'accepted 100 m · returned 15.5 m · rejected 4.5 m', 'the words of a settlement');
+
+/* ---- the lists ---- */
 const v = (k, o) => Object.assign({ key2: k, at: '2026-11-28T10:00:00Z', unit: 'm', qty: 120, fabric: 'Cambric', colour: 'Agate Green', vendor: 'RBP-Bagru', id: 'RFD-202611-001', ordNo: 'AMZ-1', what: '', test: false }, o || {});
 const SRC = {
   vlog: [v('flow/RFD-202611-001/r1/a'), v('flow/RFD-202611-001/r2/b', { qty: 30, colour: 'Coral Pink' }), v('flow/RFD-202611-002/r1/c', { id: 'RFD-202611-002' }),
@@ -29,56 +43,46 @@ const SRC = {
     { id: 'b3', orderNo: 'AMZ-7', sku: 'S7', empName: 'Anil', issuePieces: 20, receivedPieces: 0, rejectionPieces: 0, addedAt: '2026-11-20T06:00:00Z', issueDate: '2026-11-20', frozen: true },
     { id: 'b4', orderNo: 'TEST-4', sku: 'S7', empName: 'Anil', issuePieces: 99, receivedPieces: 0, rejectionPieces: 0, addedAt: '2026-11-29T06:00:00Z' }],
 };
-let r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {} });
-t(r.rows.print.length === 4, 'three cloth deliveries and one pieces delivery are pending; the test one and the October one are not: ' + r.rows.print.length);
-t(r.kpi.printPending === 3, 'the card counts challans, not lines: 001, 002 and 003');
+const OFF = { on: false, from: '2026-11-29' };
+let r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: OFF });
+t(r.rows.print.length === 4, 'three cloth deliveries and one pieces delivery wait; the test one and the October one do not: ' + r.rows.print.length);
+t(r.kpi.printPending === 3, 'the card counts challans (001, 002, 003), not lines');
 t(r.rows.cut.length === 2 && r.kpi.cutPending === 2, 'two real cutting entries wait (the test order and the 0-piece entry do not)');
-t(r.rows.issue.length === 1 && r.rows.issue[0].order === 'AMZ-9', 'the line whose cutting is not accepted yet is NOT ready; the one with no cutting entry is, a 0-piece line is not');
-t(r.kpi.ready === 1, 'ready for karigar issue: 1');
-t(r.rows.krecv.length === 1 && r.rows.krecv[0].qty === 60 && r.rows.krecv[0].received === 40, 'a karigar still holds 60: 100 issued, 40 back; complete, frozen and test rows are not listed');
+t(r.counts.accept === 6 && r.counts.jobwork === r.rows.issue.length, 'tab counts: Acceptance = deliveries + cutting; Job Work = ready to issue');
+t(r.rows.issue.length === 2 && r.rows.krecv.length === 1 && r.rows.krecv[0].qty === 60 && r.rows.krecv[0].received === 40, 'ready: 2; a karigar still holds 60 (100 issued, 40 back); complete, frozen and test rows are not listed');
 t(r.kpi.issuedToday === 150, 'issued today: 100 + 50 pieces (the test order is not counted)');
+t(A.soTabRows(r.rows, 'accept').length === 6 && A.soTabRows(r.rows, 'jobwork').length === r.rows.issue.length + 1 && A.soTabRows(r.rows, 'fabric') === r.rows.stock, 'what each tab lists');
 
-// accepting moves a row to History and frees the line
-const acc = { [A.soKey('flow/RFD-202611-001/r1/a')]: { counted: 120, short: 0, at: '2026-11-29T08:00:00Z', by: 'store@x' }, [A.soKey('cut/c1')]: { counted: 240, short: 8, at: '2026-11-29T08:05:00Z', by: 'store@x' } };
-r = A.soBuild(SRC, { today: TODAY, win: '7', acc });
-t(r.rows.print.length === 3 && r.rows.hist.filter(x => x.acc).length === 2, 'two accepted rows are in History, three cloth/pieces rows still pending');
-t(r.rows.issue.length === 2 && r.rows.issue.some(x => x.order === 'AMZ-1'), 'once AMZ-1 cutting is accepted its line becomes ready to issue');
-t(A.soView(r.rows.hist.find(x => x.kind === 'cut')).status === 'Short 8 pcs' && A.soView(r.rows.hist.find(x => x.kind === 'print')).status === 'Accepted', 'a short acceptance says so');
+/* accept / partial / return / reject, in steps */
+const K = x => A.soKey(x);
+let acc = {
+  [K('flow/RFD-202611-001/r1/a')]: { accepted: 120, at: '2026-11-29T08:00:00Z', by: 'store@x', recorded: 120, unit: 'm', item: 'Cambric · Agate Green', orderNo: 'AMZ-1', ref: 'RFD-202611-001' },
+  [K('flow/RFD-202611-001/r2/b')]: { accepted: 10, at: '2026-11-29T08:01:00Z', by: 'store@x', recorded: 30, unit: 'm', item: 'Cambric · Coral Pink', note: '' },
+  [K('flow/RFD-202611-002/r1/c')]: { accepted: 0, returned: 120, note: 'colour bleeds', at: '2026-11-29T08:02:00Z', by: 'store@x', recorded: 120, unit: 'm', item: 'Cambric · Agate Green' },
+  [K('cut/c1')]: { accepted: 240, rejected: 8, note: 'torn', at: '2026-11-29T08:05:00Z', by: 'store@x', recorded: 248, unit: 'pcs', kind: 'cut', item: 'Ruffle Pillow Cover' },
+};
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc, gate: OFF });
+const pb = r.rows.print.find(x => x.key === 'flow/RFD-202611-001/r2/b');
+t(r.rows.print.length === 2 && pb && pb.qty === 20 && pb.recorded === 30, 'accepted whole and returned whole leave the list; a part-accepted one keeps its 20 m: ' + r.rows.print.map(x => x.key));
+t(/Partly settled/.test(A.soView(pb).status) && A.soView(pb).action === 'Accept', 'a part-settled row says so and can be accepted again');
+t(r.rows.cut.length === 1 && r.rows.cut[0].order === 'AMZ-2', 'accepted 240 + rejected 8 of 248 settles the cutting entry');
+const hs = r.rows.hist.filter(x => x.acc);
+t(hs.length === 4 && hs.find(x => x.accKey === K('flow/RFD-202611-002/r1/c')).stat === 'Returned' && hs.find(x => x.accKey === K('cut/c1')).stat === 'Partly accepted'
+  && hs.find(x => x.accKey === K('flow/RFD-202611-001/r1/a')).stat === 'Accepted', 'History carries each settlement with its status');
+t(/returned 120 m/.test(hs.find(x => x.stat === 'Returned').note) && /colour bleeds/.test(hs.find(x => x.stat === 'Returned').note), 'a return keeps its quantity and reason');
+t(A.soView(hs[0]).action === 'View', 'a settlement row can be viewed');
 
-// views
-t(A.soView(r.rows.print[0]).action === 'Receive' && A.soView(r.rows.cut[0]).action === 'Review' && A.soView(r.rows.issue[0]).action === 'Issue' && A.soView(r.rows.krecv[0]).action === 'Receive', 'the button of each kind');
-t(A.soView(r.rows.krecv[0]).status === 'Part received', 'a karigar row part received');
+/* THE GATE and its cutover: nothing counted twice, nothing lost */
+r = A.soBuild(SRC, { today: TODAY, win: 'today', acc: {}, gate: { on: true, from: '2026-11-28' } });
+t(r.rows.print.length === 4 && r.rows.cut.length === 2, 'gate on, cutover 28 Nov: the 28 Nov receipts wait for acceptance whatever the window');
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: { on: true, from: '2026-11-29' } });
+t(r.rows.print.length === 0 && r.rows.cut.length === 0, 'cutover 29 Nov: receipts before it keep their automatic IN and have nothing to accept');
+r = A.soBuild(SRC, { today: TODAY, win: 'all', acc: {}, gate: { on: true, from: '2026-11-28' } });
+t(r.rows.print.length === 4, 'the October delivery is before the cutover: never asked to be accepted');
+r = A.soBuild(SRC, { today: TODAY, win: 'all', acc: {}, gate: OFF });
+t(r.rows.print.length === 5, 'gate off, All dates: the October delivery shows as to-confirm too');
 
-// window and search
-r = A.soBuild(SRC, { today: TODAY, win: 'today', acc: {} });
-t(r.rows.print.length === 0 && r.rows.cut.length === 0, 'Today shows nothing of 28 Nov');
-r = A.soBuild(SRC, { today: TODAY, win: 'all', acc: {} });
-t(r.rows.print.length === 5, 'All shows the October delivery too');
-r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, q: 'coral' });
-t(r.rows.print.length === 1 && r.counts.print === 4, 'search narrows the list; the tab counts stay');
-t(A.soTabRows(A.soBuild(SRC, { today: TODAY, win: '7', acc: {} }).rows, 'all').length === 4 + 2 + 1 + 1, 'All activity = pending print + cut + ready + karigar receive');
-t(A.soAgo('2026-11-29T10:00:00Z', Date.parse('2026-11-29T10:12:00Z')) === '12 min ago', 'ago in minutes');
-
-// typed From / To dates win over the window
-r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, from: '2026-09-25', to: '2026-10-05' });
-t(r.rows.print.length === 1 && r.rows.print[0].day === '2026-10-01' && r.rows.cut.length === 0, 'From / To pick the October delivery only');
-r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, from: '2026-11-28' });
-t(r.rows.print.length === 4 && r.rows.cut.length === 2, 'a From date alone: everything from that day on');
-r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, to: '2026-11-27' });
-t(r.rows.print.length === 1 && r.rows.cut.length === 0, 'a To date alone: nothing after it');
-
-// the window's tabs
-const names = A.SO_TABS.map(x => x[1]).join('|');
-t(names === 'All|Printed receive|Cutting acceptance|Karigar issue|Receive from karigar|Job Work|History', 'the tabs, in the order asked for: ' + names);
-
-// the All tab (the shelf): SKU · Picture · Item · IN Stock · Issued · Received
-const pcs = A.stAllRow({ key: 'pcs|S1', unit: 'pcs', sku: 'RPCRU327-1818', name: 'Ruffle Pillow Cover · Light Steel Blue', qty: 111, inQty: 248, outQty: 137, returned: 0, last: '2026-11-28T09:00:00Z' });
-t(pcs.sku === 'RPCRU327-1818' && pcs.inStock === 111 && pcs.received === 248 && pcs.issued === 137 && pcs.returned === 0, 'a pieces row: SKU, shelf 111, received 248, issued 137');
-t(pcs.received - pcs.issued - pcs.returned === pcs.inStock, 'Received − Issued − Returned = IN Stock');
-const cloth = A.stAllRow({ key: 'm|CAMBRIC|AGATE GREEN', unit: 'm', sku: '', name: 'Cambric · Agate Green', qty: 350, inQty: 400, outQty: 80, returned: 30, last: '2026-11-21' });
-t(cloth.sku === '' && cloth.unit === 'm' && cloth.issued === 50 && cloth.returned === 30 && cloth.inStock === 350, 'a cloth row has no SKU; returned to a printer is not in Issued but is kept apart');
-t(A.stAllRow({ key: 'k', unit: 'pcs', sku: 'S', name: 'x', qty: -3.456, inQty: 0, outQty: 0, returned: 0 }).inStock === -3.46, 'below zero is kept and rounded to 2 places');
-// ---- second round (30 Nov): all printed fabric, Fabric issue, no-cut items, history of everything ----
+/* Job Work: ready to issue = flow's raw cutting less what is held, plus what Job Work lets you issue */
 const R2 = Object.assign({}, SRC, {
   stock: [
     { key: 'M|CAMBRIC|AGATE GREEN', unit: 'm', sku: '', fabric: 'Cambric', colour: 'Agate Green', name: 'Cambric · Agate Green', qty: 350, last: '2026-11-21T08:00:00Z' },
@@ -90,11 +94,10 @@ const R2 = Object.assign({}, SRC, {
     { orderNo: 'AMZ-1', sku: 'RPCRU327-1818', item: 'x', pcs: 111, cutReq: true },        // already listed by the flow: not doubled
     { orderNo: 'AMZ-30', sku: 'RUN-1', item: 'Table Runner · Blue · 14x72', pcs: 40, cutReq: false },   // no cutting needed
     { orderNo: 'AMZ-31', sku: 'BNP-1', item: 'Border Napkin · Red · 18x18', pcs: 25, cutReq: true },      // cut pieces
-    { orderNo: 'AMZ-2', sku: 'S2', item: 'cutting not accepted yet', pcs: 10, cutReq: true },            // its cutting entry is not accepted: held back
     { orderNo: 'AMZ-32', sku: 'S32', item: 'nothing left', pcs: 0, cutReq: true }],
   moves: [
-    { src: 'printer', id: 'k1', kind: undefined, unit: 'm', fabric: 'Cambric', colour: 'Agate Green', printer: 'RBP-Bagru', qty: 350, date: '2026-11-27', at: '2026-11-27T08:00:00Z', who: 'a@x' },
-    { src: 'typed', id: 's1', kind: 'OUT', unit: 'm', fabric: 'Cambric', colour: 'Agate Green', qty: -40, remark: 'Fabric issue to cutting · AMZ-30 · to Mahesh', date: '2026-11-28', at: '2026-11-28T10:00:00Z', who: 'store@x' },
+    { src: 'printer', id: 'k1', unit: 'm', fabric: 'Cambric', colour: 'Agate Green', printer: 'RBP-Bagru', qty: 350, date: '2026-11-27', at: '2026-11-27T08:00:00Z', who: 'a@x' },
+    { src: 'typed', id: 's1', kind: 'OUT', unit: 'm', fabric: 'Cambric', colour: 'Agate Green', qty: -40, remark: 'Fabric issue · for Table Runner · AMZ-30 · to Mahesh', orderNo: 'AMZ-30', date: '2026-11-28', at: '2026-11-28T10:00:00Z', who: 'store@x' },
     { src: 'typed', id: 's2', kind: 'RETURN', unit: 'm', fabric: '92', colour: 'Queen Blue', printer: 'A R Textile Printer', qty: -1, date: '2026-11-28', at: '2026-11-28T11:00:00Z' },
     { src: 'cut', id: 'cut-c1', unit: 'm', fabric: 'Cambric', colour: 'Agate Green', qty: -20, date: '2026-11-28', at: '2026-11-28T12:00:00Z' },
     { src: 'jobwork', id: 'jw-b1', unit: 'pcs', sku: 'S9', qty: -100, date: '2026-11-29', at: '2026-11-29T05:00:00Z' },        // a karigar issue comes from the register, not twice from here
@@ -102,40 +105,76 @@ const R2 = Object.assign({}, SRC, {
   base: SRC.base.concat([{ id: 'b5', orderNo: 'AMZ-9', sku: 'S9', empName: 'Mohan', issuePieces: 30, receivedPieces: 30, rejectionPieces: 0, addedAt: '2026-11-27T06:00:00Z', issueDate: '2026-11-27',
     receipts: [{ at: '2026-11-28T09:00:00Z', qty: 10 }, { at: '2026-11-29T09:00:00Z', qty: 20 }] }]),
 });
-r = A.soBuild(R2, { today: TODAY, win: '7', acc: {} });
-t(r.rows.stock.length === 4, 'ALL the printed fabric in the store is listed (cloth and pieces; a zero balance is not, a negative one is): ' + r.rows.stock.length);
+r = A.soBuild(R2, { today: TODAY, win: '7', acc: {}, gate: OFF });
+t(r.rows.issue.map(x => x.order + ':' + x.qty).join() === 'AMZ-1:111,AMZ-9:24,AMZ-30:40,AMZ-31:25', 'ready: the flow lines, then a runner that needs no cutting and a border napkin of cut pieces: ' + r.rows.issue.map(x => x.order + ':' + x.qty));
+t(r.rows.issue.find(x => x.order === 'AMZ-30').stat === 'No cutting needed' && r.rows.issue.find(x => x.order === 'AMZ-31').stat === 'Cut pieces available', 'each says why it can be issued');
+t(A.soView(r.rows.issue.find(x => x.order === 'AMZ-30')).action === 'Issue' && r.kpi.ready === 4, 'every ready line has an Issue button and the card counts them');
+r = A.soBuild(Object.assign({}, R2, { avail: R2.avail.filter(z => z.orderNo !== 'AMZ-1'), held: { 'AMZ-1|RPCRU327-1818': 111 } }), { today: TODAY, win: '7', acc: {}, gate: { on: true, from: '2026-11-28' } });
+t(!r.rows.issue.some(x => x.order === 'AMZ-1') && r.kpi.ready === 3, 'cut pieces not yet accepted are held back from Job Work');
+r = A.soBuild(Object.assign({}, R2, { avail: R2.avail.filter(z => z.orderNo !== 'AMZ-1'), held: { 'AMZ-1|RPCRU327-1818': 60 } }), { today: TODAY, win: '7', acc: {}, gate: { on: true, from: '2026-11-28' } });
+t(r.rows.issue.find(x => x.order === 'AMZ-1').qty === 51, 'cut pieces accepted in part: only the accepted pieces (111 − 60) are issuable');
+
+/* Printed Fabric = all the stock */
+r = A.soBuild(R2, { today: TODAY, win: '7', acc: {}, gate: OFF });
+t(r.rows.stock.length === 4, 'ALL printed stock is listed (cloth and pieces; a zero balance is not, a negative one is): ' + r.rows.stock.length);
 t(r.rows.stock[0].qty === -2 && r.rows.stock[0].material === 'Cambric · Short', 'a shelf below zero comes first');
-t(r.counts.stock === 4 && r.counts.print === 4, 'the stock does not change the tab count, which stays the deliveries still to accept');
-t(A.soTabRows(r.rows, 'print').length === 4 + 4 && A.soTabRows(r.rows, 'print')[0].kind === 'print', 'the Printed receive tab = deliveries to accept first, then the whole stock');
-t(A.soView(r.rows.stock.find(x => x.unit === 'm' && x.qty > 0)).action === 'Fabric issue' && A.soView(r.rows.stock.find(x => x.unit === 'pcs')).action === 'Issue', 'cloth rows offer Fabric issue, pieces rows offer Issue');
-t(A.soView(r.rows.stock[0]).status === 'Below zero' && A.soView(r.rows.stock[1]).status === 'In store', 'status of a stock row');
-r = A.soBuild(R2, { today: TODAY, win: '7', acc: {}, q: 'queen' });
+t(A.soView(r.rows.stock.find(x => x.unit === 'm' && x.qty > 0)).action === 'Issue' && A.soView(r.rows.stock[0]).status === 'Below zero' && A.soView(r.rows.stock[1]).status === 'In store', 'every stock row has Issue');
+r = A.soBuild(R2, { today: TODAY, win: '7', acc: {}, q: 'queen', gate: OFF });
 t(r.rows.stock.length === 1 && r.rows.stock[0].fabric === '92', 'search finds a fabric in the stock');
 
-// the no-cut and cut-piece lines Job Work lets you issue
-r = A.soBuild(R2, { today: TODAY, win: '7', acc: {} });
-const iss = r.rows.issue.map(x => x.order + ':' + x.qty);
-t(iss.join() === 'AMZ-9:' + r.rows.issue[0].qty + ',AMZ-30:40,AMZ-31:25', 'the flow line, then a runner that needs no cutting and a border napkin of cut pieces: ' + iss.join());
-t(r.rows.issue.find(x => x.order === 'AMZ-30').stat === 'No cutting needed' && r.rows.issue.find(x => x.order === 'AMZ-31').stat === 'Cut pieces available', 'each says why it can be issued');
-t(!r.rows.issue.some(x => x.order === 'AMZ-2' || x.order === 'AMZ-32'), 'a line whose cutting is not accepted, and a line with nothing left, are not offered');
-t(A.soView(r.rows.issue.find(x => x.order === 'AMZ-30')).action === 'Issue' && r.kpi.ready === 3, 'the Issue button and the Ready card count them');
-
-// history of everything
-const accAll = { [A.soKey('flow/RFD-202611-001/r1/a')]: { counted: 120, short: 0, at: '2026-11-29T08:00:00Z', by: 'store@x' } };
-r = A.soBuild(R2, { today: TODAY, win: '7', acc: accAll });
+/* History of everything */
+r = A.soBuild(R2, { today: TODAY, win: '7', acc, gate: OFF });
 const hv = r.rows.hist.map(x => x.activity);
-t(['Printed fabric', 'Printed fabric received', 'Fabric issue', 'Returned to printer', 'Fabric to cutting', 'Karigar issue', 'Karigar receive'].every(w => hv.includes(w)),
-  'History holds accepted deliveries, receives, fabric issues, returns, cutting, karigar issues and receipts: ' + [...new Set(hv)].join(' | '));
+t(['Printed fabric settled', 'Raw cutting settled', 'Printed fabric in', 'Fabric issue', 'Returned to printer', 'Fabric to cutting', 'Karigar issue', 'Karigar receive'].every(w => hv.includes(w)),
+  'History holds settlements, receipts, fabric issues, returns, cutting, karigar issues and receipts: ' + [...new Set(hv)].join(' | '));
 t(!r.rows.hist.some(x => x.key === 'mv/jw-b1'), 'a karigar issue is taken from the register, not doubled from the store movements');
-t(r.rows.hist.filter(x => x.activity === 'Karigar receive').length === 4, 'each receipt of a row is its own line (b5 has two, b1 and b2 one each): ' + r.rows.hist.filter(x => x.activity === 'Karigar receive').length);
+t(r.rows.hist.filter(x => x.activity === 'Karigar receive').length === 4, 'each receipt of a row is its own line: ' + r.rows.hist.filter(x => x.activity === 'Karigar receive').length);
 t(r.rows.hist.find(x => x.activity === 'Fabric issue').order === 'AMZ-30' && r.rows.hist.find(x => x.activity === 'Fabric issue').qty === 40, 'a Fabric issue keeps its order and metres');
-t(!r.rows.hist.some(x => x.note === 'old'), 'the window applies to History too (a September entry is not in the last 7 days)');
-t(A.soView(r.rows.hist.find(x => x.activity === 'Karigar issue')).action === '' && A.soView(r.rows.hist.find(x => x.activity === 'Fabric issue')).tone === 'blu', 'History rows are records, not buttons');
-r = A.soBuild(R2, { today: TODAY, win: 'all', acc: accAll });
+t(!r.rows.hist.some(x => x.note === 'old'), 'the window applies to History too');
+t(A.soView(r.rows.hist.find(x => x.activity === 'Karigar issue')).action === '', 'History movements are records, not buttons');
+r = A.soBuild(R2, { today: TODAY, win: 'all', acc, gate: OFF });
 t(r.rows.hist.some(x => x.note === 'old'), 'All dates shows the September entry');
 t(A.soMoveInfo({ src: 'typed', kind: 'OUT', unit: 'pcs' }).activity === 'Pieces out' && A.soMoveInfo({ src: 'typed', kind: 'ADJUST', unit: 'm' }).stat === 'Corrected', 'movement labels');
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: OFF, from: '2026-09-25', to: '2026-10-05' });
+t(r.rows.print.length === 1 && r.rows.print[0].day === '2026-10-01' && r.rows.cut.length === 0, 'typed From / To beat the window');
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: OFF, q: 'coral' });
+t(r.rows.print.length === 1 && r.counts.print === 4, 'search narrows the list; the counts stay');
 
-// the Custom order issue and Fabric issue are wired in the screen (source check)
-t(/data-so-go="custom"/.test(src) && /soIssueTo\(\{ custom: true \}\)/.test(src) && /bwCustom'\)\.checked = true/.test(src), 'a Custom order issue button opens the Job Work form with Custom Order ticked');
-t(/data-so-go="fabissue"/.test(src) && /kind: 'OUT', unit: 'm'/.test(src) && /Only ' \+ nf\(have\)/.test(src), 'Fabric issue writes the store OUT entry and refuses more than the shelf holds');
+/* ---- the shelf of the Printed Fabric tab: SKU · Picture · Item · IN Stock · Issued · Received ---- */
+const pcs = A.stAllRow({ key: 'pcs|S1', unit: 'pcs', sku: 'RPCRU327-1818', name: 'Ruffle Pillow Cover · Light Steel Blue', qty: 111, inQty: 248, outQty: 137, returned: 0, last: '2026-11-28T09:00:00Z' });
+t(pcs.sku === 'RPCRU327-1818' && pcs.inStock === 111 && pcs.received === 248 && pcs.issued === 137 && pcs.returned === 0, 'a pieces row: SKU, shelf 111, received 248, issued 137');
+const cloth = A.stAllRow({ key: 'm|CAMBRIC|AGATE GREEN', unit: 'm', sku: '', name: 'Cambric · Agate Green', qty: 350, inQty: 400, outQty: 80, returned: 30, last: '2026-11-21' });
+t(cloth.sku === '' && cloth.issued === 50 && cloth.returned === 30 && cloth.inStock === 350, 'a cloth row has no SKU; returned to a printer is kept apart from Issued');
+
+/* ---- the gate in store.js: switch, cutover, held cutting ---- */
+const gsrc = st.slice(st.indexOf('const ST_GATE_FROM_DEFAULT'), st.indexOf("/** Did this PPC plan's printed stock"));
+assert(gsrc.length > 200, 'gate block');
+const mkG = (win, ls, cut) => {
+  const store = Object.assign({}, ls || {});
+  const g = { window: win, localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, x) => { store[k] = x; } }, PT: { cut: cut || [] },
+    obUC: s => String(s == null ? '' : s).trim().toUpperCase(), ptIsoDate: at => (String(at || '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0], ptGet: async () => ({}) };
+  vm.createContext(g); vm.runInContext(gsrc + ';this.G = { stGateOn, stGateFrom, stCutHeld, stCutHeldMap, stAccQty, stAccKey };', g); return g;
+};
+t(mkG({ __TEST_ERP: { mode: 'uat' } }).G.stGateOn() === true && mkG({ __TEST_ERP: { mode: 'live' } }).G.stGateOn() === false && mkG({}).G.stGateOn() === false, 'gate: ON on the UAT page, OFF in the live build and on a plain page');
+t(mkG({}, { storeAcceptGate: '1' }).G.stGateOn() === true && mkG({ __TEST_ERP: { mode: 'uat' } }, { storeAcceptGate: '0' }).G.stGateOn() === false, 'gate: one browser can switch it either way');
+t(mkG({}).G.stGateFrom() === '2026-11-29' && mkG({}, { storeAcceptFrom: '2026-12-05' }).G.stGateFrom() === '2026-12-05' && mkG({}, { storeAcceptFrom: 'junk' }).G.stGateFrom() === '2026-11-29', 'cutover day: default, override, junk ignored');
+t(['flow/RFD-1/r.1/k#2', 'cut/c1', 'a b'].every(k => mkG({}).G.stAccKey(k) === A.soKey(k)), 'the store and the window build the same record key');
+t(mkG({}).G.stAccQty({ accepted: 40, counted: 99 }) === 40 && mkG({}).G.stAccQty({ counted: 99 }) === 99 && mkG({}).G.stAccQty(null) === 0, 'accepted quantity of a record (old records have counted)');
+const cuts = [{ id: 'c1', orderNo: 'AMZ-1', sku: 'rpc1', pieces: 100, addedAt: '2026-11-30T09:00:00Z' }, { id: 'c2', orderNo: 'AMZ-1', sku: 'RPC1', pieces: 50, addedAt: '2026-11-20T09:00:00Z' },
+  { id: 'c3', orderNo: 'TEST-1', sku: 'RPC1', pieces: 9, addedAt: '2026-11-30T09:00:00Z' }];
+const G1 = mkG({ __TEST_ERP: { mode: 'uat' } }, null, cuts);
+t(Object.keys(G1.G.stCutHeldMap()).length === 0, 'held cutting is empty until the acceptances are read');
+vm.runInContext('ST_ACC = {}', G1);
+t(G1.G.stCutHeld('AMZ-1', 'RPC1') === 100, 'a cutting entry after the cutover is held in full until accepted; one before it, and a test order, are not');
+vm.runInContext("ST_ACC = { cut_c1: { accepted: 40 } }", G1);
+t(G1.G.stCutHeld('amz-1', 'rpc1') === 60, 'accepted 40 of 100: 60 still held');
+vm.runInContext("ST_ACC = { cut_c1: { accepted: 100 } }", G1);
+t(G1.G.stCutHeld('AMZ-1', 'RPC1') === 0, 'fully accepted: nothing held');
+t(Object.keys(mkG({ __TEST_ERP: { mode: 'live' } }, null, cuts).G.stCutHeldMap()).length === 0, 'live (gate off): nothing is ever held');
+
+/* ---- wiring (source checks) ---- */
+t(/data-so-go="custom"/.test(src) && /soIssueTo\(\{ custom: true \}\)/.test(src) && /bwCustom'\)\.checked = true/.test(src), 'a Custom order issue button opens the Job Work form with Custom Order ticked, in the same tab');
+t(/kind: 'OUT', unit: 'm'/.test(src) && /Only ' \+ nf\(have\)/.test(src) && /soOrdersFor\(/.test(src), 'Fabric issue writes the store OUT entry, offers only the article\'s open orders and refuses more than the shelf holds');
+t(/ptPut\('pt_storeAccept\/'/.test(src) && /Write why it is returned or rejected/.test(src) && /more than the/.test(src), 'acceptance saves pt_storeAccept, needs a reason to return / reject and refuses more than is left');
+t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to another screen');
 console.log(ok + ' passed, 0 failed');
