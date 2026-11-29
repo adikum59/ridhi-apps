@@ -1063,7 +1063,8 @@ async function flowEmbedRender(tab) {
   if (tbl.style) tbl.style.width = v === 'raw' ? 'auto' : '';
   FLOW_EMB_SHOWN[tab] = { view: v, rows: shown };
   const b = FLOW_BUCKETS.find(x => x[0] === v) || [];
-  msg.textContent = `${label(v)}: ${shown.length < inView.length ? `${nf(shown.length)} of ${nf(inView.length)}` : nf(shown.length)} line(s)${src ? ' · ' + src : ''}${q ? ` · search “${q}”` : ''} — ${b[3]}${only ? ' · SHOWING TEST ORDERS ONLY (switch on the Production flow screen)' : ''} · ${flowPhaseTxt()}`;
+  const msgOver = desk(v) && typeof cdkMsgFor === 'function' ? cdkMsgFor() : '';
+  msg.textContent = msgOver || `${label(v)}: ${shown.length < inView.length ? `${nf(shown.length)} of ${nf(inView.length)}` : nf(shown.length)} line(s)${src ? ' · ' + src : ''}${q ? ` · search “${q}”` : ''} — ${b[3]}${only ? ' · SHOWING TEST ORDERS ONLY (switch on the Production flow screen)' : ''} · ${flowPhaseTxt()}`;
 }
 /** Finished Goods → From QC — to accept. */
 async function flowFgOpen() {

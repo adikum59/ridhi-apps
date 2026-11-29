@@ -266,13 +266,7 @@ function stFlowMoves() {
     if (!at || at < ST_AUTO_FROM || /^TEST-/.test(String(c.orderNo || ''))) return;
     const k = stCutting(c);
     const cday = ptIsoDate(c.cutDate) || day(at), afterCut = cday >= ST_CUTOVER_DAY;
-    if (afterCut) {
-      const kk = typeof flowKey === 'function' ? flowKey(c.orderNo || '', c.sku || '') : '', pp = (FLOW.ppc || {})[kk];
-      const fromRfd = pp && pp.route && pp.route !== 'inhouse' && pp.route !== 'emb' && !(pp.route === 'stitch' && pp.fabric && pp.fabric.noRfd);
-      if (k.waste > 0 && k.fabric && !fromRfd && !c.clothFrom) out.push({ src: 'waste', id: 'waste-' + c.id, unit: 'm', fabric: k.fabric, colour: k.colour, sku: '', qty: k.waste,
-        what: 'Waste back from cutting' + (k.wasteWidth > 0 ? ' · ' + nf(k.wasteWidth) + '" wide' : ''), date: cday, at, who: c.addedBy || '', remark: c.orderNo || '', orderNo: c.orderNo || '' });
-      return;
-    }
+    if (afterCut) return;   // the store's own Fabric issue is the OUT
     if (!k.running || !(k.metres > 0) || !k.fabric) return;
     const key = typeof flowKey === 'function' ? flowKey(c.orderNo || '', c.sku || '') : '', p = (FLOW.ppc || {})[key];
     /* PPC sent it to Cutting / Job Work: cut from RFD — unless PPC said the cloth was printed already and is in hand
@@ -284,6 +278,12 @@ function stFlowMoves() {
     if (!(q > 0)) return;
     out.push({ src: 'cut', id: 'cut-' + c.id, unit: 'm', fabric: k.fabric, colour: k.colour, sku: '', qty: -q,
       what: 'Cut ' + nf(k.pcs) + ' × ' + (c.articleSubtype || c.sku || ''), date: ptIsoDate(c.cutDate) || day(at), at, who: c.addedBy || '', remark: c.orderNo || '' });
+  });
+  /* IN - the waste of a cutting entered from a Fabric issue, where the cutter chose "Send to Printed Fabric" (Ravi, 29 Nov) */
+  (STORE.rows || []).forEach(r => {
+    if (!r || !r.cutDone || !r.wasteSend || !(stNum(r.wasteM) > 0) || !r.fabric) return;
+    const o = stIssueOrder(r), at = String(r.cutAt || r.at || '');
+    out.push({ src: 'waste', id: 'waste-' + (r.id || r._key), unit: 'm', fabric: r.fabric, colour: r.colour || '', sku: '', qty: stNum(r.wasteM), what: 'Waste back from cutting' + (o ? ' · ' + o : ''), date: ptIsoDate(at) || at.slice(0, 10), at, who: r.cutBy || '', remark: o, orderNo: o });
   });
   return out;
 }
@@ -302,27 +302,37 @@ const stIssueTo = r => String(r.issuedTo || (String(r.remark || '').split(' · '
 function stIssuedForLine(orderNo, sku) {
   const o = obUC(orderNo), s = obUC(sku), rows = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) === o && (!r.forSku || obUC(r.forSku) === s));
   const m = rows.reduce((t, r) => t + stNum(r.qty), 0);
-  const waste = (PT.cut || []).filter(c => c && obUC(c.orderNo) === o && obUC(c.sku) === s && (ptIsoDate(c.cutDate) || String(c.addedAt || '').slice(0, 10)) >= ST_CUTOVER_DAY).reduce((t, c) => t + stNum(c.fabricWaste), 0);
+  const waste = rows.filter(r => r.cutDone && r.wasteSend).reduce((t, r) => t + stNum(r.wasteM), 0);   // what went back to Printed Fabric
   return { m: Math.round(m * 100) / 100, rows, waste: Math.round(waste * 100) / 100 };
+}
+/** The cutting of an issue is entered: kept on the issue row - the pieces, the cloth used, the waste, and whether the waste goes back to Printed Fabric. '' when saved. */
+async function stIssueDone(id, info) {
+  const i = (STORE.rows || []).findIndex(r => r && (r.id || r._key) === id);
+  if (i < 0) return 'That issue is not in the store book any more - press Refresh.';
+  const old = STORE.rows[i], next = Object.assign({}, old, info), put = Object.assign({}, next); delete put._key;
+  try { await ptPut('pt_storeLedger/' + (old.id || old._key), put); } catch (e) { return 'The store book could not be updated: ' + (e.message || e); }
+  STORE.rows = STORE.rows.slice(); STORE.rows[i] = next;
+  return '';
 }
 /** The store book is read once, behind the Cutting Data list, and the list is drawn again. */
 function stIssueAsk() {
   if (!STORE.busy && !ST_ISSUE_ASKED && typeof ensureStore === 'function') { ST_ISSUE_ASKED = true; Promise.resolve(ensureStore(false)).then(() => { try { if (typeof FLOW_EMB !== 'undefined' && FLOW_EMB.pcut === 'cut' && typeof flowEmbedRender === 'function') flowEmbedRender('pcut'); } catch (e) { /* the list stays as it is */ } }, () => {}); }
 }
-/** Every Fabric issue of the last 30 days, newest first, for the card on Cutting Data: the cloth is shown there even when its line has nothing left to cut (then it is not in the To cut list). */
+/** TO CUT (Ravi, 29 Nov: "to cut me sirf ye hi entry aaye ... iske aage hi cutting entry ka option"): the Fabric issues whose cutting has not been entered yet - the cloth the store gave,
+ *  against its order - each with Enter cutting. Returns '' when none, or while the store book is being read. */
 function stIssuedListHtml() {
   if (STORE.rows === null) { stIssueAsk(); return ''; }
-  const from = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-  const list = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) && String(r.date || '').slice(0, 10) >= from).sort((a, b) => String(b.at || b.date || '').localeCompare(String(a.at || a.date || ''))).slice(0, 25);
+  const list = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) && !r.cutDone).sort((a, b) => String(a.at || a.date || '').localeCompare(String(b.at || b.date || ''))).slice(0, 100);
   if (!list.length) return '';
   const tot = Math.round(list.reduce((t, r) => t + stNum(r.qty), 0) * 100) / 100;
-  const row = r => { const o = stIssueOrder(r), sku = obUC(r.forSku || ''), z = stIssuedForLine(o, sku), cut = sku && typeof obCutQty === 'function' ? obCutQty(o, sku) : null, ord = sku && typeof obOrderedQty === 'function' ? obOrderedQty(o, sku) : null;
+  const row = r => { const o = stIssueOrder(r), sku = obUC(r.forSku || ''), id = r.id || r._key, cut = sku && typeof obCutQty === 'function' ? obCutQty(o, sku) : null, ord = sku && typeof obOrderedQty === 'function' ? obOrderedQty(o, sku) : null;
     const art = r.article || (String(r.remark || '').split(' · ').map(x => x.trim()).find(x => /^for /.test(x)) || '').replace(/^for /, '');
     return `<tr><td style="text-align:left;white-space:nowrap">${esc(String(r.date || '').slice(0, 10))}</td><td style="text-align:left"><a href="#" data-ordj="${esc(o)}" style="font-weight:600">${esc(o)}</a>${sku ? `<div class="muted" style="font-size:11.5px">${esc(sku)}${art ? ' · ' + esc(art) : ''}</div>` : (art ? `<div class="muted" style="font-size:11.5px">${esc(art)}</div>` : '')}</td>`
       + `<td style="text-align:left">${esc([r.fabric, r.colour].filter(Boolean).join(' · '))}</td><td class="num"><b>${nf(stNum(r.qty))} m</b></td><td style="text-align:left">${esc(stIssueTo(r))}</td>`
-      + `<td class="num">${cut == null ? '<span class="muted">—</span>' : nf(cut) + (ord ? ' / ' + nf(ord) : '') + ' pcs'}</td><td class="num">${z.waste > 0 ? nf(z.waste) + ' m' : '<span class="muted">—</span>'}</td></tr>`; };
-  return `<div class="card" style="padding:10px 14px;margin-top:12px"><div style="font-weight:700;font-size:14px">Fabric from the store · last 30 days <span class="muted" style="font-weight:500;font-size:12.5px">· ${nf(list.length)} issue(s) · ${nf(tot)} m — the cloth the store gave for cutting, against its order; the waste you enter in the cutting entry goes back to Printed Fabric</span></div>`
-    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:auto"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>Cut so far</th><th>Waste back</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+      + `<td class="num">${cut == null ? '<span class="muted">—</span>' : nf(cut) + (ord ? ' / ' + nf(ord) : '') + ' pcs'}</td>`
+      + `<td><button type="button" data-cdkissue="${esc(id)}" style="width:auto;padding:4px 12px;font-size:12.5px"${sku ? '' : ' disabled title="This issue was saved before it named the SKU - cut it from the old list"'}>Enter cutting</button></td></tr>`; };
+  return `<div class="card" style="padding:10px 14px;margin-top:12px"><div style="font-weight:700;font-size:14px">Fabric from the store · waiting to be cut <span class="muted" style="font-weight:500;font-size:12.5px">· ${nf(list.length)} issue(s) · ${nf(tot)} m — Enter cutting opens the entry with the cloth filled in; the waste can go back to Printed Fabric</span></div>`
+    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:auto"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>Cut so far</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
 }
 function stIssuedHtml(orderNo, sku) {
   if (STORE.rows === null) {   // the store book is read once, behind the list, and the list is drawn again

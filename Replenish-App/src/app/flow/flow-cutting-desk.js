@@ -24,7 +24,7 @@ const CDK_DEFAULT = false;
 const CDK_NAME = 'Cutting Desk';
 const CDK_PAGE = 50;
 const CDK_PICKS = [['', 'All'], ['none', 'Not started'], ['part', 'Part cut']];
-const CDK = { pick: '', page: 0, opened: false };
+const CDK = { pick: '', page: 0, opened: false, src: 'store' };   // src: 'store' = the cloth the store issued (To cut), 'lines' = the lines the printers' deliveries made ready (the old list)
 /* the boxes of Cutting Data's form the pop-up fills in; the SKU first, because the order list follows it */
 const CDK_FORM = ['cwSku', 'cwOrd', 'cwPcs', 'cwFabric', 'cwDate', 'cwUsed', 'cwWaste', 'cwWasteW', 'cwRemarks'];
 
@@ -116,16 +116,39 @@ function cdkRender(tab, rows) {
     tbl.parentElement.insertAdjacentHTML('afterend', '<div id="cdkPager"></div>');
     box.addEventListener('click', cdkClick);
   }
-  const kept = cdkFilter(rows, CDK.pick), pg = cdkPageOf(kept, CDK.page);
+  const kept = cdkFilter(rows, CDK.pick), pg = cdkPageOf(kept, CDK.page), store = cdkStoreMode();
   CDK.page = pg.at; CDK.rows = kept;
-  if ($('cdkTop')) $('cdkTop').innerHTML = cdkTopHtml(rows) + (typeof stIssuedListHtml === 'function' ? stIssuedListHtml() : '');
+  const sw = typeof stIssuedListHtml === 'function' ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">` + [['store', 'Fabric from the store'], ['lines', 'Lines from the printers (old list)']].map(([k, l]) => `<button type="button" data-cdksrc="${k}" class="${(k === 'store') === store ? '' : 'ghost'}" style="width:auto;padding:5px 14px;font-size:13px">${l}</button>`).join('') + '</div>' : '';
+  if (tbl.parentElement && tbl.parentElement.style) tbl.parentElement.style.display = store ? 'none' : '';
+  if (store) {
+    if ($('cdkTop')) $('cdkTop').innerHTML = sw + (stIssuedListHtml() || `<div class="card" style="padding:14px;margin-top:12px"><span class="muted">${STORE_ASKED_TXT()}</span></div>`);
+    tbl.innerHTML = ''; if ($('cdkPager')) $('cdkPager').innerHTML = '';
+    return kept;
+  }
+  if ($('cdkTop')) $('cdkTop').innerHTML = sw + cdkTopHtml(rows);
   tbl.innerHTML = cdkTableHtml(pg.rows);
   if ($('cdkPager')) $('cdkPager').innerHTML = cdkPagerHtml(pg, kept.length);
   if (typeof ptImgFill === 'function') ptImgFill(pg.rows.map(x => x.r.sku), false, ptIfTab('pcut', ptImgPatch));
   return kept;
 }
+/** The To cut list is the cloth the store issued, unless the old list of lines is picked (or the store's code is not on the page). */
+const cdkStoreMode = () => CDK.src === 'store' && typeof stIssuedListHtml === 'function';
+const STORE_ASKED_TXT = () => (typeof STORE !== 'undefined' && STORE.rows === null ? 'Reading what the store has issued…' : 'The store has issued no cloth that is waiting to be cut. Fabric issued from the Store Desk shows here, with an Enter cutting button.');
+/** The message line under the filters, for the store list. */
+const cdkMsgFor = () => (cdkStoreMode() ? 'Fabric the store issued for cutting — Enter cutting opens the entry with the cloth filled in; the waste can go back to Printed Fabric.' : '');
+function cdkSay(t) { const m = $('flEmbMsg_pcut'); if (m) m.textContent = t; }
+/** Enter cutting on a Fabric issue: the cutting entry of that order line, with the cloth the store gave filled in. */
+function cdkIssueCut(id) {
+  const r = (typeof STORE !== 'undefined' && STORE.rows || []).find(y => y && (y.id || y._key) === id); if (!r) return cdkSay('That issue is not on the list any more - press Refresh.');
+  const o = stIssueOrder(r), sku = obUC(r.forSku || ''); if (!sku) return cdkSay('This issue was saved before it named the SKU - cut it from the old list.');
+  const x = flowRows().find(y => obUC(y.r.orderNo) === o && obUC(y.r.sku) === sku);
+  if (!x) return cdkSay(o + ' · ' + sku + ' is not in the production flow, so its cutting cannot be entered here.');
+  cdkCutOpen(x.s.key, { issue: r });
+}
 function cdkClick(e) {
   const hit = name => e.target.closest && e.target.closest('[data-' + name + ']');
+  const src = hit('cdksrc'); if (src) { CDK.src = src.dataset.cdksrc; CDK.page = 0; return flowEmbedRender('pcut'); }
+  const iss = hit('cdkissue'); if (iss) { e.preventDefault(); return cdkIssueCut(iss.dataset.cdkissue); }
   const pick = hit('cdkpick'); if (pick) { CDK.pick = pick.dataset.cdkpick; CDK.page = 0; return flowEmbedRender('pcut'); }
   const page = hit('cdkpage'); if (page) { CDK.page += +page.dataset.cdkpage; return flowEmbedRender('pcut'); }
   if (hit('cdkprint')) { const er = cdkPrint(CDK.rows || []); const m = $('flEmbMsg_pcut'); if (er && m) m.textContent = er; return; }
@@ -170,7 +193,7 @@ function cdkPerPiece(sku) {
 }
 /** Who is cutting: the login id of the person signed in, the way Cutting Data's list shows a person. */
 const cdkCutBy = () => whoShort(ME.email);
-function cdkCutOpen(key) {
+function cdkCutOpen(key, pre) {
   const x = flowRows().find(y => y.s.key === key); if (!x) return;
   if (x.r.__t) return flowTestCutOpen(x.r.orderNo, x.r.sku);   // a test line has no register entry: its own stand-in form
   if (!flowMay('pcut')) { const m = $('flEmbMsg_pcut'); if (m) m.textContent = 'Cutting Data is not open to this account — ask for the Cutting right.'; return; }
@@ -188,14 +211,15 @@ function cdkCutOpen(key) {
       /* CUT BY (Ravi, 25 Nov: "add who cut it ... auto fills it with its id", not to be changed): the person signed in. It is
        * what Cutting Data saves as the entry's own "entered by" and lists as Cut by, so the card only shows it. */
       { key: 'cutBy', label: 'Cut by', value: cdkCutBy(), readonly: true },
-      { key: 'used', label: per ? `Cloth used (m) — blank takes ${per} m a piece` : 'Cloth used (m)', type: 'number', min: 0, step: 0.01, value: '' },
+      { key: 'used', label: per ? `Cloth used (m) — blank takes ${per} m a piece` : 'Cloth used (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.issue ? stNum(pre.issue.qty) : '' },
       { key: 'waste', label: 'Waste back (m)', type: 'number', min: 0, step: 0.01, value: '' },
+      ...(pre && pre.issue ? [{ key: 'toStore', label: 'Waste goes to', type: 'select', value: 'yes', options: [['yes', 'Send to Printed Fabric'], ['no', 'Do not send to the store']] }] : []),
       { key: 'wasteW', label: 'Waste width (in)', type: 'number', min: 0, step: 0.25, value: '' },
       { key: 'remarks', label: 'Remarks', value: pf.code ? 'Printed fabric ' + pf.code : '', span: true }],
-    saveLabel: 'Save cutting', onSave: v => cdkCutSave(x, v) });
+    saveLabel: 'Save cutting', onSave: v => cdkCutSave(x, v, pre) });
 }
 /** Saves through Cutting Data's own form. A refusal comes back as text and keeps the pop-up open; '' means saved. */
-async function cdkCutSave(x, v) {
+async function cdkCutSave(x, v, pre) {
   const pcs = parseInt(v.pcs, 10), r = x.r;
   if (!(pcs > 0)) return 'Type how many pieces were cut.';
   const own = cdkFabric(x), fabric = own || v.fabric;   // the line's own fabric is what is saved, whatever the box was made to say
@@ -221,5 +245,11 @@ async function cdkCutSave(x, v) {
     before.forEach(([id, was]) => { $(id).value = was; });
   }
   if (err) cutFormMsg(''); else flowEmbedRefresh();   // the refusal is shown in the pop-up; the form is not left saying it
+  /* A cutting entered from a Fabric issue closes that issue: what was cut, the cloth used, the waste, and whether the waste goes back to Printed Fabric (the shelf takes it IN). */
+  if (!err && pre && pre.issue && typeof stIssueDone === 'function') {
+    const e2 = await stIssueDone(pre.issue.id || pre.issue._key, { cutDone: true, cutAt: new Date().toISOString(), cutBy: ME.email, cutPcs: pcs, cutUsed: parseFloat(used) || 0, wasteM: parseFloat(v.waste) || 0, wasteSend: v.toStore !== 'no' });
+    if (e2) cdkSay('The cutting was saved. ' + e2);
+    else flowEmbedRender('pcut');
+  }
   return err;
 }

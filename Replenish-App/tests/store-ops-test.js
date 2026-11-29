@@ -290,7 +290,7 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   const sv = fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8').split(String.fromCharCode(13)).join('');
   const i1 = sv.indexOf('let ST_ISSUE_ASKED'), i2 = sv.indexOf('function stMoves()');
   assert(i1 > 0 && i2 > i1, 'stIssuedHtml');
-  const c2 = { STORE: { rows: [{ kind: 'OUT', unit: 'm', orderNo: 'AMZ-1', forSku: 'S1', qty: 12, fabric: '92', colour: 'Pink', date: '2026-11-29', issuedTo: 'Ram' }, { kind: 'OUT', unit: 'm', orderNo: 'AMZ-1', forSku: 'S2', qty: 5, fabric: '92', colour: 'Pink' }, { kind: 'IN', unit: 'm', orderNo: 'AMZ-1', forSku: 'S1', qty: 9 }], busy: false },
+  const c2 = { STORE: { rows: [{ kind: 'OUT', unit: 'm', orderNo: 'AMZ-1', forSku: 'S1', qty: 12, fabric: '92', colour: 'Pink', date: '2026-11-29', issuedTo: 'Ram', cutDone: true, wasteSend: true, wasteM: 1.5 }, { kind: 'OUT', unit: 'm', orderNo: 'AMZ-1', forSku: 'S2', qty: 5, fabric: '92', colour: 'Pink' }, { kind: 'IN', unit: 'm', orderNo: 'AMZ-1', forSku: 'S1', qty: 9 }], busy: false },
     PT: { cut: [{ orderNo: 'AMZ-1', sku: 'S1', cutDate: '2026-11-30', fabricWaste: '1.5' }, { orderNo: 'AMZ-1', sku: 'S1', cutDate: '2026-11-01', fabricWaste: '9' }] }, ST_CUTOVER_DAY: '2026-11-29',
     obUC: x => String(x || '').trim().toUpperCase(), stNum: x => parseFloat(x) || 0, ptIsoDate: x => String(x || '').slice(0, 10), nf: x => String(x), esc: x => String(x), ensureStore: () => Promise.resolve() };
   vm.createContext(c2); vm.runInContext(sv.slice(i1, i2) + ';this.api = { stIssuedForLine, stIssuedHtml };', c2);
@@ -298,7 +298,7 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   const lg = c2.api.stIssuedForLine('SPY-16102026-01', 'Q1'), lh = c2.api.stIssuedHtml('SPY-16102026-01', 'Q1');
   t(lg.m === 10 && /Fabric came from the store: 10 m/.test(lh) && /to Rlyaj/.test(lh), 'an issue saved before the order became a field is read from its remark: the order and who it went to'); c2.STORE.rows.pop();
   const z = c2.api.stIssuedForLine('AMZ-1', 's1');
-  t(z.m === 12 && z.rows.length === 1 && z.waste === 1.5, 'only this line OUT metres count (12, not the other SKU 5 or an IN), and only waste from the cutover day (1.5)');
+  t(z.m === 12 && z.rows.length === 1 && z.waste === 1.5, 'only this line OUT metres count (12, not the other SKU 5 or an IN), and the waste is what the cutter sent back to Printed Fabric from the issue (1.5), not a cutting entry own figure');
   const h = c2.api.stIssuedHtml('AMZ-1', 'S1');
   t(/Fabric came from the store: 12 m/.test(h) && /92 . Pink/.test(h) && /to Ram/.test(h) && /waste 1.5 m went back to Printed Fabric/.test(h), 'Cutting Data says the fabric came, for which order, and the waste that went back');
   t(c2.api.stIssuedHtml('AMZ-9', 'S1') === '', 'a line the store issued nothing for shows nothing');
@@ -336,20 +336,27 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   c = mk([]); b = bal(); t(c.f(b) === null && b.every(x => x.noOrder === false), 'order book not read (no open line at all): nothing is flagged, and it says so');
   t(sv.includes("['noord', 'No open order']") && sv.includes('Cloth with no open order'), 'the Printed Fabric tab carries the figure and a No open order filter');
 }
-/* ---- the Cutting Data card: every Fabric issue of the last 30 days, even for a line with nothing left to cut ---- */
+/* ---- To cut = the Fabric issues waiting to be cut, each with Enter cutting; cutting from an issue closes it and sends the waste back IN (29 Nov) ---- */
 {
-  const sv = fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8').split(String.fromCharCode(13)).join('');
+  const nl = x => x.split(String.fromCharCode(13)).join('');
+  const sv = nl(fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8')), cd = nl(fs.readFileSync(__dirname + '/../src/app/flow/flow-cutting-desk.js', 'utf8'));
   const i1 = sv.indexOf('let ST_ISSUE_ASKED'), i2 = sv.indexOf('function stMoves()');
-  const today = new Date().toISOString().slice(0, 10), old = '2020-01-01';
-  const c4 = { STORE: { rows: [{ kind: 'OUT', unit: 'm', orderNo: 'SPY-1', forSku: 'RQL351-Q', article: 'Queen Quilt', qty: 10, fabric: '92', colour: 'Dark Salmon Pink', date: today, issuedTo: 'Riyaj' },
-      { kind: 'OUT', unit: 'm', qty: 4, fabric: '92', colour: 'Pink', date: today, remark: 'Taken out by hand' }, { kind: 'OUT', unit: 'm', orderNo: 'OLD-1', qty: 3, date: old }], busy: false }, PT: { cut: [] }, ST_CUTOVER_DAY: '2026-11-29',
-    obUC: x => String(x || '').trim().toUpperCase(), stNum: x => parseFloat(x) || 0, ptIsoDate: x => String(x || '').slice(0, 10), nf: x => String(x), esc: x => String(x), obCutQty: () => 7, obOrderedQty: () => 9, ensureStore: () => Promise.resolve() };
-  vm.createContext(c4); vm.runInContext(sv.slice(i1, i2) + ';this.list = stIssuedListHtml;', c4);
+  const c4 = { STORE: { rows: [{ id: 'st_a', kind: 'OUT', unit: 'm', orderNo: 'SPY-1', forSku: 'RQL351-Q', article: 'Queen Quilt', qty: 10, fabric: '92', colour: 'Dark Salmon Pink', date: '2026-11-29', issuedTo: 'Riyaj' },
+      { id: 'st_b', kind: 'OUT', unit: 'm', qty: 4, fabric: '92', colour: 'Pink', remark: 'Taken out by hand' }, { id: 'st_c', kind: 'OUT', unit: 'm', orderNo: 'DONE-1', forSku: 'X', qty: 3, cutDone: true }], busy: false }, PT: { cut: [] },
+    ptPut: async (p, v) => { c4.put = [p, v]; }, obUC: x => String(x || '').trim().toUpperCase(), stNum: x => parseFloat(x) || 0, ptIsoDate: x => String(x || '').slice(0, 10), nf: x => String(x), esc: x => String(x), obCutQty: () => 7, obOrderedQty: () => 9, ensureStore: () => Promise.resolve() };
+  vm.createContext(c4); vm.runInContext(sv.slice(i1, i2) + ';this.list = stIssuedListHtml; this.done = stIssueDone;', c4);
   const h = c4.list();
-  t(/SPY-1/.test(h) && /RQL351-Q/.test(h) && /Queen Quilt/.test(h) && /10 m/.test(h) && /Riyaj/.test(h) && h.includes('7 / 9 pcs'), 'the card lists the issue: order, SKU, article, fabric, metres, who, pieces cut so far');
-  t(!/OLD-1/.test(h) && !/Taken out by hand/.test(h) && h.includes('1 issue(s)'), 'an old issue, and an out-by-hand entry that is not a Fabric issue, are not on it');
+  t(h.includes('SPY-1') && h.includes('RQL351-Q') && h.includes('Queen Quilt') && h.includes('10 m') && h.includes('Riyaj') && h.includes('7 / 9 pcs') && h.includes('data-cdkissue="st_a"') && h.includes('Enter cutting'), 'To cut lists the issue: order, SKU, article, fabric, metres, who, pieces cut so far - and Enter cutting beside it');
+  t(!h.includes('DONE-1') && !h.includes('Taken out by hand') && h.includes('1 issue(s)') && h.includes('disabled') === false, 'an issue already cut, and an out-by-hand entry that is not a Fabric issue, are not on it');
+  c4.STORE.rows.push({ id: 'st_e', kind: 'OUT', unit: 'm', orderNo: 'LEG-1', qty: 2, remark: 'Fabric issue · for X · LEG-1 · to Y' });
+  t(c4.list().includes('disabled'), 'an issue saved before it named the SKU has its Enter cutting off (it is cut from the old list)'); c4.STORE.rows.pop();
   c4.STORE.rows = null; t(c4.list() === '', 'before the store book is read: nothing, and it is read once behind the list');
-  t(fs.readFileSync(__dirname + '/../src/app/flow/flow-cutting-desk.js', 'utf8').includes('stIssuedListHtml()'), 'the Cutting Desk puts the card above its list');
+  c4.STORE.rows = [{ id: 'st_a', _key: 'st_a', kind: 'OUT', unit: 'm', orderNo: 'SPY-1', forSku: 'S1', qty: 10, fabric: '92' }];
+  { const e = await c4.done('st_a', { cutDone: true, wasteM: 2, wasteSend: true });
+    t(e === '' && c4.STORE.rows[0].cutDone === true && c4.put[0] === 'pt_storeLedger/st_a' && c4.put[1].cutDone === true && !('_key' in c4.put[1]), 'cutting an issue is remembered on its row (and the row saved without its local key)');
+    t(sv.includes('if (afterCut) return;') && sv.includes("src: 'waste'") && sv.includes('r.cutDone || !r.wasteSend'), 'a cutting entry takes nothing off the shelf by itself; the waste comes IN only from an issue cut with Send to Printed Fabric');
+    t(cd.includes('toStore') && cd.includes('Send to Printed Fabric') && cd.includes('stIssueDone(') && cd.includes("hit('cdkissue')") && cd.includes('cdkStoreMode'), 'the cutting entry opened from an issue is filled in, has the Send to Printed Fabric choice, closes the issue; the old list is one click away');
+  }
 }
 console.log(ok + ' passed, 0 failed');
 })().catch(e => { console.error(e); process.exit(1); });
