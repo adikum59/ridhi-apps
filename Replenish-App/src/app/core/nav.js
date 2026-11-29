@@ -438,6 +438,8 @@ const TAB_TABLES = {
 };
 /** Give the page back the megabyte the screen you just left was holding. */
 function tabShed(prev) {
+  /* The Store window may be holding the Job Work pane (inventory/store-ops.js): give it back before another screen shows it. */
+  if (prev === 'fab' && typeof stJwRelease === 'function') stJwRelease();
   (TAB_TABLES[prev] || []).forEach(id => { const el = $(id); if (el && el.innerHTML) el.innerHTML = ''; });
 }
 

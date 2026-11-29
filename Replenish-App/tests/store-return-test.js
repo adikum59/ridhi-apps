@@ -128,8 +128,8 @@ console.log('== Return to the printer ==');
     ok('…a receipt partly returned says how much can still go back', /7 pcs of this receipt can still go back/.test(h));
     ok('…and the return itself can be undone (it was entered by mistake)', /data-st-del="[^"]+"[^>]*>Undo return</.test(h));
     S.STORE.pick = 'ret'; S.renderStoreHand();
-    ok('the store list has a Returned column (3) apart from Out (0), and the total says 3 pcs went back', /<th class="num">Returned<\/th>/.test(S.els.fbTable.innerHTML)
-      && /Sent back to the printer it came from">3<\/td>/.test(S.els.fbTable.innerHTML) && /3 pcs<\/div><div class="l">Returned to printers/.test(S.els.fbKpis.innerHTML), S.els.fbTable.innerHTML.slice(0, 900));
+    ok('the store list shows 3 returned under Issued (Issued 0), and the total says 3 pcs went back', />3 returned<\/div>/.test(S.els.fbTable.innerHTML)
+      && /Sent back to the printer it came from/.test(S.els.fbTable.innerHTML) && /3 pcs<\/div><div class="l">Returned to printers/.test(S.els.fbKpis.innerHTML), S.els.fbTable.innerHTML.slice(0, 900));
     const b3 = S.stBalances(S.stMoves()).find(x => x.unit === 'pcs');
     ok('…the balance row carries returned 3 inside Out 3', b3 && b3.returned === 3 && b3.outQty === 3, JSON.stringify(b3));
     /* the Return button is in the dialog, not in the store table: a click anywhere on the page must open the return */

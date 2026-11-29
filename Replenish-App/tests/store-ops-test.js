@@ -5,8 +5,12 @@ const src = fs.readFileSync(__dirname + '/../src/app/inventory/store-ops.js', 'u
 const a = src.indexOf('/* SO-PURE-BEGIN */'), b = src.indexOf('/* SO-PURE-END */');
 assert(a > 0 && b > a, 'markers');
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(src.slice(a, b) + ';this.api = { soBuild, soView, soFrom, soKey, soTabRows, soAgo };', ctx);
+vm.runInContext(src.slice(a, b) + ';this.api = { soBuild, soView, soFrom, soKey, soTabRows, soAgo, SO_TABS };', ctx);
 const A = ctx.api;
+const st = fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8').replace(/\r\n/g, '\n'), sa = st.indexOf('function stAllRow('), sb = st.indexOf('\n}\n', sa) + 3;
+assert(sa > 0 && sb > sa, 'stAllRow');
+vm.runInContext(st.slice(sa, sb) + ';this.stAllRow = stAllRow;', ctx);
+A.stAllRow = ctx.stAllRow;
 let ok = 0; const t = (c, m) => { assert(c, m); ok++; };
 
 const TODAY = '2026-11-29';
@@ -54,4 +58,24 @@ r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, q: 'coral' });
 t(r.rows.print.length === 1 && r.counts.print === 4, 'search narrows the list; the tab counts stay');
 t(A.soTabRows(A.soBuild(SRC, { today: TODAY, win: '7', acc: {} }).rows, 'all').length === 4 + 2 + 1 + 1, 'All activity = pending print + cut + ready + karigar receive');
 t(A.soAgo('2026-11-29T10:00:00Z', Date.parse('2026-11-29T10:12:00Z')) === '12 min ago', 'ago in minutes');
+
+// typed From / To dates win over the window
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, from: '2026-09-25', to: '2026-10-05' });
+t(r.rows.print.length === 1 && r.rows.print[0].day === '2026-10-01' && r.rows.cut.length === 0, 'From / To pick the October delivery only');
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, from: '2026-11-28' });
+t(r.rows.print.length === 4 && r.rows.cut.length === 2, 'a From date alone: everything from that day on');
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, to: '2026-11-27' });
+t(r.rows.print.length === 1 && r.rows.cut.length === 0, 'a To date alone: nothing after it');
+
+// the window's tabs
+const names = A.SO_TABS.map(x => x[1]).join('|');
+t(names === 'All|Printed receive|Cutting acceptance|Karigar issue|Receive from karigar|Job Work|History', 'the tabs, in the order asked for: ' + names);
+
+// the All tab (the shelf): SKU · Picture · Item · IN Stock · Issued · Received
+const pcs = A.stAllRow({ key: 'pcs|S1', unit: 'pcs', sku: 'RPCRU327-1818', name: 'Ruffle Pillow Cover · Light Steel Blue', qty: 111, inQty: 248, outQty: 137, returned: 0, last: '2026-11-28T09:00:00Z' });
+t(pcs.sku === 'RPCRU327-1818' && pcs.inStock === 111 && pcs.received === 248 && pcs.issued === 137 && pcs.returned === 0, 'a pieces row: SKU, shelf 111, received 248, issued 137');
+t(pcs.received - pcs.issued - pcs.returned === pcs.inStock, 'Received − Issued − Returned = IN Stock');
+const cloth = A.stAllRow({ key: 'm|CAMBRIC|AGATE GREEN', unit: 'm', sku: '', name: 'Cambric · Agate Green', qty: 350, inQty: 400, outQty: 80, returned: 30, last: '2026-11-21' });
+t(cloth.sku === '' && cloth.unit === 'm' && cloth.issued === 50 && cloth.returned === 30 && cloth.inStock === 350, 'a cloth row has no SKU; returned to a printer is not in Issued but is kept apart');
+t(A.stAllRow({ key: 'k', unit: 'pcs', sku: 'S', name: 'x', qty: -3.456, inQty: 0, outQty: 0, returned: 0 }).inStock === -3.46, 'below zero is kept and rounded to 2 places');
 console.log(ok + ' passed, 0 failed');

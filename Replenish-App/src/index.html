@@ -1277,7 +1277,8 @@
 
     <!-- ============ FABRIC INVENTORY ============ -->
     <div id="paneFab" class="hide">
-      <div class="card" style="padding:12px 14px">
+      <div id="stTabs" class="st-tabs" role="group" aria-label="Store"></div>
+      <div class="card" id="stToolCard" style="padding:12px 14px">
         <div class="toolbar">
           <select id="fbView" style="flex:0 0 200px">
             <option value="flow">Fabric flow</option>
@@ -1303,7 +1304,6 @@
           <input id="fbQ" placeholder="Search fabric / colour / remark" style="flex:1 1 180px;min-width:0">
           <input id="fbD1" type="date" style="flex:0 0 150px" title="From">
           <input id="fbD2" type="date" style="flex:0 0 150px" title="To">
-          <button id="fbStoreOps" title="Receive printed fabric, accept raw cutting and issue material to karigar, all in one place">Store Operations</button>
           <button id="fbStoreNew" class="hide">+ Store entry</button>
           <input id="fbStoreFile" type="file" accept=".csv,.xlsx,text/csv" style="display:none">
           <button id="fbEntry">+ Fabric entry</button>
@@ -1320,8 +1320,9 @@
         <div id="fbMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
         <div id="fbKpis" class="kpis" style="margin-top:10px"></div>
       </div>
-      <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbTable"></table></div>
+      <div class="card xlwrap" id="stTableCard" style="margin-top:12px"><table class="xl" id="fbTable"></table></div>
       <div id="soWrap" class="hide" style="margin-top:12px"></div>
+      <div id="stJwHost" class="hide" style="margin-top:12px"></div>
     </div>
 
     <!-- ============ FINANCE & HR ============ -->

@@ -1,21 +1,25 @@
-/* STORE OPERATIONS (Ravi, 29 Nov: "Store Operations: receive printed fabric, accept raw cutting and issue material to karigar, all in one place").
- * One list on the Fabric tab (button "Store Operations"), one action per row:
- *   Printed fabric  — printed cloth / pieces a printer's challan was received for      → Receive  (the store confirms what it counted)
- *   Raw cutting     — a cutting entry the cutting master made                            → Review   (the store confirms the pieces)
- *   Karigar issue   — raw cutting waiting to be issued (the flow's "Raw cutting in store") → Issue   (the existing Job Work issue form, filled in)
- *   Karigar receive — pieces still out with a karigar                                    → Receive  (the existing Job Work receive dialog)
+/* THE STORE WINDOW'S TABS (Ravi, 29 Nov: "mujhe alag se Store Operation nahi chahiye, mujhe isi window ko change karna hai" — the same Store → Fabric window,
+ * with tabs: All · Printed receive · Cutting acceptance · Karigar issue · Receive from karigar · Job Work · History).
+ *   All                   — the shelf (inventory/store.js renderStoreHand): SKU · Picture · Item · IN Stock · Issued · Received.
+ *   Printed receive       — printed cloth / pieces a printer's challan was received for      → Receive  (the store confirms what it counted)
+ *   Cutting acceptance    — a cutting entry the cutting master made                          → Review   (the store confirms the pieces)
+ *   Karigar issue         — raw cutting waiting to be issued (the flow's "Raw cutting in store") → Issue (the Job Work issue form, filled in, in the Job Work tab)
+ *   Receive from karigar  — pieces still out with a karigar                                  → Receive  (the existing Job Work receive dialog)
+ *   Job Work              — the whole Job Work screen (its pane is moved in while the tab is open and handed back when it is left)
+ *   History               — what the store has accepted
+ * The window's own search and From / To dates drive the lists (no dates: the last 7 days).
  *
  * ACCEPT IS A CONFIRMATION ONLY. It writes one record to pt_storeAccept/<key> (who, when, counted, short, damaged, note) and does not move a
  * stock figure: the store's automatic IN and OUT (inventory/store.js stFlowMoves) stay exactly as they were. "Pending" is a received challan
  * line or a cutting entry that has no such record yet. A raw-cutting line is "ready to issue" once its cutting entries are accepted.
- * Whoever made the Cutting Data entry is the "cutting master" — no new login. The existing Store page stays one click away ("View shelf stock").
+ * Whoever made the Cutting Data entry is the "cutting master" — no new login.
  *
  * A NEW LIST: pt_storeAccept must be in the database rules and in Supabase core.sy_list before this goes live (until then a save is refused
  * on the live ERP; on the UAT preview saves stay in the browser). */
 
 /* SO-PURE-BEGIN */
 const SO_WINS = [['today', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All']];
-const SO_TABS = [['all', 'All activity'], ['print', 'Printed receive'], ['cut', 'Cutting acceptance'], ['issue', 'Karigar issue'], ['krecv', 'Receive from karigar'], ['hist', 'History']];
+const SO_TABS = [['all', 'All'], ['print', 'Printed receive'], ['cut', 'Cutting acceptance'], ['issue', 'Karigar issue'], ['krecv', 'Receive from karigar'], ['jobwork', 'Job Work'], ['hist', 'History']];
 /** A database-safe key for an acceptance record (no / . # $ [ ] or spaces). */
 const soKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');
 const soDayOf = at => { const m = String(at || '').match(/^(\d{4}-\d{2}-\d{2})/); return m ? m[1] : ''; };
@@ -45,13 +49,14 @@ function soView(r) {
   return { status: (+r.received || 0) > 0 ? 'Part received' : 'With karigar', tone: 'blu', action: 'Receive' };
 }
 /**
- * The whole screen's data. src: { vlog (flowVlogRows), cut (Cutting Data), ready ([{ key, orderNo, sku, item, pcs, x }]), base (Job Work register) };
- * o: { today, win, acc ({ <soKey>: record }), q, iso (a date reader), now }. Returns { rows: { print, cut, issue, krecv, hist }, kpi }.
+ * The lists' data. src: { vlog (flowVlogRows), cut (Cutting Data), ready ([{ key, orderNo, sku, item, pcs, x }]), base (Job Work register) };
+ * o: { today, win, from, to, acc ({ <soKey>: record }), q, iso (a date reader), now }. A typed From / To wins over the window.
+ * Returns { rows: { print, cut, issue, krecv, hist }, kpi, counts }.
  */
 function soBuild(src, o) {
   const iso = o.iso || (() => ''), dayOf = at => iso(at) || soDayOf(at);
-  const from = soFrom(o.today, o.win), acc = o.acc || {};
-  const inWin = d => !from || (!!d && d >= from);
+  const typed = !!(o.from || o.to), from = typed ? (o.from || '') : soFrom(o.today, o.win), to = typed ? (o.to || '') : '', acc = o.acc || {};
+  const inWin = d => (!from || (!!d && d >= from)) && (!to || (!!d && d <= to));
   const accOf = k => acc[soKey(k)] || null;
   const q = String(o.q || '').toLowerCase().trim();
   const hit = r => !q || [r.order, r.ref, r.material, r.from, r.activity].join(' ').toLowerCase().indexOf(q) >= 0;
@@ -102,35 +107,31 @@ function soBuild(src, o) {
   Object.keys(rows).forEach(k => { rows[k] = rows[k].filter(hit); });
   return { rows, kpi, counts };
 }
-/** The rows a tab shows, in the order the screen reads them. */
+/** The rows of the activity lists together, in the order they read. */
 function soTabRows(rows, tab) {
   return tab === 'all' ? [].concat(rows.print, rows.cut, rows.issue, rows.krecv) : (rows[tab] || []);
 }
 /* SO-PURE-END */
 
-/* ---- the screen ---- */
-const SOP = { on: false, tab: 'all', q: '', win: '7', acc: null, accBusy: false };
+/* ---- the tabs ---- */
+const SOP = { tab: 'all', acc: null, accBusy: false };
+const ST_JW = { in: false, home: null, next: null };
 const SO_MAX_ROWS = 400;
+const stJwOk = () => (typeof flowMay === 'function' ? flowMay('pbase') : true);
 
-function soCss() {
+function stCss() {
   if (document.getElementById('soCss')) return;
   const st = document.createElement('style'); st.id = 'soCss';
   st.textContent = `
-  #soWrap{display:flex;flex-direction:column;gap:22px;padding:6px 2px 24px}
-  #soWrap .so-h1{margin:0;font-size:30px;font-weight:800;letter-spacing:-.02em}
-  #soWrap .so-sub{font-size:15px;color:#5A6472;margin-top:4px}
-  #soWrap .so-head{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between}
+  #stTabs{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 12px}
+  .st-tabs .so-tab,#soWrap .so-tab{font:inherit;font-size:15px;font-weight:500;border-radius:12px;border:1px solid #E1E6EE;background:#fff;color:#17202B;padding:10px 18px;min-height:44px;cursor:pointer;width:auto}
+  .st-tabs .so-tab b{margin-left:6px}
+  .st-tabs .so-tab.on{background:#2F5D8C;border-color:#2F5D8C;color:#fff}
+  #soWrap{display:flex;flex-direction:column;gap:18px;padding:2px 0 20px}
   #soWrap .so-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
   #soWrap .so-card{background:#fff;border:1px solid #E6EBF1;border-radius:18px;padding:18px 22px}
   #soWrap .so-card .l{font-size:14px;color:#5A6472}
   #soWrap .so-card .v{font-size:40px;font-weight:800;line-height:1.15;margin:6px 0 4px}
-  #soWrap .so-tabs{display:flex;flex-wrap:wrap;gap:10px}
-  #soWrap .so-tab{font:inherit;font-size:15px;font-weight:500;border-radius:12px;border:1px solid #E1E6EE;background:#fff;color:#17202B;padding:10px 18px;min-height:44px;cursor:pointer;width:auto}
-  #soWrap .so-tab b{margin-left:6px}
-  #soWrap .so-tab.on{background:#2F5D8C;border-color:#2F5D8C;color:#fff}
-  #soWrap .so-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-  #soWrap .so-bar input{flex:1 1 360px;min-width:0}
-  #soWrap .so-bar select{flex:0 0 160px}
   #soWrap .so-list{background:#fff;border:1px solid #E6EBF1;border-radius:18px;overflow:hidden}
   #soWrap table{border-collapse:collapse;width:100%}
   #soWrap th{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#5A6472;text-align:left;padding:14px 20px;background:#F8F9FB;border-bottom:1px solid #E6EBF1}
@@ -150,7 +151,7 @@ function soCss() {
   document.head.appendChild(st);
 }
 
-/** Everything the screen reads, as soBuild wants it. */
+/** Everything the lists read, as soBuild wants it. */
 function soSource() {
   let vlog = [], ready = [];
   try { vlog = typeof flowVlogRows === 'function' ? flowVlogRows() : []; } catch (e) { vlog = []; }
@@ -160,7 +161,8 @@ function soSource() {
   } catch (e) { ready = []; }
   return { vlog, cut: PT.cut || [], base: PT.base || [], ready };
 }
-const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: SOP.win, acc: SOP.acc || {}, q, iso: at => (typeof ptIsoDate === 'function' ? ptIsoDate(at) : '') || '' });
+const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: '7', from: ($('fbD1') || {}).value || '', to: ($('fbD2') || {}).value || '', acc: SOP.acc || {}, q,
+  iso: at => (typeof ptIsoDate === 'function' ? ptIsoDate(at) : '') || '' });
 
 async function soLoadAcc() {
   if (SOP.accBusy) return;
@@ -169,19 +171,54 @@ async function soLoadAcc() {
   SOP.accBusy = false;
 }
 
-/** Show or hide the Fabric tab's own toolbar and table behind the screen. */
-function soShow(on) {
-  const pane = $('paneFab'); if (!pane) return;
-  [...pane.children].forEach(c => { if (c.id !== 'soWrap') c.style.display = on ? 'none' : ''; });
-  const w = $('soWrap'); if (w) w.classList.toggle('hide', !on);
+/** The Job Work pane, moved into the Store window while its tab is open — the same element, so its ids, handlers and renders keep working. */
+function stJwEmbed() {
+  const p = $('panePbase'), host = $('stJwHost'); if (!p || !host) return;
+  if (!ST_JW.in) { ST_JW.home = p.parentNode; ST_JW.next = p.nextElementSibling; }
+  if (p.parentNode !== host) host.appendChild(p);
+  ST_JW.in = true;
+  p.classList.remove('hide'); host.classList.remove('hide');
+  if ($('bwToggle')) $('bwToggle').classList.remove('hide');     // "+ New Job Work", which sits in the top bar
+  if (SOP.jwFresh !== false) { SOP.jwFresh = false; if (typeof ptOpenFresh === 'function' && typeof ensurePbase === 'function') ptOpenFresh('fab', ensurePbase); }
 }
-function soOpsOpen() {
-  SOP.on = true; soCss(); soShow(true);
-  soRender();
-  if (STORE.rows === null) ensureStore(false); else renderFab();
-  if (SOP.acc === null) soLoadAcc().then(() => { if (SOP.on) soRender(); });
+/** Give the pane back to where it lives, so the Job Work menu entry works as it always did. */
+function stJwRelease() {
+  if (!ST_JW.in) return;
+  const p = $('panePbase'), host = $('stJwHost');
+  if (p && ST_JW.home) { const nx = ST_JW.next && ST_JW.next.parentNode === ST_JW.home ? ST_JW.next : null; ST_JW.home.insertBefore(p, nx); }
+  if (p) p.classList.add('hide');
+  if (host) host.classList.add('hide');
+  if ($('bwToggle') && typeof TAB_NOW !== 'undefined' && TAB_NOW !== 'pbase') $('bwToggle').classList.add('hide');
+  ST_JW.in = false; SOP.jwFresh = true;
 }
-function soOpsClose() { SOP.on = false; soShow(false); renderFab(); }
+
+/** Which parts of the Fabric window each tab shows. */
+function stLayout(tab) {
+  const all = tab === 'all', jw = tab === 'jobwork', show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('stToolCard', !jw); show('stTableCard', all); show('fbKpis', all); show('fbMsg', all);
+  if ($('soWrap')) $('soWrap').classList.toggle('hide', all || jw);
+  if ($('stJwHost') && !jw) $('stJwHost').classList.add('hide');
+}
+function stTabsHtml(counts) {
+  return SO_TABS.filter(t => t[0] !== 'jobwork' || stJwOk()).map(t => `<button type="button" class="so-tab${SOP.tab === t[0] ? ' on' : ''}" data-st-tab="${t[0]}">${esc(t[1])}${counts && counts[t[0]] != null ? ` <b>${nf(counts[t[0]])}</b>` : ''}</button>`).join('');
+}
+/** Called by renderFab: draws the tab bar, and — for every tab but All — the tab itself. Returns true when it drew the tab (the shelf is then skipped). */
+function stTabsHook() {
+  const bar = $('stTabs'); if (!bar) return false;
+  stCss();
+  if (SOP.tab === 'jobwork' && !stJwOk()) SOP.tab = 'all';
+  const tab = SOP.tab;
+  if (SOP.acc === null && !SOP.accBusy) soLoadAcc().then(() => renderFab());
+  if (tab !== 'all' && tab !== 'jobwork' && STORE.rows === null && !STORE.busy) ensureStore(false);
+  const b = soBuildNow(($('fbQ') || {}).value || '');
+  bar.innerHTML = stTabsHtml(SOP.acc === null ? null : b.counts);   // no numbers until it is known which deliveries were accepted
+  stLayout(tab);
+  if (tab === 'all') { stJwRelease(); return false; }
+  if (tab === 'jobwork') { stJwEmbed(); return true; }
+  stJwRelease();
+  soRender(b);
+  return true;
+}
 
 const soKpi = (l, v, color, sub) => `<div class="so-card"><div class="l">${esc(l)}</div><div class="v" style="color:${color}">${v}</div><div class="l">${esc(sub)}</div></div>`;
 function soRowHtml(r) {
@@ -203,21 +240,17 @@ function soListHtml(b) {
   return `<table><thead><tr><th>Activity</th><th>Order / Challan</th><th>Material</th><th>Qty</th><th>From</th><th>Status</th><th>Action</th></tr></thead><tbody>${shown.map(soRowHtml).join('')}</tbody></table>`
     + (list.length > shown.length ? `<div class="so-empty">${nf(shown.length)} of ${nf(list.length)} shown — narrow the dates or search.</div>` : '');
 }
-function soRender() {
-  const w = $('soWrap'); if (!w || !SOP.on) return;
-  soCss();
-  const b = soBuildNow(''), fb = SOP.q ? soBuildNow(SOP.q) : b;
-  const tabCount = t => b.counts[t];
-  w.innerHTML = `<div class="so-head"><div><h1 class="so-h1">Store Operations</h1><div class="so-sub">Receive printed fabric, accept raw cutting and issue material to karigar, all in one place.</div></div>`
-    + `<button type="button" class="so-btn plain" data-so-go="shelf">View shelf stock</button></div>`
-    + `<div class="so-kpis">${soKpi('Printed fabric pending', nf(b.kpi.printPending), '#C2405A', 'Challans waiting for receive')}${soKpi('Raw cutting to accept', nf(b.kpi.cutPending), '#B7791F', 'Cutting master entries pending')}`
+/** The four cards and the list of the open tab, drawn in #soWrap. */
+function soRender(b) {
+  const w = $('soWrap'); if (!w) return;
+  if (SOP.acc === null) { w.innerHTML = '<div class="so-empty">Reading the store…</div>'; return; }
+  b = b || soBuildNow(($('fbQ') || {}).value || '');
+  const dated = !!(($('fbD1') || {}).value || ($('fbD2') || {}).value);
+  w.innerHTML = `<div class="so-kpis">${soKpi('Printed fabric pending', nf(b.kpi.printPending), '#C2405A', 'Challans waiting for receive')}${soKpi('Raw cutting to accept', nf(b.kpi.cutPending), '#B7791F', 'Cutting master entries pending')}`
     + `${soKpi('Ready for karigar issue', nf(b.kpi.ready), '#2F5D8C', 'Cutting lines to issue')}${soKpi('Issued today', nf(b.kpi.issuedToday), '#2E7D5B', 'Pieces issued')}</div>`
-    + `<div class="so-tabs" role="group" aria-label="Show">${SO_TABS.map(t => `<button type="button" class="so-tab${SOP.tab === t[0] ? ' on' : ''}" data-so-tab="${t[0]}">${esc(t[1])}${tabCount(t[0]) != null ? ` <b>${nf(tabCount(t[0]))}</b>` : ''}</button>`).join('')}</div>`
-    + `<div class="so-bar"><input id="soQ" aria-label="Search" placeholder="Search order no., fabric, colour, challan, SKU…" value="${esc(SOP.q)}">`
-    + `<select id="soWin" aria-label="Dates">${SO_WINS.map(x => `<option value="${x[0]}"${SOP.win === x[0] ? ' selected' : ''}>${x[1]}</option>`).join('')}</select>`
-    + `<button type="button" class="so-btn pri" data-so-go="entry">+ New store entry</button></div>`
-    + `<div class="so-list" id="soList">${soListHtml(fb)}</div>`
-    + `<div class="so-s">Accepting records that the store checked the goods; it does not change any stock figure. Printer deliveries and cutting entries of the chosen dates are listed; karigar issue and receive show what is open now. ${STORE.at ? 'Read live · ' + esc(STORE.at) : ''}</div>`;
+    + `<div class="so-list" id="soList">${soListHtml(b)}</div>`
+    + `<div class="so-s">Accepting records that the store checked the goods; it does not change any stock figure. ${dated ? 'Showing the dates chosen above.' : 'Showing the last 7 days: pick From / To above for other dates.'}`
+    + ` Karigar issue and receive show what is open now.${STORE.at ? ' Read live · ' + esc(STORE.at) : ''}</div>`;
 }
 function soFind(kind, key) {
   const b = soBuildNow('');
@@ -248,7 +281,7 @@ function soAcceptOpen(r) {
         by: ME.email || '', at: new Date().toISOString() };
       try { await ptPut('pt_storeAccept/' + soKey(r.key), rec); } catch (e) { return 'Not saved: ' + (e.message || e); }
       SOP.acc = Object.assign({}, SOP.acc || {}, { [soKey(r.key)]: rec });
-      soRender();
+      renderFab();
       return '';
     },
   });
@@ -259,29 +292,39 @@ function soViewOpen(r) {
     note: `Recorded ${nf(a.recorded)} ${r.unit} · counted ${nf(a.counted)}${a.short ? ' · short ' + nf(a.short) : ''}${a.damaged ? ' · damaged ' + nf(a.damaged) : ''}${a.note ? ' · ' + a.note : ''} · ${soWho(a.by)} · ${soAgo(a.at)}`,
     fields: [], saveLabel: 'Close', onSave: async () => '' });
 }
+/** Issue: the Job Work tab of this window, with the issue form open and filled in (flowIssueEntry does the same on the Job Work screen). */
+async function soIssue(r, s) {
+  if (!stJwOk()) return soSay('The Job Work Register is not open to this account.');
+  try {
+    SOP.tab = 'jobwork'; SOP.jwFresh = true; renderFab();
+    if (typeof flowEmbedOff === 'function') flowEmbedOff('pbase');
+    if (typeof flowOpenBox === 'function') await flowOpenBox('bwBox', 'bwToggle');
+    if (typeof ensureBdForm === 'function') await ensureBdForm();
+    $('bwSku').value = obUC(r.sku); bdSkuTyped(); renderBdForm();
+    $('bwOrd').value = r.orderNo; renderBdForm();
+    $('bwPcs').value = Math.max(0, flowIssuable(r, s));
+    if (typeof bdMatFill === 'function') bdMatFill();
+    if ($('bwBox') && $('bwBox').scrollIntoView) $('bwBox').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  } catch (e) { soSay('The Job Work issue form is open, but it could not be filled in by itself (' + (e.message || e) + ') — type it in.'); }
+}
 function soAct(kind, key, act) {
   const r = soFind(kind, key); if (!r) return soSay('That row is not on the list any more — press Refresh.');
   if (act === 'View') return soViewOpen(r);
   if (kind === 'print' || kind === 'cut') return soAcceptOpen(r);
-  if (kind === 'issue') { if (r.x && typeof flowIssueEntry === 'function') return flowIssueEntry(r.x.r, r.x.s); return soSay('The Job Work issue form could not be opened from here.'); }
+  if (kind === 'issue') { if (r.x) return soIssue(r.x.r, r.x.s); return soSay('The Job Work issue form could not be opened from here.'); }
   if (kind === 'krecv') { if (typeof jwRecvOpen === 'function') { jwRecvOpen(key); return; } }
 }
 
-/* clicks, search and dates of the screen */
-if ($('soWrap')) {
-  $('soWrap').addEventListener('click', e => {
-    const t = e.target.closest ? e.target.closest('[data-so-tab],[data-so-go],[data-so-act]') : null; if (!t) return;
-    if (t.getAttribute('data-so-tab')) { SOP.tab = t.getAttribute('data-so-tab'); return soRender(); }
-    const go = t.getAttribute('data-so-go');
-    if (go === 'shelf') return soOpsClose();
-    if (go === 'entry') { if ($('fbStoreNew') && $('fbStoreNew').onclick) $('fbStoreNew').onclick(); return; }
-    if (t.getAttribute('data-so-act')) return soAct(t.getAttribute('data-so-kind'), t.getAttribute('data-so-key'), t.getAttribute('data-so-act'));
-  });
-  $('soWrap').addEventListener('input', e => {
-    if (!e.target || e.target.id !== 'soQ') return;
-    SOP.q = e.target.value; const l = $('soList'); if (l) l.innerHTML = soListHtml(soBuildNow(SOP.q));
-  });
-  $('soWrap').addEventListener('change', e => { if (e.target && e.target.id === 'soWin') { SOP.win = e.target.value; soRender(); } });
-}
-if ($('fbStoreOps')) $('fbStoreOps').onclick = soOpsOpen;
-if ($('fbGo')) $('fbGo').addEventListener('click', () => { if (SOP.on) { SOP.acc = null; soLoadAcc().then(() => { if (SOP.on) soRender(); }); } });
+/* clicks on the tab bar and in the lists */
+if ($('stTabs')) $('stTabs').addEventListener('click', e => {
+  const t = e.target.closest ? e.target.closest('[data-st-tab]') : null; if (!t) return;
+  SOP.tab = t.getAttribute('data-st-tab');
+  if (SOP.tab === 'jobwork') SOP.jwFresh = true;
+  renderFab();
+});
+if ($('soWrap')) $('soWrap').addEventListener('click', e => {
+  const t = e.target.closest ? e.target.closest('[data-so-act]') : null; if (!t) return;
+  soAct(t.getAttribute('data-so-kind'), t.getAttribute('data-so-key'), t.getAttribute('data-so-act'));
+});
+/* Refresh also asks again which deliveries have been accepted. */
+if ($('fbGo')) $('fbGo').addEventListener('click', () => { SOP.acc = null; });

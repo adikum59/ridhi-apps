@@ -625,7 +625,7 @@ function ptImgPatch() {
  * for by typeof the way the Finished Goods listener already does.
  */
 const ptIfTab = (tab, fn) => () => {
-  if (typeof TAB_NOW === 'undefined' || !TAB_NOW || TAB_NOW === tab) fn();
+  if (typeof TAB_NOW === 'undefined' || !TAB_NOW || TAB_NOW === tab || (tab === 'pbase' && typeof ST_JW !== 'undefined' && ST_JW.in)) fn();
 };
 
 async function ptImgFill(skus, force, after) {

@@ -304,6 +304,17 @@ function stBalances(moves) {
     .sort((a, b) => a.unit.localeCompare(b.unit) || a.name.localeCompare(b.name));
 }
 /**
+ * One row of the All tab (the shelf), as the six columns Ravi asked for. b is a store balance (inventory/store.js stBalances).
+ * IN Stock = on the shelf now · Received = everything that came in (typed in, or received on a challan) · Issued = everything that left except what
+ * went back to a printer (shown apart as Returned) — so Received − Issued − Returned = IN Stock. Cloth has no SKU, so its SKU is blank.
+ */
+function stAllRow(b) {
+  const r2 = v => Math.round((+v || 0) * 100) / 100, pcs = b.unit === 'pcs', returned = r2(b.returned);
+  return { key: b.key, unit: pcs ? 'pcs' : 'm', sku: pcs ? String(b.sku || '') : '', item: b.name, last: b.last || '',
+    inStock: r2(b.qty), received: r2(b.inQty), issued: r2((+b.outQty || 0) - returned), returned };
+}
+
+/**
  * THE STORE IS WHAT CAME FROM THE PRINTERS (Ravi, 2026-09-26: "sirf printer se aaye maal ka hisab kitab"). An item that
  * no printer ever delivered — pieces issued to karigars out of older or in-house stock, cloth cut that never arrived
  * here — is not on this shelf. Counted apart, so it is not a hole in the balance and not a secret either. A line
@@ -476,19 +487,22 @@ function renderStoreHand() {
     + (STORE.err ? ' · ' + STORE.err : '');
   if (!all.length) { ptEmpty('fbTable', 'Nothing in the store yet — press "+ Store entry" to add the printed fabric you have.'); return; }
   if (!bal.length) { ptEmpty('fbTable', 'No item under this filter — press "All" to see every item.'); return; }
-  const cols = ['Item', 'Kind', 'In', 'Out', 'Returned', 'On the shelf', 'Last entry', 'Entries'];
-  const head = '<thead><tr>' + cols.map((h, i) => `<th${i === 0 ? ' class="frz"' : ([2, 3, 4, 5].indexOf(i) >= 0 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
+  /* THE SHELF AS RAVI DREW IT (29 Nov, his Excel: SKU · Picture · Item · IN Stock · Issued · Received). IN Stock is what is on the shelf now, Received
+   * is everything that came in (typed in, or received on a challan), Issued is everything that left except what went back to a printer — that is
+   * said under the figure, so no number is lost: Received − Issued − Returned = IN Stock. Cloth has no SKU; the Item says what it is. The entries of
+   * the item (return to a printer, delete one typed by hand) are one click away, under the Item. */
+  const cols = ['SKU', 'Picture', 'Item', 'IN Stock', 'Issued', 'Received'];
+  const head = '<thead><tr>' + cols.map((h, i) => `<th${i === 0 ? ' class="frz"' : ([3, 4, 5].indexOf(i) >= 0 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
   const drawn = bal;
   const z = v => (v ? nf(Math.round(v * 100) / 100) : '<span class="muted">—</span>');
-  $('fbTable').innerHTML = head + '<tbody>' + drawn.map(b => { const out = b.outQty - b.returned; return '<tr>'
-    + `<td class="frz" style="text-align:left">${b.unit === 'pcs' ? ptImgSpan(b.sku, 28) + ' ' : ''}${esc(b.name)}</td>`
-    + `<td>${b.unit === 'pcs' ? 'Pieces' : 'Cloth (m)'}</td>`
-    + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(b.inQty)}</td>`
-    + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, out - (b.planOut || 0) - (b.cutOut || 0))))}">${z(out)}</td>`
-    + `<td class="num" style="color:#b45309" title="Sent back to the printer it came from">${z(b.returned)}</td>`
-    + `<td class="num" style="font-weight:700${b.qty < 0 ? ';color:var(--bad)' : ''}">${nf(Math.round(b.qty * 100) / 100)}</td>`
-    + `<td style="font-size:12px">${esc(ptIsoDate(b.last) || '')}</td>`
-    + `<td><button type="button" class="ghost" data-st-ent="${esc(b.key)}" title="Every entry of this item — return goods to the printer, or delete one typed by hand" style="width:auto;padding:3px 12px;font-size:12px">View ${nf(b.n)}</button></td></tr>`; }).join('') + '</tbody>';
+  $('fbTable').innerHTML = head + '<tbody>' + drawn.map(b => { const r = stAllRow(b), out = b.outQty - b.returned; return '<tr>'
+    + `<td class="frz" style="text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px">${r.sku ? esc(r.sku) : '<span class="muted">—</span>'}</td>`
+    + `<td style="width:60px">${r.unit === 'pcs' ? ptImgSpan(r.sku, 44) : ''}</td>`
+    + `<td style="text-align:left"><b>${esc(r.item)}</b> <span class="muted" style="font-size:11px">${r.unit === 'pcs' ? 'pieces' : 'cloth (m)'}</span>`
+    + `<div class="muted" style="font-size:11.5px">last entry ${esc(ptIsoDate(r.last) || '—')} · <button type="button" class="ghost" data-st-ent="${esc(r.key)}" title="Every entry of this item — return goods to the printer, or delete one typed by hand" style="width:auto;padding:1px 10px;font-size:11.5px">View ${nf(b.n)} entr${b.n === 1 ? 'y' : 'ies'}</button></div></td>`
+    + `<td class="num" style="font-weight:700${r.inStock < 0 ? ';color:var(--bad)' : ''}" title="Received − Issued − Returned"${r.inStock < 0 ? ' data-neg="1"' : ''}>${nf(r.inStock)}</td>`
+    + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, out - (b.planOut || 0) - (b.cutOut || 0))))}">${z(r.issued)}${r.returned ? `<div style="font-size:11px;color:#b45309;white-space:nowrap" title="Sent back to the printer it came from">${nf(r.returned)} returned</div>` : ''}</td>`
+    + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(r.received)}</td></tr>`; }).join('') + '</tbody>';
   ptImgFill(drawn.filter(b => b.unit === 'pcs').map(b => b.sku).filter(Boolean), false, ptIfTab('fab', ptImgPatch));
 }
 

@@ -212,8 +212,8 @@ function renderFab() {
    * thousand-row table and a minute of picture lookups, on a pane nobody could see. Opening the tab
    * draws it; that is the moment it is wanted. */
   if (typeof TAB_NOW !== 'undefined' && TAB_NOW && TAB_NOW !== 'fab') return;
-  /* STORE OPERATIONS (inventory/store-ops.js) is drawn instead of the store while it is open. */
-  if (typeof SOP !== 'undefined' && SOP.on) return soRender();
+  /* THE STORE WINDOW'S TABS (inventory/store-ops.js): All is the shelf drawn below; the other tabs draw themselves and stop here. */
+  if (typeof stTabsHook === 'function' && stTabsHook()) return;
   /* By hand only (14 Oct): the store needs nothing from the fabric ledger — no waiting for it, no ledger error in the way. */
   if (typeof ST_MANUAL_ONLY !== 'undefined' && ST_MANUAL_ONLY) { if ($('fbView')) $('fbView').value = 'store'; fabTools('store'); return renderStore('store'); }
   if (FAB.busy) { $('fbMsg').className = 'muted'; $('fbMsg').textContent = 'Reading the fabric ledger…'; ptEmpty('fbTable', 'Loading…'); return; }
