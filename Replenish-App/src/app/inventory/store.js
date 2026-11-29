@@ -149,10 +149,23 @@ let ST_ACC_BUSY = false;
 const stAccKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');
 /** What the store has accepted of one acceptance record (an old record has counted instead of accepted). */
 const stAccQty = r => (!r ? 0 : (r.accepted != null ? (+r.accepted || 0) : (+r.counted || 0)));
+/* What this browser has just written (key -> record). A re-read of pt_storeAccept (Refresh, or a read that was already on its way when the store pressed Accept) can come back
+ * from before that save reached the database; without this the pieces just accepted were held again and Job Work refused them (30 Nov, pillow covers). */
+let ST_ACC_MINE = {};
+/** The one way an acceptance record enters ST_ACC: the map is replaced (never edited), the held-cutting map is dropped, and the record is remembered. */
+function stAccPut(key, rec) {
+  ST_ACC_MINE[key] = rec;
+  ST_ACC = Object.assign({}, ST_ACC || {}, { [key]: rec });
+  ST_HELD = { cut: null, n: -1, acc: null, from: '', sum: 0, at: 0, map: ST_NO_HELD };
+}
 async function stAccLoad() {
   if (ST_ACC_BUSY) return;
   ST_ACC_BUSY = true;
-  try { const v = await ptGet('pt_storeAccept'); ST_ACC = v && typeof v === 'object' ? v : {}; } catch (e) { ST_ACC = ST_ACC || {}; }
+  try {
+    const v = await ptGet('pt_storeAccept'), base = Object.assign({}, v && typeof v === 'object' ? v : {});
+    Object.keys(ST_ACC_MINE).forEach(k => { const m = ST_ACC_MINE[k], x = base[k]; if (!x || stAccQty(x) < stAccQty(m) || String(x.at || '') < String(m.at || '')) base[k] = m; });
+    ST_ACC = base;
+  } catch (e) { ST_ACC = ST_ACC || {}; }
   ST_ACC_BUSY = false;
   if (typeof renderFab === 'function') renderFab();
 }

@@ -251,4 +251,36 @@ t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.i
   t(ms(t0) < 500 && n > 0, '700 shelf rows x 2 cells x 3 redraws match fabric SKUs inside the budget: ' + ms(t0).toFixed(0) + ' ms');
   t(fsCalls === 1, 'the fabric-SKU catalogue is read once, not per row: ' + fsCalls);
 }
-console.log(ok + ' passed, 0 failed');
+/* ---- ACCEPT -> ISSUABLE AT ONCE (30 Nov: "abhi maine pillow cover accept kiye, wo Job Work me issue ke liye kyun show nahi hue") ---- */
+(async () => {
+  const cutS = (x, from, to) => { const a = x.indexOf(from), b = x.indexOf(to, a); assert(a >= 0 && b > a, 'missing ' + from); return x.slice(a, b); };
+  const jw = fs.readFileSync(__dirname + '/../src/app/production/job-work-entry.js', 'utf8').replace(/\r\n/g, '\n');
+  const PT2 = { cut: [
+    { id: '-NrufA1', orderNo: 'AMZ-1', sku: 'RPCRU327-1818', pieces: 248, addedAt: '2026-11-30T09:00:00Z', articleSubtype: 'Ruffle Pillow Cover' },
+    { id: '-NpipB2', orderNo: 'AMZ-2', sku: 'PPCZ-1818-24', pieces: 100, addedAt: '2026-11-30T09:10:00Z', articleSubtype: 'Piping Pillow Cover' }] };
+  let disk = {}, reads = 0;
+  const g = { PT: PT2, console, obUC: x => String(x || '').trim().toUpperCase(), ptIsoDate: a => (String(a || '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0],
+    ptGet: async () => { reads++; return disk; }, obLines: () => PT2.cut.map(c => ({ orderNo: c.orderNo, sku: c.sku })), obIsLegacy: () => false, obOrderedQty: () => 300, obIssueOfOrder: () => 0, obIssueOfCut: () => 0,
+    obCutQty: (o, k) => PT2.cut.filter(c => c.orderNo === o && c.sku === k).reduce((a, c) => a + c.pieces, 0), obPressQty: () => 0, bdCutReq: () => true };
+  vm.createContext(g);
+  const stCode = cutS(st, 'const ST_CUTOVER_DAY', 'async function stAccLoad').replace('let ST_ACC = null;', 'var ST_ACC = null;').replace('let ST_ACC_BUSY = false;', 'var ST_ACC_BUSY = false;').replace('let ST_ACC_MINE', 'var ST_ACC_MINE');
+  const loadCode = cutS(st, 'async function stAccLoad', 'function stCutHeld(').replace(/if \(typeof renderFab[^\n]*\n/, '');
+  vm.runInContext(stCode + loadCode + cutS(st, 'function stCutHeld(', '/** Did this PPC plan') + cutS(jw, 'function bdOrdersFor', '/* ---- Base Data entry') + ';this.X = { bdOrdersFor, stCutHeld, stAccPut, stAccLoad, get acc() { return ST_ACC; }, set acc(v) { ST_ACC = v; } };', g);
+  const X = g.X, cutOf = sku => (X.bdOrdersFor(sku)[0] || {});
+  X.acc = {};
+  t(cutOf('RPCRU327-1818').left === 0 && X.stCutHeld('AMZ-1', 'RPCRU327-1818') === 248 && cutOf('PPCZ-1818-24').left === 0, 'cut after the cutover, not accepted: held, nothing issuable (Ruffle and Piping pillow covers)');
+  X.stAccPut('cut_-NrufA1', { accepted: 100, at: '2026-11-30T10:00:00Z', recorded: 248, kind: 'cut' });
+  t(cutOf('RPCRU327-1818').left === 100 && X.stCutHeld('AMZ-1', 'RPCRU327-1818') === 148, 'accept 100 of 248: 100 are issuable at once, in the same session, no reload');
+  X.stAccPut('cut_-NpipB2', { accepted: 100, at: '2026-11-30T10:01:00Z', recorded: 100, kind: 'cut' });
+  t(cutOf('PPCZ-1818-24').left === 100 && X.stCutHeld('AMZ-2', 'PPCZ-1818-24') === 0, 'accept all 100 (piping, zip SKU): issuable at once');
+  disk = {}; await X.stAccLoad();      // a re-read that was already on its way before the save reached the database
+  t(cutOf('RPCRU327-1818').left === 100 && cutOf('PPCZ-1818-24').left === 100 && reads === 1, 'a stale re-read (Refresh, or a read already in flight) does not hold the accepted pieces again');
+  disk = { 'cut_-NrufA1': { accepted: 60, at: '2026-11-30T09:30:00Z' } }; await X.stAccLoad();
+  t(cutOf('RPCRU327-1818').left === 100, 'an older record on the database never undoes the newer one saved here');
+  disk = { 'cut_-NrufA1': { accepted: 248, at: '2026-12-01T09:30:00Z' }, other_1: { accepted: 5, at: 'x' } }; await X.stAccLoad();
+  t(cutOf('RPCRU327-1818').left === 248 && X.acc.other_1.accepted === 5, 'a newer record from another store user wins, and records of other deliveries come in');
+  /* the three cards on the Acceptance tab are buttons that open their own list */
+  t(/<button type="button" class="so-card/.test(src) && /data-so-card=/.test(src) && /aria-pressed/.test(src) && /soListToday/.test(src) && src.includes("SOP.card = SOP.card === k ? '' : k"), 'the three cards are buttons: press opens that card\'s list, press again goes back');
+  t(['print', 'cut', 'today'].every(k => src.includes("'" + k + "')")), 'each card names its list');
+  console.log(ok + ' passed, 0 failed');
+})().catch(e => { console.error(e); process.exit(1); });

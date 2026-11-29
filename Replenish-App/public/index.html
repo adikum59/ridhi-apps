@@ -80195,10 +80195,23 @@ let ST_ACC_BUSY = false;
 const stAccKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');
 /** What the store has accepted of one acceptance record (an old record has counted instead of accepted). */
 const stAccQty = r => (!r ? 0 : (r.accepted != null ? (+r.accepted || 0) : (+r.counted || 0)));
+/* What this browser has just written (key -> record). A re-read of pt_storeAccept (Refresh, or a read that was already on its way when the store pressed Accept) can come back
+ * from before that save reached the database; without this the pieces just accepted were held again and Job Work refused them (30 Nov, pillow covers). */
+let ST_ACC_MINE = {};
+/** The one way an acceptance record enters ST_ACC: the map is replaced (never edited), the held-cutting map is dropped, and the record is remembered. */
+function stAccPut(key, rec) {
+  ST_ACC_MINE[key] = rec;
+  ST_ACC = Object.assign({}, ST_ACC || {}, { [key]: rec });
+  ST_HELD = { cut: null, n: -1, acc: null, from: '', sum: 0, at: 0, map: ST_NO_HELD };
+}
 async function stAccLoad() {
   if (ST_ACC_BUSY) return;
   ST_ACC_BUSY = true;
-  try { const v = await ptGet('pt_storeAccept'); ST_ACC = v && typeof v === 'object' ? v : {}; } catch (e) { ST_ACC = ST_ACC || {}; }
+  try {
+    const v = await ptGet('pt_storeAccept'), base = Object.assign({}, v && typeof v === 'object' ? v : {});
+    Object.keys(ST_ACC_MINE).forEach(k => { const m = ST_ACC_MINE[k], x = base[k]; if (!x || stAccQty(x) < stAccQty(m) || String(x.at || '') < String(m.at || '')) base[k] = m; });
+    ST_ACC = base;
+  } catch (e) { ST_ACC = ST_ACC || {}; }
   ST_ACC_BUSY = false;
   if (typeof renderFab === 'function') renderFab();
 }
@@ -81567,7 +81580,7 @@ function soTabRows(rows, tab) {
 /* SO-PURE-END */
 
 /* ---- the window ---- */
-const SOP = { tab: 'fabric', accBusy: false };
+const SOP = { tab: 'fabric', accBusy: false, card: '' };      // card: the Acceptance card that is open ('print' | 'cut' | 'today' | '')
 const ST_JW = { in: false, home: null, next: null };
 const SO_MAX_ROWS = 300;
 const stJwOk = () => (typeof flowMay === 'function' ? flowMay('pbase') : true);
@@ -81586,7 +81599,11 @@ function stCss() {
   .st-tabs .so-go{font:inherit;font-size:14px;font-weight:600;border-radius:12px;background:#2F5D8C;border:1px solid #2F5D8C;color:#fff;padding:9px 18px;min-height:44px;cursor:pointer;width:auto}
   #soWrap{display:flex;flex-direction:column;gap:18px;padding:2px 0 20px}
   #soWrap .so-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
-  #soWrap .so-card{background:#fff;border:1px solid #E6EBF1;border-radius:18px;padding:18px 22px}
+  #soWrap .so-card{background:#fff;border:1px solid #E6EBF1;border-radius:18px;padding:18px 22px;text-align:left;font:inherit;color:inherit;width:100%;display:block}
+  #soWrap button.so-card{cursor:pointer}
+  #soWrap button.so-card:hover{border-color:#B9C6D6}
+  #soWrap button.so-card:focus-visible{outline:3px solid #2F5D8C55;outline-offset:2px}
+  #soWrap button.so-card.on{border-color:#2F5D8C;box-shadow:0 0 0 2px #2F5D8C33;background:#F4F8FC}
   #soWrap .so-card .l{font-size:14px;color:#5A6472}
   #soWrap .so-card .v{font-size:38px;font-weight:800;line-height:1.15;margin:6px 0 4px}
   #soWrap .so-list{background:#fff;border:1px solid #E6EBF1;border-radius:18px;overflow:hidden}
@@ -81717,7 +81734,9 @@ function stTabsHook() {
   return true;
 }
 
-const soKpi = (l, v, color, sub) => `<div class="so-card"><div class="l">${esc(l)}</div><div class="v" style="color:${color}">${v}</div><div class="l">${esc(sub)}</div></div>`;
+const soKpi = (l, v, color, sub, card) => card
+  ? `<button type="button" class="so-card${SOP.card === card ? ' on' : ''}" data-so-card="${card}" aria-pressed="${SOP.card === card}"><div class="l">${esc(l)}</div><div class="v" style="color:${color}">${v}</div><div class="l">${esc(sub)}</div></button>`
+  : `<div class="so-card"><div class="l">${esc(l)}</div><div class="v" style="color:${color}">${v}</div><div class="l">${esc(sub)}</div></div>`;
 function soRowHtml(r) {
   const v = soView(r), can = ptCanEdit() || r.kind === 'issue' || r.kind === 'krecv';
   const cls = v.action === 'Receive' ? 'rec' : v.action === 'View' ? 'plain' : 'pri';
@@ -81747,10 +81766,14 @@ function soRender(b) {
   const dated = !!(($('fbD1') || {}).value || ($('fbD2') || {}).value);
   const tail = `<div class="so-s">${dated ? 'Showing the dates chosen above.' : 'History shows the last 7 days: pick From / To above for other dates.'}${STORE.at ? ' Read live · ' + esc(STORE.at) : ''}</div>`;
   if (SOP.tab === 'accept') {
-    w.innerHTML = `<div class="so-kpis">${soKpi('Printed fabric to accept', nf(b.kpi.printPending), '#C2405A', 'Challans waiting' + (b.kpi.printM ? ' · ' + nf(b.kpi.printM) + ' m' : ''))}${soKpi('Raw cutting to accept', nf(b.kpi.cutPending), '#B7791F', 'Cutting master entries')}`
-      + `${soKpi('Accepted today', nf(b.kpi.acceptedToday), '#2E7D5B', 'Deliveries settled')}</div>`
-      + soSection('Printed fabric from the printers', 'Accept all, part or return', `<div id="soListPrint">${soTableHtml(b.rows.print, 'Nothing is waiting from the printers.')}</div>`)
-      + soSection('Raw cutting from the cutting master', 'Accepted pieces move to Job Work', `<div id="soListCut">${soTableHtml(b.rows.cut, 'No cutting is waiting for acceptance.')}</div>`) + tail;
+    const card = SOP.card, today = dToday();
+    const secPrint = soSection('Printed fabric from the printers', 'Accept all, part or return', `<div id="soListPrint">${soTableHtml(b.rows.print, 'Nothing is waiting from the printers.')}</div>`);
+    const secCut = soSection('Raw cutting from the cutting master', 'Accepted pieces move to Job Work', `<div id="soListCut">${soTableHtml(b.rows.cut, 'No cutting is waiting for acceptance.')}</div>`);
+    const settled = b.rows.hist.filter(x => x.acc && x.day === today);
+    const secToday = soSection('Settled today', 'printed cloth and raw cutting: counted, accepted, returned, who and when. Press the card again to go back.', `<div id="soListToday">${soTableHtml(settled, 'Nothing has been settled today yet.')}</div>`);
+    w.innerHTML = `<div class="so-kpis">${soKpi('Printed fabric to accept', nf(b.kpi.printPending), '#C2405A', 'Challans waiting' + (b.kpi.printM ? ' · ' + nf(b.kpi.printM) + ' m' : ''), 'print')}${soKpi('Raw cutting to accept', nf(b.kpi.cutPending), '#B7791F', 'Cutting master entries', 'cut')}`
+      + `${soKpi('Accepted today', nf(b.kpi.acceptedToday), '#2E7D5B', 'Deliveries settled', 'today')}</div>`
+      + (card === 'print' ? secPrint : card === 'cut' ? secCut : card === 'today' ? secToday : secPrint + secCut) + tail;
     return;
   }
   if (SOP.tab === 'hist') {
@@ -81793,7 +81816,7 @@ function soAcceptOpen(r, mode) {
       delete rec.counted; delete rec.short; delete rec.damaged;
       rec.status = soAccStatus(rec, recorded);
       try { await ptPut('pt_storeAccept/' + soKey(r.key), rec); } catch (e) { return 'Not saved: ' + (e.message || e); }
-      ST_ACC = Object.assign({}, ST_ACC || {}, { [soKey(r.key)]: rec });
+      stAccPut(soKey(r.key), rec);
       renderFab();
       return '';
     },
@@ -82013,6 +82036,8 @@ if ($('fbTable')) $('fbTable').addEventListener('click', e => {
 });
 if ($('soWrap')) {
   $('soWrap').addEventListener('click', e => {
+    const cd = e.target.closest ? e.target.closest('[data-so-card]') : null;
+    if (cd) { const k = cd.getAttribute('data-so-card'); SOP.card = SOP.card === k ? '' : k; renderFab(); return; }
     const g = e.target.closest ? e.target.closest('[data-so-go]') : null;
     if (g) { if (g.getAttribute('data-so-go') === 'fabissue') soFabricIssue({}); return; }
     const t = e.target.closest ? e.target.closest('[data-so-act]') : null; if (!t) return;
