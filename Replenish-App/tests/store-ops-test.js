@@ -282,5 +282,8 @@ t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.i
   /* the three cards on the Acceptance tab are buttons that open their own list */
   t(/<button type="button" class="so-card/.test(src) && /data-so-card=/.test(src) && /aria-pressed/.test(src) && /soListToday/.test(src) && src.includes("SOP.card = SOP.card === k ? '' : k"), 'the three cards are buttons: press opens that card\'s list, press again goes back');
   t(['print', 'cut', 'today'].every(k => src.includes("'" + k + "')")), 'each card names its list');
-  console.log(ok + ' passed, 0 failed');
+  
+const nv = fs.readFileSync(__dirname + '/../src/app/core/nav.js', 'utf8');
+t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRedirect()) which = 'fab'") && src.includes('function stJwRedirect()') && src.includes("SOP.tab = 'jobwork'") && src.includes('mobOn()) return false'), 'every way to the Job Work Register opens the Store Desk on its Job Work tab (not on the phone layout, not for an account without the Store Desk)');
+console.log(ok + ' passed, 0 failed');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -218,6 +218,17 @@ const SOP = { tab: 'fabric', accBusy: false, card: '' };      // card: the Accep
 const ST_JW = { in: false, home: null, next: null };
 const SO_MAX_ROWS = 300;
 const stJwOk = () => (typeof flowMay === 'function' ? flowMay('pbase') : true);
+/** Opening the Job Work Register (any way) goes to the Store Desk's Job Work tab when this account may open both and the screen is not the phone's own layout. */
+function stJwRedirect() {
+  try {
+    if (typeof mobOn === 'function' && mobOn()) return false;
+    const me = typeof ME !== 'undefined' ? ME : null, tabs = me && me.tabs && me.tabs.length ? me.tabs : null;
+    if (tabs && !me.admin && !tabs.includes('fab')) return false;
+    if (!stJwOk() || !$('stJwHost')) return false;
+    SOP.tab = 'jobwork';
+    return true;
+  } catch (e) { return false; }
+}
 
 function stCss() {
   if (document.getElementById('soCss')) return;

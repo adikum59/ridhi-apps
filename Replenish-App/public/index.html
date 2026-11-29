@@ -7246,6 +7246,8 @@ function showTab(which) {
   if (which === 'shopbkt') which = 'shop';
   /* A production-flow bucket right opens the one flow screen; the guard below lets it in for any bucket held. */
   if (FLOW_TABS.includes(which)) which = 'flow';
+  /* JOB WORK LIVES IN THE STORE DESK (Ravi, 29 Nov: "Job Work ko Store Desk me hi move karo"): every way to the Job Work Register - a button, a link, an old address - opens the Store Desk on its Job Work tab. */
+  if (which === 'pbase' && typeof stJwRedirect === 'function' && stJwRedirect()) which = 'fab';
   if (ME.tabs && ME.tabs.length && !ME.tabs.includes(which)
       && !(which === 'ord' && ME.tabs.includes('shopprod'))
       && !(which === 'shop' && (ME.tabs.includes('shopret') || ME.tabs.includes('shopbkt')))
@@ -81598,6 +81600,17 @@ const SOP = { tab: 'fabric', accBusy: false, card: '' };      // card: the Accep
 const ST_JW = { in: false, home: null, next: null };
 const SO_MAX_ROWS = 300;
 const stJwOk = () => (typeof flowMay === 'function' ? flowMay('pbase') : true);
+/** Opening the Job Work Register (any way) goes to the Store Desk's Job Work tab when this account may open both and the screen is not the phone's own layout. */
+function stJwRedirect() {
+  try {
+    if (typeof mobOn === 'function' && mobOn()) return false;
+    const me = typeof ME !== 'undefined' ? ME : null, tabs = me && me.tabs && me.tabs.length ? me.tabs : null;
+    if (tabs && !me.admin && !tabs.includes('fab')) return false;
+    if (!stJwOk() || !$('stJwHost')) return false;
+    SOP.tab = 'jobwork';
+    return true;
+  } catch (e) { return false; }
+}
 
 function stCss() {
   if (document.getElementById('soCss')) return;

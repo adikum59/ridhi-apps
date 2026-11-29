@@ -455,6 +455,8 @@ function showTab(which) {
   if (which === 'shopbkt') which = 'shop';
   /* A production-flow bucket right opens the one flow screen; the guard below lets it in for any bucket held. */
   if (FLOW_TABS.includes(which)) which = 'flow';
+  /* JOB WORK LIVES IN THE STORE DESK (Ravi, 29 Nov: "Job Work ko Store Desk me hi move karo"): every way to the Job Work Register - a button, a link, an old address - opens the Store Desk on its Job Work tab. */
+  if (which === 'pbase' && typeof stJwRedirect === 'function' && stJwRedirect()) which = 'fab';
   if (ME.tabs && ME.tabs.length && !ME.tabs.includes(which)
       && !(which === 'ord' && ME.tabs.includes('shopprod'))
       && !(which === 'shop' && (ME.tabs.includes('shopret') || ME.tabs.includes('shopbkt')))
