@@ -175,7 +175,7 @@ t(Object.keys(mkG({ __TEST_ERP: { mode: 'live' } }, null, cuts).G.stCutHeldMap()
 /* ---- wiring (source checks) ---- */
 t(/data-so-go="custom"/.test(src) && /soIssueTo\(\{ custom: true \}\)/.test(src) && /bwCustom'\)\.checked = true/.test(src), 'a Custom order issue button opens the Job Work form with Custom Order ticked, in the same tab');
 t(/kind: 'OUT', unit: 'm'/.test(src) && /Only ' \+ nf\(have\)/.test(src) && /soOrdersFor\(/.test(src), 'Fabric issue writes the store OUT entry, offers only the article\'s open orders and refuses more than the shelf holds');
-t(/ptPut\('pt_storeAccept\/'/.test(src) && /Write why it is returned or rejected/.test(src) && /more than the/.test(src), 'acceptance saves pt_storeAccept, needs a reason to return / reject and refuses more than is left');
+t(/ptPut\('pt_storeAccept\/'/.test(src) && /Write why it is returned, so/.test(src) && /more than the/.test(src), 'acceptance saves pt_storeAccept, needs a reason to return and refuses more than is left');
 t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to another screen');
 
 /* ---- tolerant fabric names, fabric SKUs, article matching, one-row issue (30 Nov) ---- */
@@ -218,30 +218,15 @@ t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to an
   t(/const z = rowMode \? sel : cloth\.find/.test(src) && /No article in the master uses this cloth/.test(src), 'a row issue is for that cloth only (no cloth list)');
 }
 
-/* ---- return after QC (Ravi, 30 Nov: "QC check karne ke baad pata chalta hai ki fabric reject hai, to baad me bhi return kar sakte hain") ---- */
+/* ---- Return only when the delivery is accepted (Ravi, 30 Nov: no Reject button, no return-after-QC) ---- */
 {
-  const mv = (id, o) => Object.assign({ src: 'printer', id, unit: 'm', qty: 120, fabric: 'Cambric', colour: 'Agate Green', sku: '', printer: 'RBP-Bagru', remark: 'AMZ-1', date: '2026-11-27', at: '2026-11-27T10:00:00Z' }, o || {});
-  const ret = (ref, q) => ({ src: 'typed', kind: 'RETURN', id: 'rt' + ref + q, ref, qty: -q, unit: 'm', date: '2026-11-29', at: '2026-11-29T10:00:00Z', remark: 'AMZ-1 · After QC · pilling' });
-  const run = (moves, accx) => A.soBuild({ vlog: [], cut: [], base: [], ready: [], stock: [], moves }, { today: TODAY, win: '7', acc: accx || {}, gate: OFF });
-  let q = run([mv('d1')]);
-  t(q.rows.retq.length === 1 && q.rows.retq[0].qty === 120 && q.counted === undefined && q.counts.retq === 1, 'an accepted 120 m delivery can go back as a whole');
-  q = run([mv('d1'), ret('d1', 50)]);
-  t(q.rows.retq.length === 1 && q.rows.retq[0].qty === 70 && q.rows.retq[0].returned === 50 && q.rows.retq[0].counted === 120, 'after 50 m went back, 70 m are left on the shelf; counted and returned are shown');
-  q = run([mv('d1'), ret('d1', 50), ret('d1', 70)]);
-  t(q.rows.retq.length === 0, 'a delivery with nothing left is not offered again (cannot return more than is left)');
-  q = run([mv('d1', { at: '2026-09-01T10:00:00Z', date: '2026-09-01' }), mv('d2', { qty: 0 }), mv('d3', { src: 'typed' })]);
-  t(q.rows.retq.length === 0, 'a delivery older than 30 days, an empty one and a typed entry are not offered');
-  q = run([mv('d1', { at: '2026-11-20T10:00:00Z', date: '2026-11-20' }), mv('d2', { at: '2026-11-28T10:00:00Z', date: '2026-11-28' })]);
-  t(q.rows.retq.map(x => x.key).join() === 'd2,d1', 'newest delivery first');
-  const rw = A.soView(q.rows.retq[0]);
-  t(rw.action === 'Return' && /can go back/.test(rw.status), 'the row says Return');
-  t(A.soAccWords({ accepted: 100, afterQc: 30 }, 'm') === 'accepted 100 m · returned after QC 30 m', 'the acceptance record shows returned after QC');
-  const pen = A.soPending(120, { accepted: 120, afterQc: 30 });
-  t(pen === 0 && A.soAccStatus({ accepted: 120, afterQc: 30 }, 120) === 'accepted', 'returning after QC does not reopen the acceptance');
-  t(A.soMoveInfo({ src: 'typed', kind: 'RETURN', unit: 'm', printer: 'RBP', remark: 'AMZ-1 · After QC · pilling' }).activity === 'Returned to printer after QC' && A.soMoveInfo({ src: 'typed', kind: 'RETURN', unit: 'm', printer: 'RBP', remark: 'wrong lot' }).activity === 'Returned to printer', 'History says returned after QC');
+  t(!/retq|soReturnOpen|data-so-ret|afterQc/.test(src) && !/data-so-ret/.test(st), 'no return-after-QC section, no Return button on the Printed Fabric row');
+  t(A.soMoveInfo({ src: 'typed', kind: 'RETURN', unit: 'm', printer: 'RBP', remark: 'wrong lot' }).activity === 'Returned to printer', 'History says returned to printer');
+  t(A.soAccWords({ accepted: 100, returned: 20 }, 'm') === 'accepted 100 m · returned 20 m', 'the acceptance record shows accepted and returned');
+  t(!/soGateHtml|Acceptance gate is|Turn it |data-so-gate|soGateFrom/.test(src), 'the gate box is gone from the Acceptance tab (the switch and cutover day stay in store.js)');
 }
 t(src.includes("show('stToolCard', tab !== 'accept')") && !/Ready for Job Work/.test(src.slice(src.indexOf('soRender'))), 'the Acceptance tab has no toolbar and no Ready for Job Work card');
-t(['Accept', 'Part', 'Return', 'Reject'].every(w => src.includes("'" + w + "'")) && /data-so-ret=/.test(st), 'four buttons per acceptance row and a Return on the Printed Fabric row');
+t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.includes("'Reject'"), 'three buttons per acceptance row: Accept, Part, Return - no Reject');
 /* ---- SPEED (30 Nov: the UAT showed "Page Unresponsive": the held-cutting map was rebuilt for every order line, 3,000 x a 30,000-row walk) ---- */
 {
   const cutS = (s, from, to) => { const i = s.indexOf(from); assert(i >= 0, 'missing ' + from); const j = s.indexOf(to, i); assert(j > i, 'missing end ' + to); return s.slice(i, j); };
