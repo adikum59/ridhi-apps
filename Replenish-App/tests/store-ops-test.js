@@ -294,6 +294,9 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
     PT: { cut: [{ orderNo: 'AMZ-1', sku: 'S1', cutDate: '2026-11-30', fabricWaste: '1.5' }, { orderNo: 'AMZ-1', sku: 'S1', cutDate: '2026-11-01', fabricWaste: '9' }] }, ST_CUTOVER_DAY: '2026-11-29',
     obUC: x => String(x || '').trim().toUpperCase(), stNum: x => parseFloat(x) || 0, ptIsoDate: x => String(x || '').slice(0, 10), nf: x => String(x), esc: x => String(x), ensureStore: () => Promise.resolve() };
   vm.createContext(c2); vm.runInContext(sv.slice(i1, i2) + ';this.api = { stIssuedForLine, stIssuedHtml };', c2);
+  c2.STORE.rows.push({ kind: 'OUT', unit: 'm', qty: 10, fabric: '92', colour: 'Dark Salmon Pink', date: '2026-11-29', remark: 'Fabric issue · for Queen Quilt · SPY-16102026-01 · to Rlyaj' });
+  const lg = c2.api.stIssuedForLine('SPY-16102026-01', 'Q1'), lh = c2.api.stIssuedHtml('SPY-16102026-01', 'Q1');
+  t(lg.m === 10 && /Fabric came from the store: 10 m/.test(lh) && /to Rlyaj/.test(lh), 'an issue saved before the order became a field is read from its remark: the order and who it went to'); c2.STORE.rows.pop();
   const z = c2.api.stIssuedForLine('AMZ-1', 's1');
   t(z.m === 12 && z.rows.length === 1 && z.waste === 1.5, 'only this line OUT metres count (12, not the other SKU 5 or an IN), and only waste from the cutover day (1.5)');
   const h = c2.api.stIssuedHtml('AMZ-1', 'S1');

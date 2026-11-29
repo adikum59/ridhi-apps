@@ -80351,8 +80351,18 @@ function stFlowMoves() {
 }
 /** The printed cloth the store has issued for one order line (the Fabric issue's OUT entries), and the waste its cutting has put back. */
 let ST_ISSUE_ASKED = false;
+/** The order a Fabric issue was for. A row saved before 29 Nov (evening) did not carry it as a field, only in its remark: "Fabric issue · for <article> · <ORDER> · to <who> · <note>". */
+const ST_ORD_RE = /^[A-Za-z]{2,5}-\d{6,8}(-[A-Za-z0-9]+)*$/;
+function stIssueOrder(r) {
+  if (!r) return '';
+  if (r.orderNo) return obUC(r.orderNo);
+  if (!/^Fabric issue/.test(String(r.remark || ''))) return '';
+  const p = String(r.remark).split(' · ').map(x => x.trim()).find(x => ST_ORD_RE.test(x));
+  return p ? obUC(p) : '';
+}
+const stIssueTo = r => String(r.issuedTo || (String(r.remark || '').split(' · ').map(x => x.trim()).find(x => /^to /.test(x)) || '').replace(/^to /, '') || '');
 function stIssuedForLine(orderNo, sku) {
-  const o = obUC(orderNo), s = obUC(sku), rows = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && obUC(r.orderNo) === o && (!r.forSku || obUC(r.forSku) === s));
+  const o = obUC(orderNo), s = obUC(sku), rows = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) === o && (!r.forSku || obUC(r.forSku) === s));
   const m = rows.reduce((t, r) => t + stNum(r.qty), 0);
   const waste = (PT.cut || []).filter(c => c && obUC(c.orderNo) === o && obUC(c.sku) === s && (ptIsoDate(c.cutDate) || String(c.addedAt || '').slice(0, 10)) >= ST_CUTOVER_DAY).reduce((t, c) => t + stNum(c.fabricWaste), 0);
   return { m: Math.round(m * 100) / 100, rows, waste: Math.round(waste * 100) / 100 };
@@ -80364,7 +80374,7 @@ function stIssuedHtml(orderNo, sku) {
   }
   const z = stIssuedForLine(orderNo, sku); if (!(z.m > 0)) return '';
   const last = z.rows[z.rows.length - 1] || {}, what = [last.fabric, last.colour].filter(Boolean).join(' · ');
-  return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${last.issuedTo ? ' · to ' + esc(last.issuedTo) : ''}`
+  return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${stIssueTo(last) ? ' · to ' + esc(stIssueTo(last)) : ''}`
     + `<div>This order will be made from it${z.waste > 0 ? ` · waste ${nf(z.waste)} m went back to Printed Fabric` : ' · the waste you enter goes back to Printed Fabric'}</div></div>`;
 }
 function stMoves() {
