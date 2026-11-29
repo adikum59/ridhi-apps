@@ -41069,11 +41069,11 @@ function flowTable(view, rows) {
   } else if (view === 'raw') {
     head = ['PO', 'SKU', 'Qty', 'In store, to issue', 'Issued', ''];
     const wr = flowWasteRows();
-    const wasteHtml = wr.length ? `<tr style="background:rgba(180,83,9,.06)"><td colspan="6" style="text-align:left;font-size:12px"><b>Waste back in the store from cutting</b> <span class="muted">— printed fabric left on the table; it is in the store and the next plan can use it</span>`
+    const wasteHtml = wr.length ? `<tr style="background:rgba(180,83,9,.06)"><td colspan="6" style="text-align:left;font-size:12px"><div style="width:880px;max-width:calc(100vw - 110px);white-space:normal;overflow-x:auto"><b>Waste back in the store from cutting</b> <span class="muted">— printed fabric left on the table; it is in the store and the next plan can use it</span>`
       + `<table class="xl" style="margin-top:6px;width:auto"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Printed fabric</th><th>Waste</th><th>Width</th><th>In store now</th></tr></thead><tbody>`
       + wr.map(w => `<tr><td style="text-align:left">${esc(w.date)}</td><td style="text-align:left">${esc(w.orderNo)} · ${esc(w.sku)}${w.test ? ' <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>' : ''}</td>`
         + `<td style="text-align:left"><b>${esc(w.code)}</b> <span class="muted">${esc(w.label)}</span></td><td class="num"><b>${nf(w.m)} m</b></td><td class="num">${w.width ? nf(w.width) + '"' : '—'}</td><td class="num">${w.store == null ? '…' : nf(w.store) + ' m'}</td></tr>`).join('')
-      + '</tbody></table></td></tr>' : '';
+      + '</tbody></table></div></td></tr>' : '';
     /* COMPACT (Ravi, 29 Nov: "iska view sahi karo space bahut jyada h"): one line a row — order (small after its first line), then the SKU with its
      * item, colour and size beside it — and the table is only as wide as its columns. */
     const rawBase = x => {
@@ -41083,7 +41083,8 @@ function flowTable(view, rows) {
           + ` <span class="muted" style="font-size:11px">${esc(flowSrcOf(x))} · ${esc(ptIsoDate(x.r.orderDate) || '')} · ${nf(flowDays(x.r.orderDate) || 0)} d</span>`;
       const what = (x.r.articleSubtype || x.r.articleType ? [x.r.articleSubtype || x.r.articleType, x.r.color, x.r.size] : [x.r.itemName, x.r.material, x.r.color, x.r.size]).filter(Boolean).join(' · ');
       return `<td class="frz" style="text-align:left;white-space:nowrap;padding:5px 10px">${po}</td>`
-        + `<td style="text-align:left;padding:5px 10px"><div style="display:flex;gap:8px;align-items:center">${pic(x.r.sku)}<div style="line-height:1.35"><b style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</b><div class="muted" style="font-size:12px">${esc(what)}</div></div></div></td>`
+        /* one very long item name (388 characters on a custom line) used to set the width of the whole column: the cell is capped and wraps */
+        + `<td style="text-align:left;padding:5px 10px;white-space:normal;max-width:420px"><div style="display:flex;gap:8px;align-items:center;width:max-content;max-width:380px">${pic(x.r.sku)}<div style="line-height:1.35;min-width:0;white-space:normal;overflow-wrap:anywhere"><b style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</b><div class="muted" style="font-size:12px">${esc(what)}</div></div></div></td>`
         + `<td class="num" style="padding:5px 10px"><b>${nf(x.r.qty)}</b></td>`; };
     prevNo = null;
     body = wasteHtml + rows.map(x => { const sp = flowStorePcs(x.r.sku);
