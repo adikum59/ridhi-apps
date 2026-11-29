@@ -558,13 +558,31 @@ async function stSheetRun(list) {
  * THE PAGE (25 Nov): the totals, then quick filters (cloth, pieces, below zero, returned), then the whole list in one go — it was
  * 50 items a page for an hour, and the store asked for the complete list back (25 Nov). What went back to a printer has its own column and total.
  * Receiving what a printer sent is done on the Vendor Orders screen only; the list that stood here is gone (25 Nov). */
-const ST_PICKS = [['all', 'All'], ['m', 'Cloth (m)'], ['pcs', 'Pieces'], ['neg', 'Below zero'], ['ret', 'Returned']];
-const stPickHas = (b, pick) => (pick === 'm' || pick === 'pcs' ? b.unit === pick : pick === 'neg' ? b.qty < 0 : pick === 'ret' ? b.returned > 0 : true);
+const ST_PICKS = [['all', 'All'], ['m', 'Cloth (m)'], ['pcs', 'Pieces'], ['neg', 'Below zero'], ['ret', 'Returned'], ['noord', 'No open order']];
+const stPickHas = (b, pick) => (pick === 'm' || pick === 'pcs' ? b.unit === pick : pick === 'neg' ? b.qty < 0 : pick === 'ret' ? b.returned > 0 : pick === 'noord' ? !!b.noOrder : true);
+/** PRINTED CLOTH NO OPEN ORDER NEEDS (Ravi, 29 Nov: "kitna fabric pada jinka order open nahi h"). A cloth (fabric + colour) on the shelf is flagged when no open order line is for any
+ *  SKU whose master row uses that cloth (the same match the Fabric issue uses to offer its orders). Marked on each balance as b.noOrder; null when the order book is not read yet. */
+function stMarkNoOrder(all) {
+  const open = new Set();
+  (typeof ordLines === 'function' ? ordLines() : []).forEach(l => { if (l && l.open && !l.shopDoneAt && l.qty > 0 && !/^TEST-/.test(String(l.orderNo || ''))) open.add(obUC(l.sku)); });
+  if (!open.size || typeof soFabSame !== 'function' || typeof soColKey !== 'function') { all.forEach(b => { b.noOrder = false; }); return null; }
+  const mrows = [].concat(Array.isArray(PTG.mdb) ? PTG.mdb : [], (typeof MDBX !== 'undefined' && MDBX && Array.isArray(MDBX.custom)) ? MDBX.custom : []).filter(m => m && m.sku && open.has(obUC(m.sku)));
+  let n = 0, metres = 0;
+  all.forEach(b => {
+    b.noOrder = false;
+    if (b.unit !== 'm' || !(b.qty > 0.001)) return;
+    const c = soColKey(b.colour);
+    const has = mrows.some(m => (!c || soColKey(m.color) === c) && [m.fabric, m.ruffleFabric, m.pipingFabric].some(x => x && soFabSame(b.fabric, x)));
+    if (!has) { b.noOrder = true; n++; metres += b.qty; }
+  });
+  return { n, metres: Math.round(metres * 10) / 10 };
+}
 function renderStoreHand() {
   const f = fabFilters();
   const moves = stMoves().filter(mv => (!f.q || [stName(mv), mv.what, mv.remark, mv.who].join(' ').toLowerCase().includes(f.q))
     && (!f.d1 || String(mv.date || '') >= f.d1) && (!f.d2 || String(mv.date || '') <= f.d2));
   const all = stBalances(moves).slice().sort((a, b) => (a.unit === b.unit ? 0 : a.unit === 'm' ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
+  const noOrd = stMarkNoOrder(all);
   const pick = ST_PICKS.some(p => p[0] === STORE.pick) ? STORE.pick : 'all';
   const bal = all.filter(b => stPickHas(b, pick));
   const met = all.filter(b => b.unit === 'm'), pcs = all.filter(b => b.unit === 'pcs');
@@ -578,6 +596,7 @@ function renderStoreHand() {
       <div class="metric"><div class="v"${sum(met, 'qty') < 0 ? ' style="color:var(--bad)"' : ''}>${nf(sum(met, 'qty'))}</div><div class="l">Printed cloth in store (m)</div><div class="l muted">${nf(met.length)} fabric &amp; colour</div></div>
       <div class="metric"><div class="v"${sum(pcs, 'qty') < 0 ? ' style="color:var(--bad)"' : ''}>${nf(sum(pcs, 'qty'))}</div><div class="l">Printed pieces in store</div><div class="l muted">${nf(pcs.length)} SKU(s)</div></div>
       <div class="metric"><div class="v"${back ? ' style="color:#b45309"' : ''}>${back || '—'}</div><div class="l">Returned to printers</div></div>
+      <div class="metric" title="Printed cloth on the shelf that no open order needs: no open order line is for a SKU whose master row uses that fabric and colour."><div class="v"${noOrd && noOrd.n ? ' style="color:#b45309"' : ''}>${noOrd ? nf(noOrd.metres) + ' m' : '…'}</div><div class="l">Cloth with no open order</div><div class="l muted">${noOrd ? nf(noOrd.n) + ' fabric &amp; colour' : 'order book not read yet'}</div></div>
       <div class="metric"><div class="v">${nf(moves.length)}</div><div class="l">Entries</div></div>
     </div>
     <div class="seg" style="margin-top:10px;flex-wrap:wrap" role="group" aria-label="Show which items">${ST_PICKS.map(p =>

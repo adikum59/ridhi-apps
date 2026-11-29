@@ -317,5 +317,21 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   t(c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 20 }) === 10 && c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 8 }) === 0 && c3.api.soLeftM({ orderNo: 'X', sku: 'S1', need: null }) === null, 'left to issue = need less what the store already issued for the line (never below 0; unknown stays unknown)');
   t(so.includes("m more is needed for") && so.includes("qty > left + 0.005"), "the Issue button refuses more than the order takes");
 }
+/* ---- Printed cloth no open order needs (29 Nov) ---- */
+{
+  const nl = x => x.split(String.fromCharCode(13)).join('');
+  const sv = nl(fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8')), so = nl(fs.readFileSync(__dirname + '/../src/app/inventory/store-ops.js', 'utf8'));
+  const a1 = sv.indexOf('function stMarkNoOrder'), a2 = sv.indexOf('function renderStoreHand'), f1 = so.indexOf('function soFabNorm'), f2 = so.indexOf('function soArticlesFor');
+  assert(a1 > 0 && a2 > a1 && f1 > 0 && f2 > f1, 'slices');
+  const mk = lines => { const c = { ordLines: () => lines, PTG: { mdb: [{ sku: 'A1', fabric: 'Voil 92', color: 'Pink' }, { sku: 'B1', fabric: 'Sheeting 112', color: 'Indigo Blue' }, { sku: 'C1', fabric: 'Cambric', color: 'Red', ruffleFabric: 'Sheeting 62' }] }, obUC: x => String(x || '').trim().toUpperCase() };
+    vm.createContext(c); vm.runInContext(so.slice(f1, f2) + sv.slice(a1, a2) + ';this.f = stMarkNoOrder;', c); return c; };
+  const open = sku => ({ sku, open: true, qty: 3, orderNo: 'AMZ-1' });
+  const bal = () => [{ unit: 'm', qty: 16, fabric: '92', colour: 'Pink' }, { unit: 'm', qty: 60, fabric: 'Sheeting 112', colour: 'Indigo Blue' }, { unit: 'm', qty: 7, fabric: 'Sheeting 62', colour: 'Red' }, { unit: 'm', qty: 0, fabric: 'Cambric', colour: 'Red' }, { unit: 'pcs', qty: 4, sku: 'Z9' }];
+  let c = mk([open('A1'), open('C1')]), b = bal(), r = c.f(b);
+  t(b[0].noOrder === false && b[1].noOrder === true && b[2].noOrder === false && b[3].noOrder === false && b[4].noOrder === false, 'cloth is flagged when no open order line is for a SKU that uses it (92 = Voil 92 has one; Sheeting 62 is the ruffle of an open SKU; an empty shelf or pieces are not flagged)');
+  t(r && r.n === 1 && r.metres === 60, 'the figure: 1 fabric & colour, 60 m');
+  c = mk([]); b = bal(); t(c.f(b) === null && b.every(x => x.noOrder === false), 'order book not read (no open line at all): nothing is flagged, and it says so');
+  t(sv.includes("['noord', 'No open order']") && sv.includes('Cloth with no open order'), 'the Printed Fabric tab carries the figure and a No open order filter');
+}
 console.log(ok + ' passed, 0 failed');
 })().catch(e => { console.error(e); process.exit(1); });
