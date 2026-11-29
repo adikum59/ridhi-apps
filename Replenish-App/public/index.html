@@ -3650,13 +3650,9 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
       <div id="odKpis" class="jw-kpiwrap"></div>
       <div class="card" style="padding:12px 14px">
         <div class="toolbar">
-          <select id="odView" style="flex:0 0 235px" title="Shopify combined is where the work is done; the order book shows every platform; the three Demand reports are for printing and cloth.">
-            <option value="shopsku" hidden>Shopify / Online — by SKU, combined</option>
+          <select id="odView" style="flex:0 0 235px" title="The order book shows every platform; the boards (SHP, AMZ, B2B, SPY) are where each channel is worked.">
             <option value="book">Order book — pending</option>
             <option value="bookdone">Order book — complete &amp; handed over</option>
-            <option value="demand" hidden>Demand — printing &amp; cloth</option>
-            <option value="democol" hidden>Demand — by colour &amp; product</option>
-            <option value="demtot" hidden>Demand — fabric &amp; colour totals</option>
           </select>
           <select id="odOrd" style="flex:0 0 200px"><option value="">All orders</option></select>
           <select id="odArt" style="flex:0 0 150px"><option value="">All articles</option></select>
@@ -5977,7 +5973,7 @@ onAuthStateChanged(auth, async user => {
     /* The name only — setting the whole item's text took its icon and its count with it. */
     if (b) { b.style.display = ''; const t = b.querySelector && b.querySelector('.nav-t'); (t || b).textContent = 'Shopify Orders'; }
     ['book', 'bookdone'].forEach(k => { const o = $('odView') && $('odView').querySelector('option[value="' + k + '"]'); if (o) o.remove(); });
-    if ($('odView')) $('odView').value = 'shopsku';
+    if ($('odView')) $('odView').value = 'shpboard';   // the Shopify combined view is gone (28 Nov): Shopify is worked on the SHP board
   }
   /* THE SHOPIFY RETURNS TEAM (15 Oct): its one screen is Shopify Orders in the narrow form (returns-team.js). */
   if (typeof SHOP_RET_ONLY === 'function' && SHOP_RET_ONLY()) {
@@ -28264,7 +28260,7 @@ $('odTable').addEventListener('click', async e => {
 });
 
 /** Which view the Order Console is showing. */
-const ordView = () => (($('odView') || {}).value || 'shopsku');
+const ordView = () => (($('odView') || {}).value || 'book');
 
 function renderOrd() {
   if ($('odTable') && $('odTable').style) $('odTable').style.width = '';   // the board report sets its own width (orders/board-report.js)
@@ -28285,7 +28281,7 @@ function renderOrd() {
   let v = ordView();
   /* A Shopify-only account can never be shown the order book, whatever the picker says — the option
    * is removed above, and this is the second lock, because a stale value would otherwise open it. */
-  if (SHOP_ONLY() && (v === 'book' || v === 'bookdone')) { v = 'shopsku'; if ($('odView')) $('odView').value = v; }
+  if (SHOP_ONLY() && (v === 'book' || v === 'bookdone')) { v = 'shpboard'; if ($('odView')) $('odView').value = v; }
   const isBook = v === 'book' || v === 'bookdone';
   if ($('odDone') && v !== 'shopsku' && v !== 'shoporder') $('odDone').classList.add('hide');
   const ow = $('odOrd'); if (ow) ow.style.display = isBook ? '' : 'none';
@@ -30767,15 +30763,17 @@ if ($('odKpis')) $('odKpis').addEventListener('click', e => {
   /* Shopify and Online are both made to order and worked on the same combined view (2026-10-05). */
   const mto = v === 'SHP' || v === 'ONL';
   if (mto) ORD.mtoSrc = v;
-  if ($('odView')) $('odView').value = mto ? 'shopsku' : 'book';
-  if ($('odSrc')) $('odSrc').value = mto ? '' : v;
+  /* The Shopify combined view is gone (Ravi, 28 Nov: Shopify is worked on the SHP board now): Shopify opens the SHP board, every other choice is the order book of that platform. */
+  const onBoard = v === 'SHP' && typeof shpbIsBoard === 'function';
+  if ($('odView')) $('odView').value = onBoard ? 'shpboard' : 'book';
+  if ($('odSrc')) $('odSrc').value = onBoard ? '' : v;
   ORD_KPI = ''; ORD.pick = new Set();
   renderOrd();
 });
 /** The four platform buttons (Ravi liked them on the Orders sheet): which one is lit follows the view on screen. */
 function ordSrcChips() {
   if (SHOP_ONLY()) return '';
-  const on = ordView() === 'shopsku' ? (ORD.mtoSrc === 'ONL' ? 'ONL' : 'SHP') : ((($('odSrc') || {}).value) || '');
+  const on = ordView() === 'shpboard' ? 'SHP' : ((($('odSrc') || {}).value) || '');
   const chip = (v, l) => `<button type="button" data-ordsrc="${v}" style="height:38px;padding:0 16px;border-radius:999px;font:inherit;font-weight:700;cursor:pointer;box-shadow:none;transform:none;`
     + (on === v ? 'background:#17202B;color:#fff;border:1px solid #17202B' : 'background:#fff;color:#17202B;border:1px solid #D5DCE5') + `">${l}</button>`;
   return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;width:100%">${chip('', 'All')}${chip('SHP', 'Shopify')}${chip('ONL', 'Online')}${chip('AMZ', 'Amazon')}${chip('B2B', 'B2B')}</div>`;

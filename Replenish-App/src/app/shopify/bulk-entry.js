@@ -968,7 +968,7 @@ $('odTable').addEventListener('click', async e => {
 });
 
 /** Which view the Order Console is showing. */
-const ordView = () => (($('odView') || {}).value || 'shopsku');
+const ordView = () => (($('odView') || {}).value || 'book');
 
 function renderOrd() {
   if ($('odTable') && $('odTable').style) $('odTable').style.width = '';   // the board report sets its own width (orders/board-report.js)
@@ -989,7 +989,7 @@ function renderOrd() {
   let v = ordView();
   /* A Shopify-only account can never be shown the order book, whatever the picker says — the option
    * is removed above, and this is the second lock, because a stale value would otherwise open it. */
-  if (SHOP_ONLY() && (v === 'book' || v === 'bookdone')) { v = 'shopsku'; if ($('odView')) $('odView').value = v; }
+  if (SHOP_ONLY() && (v === 'book' || v === 'bookdone')) { v = 'shpboard'; if ($('odView')) $('odView').value = v; }
   const isBook = v === 'book' || v === 'bookdone';
   if ($('odDone') && v !== 'shopsku' && v !== 'shoporder') $('odDone').classList.add('hide');
   const ow = $('odOrd'); if (ow) ow.style.display = isBook ? '' : 'none';

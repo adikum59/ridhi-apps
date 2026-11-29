@@ -230,7 +230,7 @@ onAuthStateChanged(auth, async user => {
     /* The name only — setting the whole item's text took its icon and its count with it. */
     if (b) { b.style.display = ''; const t = b.querySelector && b.querySelector('.nav-t'); (t || b).textContent = 'Shopify Orders'; }
     ['book', 'bookdone'].forEach(k => { const o = $('odView') && $('odView').querySelector('option[value="' + k + '"]'); if (o) o.remove(); });
-    if ($('odView')) $('odView').value = 'shopsku';
+    if ($('odView')) $('odView').value = 'shpboard';   // the Shopify combined view is gone (28 Nov): Shopify is worked on the SHP board
   }
   /* THE SHOPIFY RETURNS TEAM (15 Oct): its one screen is Shopify Orders in the narrow form (returns-team.js). */
   if (typeof SHOP_RET_ONLY === 'function' && SHOP_RET_ONLY()) {
