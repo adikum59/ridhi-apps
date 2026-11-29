@@ -285,5 +285,23 @@ t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.i
   
 const nv = fs.readFileSync(__dirname + '/../src/app/core/nav.js', 'utf8');
 t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRedirect()) which = 'fab'") && src.includes('function stJwRedirect()') && src.includes("SOP.tab = 'jobwork'") && src.includes('mobOn()) return false'), 'every way to the Job Work Register opens the Store Desk on its Job Work tab (not on the phone layout, not for an account without the Store Desk)');
+/* ---- Fabric issue -> Cutting Data (29 Nov): the cloth shows against the line, the waste goes back in ---- */
+{
+  const sv = fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8').split(String.fromCharCode(13)).join('');
+  const i1 = sv.indexOf('let ST_ISSUE_ASKED'), i2 = sv.indexOf('function stMoves()');
+  assert(i1 > 0 && i2 > i1, 'stIssuedHtml');
+  const c2 = { STORE: { rows: [{ kind: 'OUT', unit: 'm', orderNo: 'AMZ-1', forSku: 'S1', qty: 12, fabric: '92', colour: 'Pink', date: '2026-11-29', issuedTo: 'Ram' }, { kind: 'OUT', unit: 'm', orderNo: 'AMZ-1', forSku: 'S2', qty: 5, fabric: '92', colour: 'Pink' }, { kind: 'IN', unit: 'm', orderNo: 'AMZ-1', forSku: 'S1', qty: 9 }], busy: false },
+    PT: { cut: [{ orderNo: 'AMZ-1', sku: 'S1', cutDate: '2026-11-30', fabricWaste: '1.5' }, { orderNo: 'AMZ-1', sku: 'S1', cutDate: '2026-11-01', fabricWaste: '9' }] }, ST_CUTOVER_DAY: '2026-11-29',
+    obUC: x => String(x || '').trim().toUpperCase(), stNum: x => parseFloat(x) || 0, ptIsoDate: x => String(x || '').slice(0, 10), nf: x => String(x), esc: x => String(x), ensureStore: () => Promise.resolve() };
+  vm.createContext(c2); vm.runInContext(sv.slice(i1, i2) + ';this.api = { stIssuedForLine, stIssuedHtml };', c2);
+  const z = c2.api.stIssuedForLine('AMZ-1', 's1');
+  t(z.m === 12 && z.rows.length === 1 && z.waste === 1.5, 'only this line OUT metres count (12, not the other SKU 5 or an IN), and only waste from the cutover day (1.5)');
+  const h = c2.api.stIssuedHtml('AMZ-1', 'S1');
+  t(/Fabric came from the store: 12 m/.test(h) && /92 . Pink/.test(h) && /to Ram/.test(h) && /waste 1.5 m went back to Printed Fabric/.test(h), 'Cutting Data says the fabric came, for which order, and the waste that went back');
+  t(c2.api.stIssuedHtml('AMZ-9', 'S1') === '', 'a line the store issued nothing for shows nothing');
+  c2.STORE.rows = null; t(c2.api.stIssuedHtml('AMZ-1', 'S1') === '', 'before the store book is read: nothing, and it is read once behind the list');
+  const stf = sv.slice(sv.indexOf('function stFlowMoves'));
+  t(stf.includes('afterCut') && stf.includes("src: 'waste'") && stf.includes('if (!k.running || !(k.metres > 0) || !k.fabric) return;'), 'from the cutover day a cutting entry takes nothing off the shelf by itself (the Fabric issue is the OUT) and its waste comes IN');
+}
 console.log(ok + ' passed, 0 failed');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -630,7 +630,7 @@ function soFabricIssue(pre) {
       const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
       if (qty > have + 0.001) return 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.';
       const ord = ordSku.split('|')[0], remark = ['Fabric issue', art ? 'for ' + art : '', ord, 'to ' + to, String(v.note || '').trim()].filter(Boolean).join(' · ');
-      const err = await stSave({ kind: 'OUT', unit: 'm', fabric: z.fabric, colour: z.colour || '', qty, date: attToday(), remark, orderNo: ord });
+      const err = await stSave({ kind: 'OUT', unit: 'm', fabric: z.fabric, colour: z.colour || '', qty, date: attToday(), remark, orderNo: ord, forSku: ordSku.split('|')[1] || '', article: art, issuedTo: to });
       if (err) return err;
       renderFab();
       return '';

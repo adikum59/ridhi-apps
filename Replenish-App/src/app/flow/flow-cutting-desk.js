@@ -91,7 +91,7 @@ function cdkTopHtml(all) {
 function cdkItemHtml(x) {
   const under = [[cdkArticle(x), x.r.size].filter(Boolean).join(' · '), cdkFabric(x)].filter(Boolean);
   return `<div style="display:flex;gap:10px;align-items:center">${typeof ptImgSpan === 'function' ? ptImgSpan(x.r.sku, 44) : ''}<div style="line-height:1.5">`
-    + `<b style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</b>${under.map(t => `<div class="muted" style="font-size:12px">${esc(t)}</div>`).join('')}</div></div>`;
+    + `<b style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</b>${under.map(t => `<div class="muted" style="font-size:12px">${esc(t)}</div>`).join('')}${typeof stIssuedHtml === 'function' ? stIssuedHtml(x.r.orderNo, x.r.sku) : ''}</div></div>`;
 }
 function cdkTableHtml(rows) {
   const head = '<thead><tr>' + ['PO', 'Item', 'Ordered', 'Cut', 'Left to cut', ''].map((h, i) => `<th${i === 1 || i === 0 ? ' style="text-align:left"' : ''}>${h}</th>`).join('') + '</tr></thead>';

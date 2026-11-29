@@ -817,7 +817,7 @@ function flowTable(view, rows) {
     const totP = rows.reduce((t, x) => t + pend(x), 0), totNow = rows.reduce((t, x) => t + Math.min(pend(x), +x.s.canCut || 0), 0);
     body = (rows.length ? `<tr style="background:var(--soft,#f4f6fb)"><td colspan="7" style="text-align:left;font-size:13px">Cutting pending: <b>${nf(totP)} pcs</b> on ${nf(rows.length)} line(s)${totNow < totP ? ` · <b>${nf(totNow)} pcs</b> can be cut now — the rest is still with the printer` : ''}</td></tr>` : '')
       + rows.map(x => { const pd = pend(x), now = Math.min(pd, +x.s.canCut || 0);
-        return `<tr>${base(x)}<td style="text-align:left;font-size:12px">${flowCutFrom(x)}</td><td class="num">${prog(x.s.cut, +x.r.qty)}${due(x.s.plan && x.s.plan.dates && x.s.plan.dates.cut, 'plan')}</td>`
+        return `<tr>${base(x)}<td style="text-align:left;font-size:12px">${flowCutFrom(x)}${typeof stIssuedHtml === 'function' ? stIssuedHtml(x.r.orderNo, x.r.sku) : ''}</td><td class="num">${prog(x.s.cut, +x.r.qty)}${due(x.s.plan && x.s.plan.dates && x.s.plan.dates.cut, 'plan')}</td>`
           + `<td class="num"><b style="font-size:15px">${nf(pd)}</b> pcs${now < pd ? `<div style="font-size:10.5px;color:#b45309">${nf(now)} can be cut now</div>` : ''}</td><td>${go(view, x)}</td></tr>`; }).join('');
   } else if (view === 'raw') {
     head = ['PO', 'SKU', 'Qty', 'In store, to issue', 'Issued', ''];

@@ -258,12 +258,21 @@ function stFlowMoves() {
     (p.extra || []).forEach((x, j) => { const q = +x.fromPrinted || 0; if (!(q > 0) || !/^Ruffle — /.test(String(x.what || ''))) return;
       out.push(Object.assign({ id: 'plan-' + key + '-x' + j, unit: 'm', sku: '', fabric: String(x.what).replace(/^Ruffle — /, ''), colour, qty: -q, what: 'Taken by the PPC plan (ruffle)' }, base)); });
   });
-  /* OUT — the cutting table, for printed cloth */
+  /* OUT — the cutting table, for printed cloth. FROM THE CUTOVER DAY the store's own Fabric issue is the OUT (Ravi, 29 Nov: "printed fabric issue kare to cutting data me dikhe ... jo wastage
+   * fabric bache wo wapas printed fabric me in kare"): a cutting entry on or after that day takes nothing off the shelf by itself (it would be counted twice), and the waste it left comes back IN. */
   const used = {};
   (PT.cut || []).slice().sort((a, b) => String(a.addedAt || '').localeCompare(String(b.addedAt || ''))).forEach(c => {
     const at = String(c.addedAt || '');
     if (!at || at < ST_AUTO_FROM || /^TEST-/.test(String(c.orderNo || ''))) return;
     const k = stCutting(c);
+    const cday = ptIsoDate(c.cutDate) || day(at), afterCut = cday >= ST_CUTOVER_DAY;
+    if (afterCut) {
+      const kk = typeof flowKey === 'function' ? flowKey(c.orderNo || '', c.sku || '') : '', pp = (FLOW.ppc || {})[kk];
+      const fromRfd = pp && pp.route && pp.route !== 'inhouse' && pp.route !== 'emb' && !(pp.route === 'stitch' && pp.fabric && pp.fabric.noRfd);
+      if (k.waste > 0 && k.fabric && !fromRfd && !c.clothFrom) out.push({ src: 'waste', id: 'waste-' + c.id, unit: 'm', fabric: k.fabric, colour: k.colour, sku: '', qty: k.waste,
+        what: 'Waste back from cutting' + (k.wasteWidth > 0 ? ' · ' + nf(k.wasteWidth) + '" wide' : ''), date: cday, at, who: c.addedBy || '', remark: c.orderNo || '', orderNo: c.orderNo || '' });
+      return;
+    }
     if (!k.running || !(k.metres > 0) || !k.fabric) return;
     const key = typeof flowKey === 'function' ? flowKey(c.orderNo || '', c.sku || '') : '', p = (FLOW.ppc || {})[key];
     /* PPC sent it to Cutting / Job Work: cut from RFD — unless PPC said the cloth was printed already and is in hand
@@ -277,6 +286,24 @@ function stFlowMoves() {
       what: 'Cut ' + nf(k.pcs) + ' × ' + (c.articleSubtype || c.sku || ''), date: ptIsoDate(c.cutDate) || day(at), at, who: c.addedBy || '', remark: c.orderNo || '' });
   });
   return out;
+}
+/** The printed cloth the store has issued for one order line (the Fabric issue's OUT entries), and the waste its cutting has put back. */
+let ST_ISSUE_ASKED = false;
+function stIssuedForLine(orderNo, sku) {
+  const o = obUC(orderNo), s = obUC(sku), rows = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && obUC(r.orderNo) === o && (!r.forSku || obUC(r.forSku) === s));
+  const m = rows.reduce((t, r) => t + stNum(r.qty), 0);
+  const waste = (PT.cut || []).filter(c => c && obUC(c.orderNo) === o && obUC(c.sku) === s && (ptIsoDate(c.cutDate) || String(c.addedAt || '').slice(0, 10)) >= ST_CUTOVER_DAY).reduce((t, c) => t + stNum(c.fabricWaste), 0);
+  return { m: Math.round(m * 100) / 100, rows, waste: Math.round(waste * 100) / 100 };
+}
+function stIssuedHtml(orderNo, sku) {
+  if (STORE.rows === null) {   // the store book is read once, behind the list, and the list is drawn again
+    if (!STORE.busy && !ST_ISSUE_ASKED && typeof ensureStore === 'function') { ST_ISSUE_ASKED = true; Promise.resolve(ensureStore(false)).then(() => { try { if (typeof FLOW_EMB !== 'undefined' && FLOW_EMB.pcut === 'cut' && typeof flowEmbedRender === 'function') flowEmbedRender('pcut'); } catch (e) { /* the list stays as it is */ } }, () => {}); }
+    return '';
+  }
+  const z = stIssuedForLine(orderNo, sku); if (!(z.m > 0)) return '';
+  const last = z.rows[z.rows.length - 1] || {}, what = [last.fabric, last.colour].filter(Boolean).join(' · ');
+  return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${last.issuedTo ? ' · to ' + esc(last.issuedTo) : ''}`
+    + `<div>This order will be made from it${z.waste > 0 ? ` · waste ${nf(z.waste)} m went back to Printed Fabric` : ' · the waste you enter goes back to Printed Fabric'}</div></div>`;
 }
 function stMoves() {
   const start = stStart();
@@ -425,6 +452,8 @@ async function stSave(rec) {
   const row = { id: 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, unit, qty,
     sku: '', fabric: '', colour: String(rec.colour || '').trim(), date: String(rec.date || '').trim() || attToday(),
     remark: String(rec.remark || '').trim(), by: ME.email, at: new Date().toISOString() };
+  /* A Fabric issue names the order line it is for (29 Nov): Cutting Data shows the cloth against that line. */
+  if (rec.orderNo) { row.orderNo = String(rec.orderNo).trim(); row.forSku = obUC(rec.forSku || ''); row.article = String(rec.article || '').trim(); row.issuedTo = String(rec.issuedTo || '').trim(); }
   if (unit === 'pcs') {
     row.sku = obUC(rec.sku);
     if (!row.sku) return 'Which SKU?';
