@@ -310,7 +310,9 @@ function stIssuedHtml(orderNo, sku) {
     if (!STORE.busy && !ST_ISSUE_ASKED && typeof ensureStore === 'function') { ST_ISSUE_ASKED = true; Promise.resolve(ensureStore(false)).then(() => { try { if (typeof FLOW_EMB !== 'undefined' && FLOW_EMB.pcut === 'cut' && typeof flowEmbedRender === 'function') flowEmbedRender('pcut'); } catch (e) { /* the list stays as it is */ } }, () => {}); }
     return '';
   }
-  const z = stIssuedForLine(orderNo, sku); if (!(z.m > 0)) return '';
+  const z = stIssuedForLine(orderNo, sku);
+  if (!window.__stDbgDone) { window.__stDbgDone = 1; try { const fi = (STORE.rows || []).filter(r => r && /Fabric issue/.test(String(r.remark || ''))); console.info('[stIssued-debug]', JSON.stringify({ n: (STORE.rows || []).length, fi: fi.map(r => [r.kind, r.unit, r.qty, r.orderNo, r.remark, stIssueOrder(r)]), asked: [orderNo, sku], z: z.m })); } catch (e) { console.info('[stIssued-debug] ERR ' + e.message); } }
+  if (!(z.m > 0)) return '';
   const last = z.rows[z.rows.length - 1] || {}, what = [last.fabric, last.colour].filter(Boolean).join(' · ');
   return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${stIssueTo(last) ? ' · to ' + esc(stIssueTo(last)) : ''}`
     + `<div>This order will be made from it${z.waste > 0 ? ` · waste ${nf(z.waste)} m went back to Printed Fabric` : ' · the waste you enter goes back to Printed Fabric'}</div></div>`;
