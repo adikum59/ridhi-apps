@@ -177,4 +177,44 @@ t(/data-so-go="custom"/.test(src) && /soIssueTo\(\{ custom: true \}\)/.test(src)
 t(/kind: 'OUT', unit: 'm'/.test(src) && /Only ' \+ nf\(have\)/.test(src) && /soOrdersFor\(/.test(src), 'Fabric issue writes the store OUT entry, offers only the article\'s open orders and refuses more than the shelf holds');
 t(/ptPut\('pt_storeAccept\/'/.test(src) && /Write why it is returned or rejected/.test(src) && /more than the/.test(src), 'acceptance saves pt_storeAccept, needs a reason to return / reject and refuses more than is left');
 t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to another screen');
+
+/* ---- tolerant fabric names, fabric SKUs, article matching, one-row issue (30 Nov) ---- */
+{
+  const fa = src.indexOf('const SO_FAB_ALIAS'), fb = src.indexOf('/* ---- FABRIC ISSUE: printed cloth out of the store');
+  const aa = src.indexOf('function soArticlesFor('), ab = src.indexOf('/** The OPEN order lines of those SKUs');
+  assert(fa > 0 && fb > fa && aa > fb && ab > aa, 'fabric markers');
+  const MDB = [
+    { sku: 'RQL510-T', subtype: 'Twin Quilt', color: 'Queen Blue', fabric: 'Voil 92' },
+    { sku: 'RQL510-Q', subtype: 'Queen Quilt', color: 'Queen Blue', fabric: 'Voil 92' },
+    { sku: 'RQL510-K', subtype: 'King Quilt', color: 'Queen Blue', fabric: 'Voil 112' },
+    { sku: 'SH92-QB', subtype: 'Plain Napkin', color: 'Queen  Blue', fabric: 'Sheeting 92' },
+    { sku: 'RUF-QB', subtype: 'Ruffle Pillow Cover', color: 'Queen Blue', fabric: 'Cambric', ruffleFabric: 'Voil 92' },
+    { sku: 'CAM-AG', subtype: 'Piping Pillow Cover', color: 'Agate Green', fabric: 'Cambric' },
+  ];
+  const L = (sku, fabric, brand, dir, extra) => Object.assign({ sku, colour: 'Queen Blue', fabric, brand, dir, brandName: brand === 'CPC' ? 'Cotton Print Club' : 'Ridhi', imageUrl: '' }, extra || {});
+  const FS = [L('RBP-VQ-92-V', 'Voil 92', 'RBP', 'Vertical', { imageUrl: 'https://img.example/qb.jpg' }), L('CPC-VQ-92-V', 'Voil 92', 'CPC', 'Vertical'), L('RBP-S92-V', 'Sheeting 92', 'RBP', 'Vertical'),
+    L('RBP-S92-H', 'Sheeting 92', 'RBP', 'Horizontal'), L('RBP-VQ-112-V', 'Voil 112', 'RBP', 'Vertical'), L('', 'Voil 92', 'RBP', 'Vertical'),
+    { sku: 'RBP-CAM-AG', colour: 'Agate Green', fabric: 'Cambric', brand: 'RBP', dir: 'Vertical', imageUrl: '' }];
+  const c2 = { esc: x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), obUC: x => String(x || '').trim().toUpperCase(),
+    PTG: { mdb: MDB, masters: { fabricSku: {} } }, MDBX: { custom: [] }, fsRows: () => FS };
+  vm.createContext(c2);
+  vm.runInContext(src.slice(fa, fb) + src.slice(aa, ab) + ';this.f = { soFabSame, soFabSkus, soFabSkuCell, soFabPicCell, soArticlesFor };', c2);
+  const F = c2.f, same = (x, y) => F.soFabSame(x, y);
+  t(same('92', 'Voil 92') && same('92', 'Sheeting 92') && !same('92', 'Voil 112') && same('112', 'Voil 112'), "a bare '92' is Voil 92 and Sheeting 92, never Voil 112");
+  t(same('VOIL  92 ', 'voil 92') && same('400 TC', '400 Tc') && same('Waffle 30', 'Wuffle 30') && same('Chambray', 'Chamray') && !same('Cambric', 'Canvas') && !same('', 'Voil 92'), 'case, spacing and the master typos are tolerated; different cloths are not');
+  let a92 = F.soArticlesFor('92', 'Queen Blue');
+  t(Object.keys(a92).sort().join('|') === 'Plain Napkin|Queen Quilt|Ruffle Pillow Cover|Twin Quilt', "'92 · Queen Blue' finds the quilts (and the ruffle that uses Voil 92): " + Object.keys(a92).join('|'));
+  t(a92['Twin Quilt'].join() === 'RQL510-T' && !a92['King Quilt'], 'Twin Quilt is RQL510-T; the Voil 112 King Quilt is not offered');
+  t(Object.keys(F.soArticlesFor('92', 'queen blue')).length === 4 && Object.keys(F.soArticlesFor('Voil 112', 'Queen Blue')).join() === 'King Quilt', 'the colour is matched without case or double spaces; 112 finds only the King Quilt');
+  t(Object.keys(F.soArticlesFor('92', 'Agate Green')).length === 0 && Object.keys(F.soArticlesFor('Cambric', 'Agate Green')).join() === 'Piping Pillow Cover', 'a cloth no master SKU uses stays empty (a real gap), Cambric Agate Green finds its SKU');
+  const sk = F.soFabSkus('92', 'Queen Blue');
+  t(sk.length === 4 && sk.map(x => x.sku).sort().join() === 'CPC-VQ-92-V,RBP-S92-H,RBP-S92-V,RBP-VQ-92-V', 'fabric SKUs of 92 · Queen Blue: both brands and both directions, not Voil 112, not the blank one: ' + sk.map(x => x.sku).join());
+  t(F.soFabSkus('Cambric', 'Agate Green').length === 1 && F.soFabSkus('Cambric', 'Nobody').length === 0, 'a colour with one fabric SKU gets one; an unknown colour none');
+  const cell = F.soFabSkuCell({ fabric: '92', colour: 'Queen Blue' });
+  t(/RBP-VQ-92-V/.test(cell) && /\+1 more/.test(cell) && /Cotton Print Club/.test(cell), 'four fabric SKUs: three chips and +1 more, brand in the tooltip');
+  t(/muted/.test(F.soFabSkuCell({ fabric: 'Duck', colour: 'Red' })) && !/RBP|CPC/.test(F.soFabSkuCell({ fabric: 'Duck', colour: 'Red' })), 'no fabric SKU: a blank dash, not an error');
+  t(/<img src="https:\/\/img.example\/qb.jpg"/.test(F.soFabPicCell({ fabric: '92', colour: 'Queen Blue' })) && F.soFabPicCell({ fabric: 'Cambric', colour: 'Agate Green' }) === '', 'the picture is the fabric SKU\'s own; none when it has none');
+  t(/rowMode = !!pre\.fabric/.test(src) && /readonly: true, span: true/.test(src), 'the dialog has a row mode with a read-only cloth field');
+  t(/const z = rowMode \? sel : cloth\.find/.test(src) && /No article in the master uses this cloth/.test(src), 'a row issue is for that cloth only (no cloth list)');
+}
 console.log(ok + ' passed, 0 failed');

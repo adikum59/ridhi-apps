@@ -498,17 +498,77 @@ async function soIssueTo(o) {
 }
 const soIssue = (r, s) => soIssueTo({ orderNo: r.orderNo, sku: r.sku, pcs: flowIssuable(r, s) });
 
+/* ---- TOLERANT FABRIC NAMES (Ravi, 30 Nov: '92 · Queen Blue' said "No article in the master uses this cloth", yet the quilts RQL510-T / -Q are made of it) ----
+ * The shelf and the printers' challans say '92'; the SKU master and the Fabric Type master say 'Voil 92'. Names are compared without case, quotes and
+ * double spaces; a bare number (92) is the same cloth as any master fabric ending in that number (Voil 92, Sheeting 92 - the article list then offers
+ * both, and the person picks); the master's own typos Wuffle / Chamray are read as Waffle / Chambray. */
+const SO_FAB_ALIAS = { wuffle: 'waffle', chamray: 'chambray' };
+function soFabNorm(n) {
+  return String(n || '').toLowerCase().replace(/["'`]/g, '').replace(/\s+/g, ' ').trim().replace(/\b(wuffle|chamray)\b/g, m => SO_FAB_ALIAS[m]);
+}
+function soFabSame(a, b) {
+  const x = soFabNorm(a), y = soFabNorm(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const bare = t => (/^\d+$/.test(t) ? t : '');
+  const nx = bare(x), ny = bare(y);
+  if (nx) return new RegExp('(^| )' + nx + '$').test(y);
+  if (ny) return new RegExp('(^| )' + ny + '$').test(x);
+  return false;
+}
+const soColKey = c => String(c || '').toLowerCase().replace(/\s+/g, ' ').trim();
+/* THE FABRIC SKUs OF A CLOTH (Ravi, 30 Nov: "fabric ke sku available hain, unko add karo"): the catalogue of fabric SKUs (printing/fabric-catalogue.js fsRows — the ones
+ * built from the master and the ones added by hand) matched on colour, then on fabric by the tolerant rule above. A fabric and colour often has several (brand
+ * RBP/CPC, vertical/horizontal, voil front/back): all are returned, none is guessed. Indexed by colour once per master load. */
+let SO_FSK = { mdb: null, fs: null, by: null };
+function soFabSkuIndex() {
+  const mdb = PTG.mdb, fsk = (PTG.masters || {}).fabricSku;
+  if (SO_FSK.by && SO_FSK.mdb === mdb && SO_FSK.fs === fsk) return SO_FSK.by;
+  const by = new Map();
+  try {
+    (typeof fsRows === 'function' ? fsRows() : []).forEach(r => {
+      if (!r || !r.sku) return;
+      const k = soColKey(r.colour); if (!k) return;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(r);
+    });
+  } catch (e) { /* no catalogue: the column stays blank */ }
+  SO_FSK = { mdb, fs: fsk, by };
+  return by;
+}
+function soFabSkus(fabric, colour) {
+  const seen = new Set();
+  return (soFabSkuIndex().get(soColKey(colour)) || []).filter(r => {
+    const k = String(r.sku).toUpperCase();
+    if (seen.has(k) || !soFabSame(fabric, r.fabric)) return false;
+    seen.add(k); return true;
+  });
+}
+const soFabSkuTip = r => [r.sku, r.brandName || r.brand, r.fabric, r.dir, r.side].filter(Boolean).join(' · ');
+/** The SKU cell of a cloth row: its fabric SKUs as small chips (three shown, the rest in the tooltip); blank when the catalogue has none. */
+function soFabSkuCell(b) {
+  const list = soFabSkus(b && b.fabric, b && b.colour);
+  if (!list.length) return '<span class="muted">—</span>';
+  const chip = r => `<span title="${esc(soFabSkuTip(r))}" style="display:inline-block;margin:1px 4px 1px 0;padding:1px 7px;border-radius:999px;background:#EEF2F7;white-space:nowrap">${esc(r.sku)}</span>`;
+  const more = list.length > 3 ? `<span class="muted" style="font-size:11px" title="${esc(list.map(soFabSkuTip).join('\n'))}">+${list.length - 3} more</span>` : '';
+  return list.slice(0, 3).map(chip).join('') + more;
+}
+/** The Picture cell of a cloth row: the picture the fabric SKU catalogue holds for its colour (blank when none). */
+function soFabPicCell(b) {
+  const r = soFabSkus(b && b.fabric, b && b.colour).find(x => /^https?:/i.test(String(x.imageUrl || '')));
+  return r ? `<img src="${esc(r.imageUrl)}" alt="" loading="lazy" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid #E6EBF1">` : '';
+}
+
 /* ---- FABRIC ISSUE: printed cloth out of the store, for an article and an order ---- */
 /** The articles a printed cloth is used for, from the master data: the SKUs whose fabric (or ruffle / piping fabric) is this fabric, in this colour.
  *  Returns { '<article>': [sku, …] }. */
 function soArticlesFor(fabric, colour) {
-  const fk = s => (typeof flowFabKey === 'function' ? flowFabKey(s) : String(s || '').trim().toLowerCase());
-  const f = fk(fabric), c = String(colour || '').trim().toLowerCase(), out = {};
+  const c = soColKey(colour), out = {};
   const rows = [].concat(Array.isArray(PTG.mdb) ? PTG.mdb : [], (typeof MDBX !== 'undefined' && MDBX && Array.isArray(MDBX.custom)) ? MDBX.custom : []);
   rows.forEach(m => {
     if (!m || !m.sku) return;
-    if (c && String(m.color || '').trim().toLowerCase() !== c) return;
-    if (![m.fabric, m.ruffleFabric, m.pipingFabric].some(x => x && fk(x) === f)) return;
+    if (c && soColKey(m.color) !== c) return;
+    if (![m.fabric, m.ruffleFabric, m.pipingFabric].some(x => x && soFabSame(fabric, x))) return;
     const a = String(m.subtype || m.articleSubtype || m.articleType || '').trim() || 'Other';
     (out[a] = out[a] || []).push(obUC(m.sku));
   });
@@ -529,13 +589,22 @@ function soFabricIssue(pre) {
   pre = pre || {};
   const cloth = (soSource().stock || []).filter(z => z.unit === 'm' && z.qty > 0.001).sort((a, b) => String(a.name).localeCompare(String(b.name)));
   if (!cloth.length) return soSay('There is no printed cloth on the shelf to issue.');
-  const sel = pre.fabric ? cloth.find(z => z.fabric === pre.fabric && String(z.colour || '') === String(pre.colour || '')) || cloth[0] : cloth[0];
+  /* OPENED FROM A ROW (Ravi, 30 Nov: "jis row ke liye issue karu only wahi row show ho"): the cloth is that row and nothing else - no list of every cloth.
+   * Only the "+ Fabric issue" button, which is not tied to a row, keeps the list. */
+  const rowMode = !!pre.fabric;
+  let sel;
+  if (rowMode) {
+    sel = (soSource().stock || []).find(z => z.unit === 'm' && z.fabric === pre.fabric && String(z.colour || '') === String(pre.colour || ''));
+    if (!sel) return soSay('That cloth is not on the shelf list any more - press Refresh.');
+    if (!(sel.qty > 0.001)) return soSay('There is no ' + sel.name + ' on the shelf to issue.');
+  } else sel = cloth[0];
   const cutters = [...new Set((PT.cut || []).map(c => soWho(c && c.addedBy)).filter(Boolean))];
   ptOpenDialog({
     title: 'Fabric issue', subtitle: 'Printed cloth out of the store',
     note: 'This is the store\'s own OUT entry (the same as "+ Store entry" > Taken out by hand). The article is worked out from the master data, and only the open orders of that article are offered.',
     fields: [
-      { key: 'cloth', label: 'Printed cloth', type: 'select', value: sel.key, options: cloth.map(z => [z.key, z.name + ' · ' + nf(z.qty) + ' m on the shelf']) },
+      rowMode ? { key: 'cloth', label: 'Printed cloth', value: sel.name + ' · ' + nf(sel.qty) + ' m on the shelf', readonly: true, span: true }
+        : { key: 'cloth', label: 'Printed cloth', type: 'select', value: sel.key, options: cloth.map(z => [z.key, z.name + ' · ' + nf(z.qty) + ' m on the shelf']) },
       { key: 'article', label: 'Made into (article)', type: 'select', value: '', options: [['', '…']] },
       { key: 'order', label: 'For order', type: 'select', value: '', options: [['', '…']], span: true },
       { key: 'qty', label: 'Metres to issue', type: 'number', step: '0.01', min: 0, value: '' },
@@ -544,7 +613,7 @@ function soFabricIssue(pre) {
     ],
     saveLabel: 'Issue',
     onSave: async v => {
-      const z = cloth.find(x => x.key === v.cloth); if (!z) return 'Pick the printed cloth.';
+      const z = rowMode ? sel : cloth.find(x => x.key === v.cloth); if (!z) return 'Pick the printed cloth.';
       const qty = parseFloat(v.qty), to = String(v.to || '').trim(), art = String(v.article || '').trim(), ordSku = String(v.order || '');
       if (!isFinite(qty) || qty <= 0) return 'How many metres?';
       if (!to) return 'Who is it issued to?';
@@ -566,7 +635,7 @@ function soFabricIssue(pre) {
     el.innerHTML = list.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('');
     if (keep && list.some(o => o[0] === keep)) el.value = keep;
   };
-  const arts = () => { const z = cloth.find(x => x.key === ($('ptf_cloth') || {}).value) || sel; return soArticlesFor(z.fabric, z.colour); };
+  const arts = () => { const z = rowMode ? sel : (cloth.find(x => x.key === ($('ptf_cloth') || {}).value) || sel); return soArticlesFor(z.fabric, z.colour); };
   const orders = () => {
     const a = arts()[($('ptf_article') || {}).value] || [], list = soOrdersFor(a);
     fill('order', list.length ? list.map(l => [l.orderNo + '|' + l.sku, l.orderNo + ' · ' + l.item + ' · ' + nf(l.pcs) + ' pcs to make']) : [['', a.length ? 'No open order for this article' : 'Pick the article first']]);

@@ -547,8 +547,8 @@ function renderStoreHand() {
   const drawn = bal;
   const z = v => (v ? nf(Math.round(v * 100) / 100) : '<span class="muted">—</span>');
   $('fbTable').innerHTML = head + '<tbody>' + drawn.map(b => { const r = stAllRow(b), out = b.outQty - b.returned; return '<tr>'
-    + `<td class="frz" style="text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px">${r.sku ? esc(r.sku) : '<span class="muted">—</span>'}</td>`
-    + `<td style="width:60px">${r.unit === 'pcs' ? ptImgSpan(r.sku, 44) : ''}</td>`
+    + `<td class="frz" style="text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px">${r.sku ? esc(r.sku) : (r.unit === 'm' && typeof soFabSkuCell === 'function' ? soFabSkuCell(b) : '<span class="muted">—</span>')}</td>`
+    + `<td style="width:60px">${r.unit === 'pcs' ? ptImgSpan(r.sku, 44) : (typeof soFabPicCell === 'function' ? soFabPicCell(b) : '')}</td>`
     + `<td style="text-align:left"><b>${esc(r.item)}</b> <span class="muted" style="font-size:11px">${r.unit === 'pcs' ? 'pieces' : 'cloth (m)'}</span>`
     + `<div class="muted" style="font-size:11.5px">last entry ${esc(ptIsoDate(r.last) || '—')} · <button type="button" class="ghost" data-st-ent="${esc(r.key)}" title="Every entry of this item — return goods to the printer, or delete one typed by hand" style="width:auto;padding:1px 10px;font-size:11.5px">View ${nf(b.n)} entr${b.n === 1 ? 'y' : 'ies'}</button></div></td>`
     + `<td class="num" style="font-weight:700${r.inStock < 0 ? ';color:var(--bad)' : ''}" title="Received − Issued − Returned"${r.inStock < 0 ? ' data-neg="1"' : ''}>${nf(r.inStock)}</td>`
