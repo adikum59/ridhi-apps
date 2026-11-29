@@ -41467,7 +41467,8 @@ function cdkIssueCut(id) {
   const o = stIssueOrder(r), sku = obUC(r.forSku || ''); if (!sku) return cdkSay('This issue was saved before it named the SKU - cut it from the old list.');
   const x = flowRows().find(y => obUC(y.r.orderNo) === o && obUC(y.r.sku) === sku);
   if (!x) return cdkSay(o + ' · ' + sku + ' is not in the production flow, so its cutting cannot be entered here.');
-  cdkCutOpen(x.s.key, { issue: r });
+  const w = document.querySelector('[data-cdkwaste="' + id + '"]');   // the waste typed on the row goes into the entry
+  cdkCutOpen(x.s.key, { issue: r, waste: w && String(w.value).trim() !== '' ? parseFloat(w.value) : '' });
 }
 function cdkClick(e) {
   const hit = name => e.target.closest && e.target.closest('[data-' + name + ']');
@@ -41536,7 +41537,7 @@ function cdkCutOpen(key, pre) {
        * what Cutting Data saves as the entry's own "entered by" and lists as Cut by, so the card only shows it. */
       { key: 'cutBy', label: 'Cut by', value: cdkCutBy(), readonly: true },
       { key: 'used', label: per ? `Cloth used (m) — blank takes ${per} m a piece` : 'Cloth used (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.issue ? stNum(pre.issue.qty) : '' },
-      { key: 'waste', label: 'Waste back (m)', type: 'number', min: 0, step: 0.01, value: '' },
+      { key: 'waste', label: 'Waste back (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.waste !== undefined ? pre.waste : '' },
       ...(pre && pre.issue ? [{ key: 'toStore', label: 'Waste goes to', type: 'select', value: 'yes', options: [['yes', 'Send to Printed Fabric'], ['no', 'Do not send to the store']] }] : []),
       { key: 'wasteW', label: 'Waste width (in)', type: 'number', min: 0, step: 0.25, value: '' },
       { key: 'remarks', label: 'Remarks', value: pf.code ? 'Printed fabric ' + pf.code : '', span: true }],
@@ -80424,10 +80425,13 @@ function stIssuedListHtml() {
     const art = r.article || (String(r.remark || '').split(' · ').map(x => x.trim()).find(x => /^for /.test(x)) || '').replace(/^for /, '');
     return `<tr><td style="text-align:left;white-space:nowrap">${esc(String(r.date || '').slice(0, 10))}</td><td style="text-align:left"><a href="#" data-ordj="${esc(o)}" style="font-weight:600">${esc(o)}</a>${sku ? `<div class="muted" style="font-size:11.5px">${esc(sku)}${art ? ' · ' + esc(art) : ''}</div>` : (art ? `<div class="muted" style="font-size:11.5px">${esc(art)}</div>` : '')}</td>`
       + `<td style="text-align:left">${esc([r.fabric, r.colour].filter(Boolean).join(' · '))}</td><td class="num"><b>${nf(stNum(r.qty))} m</b></td><td style="text-align:left">${esc(stIssueTo(r))}</td>`
-      + `<td class="num">${cut == null ? '<span class="muted">—</span>' : nf(cut) + (ord ? ' / ' + nf(ord) : '') + ' pcs'}</td>`
+      /* HOW MANY TO CUT, HOW MANY CUT, HOW MANY PENDING (Ravi, 29 Nov), and the waste to send back typed right here */
+      + `<td class="num">${ord == null ? '<span class="muted">—</span>' : nf(ord) + ' pcs'}</td><td class="num">${cut == null ? '<span class="muted">—</span>' : nf(cut) + ' pcs'}</td>`
+      + `<td class="num">${ord == null || cut == null ? '<span class="muted">—</span>' : `<b style="${ord - cut > 0 ? 'color:#b45309' : 'color:#166534'}">${nf(Math.max(0, ord - cut))} pcs</b>`}</td>`
+      + `<td class="num"><input type="number" min="0" step="0.01" data-cdkwaste="${esc(id)}" placeholder="m" title="Waste fabric to send back to Printed Fabric" style="width:90px;padding:4px 8px"></td>`
       + `<td><button type="button" data-cdkissue="${esc(id)}" style="width:auto;padding:4px 12px;font-size:12.5px"${sku ? '' : ' disabled title="This issue was saved before it named the SKU - cut it from the old list"'}>Enter cutting</button></td></tr>`; };
   return `<div class="card" style="padding:10px 14px;margin-top:12px"><div style="font-weight:700;font-size:14px">Fabric from the store · waiting to be cut <span class="muted" style="font-weight:500;font-size:12.5px">· ${nf(list.length)} issue(s) · ${nf(tot)} m — Enter cutting opens the entry with the cloth filled in; the waste can go back to Printed Fabric</span></div>`
-    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:auto"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>Cut so far</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:100%"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>To cut</th><th>Cut so far</th><th>Pending</th><th>Waste back (m)</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
 }
 function stIssuedHtml(orderNo, sku) {
   if (STORE.rows === null) {   // the store book is read once, behind the list, and the list is drawn again

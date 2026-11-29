@@ -143,7 +143,8 @@ function cdkIssueCut(id) {
   const o = stIssueOrder(r), sku = obUC(r.forSku || ''); if (!sku) return cdkSay('This issue was saved before it named the SKU - cut it from the old list.');
   const x = flowRows().find(y => obUC(y.r.orderNo) === o && obUC(y.r.sku) === sku);
   if (!x) return cdkSay(o + ' · ' + sku + ' is not in the production flow, so its cutting cannot be entered here.');
-  cdkCutOpen(x.s.key, { issue: r });
+  const w = document.querySelector('[data-cdkwaste="' + id + '"]');   // the waste typed on the row goes into the entry
+  cdkCutOpen(x.s.key, { issue: r, waste: w && String(w.value).trim() !== '' ? parseFloat(w.value) : '' });
 }
 function cdkClick(e) {
   const hit = name => e.target.closest && e.target.closest('[data-' + name + ']');
@@ -212,7 +213,7 @@ function cdkCutOpen(key, pre) {
        * what Cutting Data saves as the entry's own "entered by" and lists as Cut by, so the card only shows it. */
       { key: 'cutBy', label: 'Cut by', value: cdkCutBy(), readonly: true },
       { key: 'used', label: per ? `Cloth used (m) — blank takes ${per} m a piece` : 'Cloth used (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.issue ? stNum(pre.issue.qty) : '' },
-      { key: 'waste', label: 'Waste back (m)', type: 'number', min: 0, step: 0.01, value: '' },
+      { key: 'waste', label: 'Waste back (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.waste !== undefined ? pre.waste : '' },
       ...(pre && pre.issue ? [{ key: 'toStore', label: 'Waste goes to', type: 'select', value: 'yes', options: [['yes', 'Send to Printed Fabric'], ['no', 'Do not send to the store']] }] : []),
       { key: 'wasteW', label: 'Waste width (in)', type: 'number', min: 0, step: 0.25, value: '' },
       { key: 'remarks', label: 'Remarks', value: pf.code ? 'Printed fabric ' + pf.code : '', span: true }],
