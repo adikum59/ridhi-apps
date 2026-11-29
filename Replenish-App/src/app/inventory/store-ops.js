@@ -175,13 +175,13 @@ function soShow(on) {
   [...pane.children].forEach(c => { if (c.id !== 'soWrap') c.style.display = on ? 'none' : ''; });
   const w = $('soWrap'); if (w) w.classList.toggle('hide', !on);
 }
-function soOpen() {
+function soOpsOpen() {
   SOP.on = true; soCss(); soShow(true);
   soRender();
   if (STORE.rows === null) ensureStore(false); else renderFab();
   if (SOP.acc === null) soLoadAcc().then(() => { if (SOP.on) soRender(); });
 }
-function soClose() { SOP.on = false; soShow(false); renderFab(); }
+function soOpsClose() { SOP.on = false; soShow(false); renderFab(); }
 
 const soKpi = (l, v, color, sub) => `<div class="so-card"><div class="l">${esc(l)}</div><div class="v" style="color:${color}">${v}</div><div class="l">${esc(sub)}</div></div>`;
 function soRowHtml(r) {
@@ -273,7 +273,7 @@ if ($('soWrap')) {
     const t = e.target.closest ? e.target.closest('[data-so-tab],[data-so-go],[data-so-act]') : null; if (!t) return;
     if (t.getAttribute('data-so-tab')) { SOP.tab = t.getAttribute('data-so-tab'); return soRender(); }
     const go = t.getAttribute('data-so-go');
-    if (go === 'shelf') return soClose();
+    if (go === 'shelf') return soOpsClose();
     if (go === 'entry') { if ($('fbStoreNew') && $('fbStoreNew').onclick) $('fbStoreNew').onclick(); return; }
     if (t.getAttribute('data-so-act')) return soAct(t.getAttribute('data-so-kind'), t.getAttribute('data-so-key'), t.getAttribute('data-so-act'));
   });
@@ -283,5 +283,5 @@ if ($('soWrap')) {
   });
   $('soWrap').addEventListener('change', e => { if (e.target && e.target.id === 'soWin') { SOP.win = e.target.value; soRender(); } });
 }
-if ($('fbStoreOps')) $('fbStoreOps').onclick = soOpen;
+if ($('fbStoreOps')) $('fbStoreOps').onclick = soOpsOpen;
 if ($('fbGo')) $('fbGo').addEventListener('click', () => { if (SOP.on) { SOP.acc = null; soLoadAcc().then(() => { if (SOP.on) soRender(); }); } });
