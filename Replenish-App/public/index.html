@@ -81992,11 +81992,24 @@ function soArticlesFor(fabric, colour) {
   });
   return out;
 }
+/** The printed cloth, in metres, that the pieces still to make on one order line need: the PPC plan's own figure where the line has one, else the master row's
+ *  cloth per piece. null when neither is known (nothing is then capped, and the form says so). */
+/** What is still to issue for a line: what it needs less what the store has already issued for it (null when the need is not known). */
+function soLeftM(line) { if (!line || line.need == null) return null; const z = typeof stIssuedForLine === 'function' ? stIssuedForLine(line.orderNo, line.sku) : { m: 0 }; return Math.max(0, Math.round((line.need - z.m) * 100) / 100); }
+function soNeedM(orderNo, sku, pcs) {
+  try {
+    const p = typeof FLOW !== 'undefined' && FLOW && FLOW.ppc && typeof flowKey === 'function' ? FLOW.ppc[flowKey(orderNo, sku)] : null, f = p && p.fabric;
+    if (f && +f.perPc > 0) return Math.round(+f.perPc * pcs * 100) / 100;
+    const m = typeof mdbOf === 'function' ? mdbOf(sku) : null, c = m && typeof ptConsPlan === 'function' ? ptConsPlan(m) : null;
+    if (c && !c.why && +c.metres > 0) return Math.round(+c.metres * pcs * 100) / 100;
+  } catch (e) { /* unknown */ }
+  return null;
+}
 /** The OPEN order lines of those SKUs — never the whole order book. [{ orderNo, sku, item, pcs }] oldest first. */
 function soOrdersFor(skus) {
   const set = new Set((skus || []).map(obUC));
   return (typeof ordLines === 'function' ? ordLines() : []).filter(l => l && l.open && !l.shopDoneAt && l.qty > 0 && !/^TEST-/.test(l.orderNo) && set.has(obUC(l.sku)))
-    .map(l => ({ orderNo: l.orderNo, sku: obUC(l.sku), item: [l.articleSubtype, l.color, l.size].filter(Boolean).join(' · ') || l.sku, pcs: Math.max(0, (l.qty || 0) - (l.made || 0)), date: l.orderDate || '' }))
+    .map(l => ({ orderNo: l.orderNo, sku: obUC(l.sku), item: [l.articleSubtype, l.color, l.size].filter(Boolean).join(' · ') || l.sku, pcs: Math.max(0, (l.qty || 0) - (l.made || 0)), date: l.orderDate || '', need: soNeedM(l.orderNo, obUC(l.sku), Math.max(0, (l.qty || 0) - (l.made || 0))) }))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.orderNo).localeCompare(String(b.orderNo)));
 }
 /** FABRIC ISSUE (Ravi, 30 Nov): "kisko issued kiya, kya article banane ke liye (master data se), jo jo related orders honge wo hi open honge". The store's own OUT entry
@@ -82038,6 +82051,10 @@ function soFabricIssue(pre) {
       const arts = soArticlesFor(z.fabric, z.colour);
       if (Object.keys(arts).length && !art) return 'Pick the article it is made into.';
       if (art && soOrdersFor(arts[art] || []).length && !ordSku) return 'Pick the order it is for (only the open orders of ' + art + ' are listed).';
+      /* NOT MORE THAN THE ORDER TAKES (Ravi, 29 Nov: "jitna fabric us order me lage usase jyada issue n ho pay") */
+      const line = ordSku ? soOrdersFor(arts[art] || []).find(l => l.orderNo + '|' + l.sku === ordSku) : null, left = line ? soLeftM(line) : null;
+      if (left != null && qty > left + 0.005) return left <= 0.005 ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed).'
+        : 'Only ' + nf(left) + ' m more is needed for ' + line.orderNo + ' (' + nf(line.pcs) + ' pcs need ' + nf(line.need) + ' m; ' + nf(Math.round((line.need - left) * 100) / 100) + ' m is already issued).';
       const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
       if (qty > have + 0.001) return 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.';
       const ord = ordSku.split('|')[0], remark = ['Fabric issue', art ? 'for ' + art : '', ord, 'to ' + to, String(v.note || '').trim()].filter(Boolean).join(' · ');
@@ -82056,15 +82073,19 @@ function soFabricIssue(pre) {
   const arts = () => { const z = rowMode ? sel : (cloth.find(x => x.key === ($('ptf_cloth') || {}).value) || sel); return soArticlesFor(z.fabric, z.colour); };
   const orders = () => {
     const a = arts()[($('ptf_article') || {}).value] || [], list = soOrdersFor(a);
-    fill('order', list.length ? list.map(l => [l.orderNo + '|' + l.sku, l.orderNo + ' · ' + l.item + ' · ' + nf(l.pcs) + ' pcs to make']) : [['', a.length ? 'No open order for this article' : 'Pick the article first']]);
+    fill('order', list.length ? list.map(l => { const left = soLeftM(l); return [l.orderNo + '|' + l.sku, l.orderNo + ' · ' + l.item + ' · ' + nf(l.pcs) + ' pcs to make' + (left == null ? '' : ' · ' + nf(left) + ' m to issue')]; }) : [['', a.length ? 'No open order for this article' : 'Pick the article first']]);
+    qtyHint();
   };
+  /* the box says the most it takes for the picked order */
+  const qtyHint = () => { const q = $('ptf_qty'), ov = ($('ptf_order') || {}).value; if (!q) return; const a = arts()[($('ptf_article') || {}).value] || [], line = ov ? soOrdersFor(a).find(l => l.orderNo + '|' + l.sku === ov) : null, left = line ? soLeftM(line) : null;
+    q.placeholder = left == null ? '' : 'at most ' + nf(left) + ' m'; if (left != null) q.max = String(left); else q.removeAttribute('max'); };
   const articles = () => {
     const a = Object.keys(arts()).sort();
     fill('article', a.length ? a.map(x => [x, x]) : [['', 'No article in the master uses this cloth']]);
     orders();
   };
   articles();
-  if (body) body.addEventListener('change', e => { if (e.target && e.target.id === 'ptf_cloth') articles(); else if (e.target && e.target.id === 'ptf_article') orders(); });
+  if (body) body.addEventListener('change', e => { if (e.target && e.target.id === 'ptf_cloth') articles(); else if (e.target && e.target.id === 'ptf_article') orders(); else if (e.target && e.target.id === 'ptf_order') qtyHint(); });
 }
 async function soAct(kind, key, act) {
   const r = soFind(kind, key); if (!r) return soSay('That row is not on the list any more - press Refresh.');

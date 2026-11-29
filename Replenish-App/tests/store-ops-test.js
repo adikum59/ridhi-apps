@@ -303,5 +303,19 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   const stf = sv.slice(sv.indexOf('function stFlowMoves'));
   t(stf.includes('afterCut') && stf.includes("src: 'waste'") && stf.includes('if (!k.running || !(k.metres > 0) || !k.fabric) return;'), 'from the cutover day a cutting entry takes nothing off the shelf by itself (the Fabric issue is the OUT) and its waste comes IN');
 }
+/* ---- Fabric issue is capped at what the order takes (29 Nov) ---- */
+{
+  const so = fs.readFileSync(__dirname + '/../src/app/inventory/store-ops.js', 'utf8').split(String.fromCharCode(13)).join('');
+  const a1 = so.indexOf('/** What is still to issue for a line'), a2 = so.indexOf('/** The OPEN order lines of those SKUs');
+  assert(a1 > 0 && a2 > a1, 'soLeftM');
+  const c3 = { FLOW: { ppc: { 'AMZ-1|S1': { fabric: { perPc: 2.5 } } } }, flowKey: (o, k) => o + '|' + k, mdbOf: k => (k === 'S2' ? { sku: 'S2' } : null), ptConsPlan: () => ({ metres: 1.2 }),
+    stIssuedForLine: (o, k) => ({ m: o === 'AMZ-1' ? 10 : 0 }) };
+  vm.createContext(c3); vm.runInContext(so.slice(a1, a2) + ';this.api = { soNeedM, soLeftM };', c3);
+  t(c3.api.soNeedM('AMZ-1', 'S1', 8) === 20, 'the PPC plan cloth per piece x the pieces still to make: 2.5 x 8 = 20 m');
+  t(c3.api.soNeedM('AMZ-2', 'S2', 10) === 12, 'no plan: the master row cloth per piece, 1.2 x 10 = 12 m');
+  t(c3.api.soNeedM('AMZ-3', 'S9', 10) === null, 'nothing known: no cap');
+  t(c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 20 }) === 10 && c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 8 }) === 0 && c3.api.soLeftM({ orderNo: 'X', sku: 'S1', need: null }) === null, 'left to issue = need less what the store already issued for the line (never below 0; unknown stays unknown)');
+  t(so.includes("m more is needed for") && so.includes("qty > left + 0.005"), "the Issue button refuses more than the order takes");
+}
 console.log(ok + ' passed, 0 failed');
 })().catch(e => { console.error(e); process.exit(1); });
