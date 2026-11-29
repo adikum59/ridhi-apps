@@ -555,7 +555,7 @@ function renderStoreHand() {
     + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, out - (b.planOut || 0) - (b.cutOut || 0))))}">${z(r.issued)}${r.returned ? `<div style="font-size:11px;color:#b45309;white-space:nowrap" title="Sent back to the printer it came from">${nf(r.returned)} returned</div>` : ''}</td>`
     + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(r.received)}</td>`
     + `<td style="white-space:nowrap">${ptCanEdit() ? (r.unit === 'm' ? `<button type="button" class="ghost" data-so-fab="${esc(r.key)}" style="width:auto;padding:5px 14px" title="Issue this printed cloth out of the store">Issue</button>`
-      : `<button type="button" class="ghost" data-so-pcs="${esc(r.sku)}" style="width:auto;padding:5px 14px" title="Issue these pieces to a karigar">Issue</button>`) : ''}</td></tr>`; }).join('') + '</tbody>';
+      : `<button type="button" class="ghost" data-so-pcs="${esc(r.sku)}" style="width:auto;padding:5px 14px" title="Issue these pieces to a karigar">Issue</button>`) + ` <button type="button" class="ghost" data-so-ret="${esc(r.key)}" style="width:auto;padding:5px 14px" title="QC found it bad: send it back to the printer">Return</button>` : ''}</td></tr>`; }).join('') + '</tbody>';
   ptImgFill(drawn.filter(b => b.unit === 'pcs').map(b => b.sku).filter(Boolean), false, ptIfTab('fab', ptImgPatch));
 }
 

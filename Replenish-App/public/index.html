@@ -80601,7 +80601,7 @@ function renderStoreHand() {
     + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, out - (b.planOut || 0) - (b.cutOut || 0))))}">${z(r.issued)}${r.returned ? `<div style="font-size:11px;color:#b45309;white-space:nowrap" title="Sent back to the printer it came from">${nf(r.returned)} returned</div>` : ''}</td>`
     + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(r.received)}</td>`
     + `<td style="white-space:nowrap">${ptCanEdit() ? (r.unit === 'm' ? `<button type="button" class="ghost" data-so-fab="${esc(r.key)}" style="width:auto;padding:5px 14px" title="Issue this printed cloth out of the store">Issue</button>`
-      : `<button type="button" class="ghost" data-so-pcs="${esc(r.sku)}" style="width:auto;padding:5px 14px" title="Issue these pieces to a karigar">Issue</button>`) : ''}</td></tr>`; }).join('') + '</tbody>';
+      : `<button type="button" class="ghost" data-so-pcs="${esc(r.sku)}" style="width:auto;padding:5px 14px" title="Issue these pieces to a karigar">Issue</button>`) + ` <button type="button" class="ghost" data-so-ret="${esc(r.key)}" style="width:auto;padding:5px 14px" title="QC found it bad: send it back to the printer">Return</button>` : ''}</td></tr>`; }).join('') + '</tbody>';
   ptImgFill(drawn.filter(b => b.unit === 'pcs').map(b => b.sku).filter(Boolean), false, ptIfTab('fab', ptImgPatch));
 }
 
@@ -81411,6 +81411,7 @@ function soAccWords(rec, unit) {
   if (a > 0) bits.push('accepted ' + soRound(a) + ' ' + u);
   if (rt > 0) bits.push('returned ' + soRound(rt) + ' ' + u);
   if (rj > 0) bits.push('rejected ' + soRound(rj) + ' ' + u);
+  const aq = soNum(rec.afterQc); if (aq > 0) bits.push('returned after QC ' + soRound(aq) + ' ' + u);
   return bits.join(' · ');
 }
 /** What a row says: its status words, tone and button. Pure. */
@@ -81421,6 +81422,7 @@ function soView(r) {
     const part = r.acc && soAccepted(r.acc) + soReturned(r.acc) + soRejected(r.acc) > 0;
     return { status: part ? 'Partly settled · ' + soRound(r.qty) + ' ' + r.unit + ' left' : 'To accept', tone: 'amb', action: 'Accept' };
   }
+  if (r.kind === 'retq') return { status: 'In store: ' + soRound(r.qty) + ' ' + r.unit + ' can go back', tone: 'grn', action: 'Return' };
   if (r.kind === 'issue') return { status: r.stat || 'Ready to issue', tone: 'blu', action: 'Issue' };
   return { status: soNum(r.received) > 0 ? 'Part received' : 'With karigar', tone: 'blu', action: 'Receive' };
 }
@@ -81431,7 +81433,7 @@ function soMoveInfo(mv) {
   if (mv.src === 'plan') return { activity: 'Fabric to PPC plan', from: 'PPC plan', stat: 'Issued', tone: 'blu' };
   if (mv.src === 'cut') return mv.qty < 0 ? { activity: 'Fabric to cutting', from: 'Cutting', stat: 'Issued', tone: 'blu' } : { activity: 'Cut pieces', from: 'Cutting master', stat: 'Cut', tone: 'grn' };
   if (mv.src === 'waste') return { activity: 'Waste back from cutting', from: 'Cutting', stat: 'Back', tone: 'amb' };
-  if (mv.kind === 'RETURN') return { activity: 'Returned to printer', from: 'To · ' + (mv.printer || 'printer'), stat: 'Returned', tone: 'amb' };
+  if (mv.kind === 'RETURN') return { activity: /after qc/i.test(String(mv.remark || '')) ? 'Returned to printer after QC' : 'Returned to printer', from: 'To · ' + (mv.printer || 'printer'), stat: 'Returned', tone: 'amb' };
   if (mv.kind === 'OUT') return { activity: m ? 'Fabric issue' : 'Pieces out', from: 'Store', stat: 'Issued', tone: 'blu' };
   if (mv.kind === 'OPENING') return { activity: 'Opening stock', from: 'Store', stat: 'Opening', tone: 'grn' };
   if (mv.kind === 'ADJUST') return { activity: 'Correction', from: 'Store', stat: 'Corrected', tone: 'amb' };
@@ -81501,6 +81503,25 @@ function soBuild(src, o) {
     rows.stock.push({ kind: 'stock', key: z.key, at: z.last || '', day: soDayOf(z.last), activity: z.unit === 'm' ? 'Printed cloth' : 'Printed pieces', order: '', ref: up(z.sku),
       material: z.name || [z.fabric, z.colour].filter(Boolean).join(' · ') || up(z.sku), qty: +z.qty, unit: z.unit === 'm' ? 'm' : 'pcs', from: 'In store', fabric: z.fabric || '', colour: z.colour || '', sku: up(z.sku) });
   });
+  /* ACCEPTED DELIVERIES THE STORE CAN STILL SEND BACK (Ravi, 30 Nov: "QC check karne ke baad pata chalta hai ki fabric reject hai, to baad me bhi return kar sakte hain"): every printer
+   * receipt of the last 30 days that still has some of it in the store: what the receipt counted into the store (the accepted quantity when the gate is on), less what was already returned against it. */
+  rows.retq = [];
+  {
+    const back = {}; (src.moves || []).forEach(mv => { if (mv && mv.kind === 'RETURN' && mv.ref) back[mv.ref] = (back[mv.ref] || 0) + Math.abs(+mv.qty || 0); });
+    const since = soFrom(o.today, '30');
+    (src.moves || []).forEach(mv => {
+      if (!mv || mv.src !== 'printer' || !(+mv.qty > 0)) return;
+      const day = mv.date ? (iso(mv.date) || soDayOf(mv.date)) : dayOf(mv.at);
+      if (since && (!day || day < since)) return;
+      const done = back[mv.id] || 0, left = soRound(+mv.qty - done); if (!(left > 0.001)) return;
+      const unit = mv.unit === 'pcs' ? 'pcs' : 'm';
+      rows.retq.push({ kind: 'retq', key: mv.id, at: mv.at || '', day, activity: unit === 'm' ? 'Printed fabric in store' : 'Printed pieces in store', order: mv.orderNo || mv.remark || '', ref: mv.challan || '',
+        material: unit === 'pcs' ? up(mv.sku) : [mv.fabric, mv.colour].filter(Boolean).join(' · '), qty: left, counted: +mv.qty, returned: soRound(done), unit,
+        from: 'Printer · ' + (mv.printer || ''), acc: accOf(mv.id), fabric: mv.fabric || '', colour: mv.colour || '', sku: up(mv.sku) });
+    });
+    rows.retq.sort((x, y) => String(y.at).localeCompare(String(x.at)));
+    rows.retq = rows.retq.slice(0, 60);
+  }
   /* HISTORY: what the store settled (accepted, returned, rejected) + every movement of the store + every karigar issue and receipt */
   Object.keys(acc).forEach(k => {
     const a = acc[k]; if (!a || typeof a !== 'object') return;
@@ -81544,7 +81565,7 @@ function soBuild(src, o) {
   rows.stock.sort((a, b) => (a.qty < 0 ? 0 : 1) - (b.qty < 0 ? 0 : 1) || a.unit.localeCompare(b.unit) || String(a.material).localeCompare(String(b.material)));
   rows.hist.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   rows.krecv.sort((a, b) => String(a.day).localeCompare(String(b.day)));
-  const counts = { print: rows.print.length, cut: rows.cut.length, accept: rows.print.length + rows.cut.length, issue: rows.issue.length, krecv: rows.krecv.length, jobwork: rows.issue.length, hist: rows.hist.length, stock: rows.stock.length };
+  const counts = { print: rows.print.length, cut: rows.cut.length, accept: rows.print.length + rows.cut.length, issue: rows.issue.length, krecv: rows.krecv.length, jobwork: rows.issue.length, hist: rows.hist.length, stock: rows.stock.length, retq: rows.retq.length };
   Object.keys(rows).forEach(k => { rows[k] = rows[k].filter(hit); });
   return { rows, kpi, counts };
 }
@@ -81596,6 +81617,8 @@ function stCss() {
   #soWrap .so-btn.rec{background:#E6F4EC;border:1px solid #C5E3D1;color:#1F6B45}
   #soWrap .so-btn.pri{background:#2F5D8C;border:1px solid #2F5D8C;color:#fff}
   #soWrap .so-btn.plain{background:#fff;border:1px solid #D5DCE5;color:#17202B}
+  #soWrap .so-btn.warn{background:#FFF4E5;border:1px solid #F2D4A6;color:#8A4B08}
+  #soWrap .so-btn.mini{font-size:13px;padding:6px 12px;min-height:34px;border-radius:10px}
   #soWrap .so-empty{padding:26px;text-align:center;color:#5A6472}
   #soWrap .so-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
   #soWrap .so-gate{background:#fff;border:1px solid #E6EBF1;border-radius:14px;padding:12px 18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:14px}
@@ -81645,7 +81668,7 @@ function soSource() {
   try { avail = soAvailLines(); } catch (e) { avail = []; }
   return { vlog, cut: PT.cut || [], base: PT.base || [], ready, stock, moves, avail, held: stCutHeldMap() };
 }
-const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: '7', from: ($('fbD1') || {}).value || '', to: ($('fbD2') || {}).value || '', acc: ST_ACC || {}, gate: { on: stGateOn(), from: stGateFrom() }, q,
+const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: '7', from: SOP.tab === 'accept' ? '' : ($('fbD1') || {}).value || '', to: SOP.tab === 'accept' ? '' : ($('fbD2') || {}).value || '', acc: ST_ACC || {}, gate: { on: stGateOn(), from: stGateFrom() }, q: SOP.tab === 'accept' ? '' : q,
   iso: at => (typeof ptIsoDate === 'function' ? ptIsoDate(at) : '') || '' });
 
 /** The Job Work pane, moved into the Store window while its tab is open — the same element, so its ids, handlers and renders keep working. */
@@ -81672,7 +81695,7 @@ function stJwRelease() {
 /** Which parts of the Fabric window each tab shows. */
 function stLayout(tab) {
   const fab = tab === 'fabric', jw = tab === 'jobwork', show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
-  show('stToolCard', true); show('stTableCard', fab); show('fbKpis', fab); show('fbMsg', fab);
+  show('stToolCard', tab !== 'accept'); show('stTableCard', fab); show('fbKpis', fab); show('fbMsg', fab);
   if ($('soWrap')) $('soWrap').classList.toggle('hide', fab);
   if ($('stJwHost') && !jw) $('stJwHost').classList.add('hide');
 }
@@ -81714,13 +81737,14 @@ function soRowHtml(r) {
   const cls = v.action === 'Receive' ? 'rec' : v.action === 'View' ? 'plain' : 'pri';
   const sub = r.kind === 'hist' ? (soAgo(r.at) || r.day || '') + (r.by ? ' · ' + soWho(r.by) : '')
     : r.kind === 'print' ? 'Received ' + soAgo(r.at) + (r.acc ? ' · ' + soAccWords(r.acc, r.unit) : '') : r.kind === 'cut' ? 'Added ' + soAgo(r.at) + (r.acc ? ' · ' + soAccWords(r.acc, r.unit) : '')
-    : r.kind === 'krecv' ? 'Issued ' + (r.day || '') : r.avail ? (r.stat || 'Pieces available') : 'Ready to issue';
-  const qtyNote = (r.kind === 'print' || r.kind === 'cut') && r.recorded != null && r.recorded !== r.qty ? `<div class="so-s">of ${esc(nf(r.recorded))} ${esc(r.unit)}</div>` : '';
+    : r.kind === 'retq' ? 'Came ' + (r.day || '') + (r.acc ? ' · ' + soAccWords(r.acc, r.unit) : '') : r.kind === 'krecv' ? 'Issued ' + (r.day || '') : r.avail ? (r.stat || 'Pieces available') : 'Ready to issue';
+  const settle = r.kind === 'print' || r.kind === 'cut';
+  const qtyNote = r.kind === 'retq' ? `<div class="so-s">${esc(nf(r.counted))} counted${r.returned ? ' · ' + esc(nf(r.returned)) + ' back' : ''}</div>` : (r.kind === 'print' || r.kind === 'cut') && r.recorded != null && r.recorded !== r.qty ? `<div class="so-s">of ${esc(nf(r.recorded))} ${esc(r.unit)}</div>` : '';
   return `<tr><td><b>${esc(r.activity)}</b><div class="so-s">${esc(sub)}</div></td>`
     + `<td><b>${esc(r.order || '—')}</b><div class="so-m">${esc(r.ref)}</div></td>`
     + `<td>${esc(r.material)}${r.kind === 'hist' && r.note ? `<div class="so-s">${esc(r.note)}</div>` : ''}</td><td><b${r.qty < 0 ? ' style="color:#9B2C2C"' : ''}>${esc(nf(r.qty))} ${esc(r.unit)}</b>${qtyNote}${r.kind === 'krecv' && r.received ? `<div class="so-s">${esc(nf(r.received))} back of ${esc(nf(r.issued))}</div>` : ''}</td>`
     + `<td>${esc(r.from)}</td><td><span class="so-pill ${v.tone}">${esc(v.status)}</span></td>`
-    + `<td>${v.action ? `<button type="button" class="so-btn ${cls}" data-so-act="${esc(v.action)}" data-so-kind="${esc(r.kind)}" data-so-key="${esc(r.kind === 'hist' && r.accKey ? r.accKey : r.key)}"${can ? '' : ' disabled title="Only store users can do this"'}>${esc(v.action)}</button>` : ''}</td></tr>`;
+    + `<td>${settle ? ['Accept', 'Part', 'Return', 'Reject'].map(a => `<button type="button" class="so-btn mini ${a === 'Accept' ? 'pri' : a === 'Reject' ? 'warn' : 'plain'}" data-so-act="${a}" data-so-kind="${esc(r.kind)}" data-so-key="${esc(r.key)}"${can ? '' : ' disabled title="Only store users can do this"'}>${a}</button>`).join(' ') : v.action ? `<button type="button" class="so-btn ${cls}" data-so-act="${esc(v.action)}" data-so-kind="${esc(r.kind)}" data-so-key="${esc(r.kind === 'hist' && r.accKey ? r.accKey : r.key)}"${can ? '' : ' disabled title="Only store users can do this"'}>${esc(v.action)}</button>` : ''}</td></tr>`;
 }
 function soTableHtml(list, empty) {
   if (!list.length) return `<div class="so-empty">${ST_ACC === null || STORE.rows === null ? 'Reading the store…' : esc(empty)}</div>`;
@@ -81746,10 +81770,11 @@ function soRender(b) {
   const tail = `<div class="so-s">${dated ? 'Showing the dates chosen above.' : 'History shows the last 7 days: pick From / To above for other dates.'}${STORE.at ? ' Read live · ' + esc(STORE.at) : ''}</div>`;
   if (SOP.tab === 'accept') {
     w.innerHTML = `<div class="so-kpis">${soKpi('Printed fabric to accept', nf(b.kpi.printPending), '#C2405A', 'Challans waiting' + (b.kpi.printM ? ' · ' + nf(b.kpi.printM) + ' m' : ''))}${soKpi('Raw cutting to accept', nf(b.kpi.cutPending), '#B7791F', 'Cutting master entries')}`
-      + `${soKpi('Accepted today', nf(b.kpi.acceptedToday), '#2E7D5B', 'Deliveries settled')}${soKpi('Ready for Job Work', nf(b.kpi.ready), '#2F5D8C', 'Accepted pieces and no-cut items')}</div>`
+      + `${soKpi('Accepted today', nf(b.kpi.acceptedToday), '#2E7D5B', 'Deliveries settled')}</div>`
       + soGateHtml()
       + soSection('Printed fabric from the printers', 'Accept all, part, return or reject', `<div id="soListPrint">${soTableHtml(b.rows.print, 'Nothing is waiting from the printers.')}</div>`)
-      + soSection('Raw cutting from the cutting master', 'Accepted pieces move to Job Work', `<div id="soListCut">${soTableHtml(b.rows.cut, 'No cutting is waiting for acceptance.')}</div>`) + tail;
+      + soSection('Raw cutting from the cutting master', 'Accepted pieces move to Job Work', `<div id="soListCut">${soTableHtml(b.rows.cut, 'No cutting is waiting for acceptance.')}</div>`)
+      + soSection('Accepted deliveries: return after QC', 'cloth or pieces already in the store that QC found bad: send them back to the printer', `<div id="soListRetq">${soTableHtml(b.rows.retq, 'Nothing from the last 30 days is left to return.')}</div>`) + tail;
     return;
   }
   if (SOP.tab === 'hist') {
@@ -81765,12 +81790,12 @@ function soRender(b) {
 }
 function soFind(kind, key) {
   const b = soBuildNow('');
-  return [].concat(b.rows.print, b.rows.stock, b.rows.cut, b.rows.issue, b.rows.krecv, b.rows.hist).find(r => r.kind === kind && (String(r.key) === String(key) || String(r.accKey) === String(key))) || null;
+  return [].concat(b.rows.print, b.rows.stock, b.rows.cut, b.rows.issue, b.rows.krecv, b.rows.retq, b.rows.hist).find(r => r.kind === kind && (String(r.key) === String(key) || String(r.accKey) === String(key))) || null;
 }
 function soSay(msg) { try { alert(msg); } catch (e) { /* no dialog */ } }
 
 /** ACCEPT: what the store settles of a delivery — accept all, accept part, return, reject (quantities add up over visits). Nothing is counted into the stock except what is accepted. */
-function soAcceptOpen(r) {
+function soAcceptOpen(r, mode) {
   if (!ptCanEdit()) return soSay('Only store users can accept.');
   const cut = r.kind === 'cut', u = r.unit, left = r.qty, recorded = r.recorded != null ? r.recorded : r.qty, back = cut ? 'the cutting master' : 'the printer', rec0 = ST_ACC && ST_ACC[soKey(r.key)] || null;
   const gate = stGateOn() && r.day >= stGateFrom();
@@ -81781,10 +81806,10 @@ function soAcceptOpen(r) {
       ? (cut ? 'Only the accepted pieces can be issued to a karigar.' : 'Only the accepted quantity goes into the store. Returned and rejected quantities never enter it.')
       : 'The gate is off: this was counted when it was received, so this only records what the store checked.'),
     fields: [
-      { key: 'action', label: 'What happened', type: 'select', value: 'all', options: [['all', 'Accept all'], ['part', 'Accept part'], ['return', 'Return to ' + back], ['reject', 'Reject']] },
-      { key: 'accepted', label: 'Accepted (' + u + ')', type: 'number', step: 'any', min: 0, value: left },
-      { key: 'returned', label: 'Returned to ' + back + ' (' + u + ')', type: 'number', step: 'any', min: 0, value: '' },
-      { key: 'rejected', label: 'Rejected (' + u + ')', type: 'number', step: 'any', min: 0, value: '' },
+      { key: 'action', label: 'What happened', type: 'select', value: ({ Part: 'part', Return: 'return', Reject: 'reject' })[mode] || 'all', options: [['all', 'Accept all'], ['part', 'Accept part'], ['return', 'Return to ' + back], ['reject', 'Reject']] },
+      { key: 'accepted', label: 'Accepted (' + u + ')', type: 'number', step: 'any', min: 0, value: (!mode || mode === 'Accept') ? left : '' },
+      { key: 'returned', label: 'Returned to ' + back + ' (' + u + ')', type: 'number', step: 'any', min: 0, value: mode === 'Return' ? left : '' },
+      { key: 'rejected', label: 'Rejected (' + u + ')', type: 'number', step: 'any', min: 0, value: mode === 'Reject' ? left : '' },
       { key: 'note', label: 'Note (needed to return or reject)', span: true, value: '' },
     ],
     saveLabel: 'Save',
@@ -81811,6 +81836,50 @@ function soAcceptOpen(r) {
     const set = (a, rt, rj) => { $('ptf_accepted').value = a; $('ptf_returned').value = rt; $('ptf_rejected').value = rj; };
     const x = sel.value; if (x === 'all') set(left, '', ''); else if (x === 'part') set('', '', ''); else if (x === 'return') set('', left, ''); else set('', '', left);
   });
+}
+/** RETURN AFTER ACCEPT (QC found the cloth bad later). list: [{ key (the receipt), qty (left in store), unit, material, ref (challan), order, from }]. Writes the store's own RETURN entry
+ *  (stReturnSave: out of the shelf, against this receipt, never more than is left of it) and notes who / when / why on the acceptance record, so History shows it. */
+function soReturnOpen(list) {
+  if (!ptCanEdit()) return soSay('Only store users can return goods.');
+  list = (list || []).filter(x => x && x.qty > 0.001); if (!list.length) return soSay('Nothing from a printer is left in the store to return.');
+  const byKey = k => list.find(x => String(x.key) === String(k)) || list[0], one = list.length === 1, f = list[0];
+  const lbl = x => [x.material, x.ref, x.order].filter(Boolean).join(' · ') + ' (' + nf(x.qty) + ' ' + x.unit + ' can go back)';
+  ptOpenDialog({
+    title: 'Return to printer after QC', subtitle: one ? lbl(f) : 'Pick the delivery',
+    note: 'It goes out of the store and is recorded against this printer, challan and order, and on the acceptance record, so History shows it as returned after QC. Never more than is left of that delivery.',
+    fields: [
+      one ? { key: 'dl', label: 'Delivery', value: lbl(f) + ' · ' + f.from, readonly: true, span: true }
+        : { key: 'dl', label: 'Delivery', type: 'select', value: f.key, options: list.map(x => [x.key, lbl(x) + ' · ' + x.from]), span: true },
+      { key: 'qty', label: 'How many go back', type: 'number', step: 'any', min: 0, value: f.qty },
+      { key: 'date', label: 'Date', type: 'date', value: attToday() },
+      { key: 'reason', label: 'Why (what QC found)', value: '', span: true },
+    ],
+    saveLabel: 'Return to printer',
+    onSave: async v => {
+      const x = one ? f : byKey(v.dl), mv = stMoves().find(m => m.src === 'printer' && String(m.id) === String(x.key));
+      if (!mv) return 'That delivery is not on the list any more - press Refresh.';
+      const reason = String(v.reason || '').trim(), qty = parseFloat(v.qty);
+      if (!reason) return 'Write what QC found, so the printer can be told.';
+      const err = await stReturnSave(mv, { qty, reason: 'After QC · ' + reason, date: v.date });
+      if (err) return err;
+      const rec0 = ST_ACC && ST_ACC[soKey(x.key)];
+      if (rec0) {
+        const at = new Date().toISOString(), rec = Object.assign({}, rec0, { afterQc: soRound(soNum(rec0.afterQc) + qty), log: (rec0.log || []).concat([{ at, by: ME.email || '', afterQc: qty, note: reason }]) });
+        try { await ptPut('pt_storeAccept/' + soKey(x.key), rec); ST_ACC = Object.assign({}, ST_ACC || {}, { [soKey(x.key)]: rec }); } catch (e) { /* the return itself is saved; the note on the record is not essential */ }
+      }
+      renderFab();
+      return '';
+    },
+  });
+  const sel = $('ptf_dl');
+  if (sel) sel.addEventListener('change', () => { const x = byKey(sel.value); if ($('ptf_qty')) $('ptf_qty').value = x.qty; });
+}
+/** From a Printed Fabric row: the deliveries of that cloth (or pieces) that can still go back. */
+function soReturnFromRow(key) {
+  const b = soBuildNow('');
+  const list = (b.rows.retq || []).filter(x => stKey(x) === key);
+  if (!list.length) return soSay('No delivery from a printer in the last 30 days has any of this left to return.');
+  soReturnOpen(list);
 }
 function soViewOpen(r) {
   const a = r.acc || {};
@@ -81994,7 +82063,8 @@ function soFabricIssue(pre) {
 async function soAct(kind, key, act) {
   const r = soFind(kind, key); if (!r) return soSay('That row is not on the list any more - press Refresh.');
   if (act === 'View') return soViewOpen(r);
-  if (kind === 'print' || kind === 'cut') return soAcceptOpen(r);
+  if (kind === 'print' || kind === 'cut') return soAcceptOpen(r, act);
+  if (kind === 'retq') return soReturnOpen([r]);
   if (kind === 'stock') {
     if (r.unit === 'm') return soFabricIssue({ fabric: r.fabric, colour: r.colour });
     return soIssueTo({ sku: r.sku });
@@ -82020,6 +82090,8 @@ if ($('stTabs')) $('stTabs').addEventListener('click', e => {
 if ($('fbTable')) $('fbTable').addEventListener('click', e => {
   const f = e.target.closest ? e.target.closest('[data-so-fab]') : null;
   if (f) { const z = (soSource().stock || []).find(x => x.key === f.getAttribute('data-so-fab')); if (z) soFabricIssue({ fabric: z.fabric, colour: z.colour }); return; }
+  const rt = e.target.closest ? e.target.closest('[data-so-ret]') : null;
+  if (rt) { soReturnFromRow(rt.getAttribute('data-so-ret')); return; }
   const p = e.target.closest ? e.target.closest('[data-so-pcs]') : null;
   if (p) soIssueTo({ sku: p.getAttribute('data-so-pcs') });
 });
