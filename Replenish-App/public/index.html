@@ -81302,6 +81302,14 @@ function recipeApplyPlan(rows) {
  * line or a cutting entry that has no such record yet. A raw-cutting line is "ready to issue" once its cutting entries are accepted.
  * Whoever made the Cutting Data entry is the "cutting master" — no new login.
  *
+ * (30 Nov, Ravi, second round)
+ *   Printed receive      - ALL the printed fabric in the store (cloth by fabric + colour, pieces by SKU), the deliveries still to accept on top; each cloth row has a Fabric issue button.
+ *   Fabric issue         - printed cloth out to cutting: the store's own OUT entry (pt_storeLedger, the same one "+ Store entry" writes), with the order and who it goes to in its remark.
+ *   Karigar issue        - the flow's Raw cutting in store PLUS every order line Job Work itself lets you issue (cut pieces, and items whose master says cutting is not required),
+ *                          worked out by the same rules (bdOrdersFor / bdPrintedBackErr), so the figures match Job Work. A "Custom order issue" button opens the same form with Custom Order ticked.
+ *   History              - everything: accepted deliveries, every store movement (receives, fabric issues, cutting, returns, corrections), karigar issues and karigar receipts.
+ *   Every issue and receive is made here, writing the same records Job Work writes (pt_baseData, with its zipper and ruffle locks); nothing depends on the Job Work menu entry.
+ *
  * A NEW LIST: pt_storeAccept must be in the database rules and in Supabase core.sy_list before this goes live (until then a save is refused
  * on the live ERP; on the UAT preview saves stay in the browser). */
 
@@ -81327,17 +81335,34 @@ function soAgo(at, now) {
 }
 /** What a row says: its status words, tone and button. Pure. */
 function soView(r) {
+  if (r.kind === 'stock') return r.qty < 0 ? { status: 'Below zero', tone: 'red', action: r.unit === 'm' ? 'Fabric issue' : 'Issue' } : { status: 'In store', tone: 'grn', action: r.unit === 'm' ? 'Fabric issue' : 'Issue' };
+  if (r.kind === 'hist' && !r.acc) return { status: r.stat || 'Done', tone: r.tone || 'grn', action: '' };
   if (r.acc) {
     const sh = +r.acc.short || 0;
     return sh > 0 ? { status: 'Short ' + sh + ' ' + r.unit, tone: 'red', action: 'View' } : { status: 'Accepted', tone: 'grn', action: 'View' };
   }
   if (r.kind === 'print') return { status: 'Pending receive', tone: 'amb', action: 'Receive' };
   if (r.kind === 'cut') return { status: 'Accept', tone: 'amb', action: 'Review' };
-  if (r.kind === 'issue') return { status: 'Ready to issue', tone: 'blu', action: 'Issue' };
+  if (r.kind === 'issue') return { status: r.stat || 'Ready to issue', tone: 'blu', action: 'Issue' };
   return { status: (+r.received || 0) > 0 ? 'Part received' : 'With karigar', tone: 'blu', action: 'Receive' };
 }
+/** What a store movement is called in History: its words, status and tone (a movement is never a button). */
+function soMoveInfo(mv) {
+  const m = mv.unit === 'm';
+  if (mv.src === 'printer') return { activity: m ? 'Printed fabric received' : 'Printed pieces received', from: 'Printer · ' + (mv.printer || ''), stat: 'Received', tone: 'grn' };
+  if (mv.src === 'plan') return { activity: 'Fabric to PPC plan', from: 'PPC plan', stat: 'Issued', tone: 'blu' };
+  if (mv.src === 'cut') return mv.qty < 0 ? { activity: 'Fabric to cutting', from: 'Cutting', stat: 'Issued', tone: 'blu' } : { activity: 'Cut pieces', from: 'Cutting master', stat: 'Cut', tone: 'grn' };
+  if (mv.src === 'waste') return { activity: 'Waste back from cutting', from: 'Cutting', stat: 'Back', tone: 'amb' };
+  if (mv.kind === 'RETURN') return { activity: 'Returned to printer', from: 'To · ' + (mv.printer || 'printer'), stat: 'Returned', tone: 'amb' };
+  if (mv.kind === 'OUT') return { activity: m ? 'Fabric issue' : 'Pieces out', from: 'Store', stat: 'Issued', tone: 'blu' };
+  if (mv.kind === 'OPENING') return { activity: 'Opening stock', from: 'Store', stat: 'Opening', tone: 'grn' };
+  if (mv.kind === 'ADJUST') return { activity: 'Correction', from: 'Store', stat: 'Corrected', tone: 'amb' };
+  return { activity: 'Taken in by hand', from: 'Store', stat: 'In', tone: 'grn' };
+}
 /**
- * The lists' data. src: { vlog (flowVlogRows), cut (Cutting Data), ready ([{ key, orderNo, sku, item, pcs, x }]), base (Job Work register) };
+ * The lists' data. src: { vlog (flowVlogRows), cut (Cutting Data), ready ([{ key, orderNo, sku, item, pcs, x }]), base (Job Work register),
+ * stock ([{ key, unit, sku, fabric, colour, name, qty, last }]: every printed cloth / pieces balance of the store), moves (stMoves()),
+ * avail ([{ orderNo, sku, item, pcs, cutReq }]: order lines Job Work lets you issue) };
  * o: { today, win, from, to, acc ({ <soKey>: record }), q, iso (a date reader), now }. A typed From / To wins over the window.
  * Returns { rows: { print, cut, issue, krecv, hist }, kpi, counts }.
  */
@@ -81348,7 +81373,7 @@ function soBuild(src, o) {
   const accOf = k => acc[soKey(k)] || null;
   const q = String(o.q || '').toLowerCase().trim();
   const hit = r => !q || [r.order, r.ref, r.material, r.from, r.activity].join(' ').toLowerCase().indexOf(q) >= 0;
-  const rows = { print: [], cut: [], issue: [], krecv: [], hist: [] };
+  const rows = { print: [], stock: [], cut: [], issue: [], krecv: [], hist: [] };
   const blocked = new Set(), up = s => String(s || '').trim().toUpperCase();
   (src.vlog || []).forEach(v => {
     if (!v || v.test || !(+v.qty > 0)) return;
@@ -81376,11 +81401,42 @@ function soBuild(src, o) {
     rows.issue.push({ kind: 'issue', key: z.key, at: '', day: '', activity: 'Karigar issue', order: z.orderNo || '', ref: up(z.sku), material: z.item || up(z.sku),
       qty: +z.pcs, unit: 'pcs', from: 'To · choose karigar', x: z.x || null });
   });
+  /* every order line Job Work itself lets a karigar be issued (cut pieces, or no cutting needed), that the flow's Raw cutting in store does not already list */
+  const listed = new Set(rows.issue.map(r => up(r.order) + '|' + up(r.ref)));
+  (src.avail || []).forEach(z => {
+    if (!z || !(+z.pcs > 0)) return;
+    const k = up(z.orderNo) + '|' + up(z.sku);
+    if (listed.has(k) || blocked.has(k)) return;
+    listed.add(k);
+    rows.issue.push({ kind: 'issue', key: 'avail/' + k, at: '', day: '', activity: 'Karigar issue', order: z.orderNo || '', ref: up(z.sku), material: z.item || up(z.sku),
+      qty: +z.pcs, unit: 'pcs', from: 'To · choose karigar', stat: z.cutReq === false ? 'No cutting needed' : 'Cut pieces available', x: null, avail: true });
+  });
+  /* ALL the printed fabric in the store (not only deliveries still to accept): cloth by fabric + colour, pieces by SKU */
+  (src.stock || []).forEach(z => {
+    if (!z || !(Math.abs(+z.qty) > 0.001)) return;
+    rows.stock.push({ kind: 'stock', key: z.key, at: z.last || '', day: soDayOf(z.last), activity: z.unit === 'm' ? 'Printed cloth' : 'Printed pieces', order: '', ref: up(z.sku),
+      material: z.name || [z.fabric, z.colour].filter(Boolean).join(' · ') || up(z.sku), qty: +z.qty, unit: z.unit === 'm' ? 'm' : 'pcs', from: 'In store', fabric: z.fabric || '', colour: z.colour || '', sku: up(z.sku) });
+  });
+  /* HISTORY: what the store accepted (above) + every movement of the store + every karigar issue and receipt */
+  (src.moves || []).forEach(mv => {
+    if (!mv || mv.src === 'jobwork' || !(Math.abs(+mv.qty) > 0)) return;
+    const day = mv.date ? (iso(mv.date) || soDayOf(mv.date)) : dayOf(mv.at); if (!inWin(day)) return;
+    const w = soMoveInfo(mv), rm = String(mv.remark || '');
+    rows.hist.push({ kind: 'hist', key: 'mv/' + (mv.id || mv.at), at: mv.at || '', day, activity: w.activity, order: mv.orderNo || ((rm.match(/\b[A-Z]{2,5}-\d[\w-]*/) || [''])[0]), ref: up(mv.sku || ''),
+      material: mv.unit === 'm' ? [mv.fabric, mv.colour].filter(Boolean).join(' · ') : up(mv.sku), qty: Math.abs(+mv.qty), unit: mv.unit === 'm' ? 'm' : 'pcs', from: w.from, stat: w.stat, tone: w.tone, note: rm, by: mv.who || '' });
+  });
   let issuedToday = 0;
   (src.base || []).forEach(b => {
     if (!b || /^TEST-/.test(String(b.orderNo || ''))) return;
     if (o.today && dayOf(b.addedAt) === o.today) issuedToday += parseFloat(b.issuePieces) || 0;
     const iss = parseFloat(b.issuePieces) || 0, rec = parseFloat(b.receivedPieces) || 0, rej = parseFloat(b.rejectionPieces) || 0;
+    const label = [b.articleSubtype, b.color, b.size].filter(Boolean).join(' · ') || up(b.sku), who = b.empName || 'karigar';
+    const iday = dayOf(b.issueDate || b.addedAt);
+    if (iss > 0 && inWin(iday)) rows.hist.push({ kind: 'hist', key: 'ki/' + b.id, at: b.addedAt || b.issueDate || '', day: iday, activity: 'Karigar issue', order: b.orderNo || '', ref: up(b.sku), material: label,
+      qty: iss, unit: 'pcs', from: 'To · ' + who, stat: 'Issued', tone: 'blu', by: b.addedBy || '' });
+    const rcs = Array.isArray(b.receipts) && b.receipts.length ? b.receipts : (rec > 0 ? [{ at: b.receivingDate || b.addedAt, qty: rec }] : []);
+    rcs.forEach((x, i) => { const rd = dayOf(x && x.at); if (x && +x.qty > 0 && inWin(rd)) rows.hist.push({ kind: 'hist', key: 'kr/' + b.id + '/' + i, at: String(x.at || ''), day: rd, activity: 'Karigar receive', order: b.orderNo || '',
+      ref: up(b.sku), material: label, qty: +x.qty, unit: 'pcs', from: 'From · ' + who, stat: 'Received', tone: 'grn', by: b.addedBy || '' }); });
     const left = iss - rec - rej;
     if (b.frozen || !(left > 0)) return;
     rows.krecv.push({ kind: 'krecv', key: b.id, at: b.addedAt || '', day: dayOf(b.issueDate || b.addedAt), activity: 'Karigar receive', order: b.orderNo || '', ref: up(b.sku),
@@ -81389,14 +81445,16 @@ function soBuild(src, o) {
   const kpi = { printPending: new Set(rows.print.map(r => r.ref)).size, cutPending: rows.cut.length, ready: rows.issue.length, issuedToday: Math.round(issuedToday) };
   const newest = (a, b) => String(b.at).localeCompare(String(a.at));
   rows.print.sort(newest); rows.cut.sort(newest);
+  rows.stock.sort((a, b) => (a.qty < 0 ? 0 : 1) - (b.qty < 0 ? 0 : 1) || a.unit.localeCompare(b.unit) || String(a.material).localeCompare(String(b.material)));
   rows.hist.sort((a, b) => String((b.acc && b.acc.at) || b.at).localeCompare(String((a.acc && a.acc.at) || a.at)));
   rows.krecv.sort((a, b) => String(a.day).localeCompare(String(b.day)));
-  const counts = { print: rows.print.length, cut: rows.cut.length, issue: rows.issue.length, krecv: rows.krecv.length, hist: rows.hist.length };
+  const counts = { print: rows.print.length, cut: rows.cut.length, issue: rows.issue.length, krecv: rows.krecv.length, hist: rows.hist.length, stock: rows.stock.length };
   Object.keys(rows).forEach(k => { rows[k] = rows[k].filter(hit); });
   return { rows, kpi, counts };
 }
 /** The rows of the activity lists together, in the order they read. */
 function soTabRows(rows, tab) {
+  if (tab === 'print') return [].concat(rows.print, rows.stock || []);   // the deliveries to accept first, then everything in the store
   return tab === 'all' ? [].concat(rows.print, rows.cut, rows.issue, rows.krecv) : (rows[tab] || []);
 }
 /* SO-PURE-END */
@@ -81435,19 +81493,53 @@ function stCss() {
   #soWrap .so-btn.pri{background:#2F5D8C;border:1px solid #2F5D8C;color:#fff}
   #soWrap .so-btn.plain{background:#fff;border:1px solid #D5DCE5;color:#17202B}
   #soWrap .so-empty{padding:34px;text-align:center;color:#5A6472}
+  #soWrap .so-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+  #soWrap .so-bar .so-btn{min-height:44px}
   @media (max-width:760px){#soWrap .so-list{overflow-x:auto}#soWrap table{min-width:900px}}`;
   document.head.appendChild(st);
 }
 
 /** Everything the lists read, as soBuild wants it. */
+/** Every order line Job Work itself lets a karigar be issued, by the same rules as its issue form (bdOrdersFor: ordered less issued, held down by cutting where cutting is required,
+ *  and bdPrintedBackErr for a printed line). Kept until the registers it reads change, because it is asked for several times a draw. */
+let SO_AV = { sig: null, rows: [] };
+function soAvailLines() {
+  if (typeof ordLines !== 'function' || typeof bdCutReq !== 'function' || typeof obIssueOfOrder !== 'function') return [];
+  const lines = ordLines(), sig = [lines, PT.base, PT.cut, PTG.press, typeof QC !== 'undefined' && QC ? QC.checks : null, typeof FLOW !== 'undefined' && FLOW ? FLOW.ppc : null, (PT.base || []).length];
+  if (SO_AV.sig && sig.every((x, i) => x === SO_AV.sig[i])) return SO_AV.rows;
+  const out = [];
+  lines.forEach(l => {
+    if (!l || !l.open || l.shopDoneAt || !(l.qty > 0)) return;
+    const no = l.orderNo, sku = l.sku;
+    if (/^TEST-/.test(no) || (typeof obIsLegacy === 'function' && obIsLegacy(no))) return;
+    const ordered = obOrderedQty(no, sku), used = obIssueOfOrder(no, sku), cutUsed = obIssueOfCut(no, sku), cutNet = obCutQty(no, sku);
+    const effCut = Math.max(cutNet, obPressQty(no, sku)), cutReq = bdCutReq(no, sku), legacy = /^LEG-/.test(no) && cutNet <= 0;
+    const byOrder = Math.max(0, ordered - used), byCut = (cutReq && !legacy) ? Math.max(0, effCut - cutUsed) : byOrder;
+    let left = Math.min(byOrder, byCut);
+    if (left > 0 && typeof bdPrintedBackErr === 'function') {
+      const e = bdPrintedBackErr(no, sku, used, left), m = String(e || '').match(/at most (\d+) more/);
+      if (m) left = Math.min(left, +m[1]); else if (e) left = 0;
+    }
+    if (left > 0) out.push({ orderNo: no, sku, item: [l.articleSubtype, l.color, l.size].filter(Boolean).join(' · ') || sku, pcs: left, cutReq });
+  });
+  SO_AV = { sig, rows: out };
+  return out;
+}
 function soSource() {
-  let vlog = [], ready = [];
+  let vlog = [], ready = [], stock = [], moves = [], avail = [];
   try { vlog = typeof flowVlogRows === 'function' ? flowVlogRows() : []; } catch (e) { vlog = []; }
   try {
     ready = typeof flowRows === 'function' && typeof flowInView === 'function'
       ? flowRows().filter(x => flowInView('raw', x.s)).map(x => ({ key: x.s.key, orderNo: x.r.orderNo, sku: obUC(x.r.sku), item: flowChItem(x.r), pcs: flowIssuable(x.r, x.s), x })) : [];
   } catch (e) { ready = []; }
-  return { vlog, cut: PT.cut || [], base: PT.base || [], ready };
+  try {
+    if (typeof stMoves === 'function' && typeof stBalances === 'function' && STORE.rows !== null) {
+      moves = stMoves().filter(Boolean);
+      stock = stBalances(moves).map(b => ({ key: b.key, unit: b.unit, sku: b.sku, fabric: b.fabric, colour: b.colour, name: b.name, qty: b.qty, last: b.last }));
+    }
+  } catch (e) { moves = []; stock = []; }
+  try { avail = soAvailLines(); } catch (e) { avail = []; }
+  return { vlog, cut: PT.cut || [], base: PT.base || [], ready, stock, moves, avail };
 }
 const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: '7', from: ($('fbD1') || {}).value || '', to: ($('fbD2') || {}).value || '', acc: SOP.acc || {}, q,
   iso: at => (typeof ptIsoDate === 'function' ? ptIsoDate(at) : '') || '' });
@@ -81498,6 +81590,11 @@ function stTabsHook() {
   const tab = SOP.tab;
   if (SOP.acc === null && !SOP.accBusy) soLoadAcc().then(() => renderFab());
   if (tab !== 'all' && tab !== 'jobwork' && STORE.rows === null && !STORE.busy) ensureStore(false);
+  /* Karigar issue / receive and History read the Job Work register (what is out, what came back): read it once if it is not here yet */
+  if (['issue', 'krecv', 'hist'].includes(tab) && PT.base === null && !SOP.baseTried && typeof ensurePbase === 'function') {
+    SOP.baseTried = true;
+    Promise.resolve().then(() => ensurePbase()).then(() => renderFab(), () => { /* the lists say what they have */ });
+  }
   const b = soBuildNow(($('fbQ') || {}).value || '');
   bar.innerHTML = stTabsHtml(SOP.acc === null ? null : b.counts);   // no numbers until it is known which deliveries were accepted
   stLayout(tab);
@@ -81511,15 +81608,16 @@ function stTabsHook() {
 const soKpi = (l, v, color, sub) => `<div class="so-card"><div class="l">${esc(l)}</div><div class="v" style="color:${color}">${v}</div><div class="l">${esc(sub)}</div></div>`;
 function soRowHtml(r) {
   const v = soView(r), can = ptCanEdit() || r.kind === 'issue' || r.kind === 'krecv';
-  const cls = v.action === 'Receive' ? 'rec' : v.action === 'View' ? 'plain' : 'pri';
+  const cls = v.action === 'Receive' ? 'rec' : v.action === 'View' ? 'plain' : v.action === 'Fabric issue' ? 'plain' : 'pri';
   const sub = r.acc ? 'Accepted ' + soAgo(r.acc.at) + (r.acc.by ? ' · ' + soWho(r.acc.by) : '')
     : r.kind === 'print' ? 'Received ' + soAgo(r.at) : r.kind === 'cut' ? 'Added ' + soAgo(r.at)
-    : r.kind === 'krecv' ? 'Issued ' + (r.day || '') : 'Ready to issue';
+    : r.kind === 'krecv' ? 'Issued ' + (r.day || '') : r.kind === 'stock' ? (r.at ? 'Last entry ' + soDayOf(r.at) : 'On the shelf')
+    : r.kind === 'hist' ? (soAgo(r.at) || r.day || '') + (r.by ? ' · ' + soWho(r.by) : '') : r.avail ? (r.stat || 'Pieces available') : 'Ready to issue';
   return `<tr><td><b>${esc(r.activity)}</b><div class="so-s">${esc(sub)}</div></td>`
     + `<td><b>${esc(r.order || '—')}</b><div class="so-m">${esc(r.ref)}</div></td>`
-    + `<td>${esc(r.material)}</td><td><b>${esc(nf(r.qty))} ${esc(r.unit)}</b>${r.kind === 'krecv' && r.received ? `<div class="so-s">${esc(nf(r.received))} back</div>` : ''}</td>`
+    + `<td>${esc(r.material)}${r.kind === 'hist' && r.note ? `<div class="so-s">${esc(r.note)}</div>` : ''}</td><td><b${r.qty < 0 ? ' style="color:#9B2C2C"' : ''}>${esc(nf(r.qty))} ${esc(r.unit)}</b>${r.kind === 'krecv' && r.received ? `<div class="so-s">${esc(nf(r.received))} back</div>` : ''}</td>`
     + `<td>${esc(r.from)}</td><td><span class="so-pill ${v.tone}">${esc(v.status)}</span></td>`
-    + `<td><button type="button" class="so-btn ${cls}" data-so-act="${esc(v.action)}" data-so-kind="${esc(r.kind)}" data-so-key="${esc(r.key)}"${can ? '' : ' disabled title="Only store users can do this"'}>${esc(v.action)}</button></td></tr>`;
+    + `<td>${v.action ? `<button type="button" class="so-btn ${cls}" data-so-act="${esc(v.action)}" data-so-kind="${esc(r.kind)}" data-so-key="${esc(r.key)}"${can ? '' : ' disabled title="Only store users can do this"'}>${esc(v.action)}</button>` : ''}</td></tr>`;
 }
 function soListHtml(b) {
   const list = soTabRows(b.rows, SOP.tab);
@@ -81527,6 +81625,16 @@ function soListHtml(b) {
   const shown = list.slice(0, SO_MAX_ROWS);
   return `<table><thead><tr><th>Activity</th><th>Order / Challan</th><th>Material</th><th>Qty</th><th>From</th><th>Status</th><th>Action</th></tr></thead><tbody>${shown.map(soRowHtml).join('')}</tbody></table>`
     + (list.length > shown.length ? `<div class="so-empty">${nf(shown.length)} of ${nf(list.length)} shown — narrow the dates or search.</div>` : '');
+}
+/** The buttons above a list: Fabric issue on Printed receive, Custom order issue / Issue on Karigar issue. */
+function soBarHtml(b) {
+  const can = ptCanEdit() || stJwOk();
+  if (SOP.tab === 'print') return `<div class="so-bar"><span class="so-s">${nf(b.counts.print)} delivery line(s) to accept · ${nf(b.counts.stock || 0)} item(s) in the store</span>`
+    + `<button type="button" class="so-btn pri" data-so-go="fabissue"${ptCanEdit() ? '' : ' disabled title="Only store users can issue fabric"'}>+ Fabric issue</button></div>`;
+  if (SOP.tab === 'issue') return `<div class="so-bar"><span class="so-s">${nf(b.counts.issue)} line(s): cut pieces, and items that need no cutting (the same lines the Job Work form lets you issue)</span>`
+    + `<span style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="so-btn plain" data-so-go="issue"${can ? '' : ' disabled'}>+ Issue to karigar</button>`
+    + `<button type="button" class="so-btn pri" data-so-go="custom"${can ? '' : ' disabled'}>+ Custom order issue</button></span></div>`;
+  return '';
 }
 /** The four cards and the list of the open tab, drawn in #soWrap. */
 function soRender(b) {
@@ -81536,13 +81644,14 @@ function soRender(b) {
   const dated = !!(($('fbD1') || {}).value || ($('fbD2') || {}).value);
   w.innerHTML = `<div class="so-kpis">${soKpi('Printed fabric pending', nf(b.kpi.printPending), '#C2405A', 'Challans waiting for receive')}${soKpi('Raw cutting to accept', nf(b.kpi.cutPending), '#B7791F', 'Cutting master entries pending')}`
     + `${soKpi('Ready for karigar issue', nf(b.kpi.ready), '#2F5D8C', 'Cutting lines to issue')}${soKpi('Issued today', nf(b.kpi.issuedToday), '#2E7D5B', 'Pieces issued')}</div>`
+    + soBarHtml(b)
     + `<div class="so-list" id="soList">${soListHtml(b)}</div>`
     + `<div class="so-s">Accepting records that the store checked the goods; it does not change any stock figure. ${dated ? 'Showing the dates chosen above.' : 'Showing the last 7 days: pick From / To above for other dates.'}`
     + ` Karigar issue and receive show what is open now.${STORE.at ? ' Read live · ' + esc(STORE.at) : ''}</div>`;
 }
 function soFind(kind, key) {
   const b = soBuildNow('');
-  return [].concat(b.rows.print, b.rows.cut, b.rows.issue, b.rows.krecv, b.rows.hist).find(r => r.kind === kind && String(r.key) === String(key)) || null;
+  return [].concat(b.rows.print, b.rows.stock, b.rows.cut, b.rows.issue, b.rows.krecv, b.rows.hist).find(r => r.kind === kind && String(r.key) === String(key)) || null;
 }
 function soSay(msg) { try { alert(msg); } catch (e) { /* no dialog */ } }
 
@@ -81580,29 +81689,80 @@ function soViewOpen(r) {
     note: `Recorded ${nf(a.recorded)} ${r.unit} · counted ${nf(a.counted)}${a.short ? ' · short ' + nf(a.short) : ''}${a.damaged ? ' · damaged ' + nf(a.damaged) : ''}${a.note ? ' · ' + a.note : ''} · ${soWho(a.by)} · ${soAgo(a.at)}`,
     fields: [], saveLabel: 'Close', onSave: async () => '' });
 }
-/** Issue: the Job Work tab of this window, with the issue form open and filled in (flowIssueEntry does the same on the Job Work screen). */
-async function soIssue(r, s) {
+/** Issue: the Job Work tab of this window, with the issue form open (and filled in for a line, or with Custom Order ticked). o: { orderNo, sku, pcs, custom }. */
+async function soIssueTo(o) {
   if (!stJwOk()) return soSay('The Job Work Register is not open to this account.');
+  o = o || {};
   try {
     SOP.tab = 'jobwork'; SOP.jwFresh = true; renderFab();
     if (typeof flowEmbedOff === 'function') flowEmbedOff('pbase');
     if (typeof flowOpenBox === 'function') await flowOpenBox('bwBox', 'bwToggle');
     if (typeof ensureBdForm === 'function') await ensureBdForm();
-    $('bwSku').value = obUC(r.sku); bdSkuTyped(); renderBdForm();
-    $('bwOrd').value = r.orderNo; renderBdForm();
-    $('bwPcs').value = Math.max(0, flowIssuable(r, s));
+    if (o.custom) {
+      $('bwCustom').checked = true;
+      $('bwCustom').dispatchEvent(new Event('change', { bubbles: true }));
+    } else {
+      if (o.sku) { $('bwSku').value = obUC(o.sku); bdSkuTyped(); renderBdForm(); }
+      if (o.orderNo) { $('bwOrd').value = o.orderNo; renderBdForm(); }
+      if (o.pcs != null) $('bwPcs').value = Math.max(0, o.pcs);
+    }
     if (typeof bdMatFill === 'function') bdMatFill();
     if ($('bwBox') && $('bwBox').scrollIntoView) $('bwBox').scrollIntoView({ block: 'start', behavior: 'smooth' });
-  } catch (e) { soSay('The Job Work issue form is open, but it could not be filled in by itself (' + (e.message || e) + ') — type it in.'); }
+  } catch (e) { soSay('The Job Work issue form is open, but it could not be filled in by itself (' + (e.message || e) + ') - type it in.'); }
 }
-function soAct(kind, key, act) {
-  const r = soFind(kind, key); if (!r) return soSay('That row is not on the list any more — press Refresh.');
+const soIssue = (r, s) => soIssueTo({ orderNo: r.orderNo, sku: r.sku, pcs: flowIssuable(r, s) });
+
+/** FABRIC ISSUE (Ravi, 30 Nov): printed cloth out of the store to cutting. It is the store's own OUT entry (pt_storeLedger, what "+ Store entry" writes), so the shelf
+ *  figure, the Issued column and History all follow; the order and who it goes to are in its remark. Refused when the shelf holds less than is asked. */
+function soFabricIssue(pre) {
+  if (!ptCanEdit()) return soSay('Only store users can issue fabric.');
+  pre = pre || {};
+  const cloth = (soSource().stock || []).filter(z => z.unit === 'm' && z.qty > 0);
+  const fabrics = [...new Set(cloth.map(z => z.fabric).filter(Boolean))].sort();
+  const orders = [...new Set((typeof ordLines === 'function' ? ordLines() : []).filter(l => l && l.open && !/^TEST-/.test(l.orderNo)).map(l => l.orderNo))].slice(0, 500);
+  ptOpenDialog({
+    title: 'Fabric issue', subtitle: 'Printed cloth out of the store, to cutting',
+    note: 'This is the store\'s own OUT entry (the same as "+ Store entry" > Taken out by hand); the order and who it goes to are written in its remark. The pieces that are cut from it come back through Cutting acceptance.',
+    fields: [
+      { key: 'fabric', label: 'Fabric', value: pre.fabric || '', list: fabrics },
+      { key: 'colour', label: 'Colour', value: pre.colour || '' },
+      { key: 'qty', label: 'Metres to issue' + (pre.have != null ? ' (on the shelf: ' + nf(pre.have) + ' m)' : ''), type: 'number', step: '0.01', min: 0, value: '' },
+      { key: 'order', label: 'For order', value: '', list: orders },
+      { key: 'to', label: 'Goes to (cutting master)', value: '' },
+      { key: 'note', label: 'Note', span: true, value: '' },
+    ],
+    saveLabel: 'Issue',
+    onSave: async v => {
+      const fab = String(v.fabric || '').trim(), col = String(v.colour || '').trim(), qty = parseFloat(v.qty);
+      if (!fab) return 'Which fabric?';
+      if (!isFinite(qty) || qty <= 0) return 'How many metres?';
+      const bal = stBalances(stMoves()).find(b => b.key === stKey({ unit: 'm', fabric: fab, colour: col })), have = bal ? bal.qty : 0;
+      if (qty > have + 0.001) return 'Only ' + nf(have) + ' m of ' + stName({ unit: 'm', fabric: fab, colour: col }) + ' is on the shelf.';
+      const remark = ['Fabric issue to cutting', String(v.order || '').trim(), String(v.to || '').trim() ? 'to ' + String(v.to).trim() : '', String(v.note || '').trim()].filter(Boolean).join(' · ');
+      const err = await stSave({ kind: 'OUT', unit: 'm', fabric: fab, colour: col, qty, date: attToday(), remark });
+      if (err) return err;
+      renderFab();
+      return '';
+    },
+  });
+}
+async function soAct(kind, key, act) {
+  const r = soFind(kind, key); if (!r) return soSay('That row is not on the list any more - press Refresh.');
   if (act === 'View') return soViewOpen(r);
   if (kind === 'print' || kind === 'cut') return soAcceptOpen(r);
-  if (kind === 'issue') { if (r.x) return soIssue(r.x.r, r.x.s); return soSay('The Job Work issue form could not be opened from here.'); }
-  if (kind === 'krecv') { if (typeof jwRecvOpen === 'function') { jwRecvOpen(key); return; } }
+  if (kind === 'stock') {
+    if (r.unit === 'm') return soFabricIssue({ fabric: r.fabric, colour: r.colour, have: r.qty });
+    return soIssueTo({ sku: r.sku });
+  }
+  if (kind === 'issue') {
+    if (r.x) return soIssue(r.x.r, r.x.s);
+    return soIssueTo({ orderNo: r.order, sku: r.ref, pcs: r.qty });
+  }
+  if (kind === 'krecv') {
+    try { if (PT.base === null && typeof ensurePbase === 'function') await ensurePbase(); } catch (e) { /* jwRecvOpen says if the row is not there */ }
+    if (typeof jwRecvOpen === 'function') { jwRecvOpen(key); return; }
+  }
 }
-
 /* clicks on the tab bar and in the lists */
 if ($('stTabs')) $('stTabs').addEventListener('click', e => {
   const t = e.target.closest ? e.target.closest('[data-st-tab]') : null; if (!t) return;
@@ -81611,6 +81771,8 @@ if ($('stTabs')) $('stTabs').addEventListener('click', e => {
   renderFab();
 });
 if ($('soWrap')) $('soWrap').addEventListener('click', e => {
+  const g = e.target.closest ? e.target.closest('[data-so-go]') : null;
+  if (g) { const w = g.getAttribute('data-so-go'); if (w === 'fabissue') soFabricIssue({}); else if (w === 'custom') soIssueTo({ custom: true }); else if (w === 'issue') soIssueTo({}); return; }
   const t = e.target.closest ? e.target.closest('[data-so-act]') : null; if (!t) return;
   soAct(t.getAttribute('data-so-kind'), t.getAttribute('data-so-key'), t.getAttribute('data-so-act'));
 });
