@@ -43,7 +43,7 @@ const SRC = {
     { id: 'b3', orderNo: 'AMZ-7', sku: 'S7', empName: 'Anil', issuePieces: 20, receivedPieces: 0, rejectionPieces: 0, addedAt: '2026-11-20T06:00:00Z', issueDate: '2026-11-20', frozen: true },
     { id: 'b4', orderNo: 'TEST-4', sku: 'S7', empName: 'Anil', issuePieces: 99, receivedPieces: 0, rejectionPieces: 0, addedAt: '2026-11-29T06:00:00Z' }],
 };
-const OFF = { on: false, from: '2026-11-29' };
+const OFF = { from: '2026-11-28' };   // the cutover day of these made-up deliveries
 let r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: OFF });
 t(r.rows.print.length === 4, 'three cloth deliveries and one pieces delivery wait; the test one and the October one do not: ' + r.rows.print.length);
 t(r.kpi.printPending === 3, 'the card counts challans (001, 002, 003), not lines');
@@ -72,15 +72,13 @@ t(hs.length === 4 && hs.find(x => x.accKey === K('flow/RFD-202611-002/r1/c')).st
 t(/returned 120 m/.test(hs.find(x => x.stat === 'Returned').note) && /colour bleeds/.test(hs.find(x => x.stat === 'Returned').note), 'a return keeps its quantity and reason');
 t(A.soView(hs[0]).action === 'View', 'a settlement row can be viewed');
 
-/* THE GATE and its cutover: nothing counted twice, nothing lost */
-r = A.soBuild(SRC, { today: TODAY, win: 'today', acc: {}, gate: { on: true, from: '2026-11-28' } });
-t(r.rows.print.length === 4 && r.rows.cut.length === 2, 'gate on, cutover 28 Nov: the 28 Nov receipts wait for acceptance whatever the window');
-r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: { on: true, from: '2026-11-29' } });
+/* THE RULE and its cutover: nothing counted twice, nothing lost */
+r = A.soBuild(SRC, { today: TODAY, win: 'today', acc: {}, gate: { from: '2026-11-28' } });
+t(r.rows.print.length === 4 && r.rows.cut.length === 2, 'cutover 28 Nov: the 28 Nov receipts wait for acceptance whatever the window');
+r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: { from: '2026-11-29' } });
 t(r.rows.print.length === 0 && r.rows.cut.length === 0, 'cutover 29 Nov: receipts before it keep their automatic IN and have nothing to accept');
-r = A.soBuild(SRC, { today: TODAY, win: 'all', acc: {}, gate: { on: true, from: '2026-11-28' } });
+r = A.soBuild(SRC, { today: TODAY, win: 'all', acc: {}, gate: { from: '2026-11-28' } });
 t(r.rows.print.length === 4, 'the October delivery is before the cutover: never asked to be accepted');
-r = A.soBuild(SRC, { today: TODAY, win: 'all', acc: {}, gate: OFF });
-t(r.rows.print.length === 5, 'gate off, All dates: the October delivery shows as to-confirm too');
 
 /* Job Work: ready to issue = flow's raw cutting less what is held, plus what Job Work lets you issue */
 const R2 = Object.assign({}, SRC, {
@@ -109,9 +107,9 @@ r = A.soBuild(R2, { today: TODAY, win: '7', acc: {}, gate: OFF });
 t(r.rows.issue.map(x => x.order + ':' + x.qty).join() === 'AMZ-1:111,AMZ-9:24,AMZ-30:40,AMZ-31:25', 'ready: the flow lines, then a runner that needs no cutting and a border napkin of cut pieces: ' + r.rows.issue.map(x => x.order + ':' + x.qty));
 t(r.rows.issue.find(x => x.order === 'AMZ-30').stat === 'No cutting needed' && r.rows.issue.find(x => x.order === 'AMZ-31').stat === 'Cut pieces available', 'each says why it can be issued');
 t(A.soView(r.rows.issue.find(x => x.order === 'AMZ-30')).action === 'Issue' && r.kpi.ready === 4, 'every ready line has an Issue button and the card counts them');
-r = A.soBuild(Object.assign({}, R2, { avail: R2.avail.filter(z => z.orderNo !== 'AMZ-1'), held: { 'AMZ-1|RPCRU327-1818': 111 } }), { today: TODAY, win: '7', acc: {}, gate: { on: true, from: '2026-11-28' } });
+r = A.soBuild(Object.assign({}, R2, { avail: R2.avail.filter(z => z.orderNo !== 'AMZ-1'), held: { 'AMZ-1|RPCRU327-1818': 111 } }), { today: TODAY, win: '7', acc: {}, gate: { from: '2026-11-28' } });
 t(!r.rows.issue.some(x => x.order === 'AMZ-1') && r.kpi.ready === 3, 'cut pieces not yet accepted are held back from Job Work');
-r = A.soBuild(Object.assign({}, R2, { avail: R2.avail.filter(z => z.orderNo !== 'AMZ-1'), held: { 'AMZ-1|RPCRU327-1818': 60 } }), { today: TODAY, win: '7', acc: {}, gate: { on: true, from: '2026-11-28' } });
+r = A.soBuild(Object.assign({}, R2, { avail: R2.avail.filter(z => z.orderNo !== 'AMZ-1'), held: { 'AMZ-1|RPCRU327-1818': 60 } }), { today: TODAY, win: '7', acc: {}, gate: { from: '2026-11-28' } });
 t(r.rows.issue.find(x => x.order === 'AMZ-1').qty === 51, 'cut pieces accepted in part: only the accepted pieces (111 − 60) are issuable');
 
 /* Printed Fabric = all the stock */
@@ -136,7 +134,7 @@ r = A.soBuild(R2, { today: TODAY, win: 'all', acc, gate: OFF });
 t(r.rows.hist.some(x => x.note === 'old'), 'All dates shows the September entry');
 t(A.soMoveInfo({ src: 'typed', kind: 'OUT', unit: 'pcs' }).activity === 'Pieces out' && A.soMoveInfo({ src: 'typed', kind: 'ADJUST', unit: 'm' }).stat === 'Corrected', 'movement labels');
 r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: OFF, from: '2026-09-25', to: '2026-10-05' });
-t(r.rows.print.length === 1 && r.rows.print[0].day === '2026-10-01' && r.rows.cut.length === 0, 'typed From / To beat the window');
+t(r.rows.print.length === 4 && r.rows.cut.length === 2 && r.rows.print.every(x => x.day >= '2026-11-28'), 'a typed From / To never hides what waits for acceptance, and an October delivery (before the cutover) is never asked for');
 r = A.soBuild(SRC, { today: TODAY, win: '7', acc: {}, gate: OFF, q: 'coral' });
 t(r.rows.print.length === 1 && r.counts.print === 4, 'search narrows the list; the counts stay');
 
@@ -146,23 +144,22 @@ t(pcs.sku === 'RPCRU327-1818' && pcs.inStock === 111 && pcs.received === 248 && 
 const cloth = A.stAllRow({ key: 'm|CAMBRIC|AGATE GREEN', unit: 'm', sku: '', name: 'Cambric · Agate Green', qty: 350, inQty: 400, outQty: 80, returned: 30, last: '2026-11-21' });
 t(cloth.sku === '' && cloth.issued === 50 && cloth.returned === 30 && cloth.inStock === 350, 'a cloth row has no SKU; returned to a printer is kept apart from Issued');
 
-/* ---- the gate in store.js: switch, cutover, held cutting ---- */
-const gsrc = st.slice(st.indexOf('const ST_GATE_FROM_DEFAULT'), st.indexOf("/** Did this PPC plan's printed stock"));
-assert(gsrc.length > 200, 'gate block');
+/* ---- the rule in store.js: one cutover day (no switch), held cutting ---- */
+const gsrc = st.slice(st.indexOf('const ST_CUTOVER_DAY'), st.indexOf("/** Did this PPC plan's printed stock"));
+assert(gsrc.length > 200, 'rule block');
 const mkG = (win, ls, cut) => {
   const store = Object.assign({}, ls || {});
   const g = { window: win, localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, x) => { store[k] = x; } }, PT: { cut: cut || [] },
     obUC: s => String(s == null ? '' : s).trim().toUpperCase(), ptIsoDate: at => (String(at || '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0], ptGet: async () => ({}) };
-  vm.createContext(g); vm.runInContext(gsrc + ';this.G = { stGateOn, stGateFrom, stCutHeld, stCutHeldMap, stAccQty, stAccKey };', g); return g;
+  vm.createContext(g); vm.runInContext(gsrc + ';this.G = { ST_CUTOVER_DAY, stCutHeld, stCutHeldMap, stAccQty, stAccKey };', g); return g;
 };
-t(mkG({ __TEST_ERP: { mode: 'uat' } }).G.stGateOn() === true && mkG({ __TEST_ERP: { mode: 'live' } }).G.stGateOn() === false && mkG({}).G.stGateOn() === false, 'gate: ON on the UAT page, OFF in the live build and on a plain page');
-t(mkG({}, { storeAcceptGate: '1' }).G.stGateOn() === true && mkG({ __TEST_ERP: { mode: 'uat' } }, { storeAcceptGate: '0' }).G.stGateOn() === false, 'gate: one browser can switch it either way');
-t(mkG({}).G.stGateFrom() === '2026-11-29' && mkG({}, { storeAcceptFrom: '2026-12-05' }).G.stGateFrom() === '2026-12-05' && mkG({}, { storeAcceptFrom: 'junk' }).G.stGateFrom() === '2026-11-29', 'cutover day: default, override, junk ignored');
+t(!/stGateOn|stGateFrom|storeAcceptGate|storeAcceptFrom|ST_GATE_FROM_DEFAULT/.test(st + src), 'no ON/OFF switch, no browser override, no live-OFF default: one method');
+t(mkG({}).G.ST_CUTOVER_DAY === '2026-11-29' && /BEFORE THIS GOES TO main/.test(st), 'one cutover day constant, with the warning to set the live go-live day');
 t(['flow/RFD-1/r.1/k#2', 'cut/c1', 'a b'].every(k => mkG({}).G.stAccKey(k) === A.soKey(k)), 'the store and the window build the same record key');
 t(mkG({}).G.stAccQty({ accepted: 40, counted: 99 }) === 40 && mkG({}).G.stAccQty({ counted: 99 }) === 99 && mkG({}).G.stAccQty(null) === 0, 'accepted quantity of a record (old records have counted)');
 const cuts = [{ id: 'c1', orderNo: 'AMZ-1', sku: 'rpc1', pieces: 100, addedAt: '2026-11-30T09:00:00Z' }, { id: 'c2', orderNo: 'AMZ-1', sku: 'RPC1', pieces: 50, addedAt: '2026-11-20T09:00:00Z' },
   { id: 'c3', orderNo: 'TEST-1', sku: 'RPC1', pieces: 9, addedAt: '2026-11-30T09:00:00Z' }];
-const G1 = mkG({ __TEST_ERP: { mode: 'uat' } }, null, cuts);
+const G1 = mkG({}, null, cuts);
 t(Object.keys(G1.G.stCutHeldMap()).length === 0, 'held cutting is empty until the acceptances are read');
 vm.runInContext('ST_ACC = {}', G1);
 t(G1.G.stCutHeld('AMZ-1', 'RPC1') === 100, 'a cutting entry after the cutover is held in full until accepted; one before it, and a test order, are not');
@@ -170,7 +167,7 @@ vm.runInContext("ST_ACC = { cut_c1: { accepted: 40 } }", G1);
 t(G1.G.stCutHeld('amz-1', 'rpc1') === 60, 'accepted 40 of 100: 60 still held');
 vm.runInContext("ST_ACC = { cut_c1: { accepted: 100 } }", G1);
 t(G1.G.stCutHeld('AMZ-1', 'RPC1') === 0, 'fully accepted: nothing held');
-t(Object.keys(mkG({ __TEST_ERP: { mode: 'live' } }, null, cuts).G.stCutHeldMap()).length === 0, 'live (gate off): nothing is ever held');
+t(G1.G.stCutHeld('AMZ-1', 'RPC2') === 0 && G1.G.stCutHeld('TEST-1', 'RPC1') === 0, 'a cutting entry before the cutover day (c2), and a test order, are never held');
 
 /* ---- wiring (source checks) ---- */
 t(/data-so-go="custom"/.test(src) && /soIssueTo\(\{ custom: true \}\)/.test(src) && /bwCustom'\)\.checked = true/.test(src), 'a Custom order issue button opens the Job Work form with Custom Order ticked, in the same tab');
@@ -223,7 +220,7 @@ t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to an
   t(!/retq|soReturnOpen|data-so-ret|afterQc/.test(src) && !/data-so-ret/.test(st), 'no return-after-QC section, no Return button on the Printed Fabric row');
   t(A.soMoveInfo({ src: 'typed', kind: 'RETURN', unit: 'm', printer: 'RBP', remark: 'wrong lot' }).activity === 'Returned to printer', 'History says returned to printer');
   t(A.soAccWords({ accepted: 100, returned: 20 }, 'm') === 'accepted 100 m · returned 20 m', 'the acceptance record shows accepted and returned');
-  t(!/soGateHtml|Acceptance gate is|Turn it |data-so-gate|soGateFrom/.test(src), 'the gate box is gone from the Acceptance tab (the switch and cutover day stay in store.js)');
+  t(!/soGateHtml|Acceptance gate is|Turn it |data-so-gate|soGateFrom/.test(src), 'the gate box is gone from the Acceptance tab (the cutover day is one constant in store.js)');
 }
 t(src.includes("show('stToolCard', tab !== 'accept')") && !/Ready for Job Work/.test(src.slice(src.indexOf('soRender'))), 'the Acceptance tab has no toolbar and no Ready for Job Work card');
 t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.includes("'Reject'"), 'three buttons per acceptance row: Accept, Part, Return - no Reject');
@@ -237,11 +234,11 @@ t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.i
   const FABS = ['Voil 92', 'Voil 112', 'Sheeting 92', 'Cambric', 'Canvas', 'Sheeting 62', 'Sheeting 38', '400 Tc'];
   for (let i = 0; i < 2000; i++) fsk.push({ sku: 'F' + i, fabric: FABS[i % 8], colour: 'Colour ' + (i % 240), brand: 'RBP', imageUrl: '' });
   let fsCalls = 0;
-  const c2 = { PT, PTG: { mdb: [], masters: { fabricSku: {} } }, ACC_INIT: ACC, console, localStorage: { getItem: k => (k === 'storeAcceptGate' ? '1' : null) }, obUC: s => String(s || '').trim().toUpperCase(),
+  const c2 = { PT, PTG: { mdb: [], masters: { fabricSku: {} } }, ACC_INIT: ACC, console, obUC: s => String(s || '').trim().toUpperCase(),
     ptDtMs: v => Date.parse(v) || 0, fsRows: () => { fsCalls++; return fsk; } };
   vm.createContext(c2);
-  vm.runInContext("var ptIsoDate = v => { const ms = ptDtMs(v); return ms ? new Date(ms).toISOString().slice(0, 10) : ''; }; var ST_GATE_FROM_DEFAULT = '2026-11-29';", c2);
-  const stCode = cutS(st, 'let ST_ACC = null;', 'async function stAccLoad').replace('let ST_ACC = null;', 'var ST_ACC = ACC_INIT;').replace('let ST_ACC_BUSY = false;', '').replace('const ST_GATE_FROM_DEFAULT', 'var _x');
+  vm.runInContext("var ptIsoDate = v => { const ms = ptDtMs(v); return ms ? new Date(ms).toISOString().slice(0, 10) : ''; }; var ST_CUTOVER_DAY = '2026-11-29';", c2);
+  const stCode = cutS(st, 'let ST_ACC = null;', 'async function stAccLoad').replace('let ST_ACC = null;', 'var ST_ACC = ACC_INIT;').replace('let ST_ACC_BUSY = false;', '');
   vm.runInContext(stCode + '\n' + cutS(st, 'function stCutHeld(', '/** Did this PPC plan'), c2);
   vm.runInContext(cutS(so, 'const SO_FAB_ALIAS', 'const soFabSkuTip').replace(/\blet SO_FSK\b/, 'var SO_FSK') + ';this.api = { stCutHeld, stCutHeldMap, soFabSkus };', c2);
   const X = c2.api, T0 = () => process.hrtime.bigint(), ms = t0 => Number(process.hrtime.bigint() - t0) / 1e6;

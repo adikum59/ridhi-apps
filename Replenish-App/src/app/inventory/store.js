@@ -134,26 +134,19 @@ const ST_MANUAL_ONLY = (() => { try { return localStorage.getItem('storeAuto') !
  *        (no printing) is cut from RFD, not from here.
  * Built, never stored. Pieces received on a challan go to Raw cutting in store (the flow), not here. */
 const ST_AUTO_FROM = '2026-10-16T08:15:00Z';
-/* THE ACCEPTANCE GATE (Ravi, 30 Nov: "fabric accept karte hi printed fabric me move hoga" — stock counts AFTER the store accepts).
- *   Off (the live default): a printer's receipt is counted IN at once, as since 16 Oct; an acceptance is only a confirmation.
- *   On: a receipt dated ON OR AFTER the cutover day makes no IN by itself — it waits on the Acceptance tab, and only the ACCEPTED metres / pieces count
- *       (pt_storeAccept, accepted so far). What came before the cutover keeps its automatic IN, so nothing is counted twice or lost.
- *       The same holds for raw cutting: a cutting entry from the cutover day on is issuable to a karigar only as far as it is accepted (stCutHeld).
- * It is on in the UAT / test pages and off in the live build; one browser can override with localStorage storeAcceptGate = '1' / '0'. The cutover day is
- * localStorage storeAcceptFrom (YYYY-MM-DD), else ST_GATE_FROM_DEFAULT. A returned or rejected quantity never enters the stock, so there is nothing to take out. */
-const ST_GATE_FROM_DEFAULT = '2026-11-29';
+/* THE ACCEPTANCE RULE — the only method (Ravi, 30 Nov: "old method ko off hi kardo, only yahi method rakho"; "fabric accept karte hi printed fabric me move hoga").
+ *   A printer's receipt dated ON OR AFTER the cutover day makes no IN by itself: it waits on the Acceptance tab, and only the ACCEPTED metres / pieces count
+ *   (pt_storeAccept, accepted so far). A receipt BEFORE the cutover day keeps the IN it was counted with automatically, and is never offered for acceptance,
+ *   so nothing is counted twice or lost. The same holds for raw cutting: a cutting entry from the cutover day on is issuable to a karigar only as far as it is
+ *   accepted (stCutHeld). A returned quantity never enters the stock, so there is nothing to take out.
+ *   There is no switch and no per-browser override. */
+/* >>> BEFORE THIS GOES TO main (LIVE): set this to the LIVE GO-LIVE DAY (YYYY-MM-DD, the day the store starts accepting). Receipts dated before it were already
+ *     counted into the store automatically under the old rule; if the day is set earlier than the real go-live they would be counted AGAIN when accepted, and if it
+ *     is set later, receipts between go-live and that day would never be counted at all. 29 Nov 2026 is the UAT day. */
+const ST_CUTOVER_DAY = '2026-11-29';
 let ST_ACC = null;        // pt_storeAccept as { <key>: record }; null until it has been read
 let ST_ACC_BUSY = false;
 const stAccKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');
-function stGateOn() {
-  try { const v = localStorage.getItem('storeAcceptGate'); if (v === '1') return true; if (v === '0') return false; } catch (e) { /* no storage */ }
-  const t = typeof window !== 'undefined' ? window.__TEST_ERP : null;
-  return !!(t && t.mode !== 'live');
-}
-function stGateFrom() {
-  try { const v = localStorage.getItem('storeAcceptFrom'); if (/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return v; } catch (e) { /* no storage */ }
-  return ST_GATE_FROM_DEFAULT;
-}
 /** What the store has accepted of one acceptance record (an old record has counted instead of accepted). */
 const stAccQty = r => (!r ? 0 : (r.accepted != null ? (+r.accepted || 0) : (+r.counted || 0)));
 async function stAccLoad() {
@@ -163,18 +156,18 @@ async function stAccLoad() {
   ST_ACC_BUSY = false;
   if (typeof renderFab === 'function') renderFab();
 }
-/** Pieces of one order + SKU that the cutting master has cut since the cutover and the store has not accepted: they are not issuable yet. 0 while the gate is off. */
+/** Pieces of one order + SKU that the cutting master has cut since the cutover and the store has not accepted: they are not issuable yet. */
 function stCutHeld(orderNo, sku) { return (stCutHeldMap()[obUC(orderNo) + '|' + obUC(sku)] || 0); }
 /* BUILT ONCE PER CHANGE (30 Nov: the UAT froze, "Page Unresponsive"). The map walks every cutting entry and reads a date for each; stCutHeld asks for it once per order line
- * (soAvailLines, bdOrdersFor, bdGuard — thousands of lines), so with the gate on the screen did 3,000 × a full walk. The map is now kept until its sources change: the cutting
- * array (identity and length), the acceptance records (always replaced, never edited), the gate and the cutover day; a checksum of the pieces, re-read at most once a
+ * (soAvailLines, bdOrdersFor, bdGuard — thousands of lines), so the screen did 3,000 × a full walk. The map is now kept until its sources change: the cutting
+ * array (identity and length), the acceptance records (always replaced, never edited); a checksum of the pieces, re-read at most once a
  * second, catches an entry edited in place. */
 const ST_NO_HELD = Object.freeze({});
 let ST_HELD = { cut: null, n: -1, acc: null, from: '', sum: 0, at: 0, map: ST_NO_HELD };
 const stCutSum = cut => { let t = 0; for (let i = 0; i < cut.length; i++) { const c = cut[i]; t += c ? (parseFloat(c.pieces) || 0) : 0; } return t; };
 function stCutHeldMap() {
-  if (!stGateOn() || ST_ACC === null) return ST_NO_HELD;
-  const cut = PT.cut, from = stGateFrom(), n = cut ? cut.length : 0, now = Date.now(), h = ST_HELD;
+  if (ST_ACC === null) return ST_NO_HELD;
+  const cut = PT.cut, from = ST_CUTOVER_DAY, n = cut ? cut.length : 0, now = Date.now(), h = ST_HELD;
   if (h.cut === cut && h.n === n && h.acc === ST_ACC && h.from === from) {
     if (now - h.at < 1000) return h.map;
     const sum = cut ? stCutSum(cut) : 0;
@@ -211,9 +204,9 @@ function stFlowMoves() {
       if (r.test || !(r.qty > 0) || String(r.at || '') < ST_AUTO_FROM) return;
       const pcs = r.unit === 'pcs';
       if (pcs ? !r.sku : (r.unit !== 'm' || !r.fabric)) return;
-      /* THE GATE: from the cutover day a receipt counts only as far as the store has accepted it */
+      /* THE RULE: from the cutover day a receipt counts only as far as the store has accepted it */
       let inQty = r.qty;
-      if (stGateOn() && (r.day || day(r.at)) >= stGateFrom()) {
+      if ((r.day || day(r.at)) >= ST_CUTOVER_DAY) {
         if (ST_ACC === null) { stAccLoad(); return; }
         inQty = stAccQty(ST_ACC[stAccKey(r.key2)]);
         if (!(inQty > 0)) return;

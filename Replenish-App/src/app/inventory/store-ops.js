@@ -12,9 +12,9 @@
  *                   each with an Issue button that fills the Job Work form in this same tab (no other screen), the pieces still out with karigars (Receive), and
  *                   "+ Custom order issue". Everything writes the records the Job Work register writes (pt_baseData, with its zipper and ruffle locks and its guards).
  *
- * THE GATE (inventory/store.js: stGateOn / stGateFrom, ST_ACC). On, from a cutover day: a printer's receipt waits here and only the ACCEPTED quantity is counted
+ * THE RULE (inventory/store.js: ST_CUTOVER_DAY, ST_ACC; the only method). From the cutover day: a printer's receipt waits here and only the ACCEPTED quantity is counted
  * into the store (nothing is counted twice: receipts before the cutover keep their automatic IN), and cut pieces are issuable only as far as they are accepted.
- * Off (the live default): everything counts at once, as before, and an acceptance is only a confirmation. Returned and rejected quantities never enter the stock.
+ * A returned quantity never enters the stock.
  *
  * A NEW LIST: pt_storeAccept must be in the database rules and in Supabase core.sy_list before this goes live (until then a save is refused on the live ERP;
  * on the UAT preview saves stay in the browser). */
@@ -98,23 +98,22 @@ function soMoveInfo(mv) {
  * The lists' data. src: { vlog (flowVlogRows), cut (Cutting Data), ready ([{ key, orderNo, sku, item, pcs, x }]), base (Job Work register),
  * stock ([{ key, unit, sku, fabric, colour, name, qty, last }]: every printed cloth / pieces balance of the store), moves (stMoves()),
  * avail ([{ orderNo, sku, item, pcs, cutReq }]: order lines Job Work lets you issue), held ({ 'ORDER|SKU': pieces cut but not accepted yet }) };
- * o: { today, win, from, to, acc ({ <soKey>: record }), gate ({ on, from }), q, iso (a date reader), now }. A typed From / To wins over the window.
+ * o: { today, win, from, to, acc ({ <soKey>: record }), gate ({ from } — the cutover day), q, iso (a date reader), now }. A typed From / To wins over the window.
  * Returns { rows: { print, cut, issue, krecv, hist, stock }, kpi, counts }.
  */
 function soBuild(src, o) {
   const iso = o.iso || (() => ''), dayOf = at => iso(at) || soDayOf(at);
   const typed = !!(o.from || o.to), from = typed ? (o.from || '') : soFrom(o.today, o.win), to = typed ? (o.to || '') : '', acc = o.acc || {};
-  const gate = o.gate && o.gate.on ? o.gate : null;
+  const gate = { from: (o.gate && o.gate.from) || '' };
   const inWin = d => (!from || (!!d && d >= from)) && (!to || (!!d && d <= to));
   const accOf = k => acc[soKey(k)] || null;
   const q = String(o.q || '').toLowerCase().trim();
   const hit = r => !q || [r.order, r.ref, r.material, r.from, r.activity].join(' ').toLowerCase().indexOf(q) >= 0;
   const rows = { print: [], stock: [], cut: [], issue: [], krecv: [], hist: [] };
   const up = s => String(s || '').trim().toUpperCase(), held = src.held || {};
-  /* a delivery still to settle: from the cutover day on (gate on) every unsettled one; with the gate off, the unconfirmed ones of the window */
+  /* a delivery still to settle: from the cutover day on, every unsettled one */
   const pend = (day, rec, recorded) => {
-    if (gate && day && day < gate.from) return 0;                    // before the cutover: counted at once, nothing to accept
-    if (!gate && !inWin(day)) return 0;
+    if (day && day < gate.from) return 0;                    // before the cutover: counted at once, nothing to accept
     return soPending(recorded, rec);
   };
   (src.vlog || []).forEach(v => {
@@ -257,18 +256,16 @@ function stCss() {
   #soWrap .so-btn.mini{font-size:13px;padding:6px 12px;min-height:34px;border-radius:10px}
   #soWrap .so-empty{padding:26px;text-align:center;color:#5A6472}
   #soWrap .so-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
-  #soWrap .so-gate{background:#fff;border:1px solid #E6EBF1;border-radius:14px;padding:12px 18px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:14px}
-  #soWrap .so-gate input{width:auto;min-height:36px}
   @media (max-width:760px){#soWrap .so-list{overflow-x:auto}#soWrap table{min-width:900px}}`;
   document.head.appendChild(st);
 }
 
 /** Every order line Job Work itself lets a karigar be issued, by the same rules as its issue form (bdOrdersFor: ordered less issued, held down by cutting where cutting is required —
- *  and, with the gate on, by what the store has accepted — and bdPrintedBackErr for a printed line). Kept until the registers it reads change. */
+ *  and by what the store has accepted — and bdPrintedBackErr for a printed line). Kept until the registers it reads change. */
 let SO_AV = { sig: null, rows: [] };
 function soAvailLines() {
   if (typeof ordLines !== 'function' || typeof bdCutReq !== 'function' || typeof obIssueOfOrder !== 'function') return [];
-  const lines = ordLines(), sig = [lines, PT.base, PT.cut, PTG.press, typeof QC !== 'undefined' && QC ? QC.checks : null, typeof FLOW !== 'undefined' && FLOW ? FLOW.ppc : null, (PT.base || []).length, ST_ACC, stGateOn()];
+  const lines = ordLines(), sig = [lines, PT.base, PT.cut, PTG.press, typeof QC !== 'undefined' && QC ? QC.checks : null, typeof FLOW !== 'undefined' && FLOW ? FLOW.ppc : null, (PT.base || []).length, ST_ACC];
   if (SO_AV.sig && sig.every((x, i) => x === SO_AV.sig[i])) return SO_AV.rows;
   const out = [];
   lines.forEach(l => {
@@ -304,7 +301,7 @@ function soSource() {
   try { avail = soAvailLines(); } catch (e) { avail = []; }
   return { vlog, cut: PT.cut || [], base: PT.base || [], ready, stock, moves, avail, held: stCutHeldMap() };
 }
-const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: '7', from: SOP.tab === 'accept' ? '' : ($('fbD1') || {}).value || '', to: SOP.tab === 'accept' ? '' : ($('fbD2') || {}).value || '', acc: ST_ACC || {}, gate: { on: stGateOn(), from: stGateFrom() }, q: SOP.tab === 'accept' ? '' : q,
+const soBuildNow = q => soBuild(soSource(), { today: dToday(), win: '7', from: SOP.tab === 'accept' ? '' : ($('fbD1') || {}).value || '', to: SOP.tab === 'accept' ? '' : ($('fbD2') || {}).value || '', acc: ST_ACC || {}, gate: { from: ST_CUTOVER_DAY }, q: SOP.tab === 'accept' ? '' : q,
   iso: at => (typeof ptIsoDate === 'function' ? ptIsoDate(at) : '') || '' });
 
 /** The Job Work pane, moved into the Store window while its tab is open — the same element, so its ids, handlers and renders keep working. */
@@ -424,13 +421,10 @@ function soSay(msg) { try { alert(msg); } catch (e) { /* no dialog */ } }
 function soAcceptOpen(r, mode) {
   if (!ptCanEdit()) return soSay('Only store users can accept.');
   const cut = r.kind === 'cut', u = r.unit, left = r.qty, recorded = r.recorded != null ? r.recorded : r.qty, back = cut ? 'the cutting master' : 'the printer', rec0 = ST_ACC && ST_ACC[soKey(r.key)] || null;
-  const gate = stGateOn() && r.day >= stGateFrom();
   ptOpenDialog({
     title: cut ? 'Accept raw cutting' : 'Accept printed ' + (u === 'm' ? 'cloth' : 'pieces'),
     subtitle: [r.material, r.order].filter(Boolean).join(' · '),
-    note: `${r.from} · ${nf(left)} ${u} to settle${left < recorded ? ' (of ' + nf(recorded) + ')' : ''}. ` + (gate
-      ? (cut ? 'Only the accepted pieces can be issued to a karigar.' : 'Only the accepted quantity goes into the store. A returned quantity never enters it.')
-      : 'The gate is off: this was counted when it was received, so this only records what the store checked.'),
+    note: `${r.from} · ${nf(left)} ${u} to settle${left < recorded ? ' (of ' + nf(recorded) + ')' : ''}. ` + (cut ? 'Only the accepted pieces can be issued to a karigar.' : 'Only the accepted quantity goes into the store. A returned quantity never enters it.'),
     fields: [
       { key: 'action', label: 'What happened', type: 'select', value: ({ Part: 'part', Return: 'return' })[mode] || 'all', options: [['all', 'Accept all'], ['part', 'Accept part'], ['return', 'Return to ' + back]] },
       { key: 'accepted', label: 'Accepted (' + u + ')', type: 'number', step: 'any', min: 0, value: (!mode || mode === 'Accept') ? left : '' },

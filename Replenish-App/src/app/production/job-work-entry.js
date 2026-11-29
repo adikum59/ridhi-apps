@@ -199,8 +199,8 @@ function bdGuard(orderNo, sku, qty, exclId, allowExtra) {
     // protects it, so do not freeze real work over missing paperwork.
     const legacyUnknownCut = /^LEG-/.test(obUC(orderNo)) && cutNet <= 0;
     if (!legacyUnknownCut) {
-      /* THE STORE'S ACCEPTANCE (inventory/store.js, the gate): from the cutover day, cut pieces the store has not accepted are not issuable yet */
-      if (typeof stGateOn === 'function' && stGateOn() && ST_ACC === null) { stAccLoad(); return 'Reading what the store has accepted — try again in a moment.'; }
+      /* THE STORE'S ACCEPTANCE (inventory/store.js): from the cutover day, cut pieces the store has not accepted are not issuable yet */
+      if (typeof stAccLoad === 'function' && ST_ACC === null) { stAccLoad(); return 'Reading what the store has accepted — try again in a moment.'; }
       const effCut = Math.max(cutNet - (typeof stCutHeld === 'function' ? stCutHeld(orderNo, sku) : 0), obPressQty(orderNo, sku));
       const cutUsed = obIssueOfCut(orderNo, sku, exclId);
       const avail = effCut - cutUsed;
