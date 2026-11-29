@@ -2019,8 +2019,8 @@ const K = 'AMZ-1__S1';
     const R = load({ me: { admin: true }, ppc: { [K]: plan({ print: { need: false } }) }, dem: { [K]: { fabricReady: { at: 'x' } } }, lines: [L()] });
     R.ctx.$('panePbase').children = []; R.ctx.$('flSeg_pbase'); R.ctx.$('flEmb_pbase'); R.FLOW_EMB().pbase = 'raw';
     await R.flowEmbedRender('pbase');
-    ok('the Job Work Register gets tabs: Job Work Register · Raw cutting in store (1) · WIP — and Raw cutting shows the line to issue', /data-flemb=""[^>]*>Job Work Register/.test(R.els.flSeg_pbase.innerHTML)
-      && /data-flemb="raw" class=""[^>]*>Raw cutting in store <b[^>]*>1<\/b>/.test(R.els.flSeg_pbase.innerHTML) && /data-flemb="wip"/.test(R.els.flSeg_pbase.innerHTML)
+    ok('the Job Work Register gets tabs: Job Work Register · Raw cutting in store (1) — no WIP tab (Ravi, 29 Nov) — and Raw cutting shows the line to issue', /data-flemb=""[^>]*>Job Work Register/.test(R.els.flSeg_pbase.innerHTML)
+      && /data-flemb="raw" class=""[^>]*>Raw cutting in store <b[^>]*>1<\/b>/.test(R.els.flSeg_pbase.innerHTML) && !/data-flemb="wip"/.test(R.els.flSeg_pbase.innerHTML)
       && /AMZ-1/.test(R.els.flEmbT_pbase.innerHTML) && /Raw cutting in store: 1 line/.test(R.els.flEmbMsg_pbase.textContent), R.els.flSeg_pbase.innerHTML.slice(0, 400));
     const C = load({ me: { tabs: ['flcut'] }, lines: [L()] }); C.ctx.$('panePbase').children = []; C.ctx.$('flSeg_pbase'); C.ctx.$('flEmb_pbase'); C.FLOW_EMB().pbase = 'raw';
     await C.flowEmbedRender('pbase');
@@ -2210,12 +2210,12 @@ const K = 'AMZ-1__S1';
     A.els.pcView = pc.sel; A.els.pbStatus = pb.sel;
     A.flowDupViewsOff();
     ok('"Cut, not yet issued" goes where Raw cutting in store is, and a screen standing on it is moved off', pc.o.removed && pc.sel.value === '' && pc.sel.changed === 1);
-    ok('"Has pending" goes where WIP is', pb.o.removed && pb.sel.changed === 0);
+    ok('"Has pending" stays: WIP is no longer a tab, the Job Work Register is where it is tracked (Ravi, 29 Nov)', !pb.o.removed && pb.sel.changed === 0);
     A = load({ me: { tabs: ['flwip'] } });
     const pc2 = mk('wait', 'wait'), pb2 = mk('', 'pending');
     A.els.pcView = pc2.sel; A.els.pbStatus = pb2.sel;
     A.flowDupViewsOff();
-    ok('…but stays for an account without the Raw cutting tab, so nobody loses the list', !pc2.o.removed && pc2.sel.value === 'wait' && pb2.o.removed);
+    ok('…but stays for an account without the Raw cutting tab, so nobody loses the list', !pc2.o.removed && pc2.sel.value === 'wait' && !pb2.o.removed);
   }
 
   console.log('\n== back to the sales team (Ravi, 15 Oct: "back to sale team function bhi add karo yadi order me koi problem h to") ==');

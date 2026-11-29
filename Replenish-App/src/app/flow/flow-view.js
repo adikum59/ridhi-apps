@@ -827,8 +827,20 @@ function flowTable(view, rows) {
       + wr.map(w => `<tr><td style="text-align:left">${esc(w.date)}</td><td style="text-align:left">${esc(w.orderNo)} · ${esc(w.sku)}${w.test ? ' <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>' : ''}</td>`
         + `<td style="text-align:left"><b>${esc(w.code)}</b> <span class="muted">${esc(w.label)}</span></td><td class="num"><b>${nf(w.m)} m</b></td><td class="num">${w.width ? nf(w.width) + '"' : '—'}</td><td class="num">${w.store == null ? '…' : nf(w.store) + ' m'}</td></tr>`).join('')
       + '</tbody></table></td></tr>' : '';
+    /* COMPACT (Ravi, 29 Nov: "iska view sahi karo space bahut jyada h"): one line a row — order (small after its first line), then the SKU with its
+     * item, colour and size beside it — and the table is only as wide as its columns. */
+    const rawBase = x => {
+      const again = x.r.orderNo === prevNo; prevNo = x.r.orderNo;
+      const po = again ? `<span class="muted" style="font-size:11px">${esc(x.r.orderNo)}</span>`
+        : (x.r.__t ? `<b>${esc(x.r.orderNo)}</b> <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>` : `<a href="#" data-ordj="${esc(x.r.orderNo)}" style="font-weight:600">${esc(x.r.orderNo)}</a>`)
+          + ` <span class="muted" style="font-size:11px">${esc(flowSrcOf(x))} · ${esc(ptIsoDate(x.r.orderDate) || '')} · ${nf(flowDays(x.r.orderDate) || 0)} d</span>`;
+      const what = (x.r.articleSubtype || x.r.articleType ? [x.r.articleSubtype || x.r.articleType, x.r.color, x.r.size] : [x.r.itemName, x.r.material, x.r.color, x.r.size]).filter(Boolean).join(' · ');
+      return `<td class="frz" style="text-align:left;white-space:nowrap;padding:5px 10px">${po}</td>`
+        + `<td style="text-align:left;padding:5px 10px"><div style="display:flex;gap:8px;align-items:center">${pic(x.r.sku)}<div style="line-height:1.35"><b style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</b><div class="muted" style="font-size:12px">${esc(what)}</div></div></div></td>`
+        + `<td class="num" style="padding:5px 10px"><b>${nf(x.r.qty)}</b></td>`; };
+    prevNo = null;
     body = wasteHtml + rows.map(x => { const sp = flowStorePcs(x.r.sku);
-      return `<tr>${base(x)}<td class="num"><b>${nf(flowIssuable(x.r, x.s))}</b>${x.s.bucket !== 'raw' ? `<div style="font-size:10.5px;color:#b45309">${x.s.bucket === 'fabric' ? 'part back from the printer' : 'part cut'} — the rest still to come</div>` : ''}${x.s.qcRej ? `<div style="font-size:10.5px;color:#b45309">${nf(x.s.qcRej)} rejected at QC — back in store, issue again</div>` : ''}${sp == null ? '' : `<div class="muted" style="font-size:10.5px">store balance ${nf(sp)} pcs of this SKU</div>`}</td><td class="num">${prog(x.s.issued, +x.r.qty)}</td><td>${go(view, x)}</td></tr>`; }).join('');
+      return `<tr>${rawBase(x)}<td class="num"><b>${nf(flowIssuable(x.r, x.s))}</b>${x.s.bucket !== 'raw' ? `<div style="font-size:10.5px;color:#b45309">${x.s.bucket === 'fabric' ? 'part back from the printer' : 'part cut'} — the rest still to come</div>` : ''}${x.s.qcRej ? `<div style="font-size:10.5px;color:#b45309">${nf(x.s.qcRej)} rejected at QC — back in store, issue again</div>` : ''}${sp == null ? '' : `<div class="muted" style="font-size:10.5px">store balance ${nf(sp)} pcs of this SKU</div>`}</td><td class="num">${prog(x.s.issued, +x.r.qty)}</td><td>${go(view, x)}</td></tr>`; }).join('');
   } else if (view === 'wip') {
     head = ['PO', 'SKU', 'Qty', 'Issued', 'Received', 'QC passed', ''];
     body = rows.map(x => `<tr>${base(x)}<td class="num">${nf(x.s.issued)}</td><td class="num">${nf(x.s.received)}</td>
@@ -948,7 +960,7 @@ const flowPendingToWip = () => (flowEmbedViews('pbase').includes('wip') ? (FLOW_
  * Cutting Data gets "To cut · Production flow"; the Job Work Register gets "Raw cutting in store" and "WIP · with karigars".
  * The first tab is the screen as it is; a flow tab sets the screen's own content aside and shows that bucket, with the
  * same buttons as before. Only where the flow is switched on, and only the tabs this account may open. */
-const FLOW_EMBED = { pcut: { pane: 'panePcut', own: 'Cutting Data', views: ['cut'] }, pbase: { pane: 'panePbase', own: 'Job Work Register', views: ['raw', 'wip'] } };
+const FLOW_EMBED = { pcut: { pane: 'panePcut', own: 'Cutting Data', views: ['cut'] }, pbase: { pane: 'panePbase', own: 'Job Work Register', views: ['raw'] } };   /* WIP is gone (Ravi, 29 Nov): what is with karigars is tracked in the Job Work Register itself */
 const FLOW_EMB = { pcut: '', pbase: '' };
 const FLOW_EMB_SHOWN = {};
 /** The lines on screen in an embedded flow list (every one the filters let through, not only the 800 drawn), as a sheet. */
@@ -1047,6 +1059,7 @@ async function flowEmbedRender(tab) {
     .sort((a, b) => String(a.r.orderDate || '').localeCompare(String(b.r.orderDate || '')) || String(a.r.orderNo).localeCompare(String(b.r.orderNo)));
   const shown = desk(v) ? cdkRender(tab, rows) : rows;   // the desk draws its own list and answers the lines its quick filter keeps
   if (!desk(v)) tbl.innerHTML = flowTable(v, rows.slice(0, 800));
+  if (tbl.style) tbl.style.width = v === 'raw' ? 'auto' : '';
   FLOW_EMB_SHOWN[tab] = { view: v, rows: shown };
   const b = FLOW_BUCKETS.find(x => x[0] === v) || [];
   msg.textContent = `${label(v)}: ${shown.length < inView.length ? `${nf(shown.length)} of ${nf(inView.length)}` : nf(shown.length)} line(s)${src ? ' · ' + src : ''}${q ? ` · search “${q}”` : ''} — ${b[3]}${only ? ' · SHOWING TEST ORDERS ONLY (switch on the Production flow screen)' : ''} · ${flowPhaseTxt()}`;
