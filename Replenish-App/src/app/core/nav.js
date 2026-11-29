@@ -90,7 +90,7 @@ const NAV_PROD_ONLY = (function navProductionOnly() {
    * Their links stay in the page, hidden, so code that badges or opens them still finds them; the data is untouched
    * (backup: Backups/rtdb-full-2026-10-15.json). Printer Allocation moves into the Printing column. */
   const off = document.createElement('div'); off.hidden = true; off.className = 'nav-off';
-  ['tabVreq', 'tabVord', 'tabRfd', 'tabVlog'].forEach(id => { const x = $(id); if (x) off.appendChild(x); });
+  ['tabVreq', 'tabVord', 'tabRfd', 'tabVlog', 'tabPbase'].forEach(id => { const x = $(id); if (x) off.appendChild(x); });   /* Job Work Register is the Job Work tab of the Store Desk now (Ravi, 29 Nov); its link stays in the page, hidden, so showTab('pbase') and the rights keep working */
   /* THE PRINTER'S VIEW, FOR AN ADMIN (Ravi, 15 Oct: "test order place kiya but vendor ko uske portal par show nahi hua").
    * The Vendors heading is a printer's own since 14 Oct, so an admin had no way left to the portal's "See the portal as
    * printer". This opens it; syncNavGroups shows it to admins only. */
@@ -101,7 +101,7 @@ const NAV_PROD_ONLY = (function navProductionOnly() {
   vpAs.onclick = e => { e.preventDefault(); showTab('vend'); };
   const cols = [col('1 · PPC · Planning', ['tabFlow']),
     col('2 · Printing', ['tabPalloc']),
-    col('3 · Cutting & stitching', ['tabPcut', 'tabPbase', 'tabPpress']),
+    col('3 · Cutting & stitching', ['tabPcut', 'tabPpress']),
     col('4 · Quality Control', ['tabQc'])];
   const sec = $('secProd');
   sec.textContent = '';
@@ -471,7 +471,7 @@ function showTab(which) {
   Object.entries(navs).forEach(([k, id]) => $(id).classList.toggle('on', which === k));
   if (SHOP_ONLY() && which === 'ord') { $('pageTitle').textContent = 'Shopify Orders'; }
   const TITLES = { dash: 'Dashboard', repl: 'Replenishment', article: 'Article Review', target: 'Revenue Target', follow: 'Ongoing Purchase Order', top: 'Top ASIN Status', india: 'India Stock', shopify: 'Shopify Stock', prod: 'In Production', pack: 'Packing List', plan: 'Action Plan',
-    att: 'Attendance', pmdb: 'Master Database', mst: 'Masters', pbase: 'Job Work Register', pcut: 'Cutting Data', ppress: 'Press Inventory', qc: 'Quality Control', ord: 'Order Console', so: 'Sales Orders', vord: 'Vendor Orders', vreq: 'Vendor Order Requests', rfd: 'RFD Requirements', vend: 'Vendor Portal', vlog: 'History — what printers have sent', cx: 'Customer Orders', palloc: 'Printer Allocation', fgi: 'Finished Goods', fba: 'FBA Dispatch', fab: 'Fabric Inventory', acc: 'Accessories', rep: 'Reports', pa: 'Production Analysis', ka: 'Karigar Analysis', hr: 'Finance & HR', shop: 'Shopify Orders', adj: 'Adjustments', flow: 'Production flow', gdesk: 'Greige Desk (test)' };
+    att: 'Attendance', pmdb: 'Master Database', mst: 'Masters', pbase: 'Job Work Register', pcut: 'Cutting Data', ppress: 'Press Inventory', qc: 'Quality Control', ord: 'Order Console', so: 'Sales Orders', vord: 'Vendor Orders', vreq: 'Vendor Order Requests', rfd: 'RFD Requirements', vend: 'Vendor Portal', vlog: 'History — what printers have sent', cx: 'Customer Orders', palloc: 'Printer Allocation', fgi: 'Finished Goods', fba: 'FBA Dispatch', fab: 'Store Desk', acc: 'Accessories', rep: 'Reports', pa: 'Production Analysis', ka: 'Karigar Analysis', hr: 'Finance & HR', shop: 'Shopify Orders', adj: 'Adjustments', flow: 'Production flow', gdesk: 'Greige Desk (test)' };
   $('pageTitle').textContent = TITLES[which] || 'Replenishment';
   /* The line under a title, and the button that starts work, for the screens that have them. */
   const SUBS = { pbase: 'Track job work issued to karigars and manage receipts' };
