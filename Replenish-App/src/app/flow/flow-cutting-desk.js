@@ -135,7 +135,7 @@ function cdkRender(tab, rows) {
 const cdkStoreMode = () => CDK.src === 'store' && typeof stIssuedListHtml === 'function';
 const STORE_ASKED_TXT = () => (typeof STORE !== 'undefined' && STORE.rows === null ? 'Reading what the store has issued…' : 'The store has issued no cloth that is waiting to be cut. Fabric issued from the Store Desk shows here, with an Enter cutting button.');
 /** The message line under the filters, for the store list. */
-const cdkMsgFor = () => (cdkStoreMode() ? 'Fabric the store issued for cutting — Enter cutting opens the entry with the cloth filled in; the waste can go back to Printed Fabric.' : '');
+const cdkMsgFor = () => (cdkStoreMode() ? 'Fabric the store issued for cutting — Enter cutting opens the entry with the cloth filled in; the left over fabric can go back to Printed Fabric.' : '');
 function cdkSay(t) { const m = $('flEmbMsg_pcut'); if (m) m.textContent = t; }
 /** Enter cutting on a Fabric issue: the cutting entry of that order line, with the cloth the store gave filled in. */
 function cdkIssueCut(id) {
@@ -213,9 +213,9 @@ function cdkCutOpen(key, pre) {
        * what Cutting Data saves as the entry's own "entered by" and lists as Cut by, so the card only shows it. */
       { key: 'cutBy', label: 'Cut by', value: cdkCutBy(), readonly: true },
       { key: 'used', label: per ? `Cloth used (m) — blank takes ${per} m a piece` : 'Cloth used (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.issue ? stNum(pre.issue.qty) : '' },
-      { key: 'waste', label: 'Waste back (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.waste !== undefined ? pre.waste : '' },
-      ...(pre && pre.issue ? [{ key: 'toStore', label: 'Waste goes to', type: 'select', value: 'yes', options: [['yes', 'Send to Printed Fabric'], ['no', 'Do not send to the store']] }] : []),
-      { key: 'wasteW', label: 'Waste width (in)', type: 'number', min: 0, step: 0.25, value: '' },
+      { key: 'waste', label: 'Left over fabric (m)', type: 'number', min: 0, step: 0.01, value: pre && pre.waste !== undefined ? pre.waste : '' },
+      ...(pre && pre.issue ? [{ key: 'toStore', label: 'Left over fabric goes to', type: 'select', value: 'yes', options: [['yes', 'Send to Printed Fabric'], ['no', 'Do not send to the store']] }] : []),
+      { key: 'wasteW', label: 'Left over fabric width (in)', type: 'number', min: 0, step: 0.25, value: '' },
       { key: 'remarks', label: 'Remarks', value: pf.code ? 'Printed fabric ' + pf.code : '', span: true }],
     saveLabel: 'Save cutting', onSave: v => cdkCutSave(x, v, pre) });
 }

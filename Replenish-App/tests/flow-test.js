@@ -920,7 +920,7 @@ const K = 'AMZ-1__S1';
     const er = await W7.ctx.__dlg.onSave(); const reg = Object.values(W7.writes[0] || {}).find(v => v && v.pieces);
     ok('…saved: Cutting Data says printed fabric RBPSF327-V-92, Sheeting 92, 6 m used, 0.5 m waste at 18"', !er && reg && reg.printedFabric === 'RBPSF327-V-92' && reg.fabricWidth === 'Sheeting 92' && reg.fabricWaste === 0.5 && /Printed fabric RBPSF327-V-92/.test(reg.remarks), er || JSON.stringify(reg));
     W7.setView('raw'); W7.renderView();
-    ok('Raw cutting in store shows the waste: RBPSF327-V-92, 0.5 m, 18" wide — and what the store holds of that cloth', /Waste back in the store from cutting/.test(W7.els.flTable.innerHTML) && /<b>RBPSF327-V-92<\/b>/.test(W7.els.flTable.innerHTML)
+    ok('Raw cutting in store shows the waste: RBPSF327-V-92, 0.5 m, 18" wide — and what the store holds of that cloth', /Left over fabric back in the store from cutting/.test(W7.els.flTable.innerHTML) && /<b>RBPSF327-V-92<\/b>/.test(W7.els.flTable.innerHTML)
       && /<b>0\.5 m<\/b>/.test(W7.els.flTable.innerHTML) && /18"/.test(W7.els.flTable.innerHTML) && /40 m/.test(W7.els.flTable.innerHTML), W7.els.flTable.innerHTML.slice(0, 600));
   }
 

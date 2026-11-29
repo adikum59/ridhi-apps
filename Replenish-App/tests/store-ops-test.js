@@ -300,7 +300,7 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   const z = c2.api.stIssuedForLine('AMZ-1', 's1');
   t(z.m === 12 && z.rows.length === 1 && z.waste === 1.5, 'only this line OUT metres count (12, not the other SKU 5 or an IN), and the waste is what the cutter sent back to Printed Fabric from the issue (1.5), not a cutting entry own figure');
   const h = c2.api.stIssuedHtml('AMZ-1', 'S1');
-  t(/Fabric came from the store: 12 m/.test(h) && /92 . Pink/.test(h) && /to Ram/.test(h) && /waste 1.5 m went back to Printed Fabric/.test(h), 'Cutting Data says the fabric came, for which order, and the waste that went back');
+  t(/Fabric came from the store: 12 m/.test(h) && /92 . Pink/.test(h) && /to Ram/.test(h) && /left over fabric 1.5 m went back to Printed Fabric/.test(h), 'Cutting Data says the fabric came, for which order, and the waste that went back');
   t(c2.api.stIssuedHtml('AMZ-9', 'S1') === '', 'a line the store issued nothing for shows nothing');
   c2.STORE.rows = null; t(c2.api.stIssuedHtml('AMZ-1', 'S1') === '', 'before the store book is read: nothing, and it is read once behind the list');
   const stf = sv.slice(sv.indexOf('function stFlowMoves'));

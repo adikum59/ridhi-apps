@@ -283,7 +283,7 @@ function stFlowMoves() {
   (STORE.rows || []).forEach(r => {
     if (!r || !r.cutDone || !r.wasteSend || !(stNum(r.wasteM) > 0) || !r.fabric) return;
     const o = stIssueOrder(r), at = String(r.cutAt || r.at || '');
-    out.push({ src: 'waste', id: 'waste-' + (r.id || r._key), unit: 'm', fabric: r.fabric, colour: r.colour || '', sku: '', qty: stNum(r.wasteM), what: 'Waste back from cutting' + (o ? ' · ' + o : ''), date: ptIsoDate(at) || at.slice(0, 10), at, who: r.cutBy || '', remark: o, orderNo: o });
+    out.push({ src: 'waste', id: 'waste-' + (r.id || r._key), unit: 'm', fabric: r.fabric, colour: r.colour || '', sku: '', qty: stNum(r.wasteM), what: 'Left over fabric back from cutting' + (o ? ' · ' + o : ''), date: ptIsoDate(at) || at.slice(0, 10), at, who: r.cutBy || '', remark: o, orderNo: o });
   });
   return out;
 }
@@ -334,10 +334,10 @@ function stIssuedListHtml() {
       /* HOW MANY TO CUT, HOW MANY CUT, HOW MANY PENDING (Ravi, 29 Nov), and the waste to send back typed right here */
       + `<td class="num">${ord == null ? '<span class="muted">—</span>' : nf(ord) + ' pcs'}</td><td class="num">${cut == null ? '<span class="muted">—</span>' : nf(cut) + ' pcs'}</td>`
       + `<td class="num">${ord == null || cut == null ? '<span class="muted">—</span>' : `<b style="${ord - cut > 0 ? 'color:#b45309' : 'color:#166534'}">${nf(Math.max(0, ord - cut))} pcs</b>`}</td>`
-      + `<td class="num"><input type="number" min="0" step="0.01" data-cdkwaste="${esc(id)}" placeholder="m" title="Waste fabric to send back to Printed Fabric" style="width:90px;padding:4px 8px"></td>`
+      + `<td class="num"><input type="number" min="0" step="0.01" data-cdkwaste="${esc(id)}" placeholder="m" title="Left over fabric to send back to Printed Fabric" style="width:90px;padding:4px 8px"></td>`
       + `<td><button type="button" data-cdkissue="${esc(id)}" style="width:auto;padding:4px 12px;font-size:12.5px"${sku ? '' : ' disabled title="This issue was saved before it named the SKU - cut it from the old list"'}>Enter cutting</button></td></tr>`; };
-  return `<div class="card" style="padding:10px 14px;margin-top:12px"><div style="font-weight:700;font-size:14px">Fabric from the store · waiting to be cut <span class="muted" style="font-weight:500;font-size:12.5px">· ${nf(list.length)} issue(s) · ${nf(tot)} m — Enter cutting opens the entry with the cloth filled in; the waste can go back to Printed Fabric</span></div>`
-    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:100%"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>To cut</th><th>Cut so far</th><th>Pending</th><th>Waste back (m)</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+  return `<div class="card" style="padding:10px 14px;margin-top:12px"><div style="font-weight:700;font-size:14px">Fabric from the store · waiting to be cut <span class="muted" style="font-weight:500;font-size:12.5px">· ${nf(list.length)} issue(s) · ${nf(tot)} m — Enter cutting opens the entry with the cloth filled in; the left over fabric can go back to Printed Fabric</span></div>`
+    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:100%"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>To cut</th><th>Cut so far</th><th>Pending</th><th>Left over fabric (m)</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
 }
 function stIssuedHtml(orderNo, sku) {
   if (STORE.rows === null) {   // the store book is read once, behind the list, and the list is drawn again
@@ -347,7 +347,7 @@ function stIssuedHtml(orderNo, sku) {
   const z = stIssuedForLine(orderNo, sku); if (!(z.m > 0)) return '';
   const last = z.rows[z.rows.length - 1] || {}, what = [last.fabric, last.colour].filter(Boolean).join(' · ');
   return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${stIssueTo(last) ? ' · to ' + esc(stIssueTo(last)) : ''}`
-    + `<div>This order will be made from it${z.waste > 0 ? ` · waste ${nf(z.waste)} m went back to Printed Fabric` : ' · the waste you enter goes back to Printed Fabric'}</div></div>`;
+    + `<div>This order will be made from it${z.waste > 0 ? ` · left over fabric ${nf(z.waste)} m went back to Printed Fabric` : ' · the left over fabric you enter goes back to Printed Fabric'}</div></div>`;
 }
 function stMoves() {
   const start = stStart();
@@ -399,7 +399,7 @@ function stMoves() {
     }
     if (k.waste > 0 && k.fabric) {
       out.push({ src: 'waste', id: 'waste-' + c.id, unit: 'm', fabric: k.fabric, colour: k.colour, sku: '',
-        qty: k.waste, what: 'Waste back from cutting' + (k.wasteWidth > 0 ? ' · ' + nf(k.wasteWidth) + '" wide' : ''),
+        qty: k.waste, what: 'Left over fabric back from cutting' + (k.wasteWidth > 0 ? ' · ' + nf(k.wasteWidth) + '" wide' : ''),
         date: ptIsoDate(c.cutDate) || day(at), at, who: c.addedBy || '', remark: c.orderNo || '' });
     }
   });
@@ -682,7 +682,7 @@ function stEntriesOpen(key) {
   const list = stMoves().filter(mv => stKey(mv) === key).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!list.length) return;
   const can = ptCanEdit(), q = v => nf(Math.round(v * 100) / 100), u = list[0].unit === 'pcs' ? 'pcs' : 'm';
-  const src = { typed: 'typed by hand', plan: 'PPC plan', cut: 'cutting', printer: 'challan', challan: 'challan', waste: 'cutting waste', jobwork: 'job work' };
+  const src = { typed: 'typed by hand', plan: 'PPC plan', cut: 'cutting', printer: 'challan', challan: 'challan', waste: 'cutting left over', jobwork: 'job work' };
   /* THE HISTORY (Ravi, 24 Nov): what came in, what went out, what went back to a printer, and what is left — like the fabric stock history. */
   const came = list.filter(mv => mv.qty > 0).reduce((a, mv) => a + mv.qty, 0), back = list.filter(mv => mv.kind === 'RETURN').reduce((a, mv) => a - mv.qty, 0);
   const went = list.filter(mv => mv.qty < 0 && mv.kind !== 'RETURN').reduce((a, mv) => a - mv.qty, 0);

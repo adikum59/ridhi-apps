@@ -87,7 +87,7 @@ function soMoveInfo(mv) {
   if (mv.src === 'printer') return { activity: m ? 'Printed fabric in' : 'Printed pieces in', from: 'Printer · ' + (mv.printer || ''), stat: 'In store', tone: 'grn' };
   if (mv.src === 'plan') return { activity: 'Fabric to PPC plan', from: 'PPC plan', stat: 'Issued', tone: 'blu' };
   if (mv.src === 'cut') return mv.qty < 0 ? { activity: 'Fabric to cutting', from: 'Cutting', stat: 'Issued', tone: 'blu' } : { activity: 'Cut pieces', from: 'Cutting master', stat: 'Cut', tone: 'grn' };
-  if (mv.src === 'waste') return { activity: 'Waste back from cutting', from: 'Cutting', stat: 'Back', tone: 'amb' };
+  if (mv.src === 'waste') return { activity: 'Left over fabric back from cutting', from: 'Cutting', stat: 'Back', tone: 'amb' };
   if (mv.kind === 'RETURN') return { activity: 'Returned to printer', from: 'To · ' + (mv.printer || 'printer'), stat: 'Returned', tone: 'amb' };
   if (mv.kind === 'OUT') return { activity: m ? 'Fabric issue' : 'Pieces out', from: 'Store', stat: 'Issued', tone: 'blu' };
   if (mv.kind === 'OPENING') return { activity: 'Opening stock', from: 'Store', stat: 'Opening', tone: 'grn' };
