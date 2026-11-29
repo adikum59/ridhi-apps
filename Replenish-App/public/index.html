@@ -80379,6 +80379,8 @@ function stIssuedHtml(orderNo, sku) {
   return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${stIssueTo(last) ? ' · to ' + esc(stIssueTo(last)) : ''}`
     + `<div>This order will be made from it${z.waste > 0 ? ` · waste ${nf(z.waste)} m went back to Printed Fabric` : ' · the waste you enter goes back to Printed Fabric'}</div></div>`;
 }
+/* DEBUG HOOK (temporary): lets a test run the Cutting Data note from the console */
+if (typeof window !== 'undefined') window.__stDbg = { rows: () => STORE.rows, state: () => ({ n: STORE.rows ? STORE.rows.length : null, busy: STORE.busy, asked: ST_ISSUE_ASKED }), html: (o, k) => stIssuedHtml(o, k), line: (o, k) => stIssuedForLine(o, k), ord: r => stIssueOrder(r), cdk: typeof cdkItemHtml === 'function' };
 function stMoves() {
   const start = stStart();
   const out = [];
