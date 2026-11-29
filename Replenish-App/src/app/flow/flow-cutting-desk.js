@@ -194,6 +194,9 @@ function cdkPerPiece(sku) {
 }
 /** Who is cutting: the login id of the person signed in, the way Cutting Data's list shows a person. */
 const cdkCutBy = () => whoShort(ME.email);
+/** FROM A FABRIC ISSUE, THE CLOTH SETS THE PIECES (Ravi, 29 Nov: "mere pas 9 mtr fabric h ... average ke according jitne pcs ban sakte h utne hi cut ho sake"): the metres the store gave, over the
+ *  cloth one piece takes, rounded down. null when the line has no cloth per piece (nothing is then capped). */
+function cdkPcsFromCloth(issue, per) { const m = issue ? (parseFloat(issue.qty) || 0) : 0; return issue && per > 0 ? Math.max(0, Math.floor(m / per + 1e-9)) : null; }
 function cdkCutOpen(key, pre) {
   const x = flowRows().find(y => y.s.key === key); if (!x) return;
   if (x.r.__t) return flowTestCutOpen(x.r.orderNo, x.r.sku);   // a test line has no register entry: its own stand-in form
@@ -204,7 +207,8 @@ function cdkCutOpen(key, pre) {
   const fabField = own ? { key: 'fabric', label: 'Fabric', value: own, readonly: true }
     : { key: 'fabric', label: 'Fabric', type: 'select', options: [['', '— pick —']].concat((typeof cutFabrics === 'function' ? cutFabrics() : []).map(f => [f, f])), value: '' };
   ptOpenDialog({ title: 'Cutting entry', subtitle: x.r.orderNo + ' · saved in Cutting Data, against this order.', html: cdkCardHtml(x),
-    fields: [{ key: 'pcs', label: 'Pieces cut', type: 'number', min: 1, step: 1, value: flowCutNow(x.r, x.s) || '' },
+    fields: [{ key: 'pcs', label: pre && pre.issue && cdkPcsFromCloth(pre.issue, per) != null ? `Pieces cut — at most ${cdkPcsFromCloth(pre.issue, per)} from ${nf(parseFloat(pre.issue.qty) || 0)} m` : 'Pieces cut', type: 'number', min: 1, step: 1,
+      value: (pre && pre.issue && cdkPcsFromCloth(pre.issue, per) != null ? Math.min(flowCutNow(x.r, x.s) || cdkLeft(x), cdkPcsFromCloth(pre.issue, per)) : flowCutNow(x.r, x.s)) || '' },
       /* THE DATE IS TODAY, AND FIXED (25 Nov: "also lock the cutting date"): cutting is entered the day it is done. A wrong date
        * is put right by an admin in Cutting Data, as before. */
       { key: 'date', label: 'Cutting date', type: 'date', value: dToday(), readonly: true },
@@ -223,6 +227,10 @@ function cdkCutOpen(key, pre) {
 async function cdkCutSave(x, v, pre) {
   const pcs = parseInt(v.pcs, 10), r = x.r;
   if (!(pcs > 0)) return 'Type how many pieces were cut.';
+  if (pre && pre.issue) {   // the cloth the store gave decides the most that can be cut
+    const per0 = cdkPerPiece(x.r.sku), most = cdkPcsFromCloth(pre.issue, per0), have = parseFloat(pre.issue.qty) || 0;
+    if (most != null && pcs > most) return most <= 0 ? `${nf(have)} m is not enough for even one piece (a piece takes ${per0} m).` : `Only ${nf(most)} piece(s) can be cut from ${nf(have)} m (a piece takes ${per0} m) — type ${nf(most)} or fewer.`;
+  }
   const own = cdkFabric(x), fabric = own || v.fabric;   // the line's own fabric is what is saved, whatever the box was made to say
   if (!fabric) return 'Pick the fabric this was cut from.';
   const per = cdkPerPiece(r.sku), typed = String(v.used == null ? '' : v.used).trim();

@@ -355,6 +355,7 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   { const e = await c4.done('st_a', { cutDone: true, wasteM: 2, wasteSend: true });
     t(e === '' && c4.STORE.rows[0].cutDone === true && c4.put[0] === 'pt_storeLedger/st_a' && c4.put[1].cutDone === true && !('_key' in c4.put[1]), 'cutting an issue is remembered on its row (and the row saved without its local key)');
     t(sv.includes('if (afterCut) return;') && sv.includes("src: 'waste'") && sv.includes('r.cutDone || !r.wasteSend'), 'a cutting entry takes nothing off the shelf by itself; the waste comes IN only from an issue cut with Send to Printed Fabric');
+    t(cd.includes('cdkPcsFromCloth(') && cd.includes('can be cut from') && cd.includes('is not enough for even one piece'), 'cutting from an issue: the metres the store gave over the cloth one piece takes set the most pieces, rounded down');
     t(cd.includes('toStore') && cd.includes('Send to Printed Fabric') && cd.includes('stIssueDone(') && cd.includes("hit('cdkissue')") && cd.includes('cdkStoreMode'), 'the cutting entry opened from an issue is filled in, has the Send to Printed Fabric choice, closes the issue; the old list is one click away');
   }
 }
