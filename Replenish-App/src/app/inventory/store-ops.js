@@ -328,13 +328,13 @@ function stJwRelease() {
 /** Which parts of the Fabric window each tab shows. */
 function stLayout(tab) {
   const fab = tab === 'fabric', jw = tab === 'jobwork', show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
-  show('stToolCard', tab !== 'accept'); show('stTableCard', fab); show('fbKpis', fab); show('fbMsg', fab);
-  if ($('soWrap')) $('soWrap').classList.toggle('hide', fab);
+  show('stToolCard', tab !== 'accept' && tab !== 'jobwork'); show('stTableCard', fab); show('fbKpis', fab); show('fbMsg', fab);
+  if ($('soWrap')) $('soWrap').classList.toggle('hide', fab || jw);      // Job Work: only the old Job Work pane, nothing of ours around it
   if ($('stJwHost') && !jw) $('stJwHost').classList.add('hide');
 }
 function stTabsHtml(counts) {
   const tabs = SO_TABS.filter(t => t[0] !== 'jobwork' || stJwOk()).map(t => {
-    const n = counts && (t[0] === 'accept' || t[0] === 'jobwork') && counts[t[0]] != null ? ` <b>${nf(counts[t[0]])}</b>` : '';
+    const n = counts && t[0] === 'accept' && counts[t[0]] != null ? ` <b>${nf(counts[t[0]])}</b>` : '';
     return `<button type="button" class="so-tab${SOP.tab === t[0] ? ' on' : ''}" data-st-tab="${t[0]}">${esc(t[1])}${n}</button>`;
   }).join('');
   const go = SOP.tab === 'fabric' ? '<button type="button" class="so-go" data-so-go="fabissue"' + (ptCanEdit() ? '' : ' disabled title="Only store users can issue fabric"') + '>+ Fabric issue</button>' : '';
@@ -358,7 +358,7 @@ function stTabsHook() {
   bar.innerHTML = stTabsHtml(ST_ACC === null ? null : b.counts);   // no numbers until it is known which deliveries were accepted
   stLayout(tab);
   if (tab === 'fabric') { stJwRelease(); return false; }
-  if (tab === 'jobwork') { soRender(b); stJwEmbed(); return true; }
+  if (tab === 'jobwork') { stJwEmbed(); return true; }
   stJwRelease();
   soRender(b);
   return true;
@@ -404,12 +404,7 @@ function soRender(b) {
     w.innerHTML = soSection('History', nf(b.counts.hist) + ' line(s): accepted, returned, rejected, every store movement, karigar issues and receipts', `<div id="soListHist">${soTableHtml(b.rows.hist, 'Nothing for this filter.')}</div>`) + tail;
     return;
   }
-  const can = ptCanEdit() || stJwOk();
-  w.innerHTML = `<div class="so-kpis">${soKpi('Ready to issue', nf(b.kpi.ready), '#2F5D8C', 'Cut pieces and no-cut items')}${soKpi('Out with karigars', nf(b.kpi.toReceive), '#B7791F', 'Issues still to receive')}${soKpi('Issued today', nf(b.kpi.issuedToday), '#2E7D5B', 'Pieces')}</div>`
-    + `<div class="so-bar"><span class="so-s">Press Issue on a line: the Job Work form below fills in. Everything saved here is saved in the Job Work register.</span>`
-    + `<span style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="so-btn plain" data-so-go="issue"${can ? '' : ' disabled'}>+ Issue to karigar</button><button type="button" class="so-btn pri" data-so-go="custom"${can ? '' : ' disabled'}>+ Custom order issue</button></span></div>`
-    + soSection('Ready to issue', 'accepted cut pieces, and items that need no cutting', `<div id="soListIssue">${soTableHtml(b.rows.issue, 'Nothing is ready to issue.')}</div>`)
-    + soSection('Out with karigars', 'press Receive when pieces come back', `<div id="soListKrecv">${soTableHtml(b.rows.krecv, 'No karigar holds pieces.')}</div>`);
+  w.innerHTML = '';      // the Job Work tab draws nothing of its own: the old Job Work pane stands there
 }
 function soFind(kind, key) {
   const b = soBuildNow('');
@@ -483,7 +478,6 @@ async function soIssueTo(o) {
     if ($('bwBox') && $('bwBox').scrollIntoView) $('bwBox').scrollIntoView({ block: 'start', behavior: 'smooth' });
   } catch (e) { soSay('The Job Work issue form is open, but it could not be filled in by itself (' + (e.message || e) + ') - type it in.'); }
 }
-const soIssue = (r, s) => soIssueTo({ orderNo: r.orderNo, sku: r.sku, pcs: flowIssuable(r, s) });
 
 /* ---- TOLERANT FABRIC NAMES (Ravi, 30 Nov: '92 · Queen Blue' said "No article in the master uses this cloth", yet the quilts RQL510-T / -Q are made of it) ----
  * The shelf and the printers' challans say '92'; the SKU master and the Fabric Type master say 'Voil 92'. Names are compared without case, quotes and
@@ -648,14 +642,6 @@ async function soAct(kind, key, act) {
     if (r.unit === 'm') return soFabricIssue({ fabric: r.fabric, colour: r.colour });
     return soIssueTo({ sku: r.sku });
   }
-  if (kind === 'issue') {
-    if (r.x) return soIssue(r.x.r, r.x.s);
-    return soIssueTo({ orderNo: r.order, sku: r.ref, pcs: r.qty });
-  }
-  if (kind === 'krecv') {
-    try { if (PT.base === null && typeof ensurePbase === 'function') await ensurePbase(); } catch (e) { /* jwRecvOpen says if the row is not there */ }
-    if (typeof jwRecvOpen === 'function') { jwRecvOpen(key); return; }
-  }
 }
 /* clicks on the tab bar, in the lists and on the shelf */
 if ($('stTabs')) $('stTabs').addEventListener('click', e => {
@@ -675,7 +661,7 @@ if ($('fbTable')) $('fbTable').addEventListener('click', e => {
 if ($('soWrap')) {
   $('soWrap').addEventListener('click', e => {
     const g = e.target.closest ? e.target.closest('[data-so-go]') : null;
-    if (g) { const w = g.getAttribute('data-so-go'); if (w === 'fabissue') soFabricIssue({}); else if (w === 'custom') soIssueTo({ custom: true }); else if (w === 'issue') soIssueTo({}); return; }
+    if (g) { if (g.getAttribute('data-so-go') === 'fabissue') soFabricIssue({}); return; }
     const t = e.target.closest ? e.target.closest('[data-so-act]') : null; if (!t) return;
     soAct(t.getAttribute('data-so-kind'), t.getAttribute('data-so-key'), t.getAttribute('data-so-act'));
   });
