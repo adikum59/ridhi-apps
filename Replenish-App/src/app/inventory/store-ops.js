@@ -642,7 +642,7 @@ function soFabricIssue(pre) {
       if (art && soOrdersFor(arts[art] || []).length && !ordSku) return 'Pick the order it is for (only the open orders of ' + art + ' are listed).';
       /* NOT MORE THAN THE ORDER TAKES (Ravi, 29 Nov: "jitna fabric us order me lage usase jyada issue n ho pay") */
       const line = ordSku ? soOrdersFor(arts[art] || []).find(l => l.orderNo + '|' + l.sku === ordSku) : null, left = line ? soLeftM(line) : null;
-      if (left != null && qty > left + 0.005) return left <= 0.005 ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed).'
+      if (left != null && qty > left + 0.005) return line.pcs <= 0 ? 'Nothing is left to make on ' + line.orderNo + ' (' + line.sku + '), so it needs no more cloth.' : left <= 0.005 ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed).'
         : 'Only ' + nf(left) + ' m more is needed for ' + line.orderNo + ' (' + nf(line.pcs) + ' pcs need ' + nf(line.need) + ' m; ' + nf(Math.round((line.need - left) * 100) / 100) + ' m is already issued).';
       const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
       if (qty > have + 0.001) return 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.';

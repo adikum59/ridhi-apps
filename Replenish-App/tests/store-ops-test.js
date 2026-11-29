@@ -336,5 +336,20 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   c = mk([]); b = bal(); t(c.f(b) === null && b.every(x => x.noOrder === false), 'order book not read (no open line at all): nothing is flagged, and it says so');
   t(sv.includes("['noord', 'No open order']") && sv.includes('Cloth with no open order'), 'the Printed Fabric tab carries the figure and a No open order filter');
 }
+/* ---- the Cutting Data card: every Fabric issue of the last 30 days, even for a line with nothing left to cut ---- */
+{
+  const sv = fs.readFileSync(__dirname + '/../src/app/inventory/store.js', 'utf8').split(String.fromCharCode(13)).join('');
+  const i1 = sv.indexOf('let ST_ISSUE_ASKED'), i2 = sv.indexOf('function stMoves()');
+  const today = new Date().toISOString().slice(0, 10), old = '2020-01-01';
+  const c4 = { STORE: { rows: [{ kind: 'OUT', unit: 'm', orderNo: 'SPY-1', forSku: 'RQL351-Q', article: 'Queen Quilt', qty: 10, fabric: '92', colour: 'Dark Salmon Pink', date: today, issuedTo: 'Riyaj' },
+      { kind: 'OUT', unit: 'm', qty: 4, fabric: '92', colour: 'Pink', date: today, remark: 'Taken out by hand' }, { kind: 'OUT', unit: 'm', orderNo: 'OLD-1', qty: 3, date: old }], busy: false }, PT: { cut: [] }, ST_CUTOVER_DAY: '2026-11-29',
+    obUC: x => String(x || '').trim().toUpperCase(), stNum: x => parseFloat(x) || 0, ptIsoDate: x => String(x || '').slice(0, 10), nf: x => String(x), esc: x => String(x), obCutQty: () => 7, obOrderedQty: () => 9, ensureStore: () => Promise.resolve() };
+  vm.createContext(c4); vm.runInContext(sv.slice(i1, i2) + ';this.list = stIssuedListHtml;', c4);
+  const h = c4.list();
+  t(/SPY-1/.test(h) && /RQL351-Q/.test(h) && /Queen Quilt/.test(h) && /10 m/.test(h) && /Riyaj/.test(h) && h.includes('7 / 9 pcs'), 'the card lists the issue: order, SKU, article, fabric, metres, who, pieces cut so far');
+  t(!/OLD-1/.test(h) && !/Taken out by hand/.test(h) && h.includes('1 issue(s)'), 'an old issue, and an out-by-hand entry that is not a Fabric issue, are not on it');
+  c4.STORE.rows = null; t(c4.list() === '', 'before the store book is read: nothing, and it is read once behind the list');
+  t(fs.readFileSync(__dirname + '/../src/app/flow/flow-cutting-desk.js', 'utf8').includes('stIssuedListHtml()'), 'the Cutting Desk puts the card above its list');
+}
 console.log(ok + ' passed, 0 failed');
 })().catch(e => { console.error(e); process.exit(1); });

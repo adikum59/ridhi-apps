@@ -118,7 +118,7 @@ function cdkRender(tab, rows) {
   }
   const kept = cdkFilter(rows, CDK.pick), pg = cdkPageOf(kept, CDK.page);
   CDK.page = pg.at; CDK.rows = kept;
-  if ($('cdkTop')) $('cdkTop').innerHTML = cdkTopHtml(rows);
+  if ($('cdkTop')) $('cdkTop').innerHTML = cdkTopHtml(rows) + (typeof stIssuedListHtml === 'function' ? stIssuedListHtml() : '');
   tbl.innerHTML = cdkTableHtml(pg.rows);
   if ($('cdkPager')) $('cdkPager').innerHTML = cdkPagerHtml(pg, kept.length);
   if (typeof ptImgFill === 'function') ptImgFill(pg.rows.map(x => x.r.sku), false, ptIfTab('pcut', ptImgPatch));
