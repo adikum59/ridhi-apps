@@ -242,8 +242,90 @@ function fcSeasonOf(r, p, i, base) {
   const dimLy = new Date(p.y - 1, p.m + 1, 0).getDate(), raw = (ly / dimLy) / base.perDay;
   return { f: Math.round(Math.min(FC_SEASON_MAX, Math.max(FC_SEASON_MIN, raw)) * 100) / 100, raw, ly, dimLy, base };
 }
+/* ARTICLE × COLOUR SEASON (Ravi, 30 Nov: "if the sales of Apatite blue is higher in a specific month then the consideration is to be given for all
+ * the products of that color … if the sales of tablecloth is increasing in a specific month, the entire table cloth category will be increased";
+ * square and rectangular tablecloth are ONE category, ruffle and plain pillow cover too). The view 'a' of the Proj select.
+ *   month factor = article family's month ÷ its year average  ×  colour's month ÷ its year average, over the brand's own month ÷ year
+ *                  (the colour's lift above the brand, so the brand's season is not counted twice); the twelve are scaled so the year averages ×1.
+ *   Only SKUs that sold in at least 11 of last year's 12 months make the indices (a SKU launched mid-year would look like a season).
+ *   A thin family or colour is pulled toward ×1 (weight = its year ÷ (its year + 300 units)); each factor is kept to ×0.4–×2.5.
+ *   Proj = today's Avg/day with the season of the last three months taken out (acBaseOf) × days × the month factor.
+ *   NEW (under 12 units in the last 12 months): base = 70% its own pace + 30% the median Avg/day of the same family + colour (else family);
+ *   no own sales = nothing projected. Discontinued = 0, as everywhere. */
+const AC_SHRINK = 300, AC_MIN = 0.4, AC_MAX = 2.5, AC_FULL_MONTHS = 11;
+const AC_FAMILIES = [['tablecloth', 'Tablecloth'], ['table cloth', 'Tablecloth'], ['pillow cover', 'Pillow Cover'], ['pipping pillow', 'Pillow Cover'], ['sham', 'Pillow Cover'],
+  ['cushion cover', 'Pillow Cover'], ['pillow insert', 'Pillow Insert'], ['napkin', 'Napkin'], ['placemat', 'Placemat'], ['place mat', 'Placemat'], ['runner', 'Table Runner'],
+  ['tissue box', 'Tissue Box Cover'], ['quilt', 'Quilt'], ['curtain', 'Curtain'], ['tree skirt', 'Tree Skirt'], ['lampshade', 'Lampshade'], ['lamp shade', 'Lampshade'],
+  ['towel', 'Towel'], ['seat pad', 'Seat Pad'], ['apron', 'Apron'], ['stocking', 'Christmas Stocking'], ['coaster', 'Coaster']];
+function acFamily(r) {
+  const m = typeof mdbOf === 'function' ? mdbOf(r.sku) : null;
+  const hay = [m && (m.articleType || m.article_type), m && m.subtype, r.subcat].filter(Boolean).join(' ').toLowerCase();
+  const hit = AC_FAMILIES.find(([k]) => hay.indexOf(k) >= 0);
+  return hit ? hit[1] : '';          // '' = no family known: only the colour and the brand count
+}
+const acCol = r => String(r.color || '').trim().toLowerCase();
+let AC = { a: null, b: null, idx: null };
+function acIndex() {
+  const a = REPL.SP && REPL.SP.rows, b = REPL.CPC && REPL.CPC.rows;
+  if (AC.idx && AC.a === a && AC.b === b) return AC.idx;
+  const add = (map, k, lym) => { const t = map.get(k) || new Array(12).fill(0); for (let i = 0; i < 12; i++) t[i] += Number(lym[i]) || 0; map.set(k, t); };
+  const brandOf = new Map(), O = new Map(), F = new Map(), K = new Map(), peers = new Map();
+  [['SP', a], ['CPC', b]].forEach(([br, rows]) => (rows || []).forEach(r => {
+    if (!r || !r.sku) return;
+    brandOf.set(String(r.sku).trim().toUpperCase(), br);
+    const fam = acFamily(r), col = acCol(r), lym = Array.isArray(r.lym) ? r.lym : null;
+    if (lym && lym.filter(v => Number(v) > 0).length >= AC_FULL_MONTHS) { add(O, br, lym); if (fam) add(F, br + '|' + fam, lym); if (col) add(K, br + '|' + col, lym); }
+    if (!isStopped(r) && (r.avgSale || 0) > 0) [br + '|' + fam + '|' + col, br + '|' + fam].forEach(k => { const l = peers.get(k) || []; l.push(r.avgSale); peers.set(k, l); });
+  }));
+  AC = { a, b, idx: { brandOf, O, F, K, peers, comb: new Map() } };
+  return AC.idx;
+}
+/** A month's sales a day over the year's average a day, pulled toward ×1 when the year is thin. m = 0..11 (calendar month). */
+function acIdx(series, m) {
+  if (!series) return 1;
+  const yr = series.reduce((t, v) => t + v, 0); if (!(yr > 0)) return 1;
+  const dim = new Date(2025, m + 1, 0).getDate(), v = (series[m] / dim) / (yr / 365), w = yr / (yr + AC_SHRINK);
+  return 1 + w * (v - 1);
+}
+/** The twelve month factors of a brand + family + colour: { f: [12], art: [12], col: [12] }, the year averaging ×1. */
+function acCombOf(ix, br, fam, col) {
+  const key = br + '|' + fam + '|' + col; let c = ix.comb.get(key); if (c) return c;
+  const O = ix.O.get(br), F = fam ? ix.F.get(br + '|' + fam) : null, K = col ? ix.K.get(br + '|' + col) : null;
+  const art = [], colr = [], raw = [];
+  for (let m = 0; m < 12; m++) {
+    const io = acIdx(O, m); art.push(F ? acIdx(F, m) : io); colr.push(K && io > 0 ? acIdx(K, m) / io : 1);
+    raw.push(Math.min(AC_MAX, Math.max(AC_MIN, art[m] * colr[m])));
+  }
+  const norm = raw.reduce((t, f, m) => t + f * new Date(2025, m + 1, 0).getDate(), 0) / 365 || 1;
+  c = { f: raw.map(f => Math.min(AC_MAX, Math.max(AC_MIN, f / norm))), art, col: colr };
+  ix.comb.set(key, c); return c;
+}
+const acMedian = l => { const s = (l || []).slice().sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
+/** The SKU's base a day (before the month factor), and how it was found. */
+/* THE BASE IS TODAY'S PACE WITH ITS SEASON TAKEN OUT. lym is the last 12 COMPLETE months (mostly this year), so it is not "last year" and
+ * no growth is put on it: the Avg/day (the same figure every other view uses) is divided by the article × colour factor of the months it was
+ * sold in (the last three, this one included) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
+ * gets its own factor back. */
+function acBaseOf(r, ix, c, br, fam, col) {
+  const lym = Array.isArray(r.lym) ? r.lym : [], yr = lym.reduce((t, v) => t + (Number(v) || 0), 0), ads = r.avgSale || 0, now = new Date().getMonth();
+  if (!(ads > 0)) return { perDay: 0, how: 'no sales pace' };
+  const win = (r.avgHist || r.oosYear) ? 1 : ([now - 2, now - 1, now].map(m => c.f[(m + 12) % 12]).reduce((t, f) => t + f, 0) / 3 || 1);
+  const own = ads / win, r2 = n => Math.round(n * 100) / 100;
+  if (yr >= 12) return { perDay: own, how: 'Avg/day ' + r2(ads) + ' ÷ ' + r2(win) + (win === 1 ? ' (rated on its year)' : ' (the season of the last 3 months)') };
+  /* NEW (under 12 units in the last 12 months): its own pace, steadied by what the same family + colour sells (else the family) */
+  const peer = acMedian(ix.peers.get(br + '|' + fam + '|' + col)) || acMedian(ix.peers.get(br + '|' + fam));
+  const pr = peer ? peer / win : own;
+  return { perDay: 0.7 * own + 0.3 * pr, how: 'new: 70% its Avg/day ' + r2(ads) + ' + 30% the median of the same ' + (fam || 'article') + (col ? ' + colour' : '') + ' ' + r2(peer) + ', ÷ ' + r2(win) + ' (the season of the last 3 months)' };
+}
+function acProj(r, p) {
+  const ix = acIndex(), br = ix.brandOf.get(String(r.sku || '').trim().toUpperCase()) || 'SP', fam = acFamily(r), col = acCol(r);
+  const c = acCombOf(ix, br, fam, col), b = acBaseOf(r, ix, c, br, fam, col), m = p.m;
+  return { q: Math.round(b.perDay * p.days * c.f[m]), f: Math.round(c.f[m] * 100) / 100, art: Math.round(c.art[m] * 100) / 100, col: Math.round(c.col[m] * 100) / 100,
+    perDay: Math.round(b.perDay * 100) / 100, how: b.how, fam: fam || 'no article family', colour: col || 'no colour' };
+}
 /* the hover line of a calculated Proj cell */
 function fcSeasonTip(r, f, p) {
+  if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1). Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
   if (f.nl) return `${nf(f.auto)} = new launch: ${f.nl.how}, ${p.label.slice(0, 3)} last year${p.partial ? ' (for the ' + p.days + ' days left)' : ''}. Its own Avg/day gives ${nf(f.flat)}. `;
   const s = f.sea, ads = Math.round((isStopped(r) ? 0 : (r.avgSale || 0)) * 100) / 100;
   if (!s) return FC_SEASON ? `${nf(f.auto)} = ${ads} a day × ${p.days} days (no season: not enough sales history for ${p.label.slice(0, 3)} last year). ` : '';
@@ -273,11 +355,12 @@ function replForecast(r, plan) {
     // A manual Proj wins over the calculated one — and because Excess and every later month are
     // carried from it, one override re-flows the whole rest of the forecast for that SKU.
     const ovr = FC_HAND ? projOvrOf(r.sku, p.key) : null;   // "hand-typed hidden" (25 Nov): the typed number is not used
-    const sea = ads ? fcSeasonOf(r, p, i, sBase) : null, flat = Math.round(ads * p.days);
-    const own = sea ? Math.round(ads * p.days * sea.f) : flat;
+    const ac = typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL && !isStopped(r) ? acProj(r, p) : null;
+    const sea = ads && !ac ? fcSeasonOf(r, p, i, sBase) : null, flat = Math.round(ads * p.days);
+    const own = ac ? ac.q : (sea ? Math.round(ads * p.days * sea.f) : flat);
     /* A NEW SKU (replenishment/colour-trend.js nlAutoOf): what the same article + size + colour family sold in this month last
-     * year, unless its own Avg/day already says more. */
-    const nl = FC_SEASON && typeof nlAutoOf === 'function' && !isStopped(r) ? nlAutoOf(r, p) : null;
+     * year, unless its own Avg/day already says more. The article × colour view has its own new-SKU rule. */
+    const nl = !ac && FC_SEASON && typeof nlAutoOf === 'function' && !isStopped(r) ? nlAutoOf(r, p) : null;
     const auto = nl && nl.q > own ? nl.q : own;
     /* A typed Proj is a WHOLE-MONTH number. In the running month only the days still left are sold from here on, so it counts
      * pro rata (Ravi, 22 Nov: RPC72-2020's 316 for November stood against 9 days left, where the pace gives 94). */
@@ -285,7 +368,7 @@ function replForecast(r, plan) {
     const proj = man ? (part ? Math.round(ovr * p.days / p.dim) : ovr) : auto;
     const exc = oh - proj;
     carry = exc;
-    return { oh, proj, exc, inc, auto, flat, sea, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
+    return { oh, proj, exc, inc, auto, flat, sea, ac, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
   });
 }
 

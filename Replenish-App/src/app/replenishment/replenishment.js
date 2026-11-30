@@ -402,9 +402,10 @@ try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value
 /* WHICH PROJECTION TO LOOK AT (Ravi, 25 Nov: "hath se dale hue projection me 1 option de do — jo hath se add kiya h usko dekhna chahta hu ya nahi, ya only
  * season ke according, ya flat"). One select, four views: '1' typed by hand else season (as before), '0' typed by hand else flat, 's' season only, 'f' flat
  * only. FC_HAND off = the typed numbers are NOT used (they stay saved, nothing is deleted); every screen that reads the forecast follows. */
-var FC_SEASON = true, FC_HAND = true;
-const fcViewSet = v => { FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f'; };
-const fcViewOf = () => (FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
+/* 'a' (30 Nov): article × colour season, hand-typed hidden (core/multi-select-filter.js acProj). */
+var FC_SEASON = true, FC_HAND = true, FC_ARTCOL = false;
+const fcViewSet = v => { FC_ARTCOL = v === 'a'; FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f' && v !== 'a'; };
+const fcViewOf = () => (FC_ARTCOL ? 'a' : FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
 try { fcViewSet(localStorage.getItem('repl_season') || '1'); } catch (e) { /* default: typed by hand, else season */ }
 $('rSeason').value = fcViewOf();
 $('rSeason').addEventListener('change', () => {
