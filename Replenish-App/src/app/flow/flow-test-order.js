@@ -74,7 +74,7 @@ function flowSoChoices() {
 }
 function flowTestOpen() {
   const plats = [['AMZ', 'Amazon'], ['SHP', 'Shopify'], ['ONL', 'Online'], ['B2B', 'B2B']];
-  const row = i => `<div style="display:flex;gap:8px;margin-top:6px"><input data-tsku="${i}" placeholder="SKU ${i + 1}" style="flex:2"><input data-tqty="${i}" type="number" min="1" placeholder="Qty" style="flex:1"></div>`;
+  const row = i => `<div style="display:flex;gap:8px;margin-top:6px"><input data-tsku="${i}" placeholder="SKU ${i + 1}" style="flex:2"><input data-tqty="${i}" type="number" step="1" min="1" placeholder="Qty" style="flex:1"></div>`;
   const sos = flowSoChoices();
   ptOpenDialog({
     title: 'Test order — walk it through the flow',
@@ -143,6 +143,12 @@ async function flowTestDelete(orderNo) {
   if (typeof QC !== 'undefined' && Array.isArray(QC.checks)) QC.checks.filter(mine).forEach(r => regs.pt_qcChecks.add(r.id));
   Object.entries(regs).forEach(([node, ids]) => ids.forEach(id => { if (id) patch[node + '/' + id] = null; }));
   try { await ptPatch(patch); } catch (e) { return 'Could not delete: ' + (e.message || e); }
+  /* …and the cloth its Cut Pieces Challans took goes back on the shelf (flow-cutpiece.js) */
+  const cutKeys = Object.keys(o.lines || {}).map(sku => flowKey(orderNo, sku)).filter(k => ((FLOW.dem || {})[k] || {}).cutPc);
+  if (cutKeys.length) {
+    await GD.cutFresh();
+    for (const k of cutKeys) { const er = await GD.cutReturn('', k); if (er) return er; }
+  }
   const drop = (obj, pre) => { const n = Object.assign({}, obj); Object.keys(patch).filter(p => p.startsWith(pre)).forEach(p => { delete n[p.slice(pre.length)]; }); return n; };
   FLOW.test = drop(FLOW.test, 'pt_flowTest/'); FLOW.ppc = drop(FLOW.ppc, 'pt_ppc/'); FLOW.dem = drop(FLOW.dem, 'pt_flowDemand/');
   FLOW.res = drop(FLOW.res, 'pt_accReserve/'); FLOW.ch = drop(FLOW.ch, 'pt_flowChallans/'); FLOW.po = drop(FLOW.po, 'pt_flowPrintOrders/'); FLOW.fg = drop(FLOW.fg, 'pt_flowFgSend/');
@@ -197,7 +203,7 @@ function flowTestCutOpen(no, sku) {
   ptOpenDialog({
     title: `Cutting entry (TEST) — ${no} · ${sku}`, subtitle: `${nf(left)} of ${nf(x.t.qty)} pieces to cut now${upto < (+x.t.qty || 0) ? ` (printed fabric back for ${nf(upto)} so far)` : ''}. Saved as a TEST entry in Cutting Data too — "delete test" removes it.`,
     html: `<div class="ptgrid" style="grid-template-columns:repeat(3,1fr)">
-      <label>Pieces<input id="fltcP" type="number" min="1" value="${left}"></label>
+      <label>Pieces<input id="fltcP" type="number" step="1" min="1" value="${left}"></label>
       ${fixed ? `<label>Printed fabric <small class="muted">printed for this order</small><div style="padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:rgba(124,58,237,.06)"><b>${esc(pf.code)}</b><div class="muted" style="font-size:11px">${esc(pf.label || want)}</div></div></label>`
         : `<label>Fabric<select id="fltcF"><option value="">— Fabric —</option>${fabs.map(f => `<option${f === want ? ' selected' : ''}>${esc(f)}</option>`).join('')}</select></label>`}
       <label>Fabric used (m)<input id="fltcU" type="number" step="0.01" value="${per ? flowR2(per * left) : ''}"></label>
@@ -238,7 +244,7 @@ async function flowTestIssueOpen(no, sku) {
     html: `<div class="ptgrid" style="grid-template-columns:repeat(2,1fr)">
       <label>Employment type<select id="fltiT"><option value="">Employment type…</option>${types.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
       <label>Karigar<input id="fltiK" list="fltiKL" placeholder="name"><datalist id="fltiKL"></datalist></label>
-      <label>Pieces<input id="fltiP" type="number" min="1" value="${can}"></label>
+      <label>Pieces<input id="fltiP" type="number" step="1" min="1" value="${can}"></label>
       <label>Issue date<input id="fltiD" type="date" value="${esc(dToday())}"></label>
       <label style="grid-column:1/-1">Remarks (optional)<input id="fltiR"></label></div>`,
     saveLabel: 'Issue',
@@ -275,21 +281,23 @@ function flowTestRecvOpen(no, sku) {
     title: `Receive from karigar (TEST) — ${no} · ${sku}`, subtitle: 'Updates its TEST row in the Job Work Register — "delete test" removes it.',
     html: `<div class="ptgrid" style="grid-template-columns:repeat(3,1fr)">
       <label style="grid-column:1/-1">Issue<select id="fltrI">${open.map(([id, e]) => `<option value="${esc(id)}">${esc(e.karigar)} · issued ${nf(e.pcs)} on ${esc(e.date)} · ${nf(e.pcs - (e.received || 0) - (e.rejected || 0))} out</option>`).join('')}</select></label>
-      <label>Received now<input id="fltrP" type="number" min="0"></label><label>Rejected<input id="fltrX" type="number" min="0" value="0"></label>
-      <label>Date<input id="fltrD" type="date" value="${esc(dToday())}"></label></div>`,
+      <label>Received now<input id="fltrP" type="number" step="1" min="0"></label><label>Rejected<input id="fltrX" type="number" step="1" min="0" value="0"></label>
+      <label>Date<input id="fltrD" type="date" value="${esc(dToday())}"></label>${rejWhyHtml('fltr')}</div>`,
     saveLabel: 'Received',
     onSave: async () => {
       const id = $('fltrI').value, e = (x.t.issues || {})[id]; if (!e) return 'Pick the issue.';
       const got = Math.round(+$('fltrP').value || 0), rej = Math.round(+$('fltrX').value || 0), out = (+e.pcs || 0) - (+e.received || 0) - (+e.rejected || 0);
       if (!(got > 0) && !(rej > 0)) return 'How many came back?';
       if (got + rej > out) return `Only ${nf(out)} are out with ${e.karigar}.`;
+      const reason = rejWhyTyped('fltr'), whyErr = rejWhyErr(rej, reason);
+      if (whyErr) return whyErr;
       /* The same Job Work row gets the receipt, the way the register's own Receive writes it. */
       let regs = {}, after = null;
       const row = e.reg && (PT.base || []).find(b => b && b.id === e.reg);
       if (row) {
         let nx = row;
         if (got > 0) { const a = bdApplyRecv(nx, got, ptNow()); if (a.err) return a.err; nx = a.row; }
-        if (rej > 0) { const b = bdApplyRej(nx, (+nx.rejectionPieces || 0) + rej); if (b.err) return b.err; nx = b.row; }
+        if (rej > 0) { const b = bdApplyRej(nx, (+nx.rejectionPieces || 0) + rej, reason); if (b.err) return b.err; nx = b.row; }
         const clean = Object.assign({}, nx); delete clean._key;
         regs = { ['pt_baseData/' + row.id]: clean };
         after = () => { PT.base = (PT.base || []).map(b => (b && b.id === row.id ? Object.assign({ _key: row.id }, clean) : b)); };

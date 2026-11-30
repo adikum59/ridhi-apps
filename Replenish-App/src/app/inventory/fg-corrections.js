@@ -48,6 +48,8 @@ function fgiCorrBadge() {
  */
 async function fgiEditApply(id, input) {
   if (!fgiCanEdit()) return FGI_NO_EDIT;
+  /* Stock shared out (fg-store-alloc.js): judged on what is in the database now, read before the row is picked up. */
+  if (typeof fgaOn === 'function' && fgaOn()) { const unread = await fgaReread(); if (unread) return unread; }
   const r = (FGI.rows || []).find(x => fgiRowId(x) === id); if (!r) return 'That movement is gone — somebody deleted it.';
   if (fgiIsMarker(r)) return 'That row is a marker for a transfer and cannot be edited.';
   /* An FBA dispatch is the one row somebody ELSE writes to — read it again, or an edit made on a
@@ -128,7 +130,15 @@ async function fgiEditApply(id, input) {
     input._reqBy ? { requestedBy: input._reqBy } : {}));
   updates['pt_fgiLedger/' + id + '/edits'] = edits;
   if (input._extra) Object.assign(updates, input._extra);
-  await ptPatch(updates);
+  const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal(fgaIssueEditWants(r, after)) : '';
+  if (kept) return kept;
+  const repeat = typeof fapEditRefusal === 'function' ? fapEditRefusal(fgiFbaEditWants(r, after)) : '';
+  if (repeat) return repeat;
+  const write = () => ptPatch(updates);
+  if (typeof shpHoldOn === 'function' && shpHoldOn()) {
+    const refused = await fgiFbaWrite(fgiFbaEditWants(r, after), write);
+    if (refused) return refused;
+  } else await write();
   Object.keys(updates).forEach(p => {
     if (!/^pt_fgiLedger\//.test(p) || p.split('/')[1] !== id) return;
     const f = p.split('/').pop(); if (updates[p] === null) delete r[f]; else r[f] = updates[p];
@@ -166,7 +176,7 @@ function fgiCorrOpen(id) {
     html: `<div class="ptgrid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
         <label style="grid-column:1/-1">What should happen<select id="fgcKind">
           <option value="edit">Correct this entry</option><option value="delete">Remove this entry — it should not be there</option></select></label>
-        <label>Type<select id="fgcType">${Object.keys(FGI_KINDS).map(t =>
+        <label>Type<select id="fgcType">${fgiPickTypes(r.txnType).map(t =>
           `<option value="${t}"${t === r.txnType ? ' selected' : ''}>${esc(FGI_KINDS[t].label)}</option>`).join('')}</select></label>
         <label>Date<input id="fgcDate" type="date" value="${esc(ptIsoDate(r.date) || String(r.createdAt || '').slice(0, 10))}"></label>
         <label style="grid-column:1/-1">SKU<input id="fgcSku" value="${esc(obUC(r.sku))}" style="font-family:ui-monospace,monospace;text-transform:uppercase"></label>
@@ -200,6 +210,8 @@ async function fgiCorrSave(id) {
     Object.keys(now).forEach(f => { if (String(now[f]) !== String(was[f])) change[f] = now[f]; });
     if (!Object.keys(change).length) return 'Nothing is different from the entry — change what is wrong, or choose "Remove this entry".';
     if (change.qty !== undefined && !(parseInt(change.qty, 10) >= 1)) return 'Pieces must be a whole number, 1 or more.';
+    const byList = typeof fgiCorrByListWhy === 'function' ? fgiCorrByListWhy(r, change) : '';
+    if (byList) return byList;
   }
   const at = new Date().toISOString();
   const snap = Object.assign({}, r); delete snap._key; delete snap.edits;
@@ -213,6 +225,13 @@ async function fgiCorrSave(id) {
   $('fgMsg').className = 'muted';
   $('fgMsg').textContent = `Correction requested for ${obUC(r.sku)} — it is waiting for approval. The entry stays as it is until then.`;
   return '';
+}
+
+/** Why this change may not be asked for: with FBA lists on, no correction sends more to FBA (fg-shop-hold.js). Said when
+ *  asking, as approving it would be refused. */
+function fgiCorrByListWhy(r, change) {
+  const why = typeof fgiFbaByListWhy === 'function' ? fgiFbaByListWhy() : '';
+  return why && fgiFbaEditWants(r, Object.assign({}, r, change)).length ? why : '';
 }
 
 /** The cell a requester sees on their own entry: the button, or where their request stands. */

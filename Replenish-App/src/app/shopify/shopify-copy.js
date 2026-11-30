@@ -230,9 +230,9 @@ function soOldOpen(start) {
   const note = (id, d) => {
     id = String(id || ''); d = String(d || '').slice(0, 10);
     if (/^REPL-/.test(id)) return;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (d >= start || d < floor)) return;   // inside the window, or past the cap
+    if (sdIsDay(d) && (d >= start || d < floor)) return;   // inside the window, or past the cap
     if (/^\d+$/.test(id)) ids.add(id);
-    else if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!reach || d < reach)) reach = d;
+    else if (sdIsDay(d) && (!reach || d < reach)) reach = d;
   };
   (PTG.ob || []).forEach(r => { if (r && String(r.src || '') === 'SHP') note(r.shopOrderId, r.orderDate); });
   Object.keys(SHOP_META || {}).forEach(id => {
@@ -245,13 +245,14 @@ function soOldOpen(start) {
 /** One store's orders for a window: by date, plus the old unfinished ones by id, photos left for later.
  *  A script not yet updated (no `mode` in its answer, or an error on ids=) is met the old way: the dates are
  *  stretched back to the oldest of those orders. */
-async function soAskStore(brand, want, ids) {
+/* lim: prGet's options (a time limit) for every call made here; none means wait as long as Apps Script does. */
+async function soAskStore(brand, want, ids, lim) {
   const shop = brand === 'CPC' ? { shop: 'CPC' } : {};
-  const dated = prGet({ shopify: 'orders', ...shop, start: want.start, end: want.end, open: want.open, nophoto: '1' });
+  const dated = prGet({ shopify: 'orders', ...shop, start: want.start, end: want.end, open: want.open, nophoto: '1' }, lim);
   const list = [...ids];
   const parts = [];
   for (let i = 0; i < list.length; i += SO_COPY.idsPerCall) {
-    parts.push(prGet({ shopify: 'orders', ...shop, ids: list.slice(i, i + SO_COPY.idsPerCall).join(','), open: want.open, nophoto: '1' }));
+    parts.push(prGet({ shopify: 'orders', ...shop, ids: list.slice(i, i + SO_COPY.idsPerCall).join(','), open: want.open, nophoto: '1' }, lim));
   }
   const r = await dated;
   let olds = [];
@@ -268,7 +269,7 @@ async function soAskStore(brand, want, ids) {
   } else if (list.length) {
     /* The old way, for as long as the script has not learnt ids=: the whole range back to the oldest. */
     const oldest = soOldestOf(list) || sdShift(sdToday(), -SHP_REACH_MAX_DAYS);
-    const w = await prGet({ shopify: 'orders', ...shop, start: oldest, end: want.end, open: want.open });
+    const w = await prGet({ shopify: 'orders', ...shop, start: oldest, end: want.end, open: want.open }, lim);
     (w.orders || []).forEach(o => { if (!byId.has(String(o.id))) byId.set(String(o.id), o); });
     more = more || !!w.more; cursor = ''; from = oldest;
   }
@@ -280,7 +281,7 @@ async function soAskStore(brand, want, ids) {
 function soOldestOf(ids) {
   const want = new Set(ids);
   let d0 = '';
-  const see = (id, d) => { d = String(d || '').slice(0, 10); if (want.has(String(id)) && /^\d{4}-/.test(d) && (!d0 || d < d0)) d0 = d; };
+  const see = (id, d) => { d = String(d || '').slice(0, 10); if (want.has(String(id)) && sdIsDay(d) && (!d0 || d < d0)) d0 = d; };
   (PTG.ob || []).forEach(r => { if (r && r.src === 'SHP') see(r.shopOrderId, r.orderDate); });
   Object.keys(SHOP_META || {}).forEach(id => Object.values((SHOP_META[id] || {}).lines || {}).forEach(ln => { if (ln && ln.adj) see(id, ln.adjOrderDate || ln.adjAt); }));
   return d0;
@@ -542,18 +543,22 @@ function soCopySharedOn() {
   return !!SO_COPY.shared;
 }
 
+/** The contents page. Throws, saying why, when there is none this app can use. */
+async function soSharedContents() {
+  const s = await getDoc(doc(db, 'shopify_cache', 'meta'));
+  if (!s.exists()) throw new Error('there is no shared copy of the orders yet');
+  const m = JSON.parse(s.data().json || 'null');
+  if (!m || m.v !== SO_COPY.ver) throw new Error('the shared copy of the orders is in a format this app cannot read');
+  return m;
+}
 /** The contents page, or null when there is none this app can use. */
 async function soSharedMeta() {
-  try {
-    const s = await getDoc(doc(db, 'shopify_cache', 'meta'));
-    if (!s.exists()) return null;
-    const m = JSON.parse(s.data().json || 'null');
-    return m && m.v === SO_COPY.ver ? m : null;
-  } catch (e) { return null; }
+  try { return await soSharedContents(); } catch (e) { return null; }
 }
+/** One store's orders of one day, or null when the copy has no document for that day. */
 async function soSharedDay(b, d) {
   const s = await getDoc(doc(db, 'shopify_cache_days', b + '_' + d));
-  return s.exists() ? (JSON.parse(s.data().json || '{}').orders || {}) : {};
+  return s.exists() ? (JSON.parse(s.data().json || '{}').orders || {}) : null;
 }
 
 /** Which days to read: those whose time on the contents page is not the one this device last read. */

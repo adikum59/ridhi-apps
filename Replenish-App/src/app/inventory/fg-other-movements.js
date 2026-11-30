@@ -33,6 +33,13 @@ const FGI_KINDS = {
   FBA: { label: 'Send to FBA · out', dir: -1, who: 'FBA account', verb: 'Send them' },
 };
 
+/** The types a person can pick. With FBA lists on (28 Nov: stock goes to FBA by a list only, fg-shop-hold.js), Send to FBA is
+ *  offered only on a movement that already is one. current: the type of the movement being changed, if any. */
+const fgiPickTypes = current => Object.keys(FGI_KINDS)
+  .filter(t => t !== 'FBA' || current === 'FBA' || !(typeof shpListsOn === 'function' && shpListsOn()));
+/** Why a new movement of this type may not be entered here, or ''. */
+const fgiNewTypeWhy = type => (type === 'FBA' && typeof fgiFbaByListWhy === 'function' ? fgiFbaByListWhy() : '');
+
 /** The FBA accounts a dispatch can go to. */
 const FGI_FBA_ACCOUNTS = ['Ridhi FBA', 'CPC FBA'];
 /** The account a SKU's brand ships to: CPC → CPC FBA, RBP (Ridhi) → Ridhi FBA; anything else is left to pick. */
@@ -48,13 +55,15 @@ const fgiSeen = field => [...new Set((FGI.rows || []).map(r => String((r && r[fi
 
 function fgiEntryOpen(type, sku) {
   const k = FGI_KINDS[type] || FGI_KINDS.RECEIVE;
+  FGI.repeatStem = fgiNewId('FORM');   // one per form: a second press asks for the same repeat FBA request (fg-fba-repeat.js)
   ptOpenDialog({
     title: 'Stock entry',
     subtitle: sku ? obUC(sku) + ' · ' + [fgiMaster(sku).articleType, fgiMaster(sku).color, fgiMaster(sku).size].filter(Boolean).join(' · ') : '',
     note: 'Receive adds to the store, issue and FBA take out of it. Nothing here changes a stored '
-      + 'number — the entry itself is the stock, which is why deleting one puts it back.',
+      + 'number — the entry itself is the stock, which is why deleting one puts it back.'
+      + (fgiNewTypeWhy('FBA') ? ' ' + fgiNewTypeWhy('FBA') : ''),
     html: `<div class="ptgrid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
-        <label>Type<select id="fgmType">${Object.keys(FGI_KINDS).map(t =>
+        <label>Type<select id="fgmType">${fgiPickTypes().map(t =>
           `<option value="${t}"${t === type ? ' selected' : ''}>${esc(FGI_KINDS[t].label)}</option>`).join('')}</select></label>
         <label>Date<input id="fgmDate" type="date" value="${esc(dToday())}"></label>
         <label style="grid-column:1/-1"><span>SKU <b style="color:var(--bad)">*</b></span><input id="fgmSku" list="fgmSkuList" value="${esc(sku ? obUC(sku) : '')}"
@@ -104,6 +113,7 @@ function fgiEntryOpen(type, sku) {
       </div>
       <div id="fgmInfo" class="muted" style="margin-top:8px;font-size:12.5px"></div>`,
     onSave: () => fgiEntrySave(),
+    memory: 'fgMovement:' + type,  // my previous entry in grey (core/form-memory.js)
     saveLabel: 'Save the entry',
   });
   const info = () => {
@@ -241,6 +251,7 @@ function fgiOutCheck(sku, qty, type, already) {
   if (qty > have) return `You don't have enough stock — ${sku} has ${nf(Math.max(0, have))} piece(s) in the India Store`
     + (took ? ` after the ${nf(took)} the rows above take` : '')
     + ` and this ${type === 'FBA' ? 'dispatch' : 'issue'} asks for ${nf(qty)}.`;
+  if (type === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) return fgiHoldRefusal([{ sku, qty, current: have }]);
   return '';
 }
 
@@ -302,6 +313,9 @@ async function fgiEntrySave() {
   if (!fgiCanEntry()) return FGI_NO_ENTRY;
   const type = $('fgmType').value;
   const k = FGI_KINDS[type]; if (!k) return 'Pick what kind of movement this is.';
+  /* Said first, so nothing else is asked of an entry that cannot be saved. */
+  const byList = typeof fgiNewTypeWhy === 'function' ? fgiNewTypeWhy(type) : '';
+  if (byList) return byList;
   const sku = obUC(($('fgmSku') || {}).value);
   const qty = parseInt(($('fgmQty') || {}).value, 10);
   /* A drawn form has the account picker; for a dispatch that is where the name comes from. */
@@ -330,11 +344,19 @@ async function fgiEntrySave() {
   let out = null;
   if (k.dir < 0) {
     /* Read again at save: the figure on screen could be minutes old, and the store cannot go short. */
+    const unread = await fgiStockReread();
+    if (unread) return unread;
+    if (type === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) {
+      const unchecked = await fgiHoldReread();
+      if (unchecked) return unchecked;
+    }
     const short = fgiOutCheck(sku, qty, type);
     if (short) return short;
     out = fgiOutOrderCheck({ sku, qty, type, order: ($('fgmOutOrd') || {}).value, why: ($('fgmOutWhy') || {}).value,
       inv: ($('fgmInv') || {}).value, trans: ($('fgmTrans') || {}).value, lr: ($('fgmLr') || {}).value });
     if (out.err) return out.err;
+    const kept = type === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty, orders: out.fields.orders }]) : '';
+    if (kept) return kept;
   }
   // Day-first, like every other date this database keeps.
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -370,7 +392,22 @@ async function fgiEntrySave() {
     [k.dir < 0 ? 'issuedFor' : 'receivedFrom']: who,
     remarks: String(($('fgmRemarks') || {}).value || '').trim(),
     createdAt: new Date().toISOString(), createdBy: ME.email };
-  await ptPut('pt_fgiLedger/' + rec._id, rec);
+  /* A SKU sent to FBA in the past 7 days asks first (fg-fba-repeat.js): it may wait for approval instead. */
+  const gate = type === 'FBA' && typeof fapGate === 'function' ? await fapGate([rec], FGI.repeatStem) : null;
+  if (gate && gate.stop) return gate.stop;
+  if (gate && !gate.send.length) {
+    renderFgi();
+    $('fgMsg').className = 'muted';
+    $('fgMsg').textContent = fapHeldNote(gate.held).trim();
+    return '';
+  }
+  if (gate) Object.assign(rec, gate.send[0]);
+  const write = () => (gate && Object.keys(gate.extra).length
+    ? ptPatch(Object.assign({ ['pt_fgiLedger/' + rec._id]: rec }, gate.extra)) : ptPut('pt_fgiLedger/' + rec._id, rec));
+  if (type === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) {
+    const refused = await fgiFbaWrite([{ sku, qty, current: fgiOf(sku).current }], write);
+    if (refused) return refused;
+  } else await write();
   FGI.rows = (FGI.rows || []).concat(rec);
   renderFgi();
   $('fgMsg').className = 'muted';

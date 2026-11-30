@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>R-one Backend Roadmap</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+/* R-one backend roadmap, a standalone Sellora page (like live.html). The data is the ROADMAP block in this file:
+   to update progress, change it and push (Claude does this as modules move). Light only, matching the weekly review. */
+:root{
+  --bg:#f3f7fa; --card:#ffffff; --ink:#1e3a4c; --text:#3d5566; --mute:#6b8090; --line:#e2eaf0; --soft:#f5f9fb;
+  --accent:#0d8a80; --accent-2:#2cc4b4; --accent-soft:#e3f6f3;
+  --amber:#b56a0c; --amber-2:#e3a43a; --amber-soft:#fff3e0; --grey:#b7c5cf; --grey-soft:#eef2f5;
+  --good:#1b8a55; --good-soft:#e5f6ec;
+  --shadow:0 1px 2px rgba(30,58,76,.05),0 10px 26px rgba(30,58,76,.08);
+  --f-head:"Manrope","Segoe UI",system-ui,sans-serif; --f-body:"Inter","Segoe UI",system-ui,sans-serif; --f-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 var(--f-body)}
+h1,h2,h3{margin:0;color:var(--ink);font-family:var(--f-head)}
+p{margin:0}
+.num{font-variant-numeric:tabular-nums}
+.wrap{max-width:1040px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 64px;display:grid;gap:22px}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.kick{font:700 12px/1 var(--f-body);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
+h1{font-size:clamp(26px,4vw,36px);font-weight:800;letter-spacing:-.02em;margin-top:8px}
+.upd{font:500 12.5px/1.4 var(--f-mono);color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow);padding:22px 24px;min-width:0}
+.hero{display:grid;gap:14px}
+.hero .row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.pct{font:800 clamp(44px,8vw,64px)/1 var(--f-head);color:var(--accent);letter-spacing:-.03em}
+.pct small{font-size:.45em;color:var(--mute);margin-left:4px}
+.hero .lbl b{color:var(--ink)}
+.bar{height:18px;border-radius:999px;background:var(--grey-soft);overflow:hidden;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;width:0;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--accent-2));transition:width 1.4s cubic-bezier(.2,.7,.2,1)}
+.bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);transform:translateX(-100%);animation:sheen 3.5s ease-in-out 1.6s infinite}
+@keyframes sheen{to{transform:translateX(100%)}}
+.bar.big{height:24px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute)}
+.legend span{display:inline-flex;gap:7px;align-items:center}
+.legend i{width:12px;height:12px;border-radius:4px;display:inline-block}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.stat{display:grid;gap:8px}
+.stat .v{font:800 28px/1 var(--f-head);color:var(--ink)} .stat .v small{font:600 14px var(--f-body);color:var(--mute);margin-left:4px}
+.stat .t{font-size:13.5px;color:var(--mute)}
+.stat .bar{height:8px}
+.next h2,.mods h2{font-size:19px;font-weight:800}
+.nl{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
+.nl li{display:flex;gap:10px;align-items:flex-start}
+.nl .dot{width:18px;height:18px;border-radius:6px;border:2px solid var(--line);flex:none;margin-top:2px;display:grid;place-items:center;font:800 11px/1 var(--f-body);color:#fff}
+.nl .is-done .dot{background:var(--good);border-color:var(--good)}
+.nl .is-done span:last-child{color:var(--mute);text-decoration:line-through}
+.mods{display:grid;gap:12px}
+.mods .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.mod{display:grid;grid-template-columns:120px minmax(0,1fr) 150px;gap:16px;align-items:center;padding:16px 18px;border-radius:16px;background:var(--card);border:1px solid var(--line);position:relative;overflow:hidden}
+.mod::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--grey)}
+.mod.done::before{background:var(--good)} .mod.active::before{background:var(--amber-2)} .mod.next::before{background:var(--accent)}
+.when{font:600 12.5px/1.35 var(--f-mono);color:var(--mute)}
+.mod.active .when{color:var(--amber)} .mod.next .when{color:var(--accent)} .mod.done .when{color:var(--good)}
+.mid{display:grid;gap:6px;min-width:0}
+.mid .nm{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.mid b{font:800 16px/1.25 var(--f-head);color:var(--ink)}
+.code{font:600 11.5px/1 var(--f-mono);color:var(--mute);background:var(--soft);border:1px solid var(--line);padding:4px 7px;border-radius:6px}
+.files{font-size:13px;color:var(--mute);overflow-wrap:anywhere}
+.note{font-size:13px;color:var(--text)}
+.mod .bar{height:9px}
+.parthead{margin-top:14px;padding:4px 4px 2px}
+.parthead:first-child{margin-top:0}
+.parthead .pt{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.parthead h3{margin:0;font-size:17px}
+.parthead .files,.parthead .note{margin:4px 0 0}
+.mod.done .bar i{background:linear-gradient(90deg,var(--good),#3fbf86)}
+.mod.active .bar i{background:linear-gradient(90deg,var(--amber-2),#f0c46c)}
+.right{display:grid;gap:6px;justify-items:end;text-align:right}
+.pill{font:700 11.5px/1 var(--f-body);padding:6px 10px;border-radius:999px;white-space:nowrap;background:var(--grey-soft);color:var(--mute)}
+.pill.done{background:var(--good-soft);color:var(--good)} .pill.active{background:var(--amber-soft);color:var(--amber)} .pill.next{background:var(--accent-soft);color:var(--accent)}
+.amt{font:600 12.5px/1.3 var(--f-mono);color:var(--mute)}
+.foot{font-size:12.5px;color:var(--mute)}
+@media (max-width:720px){
+  .stats{grid-template-columns:1fr}
+  .mod{grid-template-columns:1fr;gap:10px}
+  .right{justify-items:start;text-align:left;grid-auto-flow:column;justify-content:start;align-items:center;gap:10px}
+}
+@media (prefers-reduced-motion:reduce){.bar i{transition:none}.bar i::after{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div><p class="kick">R-one · Backend migration</p><h1>Backend Roadmap</h1></div>
+    <p class="upd" id="upd"></p>
+  </div>
+
+  <section class="card hero" aria-label="Overall progress">
+    <div class="row">
+      <p class="pct num" id="pct">–</p>
+      <p class="lbl" id="lbl">of Apps Script replaced</p>
+    </div>
+    <div class="bar big" role="progressbar" aria-label="Apps Script replaced" aria-valuemin="0" aria-valuemax="100" id="bigbar"><i id="bigfill"></i></div>
+    <div class="legend"><span><i style="background:var(--good)"></i>Done</span><span><i style="background:var(--amber-2)"></i>In progress</span><span><i style="background:var(--accent)"></i>Next</span><span><i style="background:var(--grey)"></i>Later</span></div>
+  </section>
+
+  <section class="stats" aria-label="Other counters" id="stats"></section>
+
+  <section class="card next" aria-label="Next up">
+    <h2>Next up</h2>
+    <ul class="nl" id="nextlist"></ul>
+  </section>
+
+  <section class="mods" aria-label="Every module">
+    <div class="head"><h2>The backend in three parts</h2><span class="upd">bar = done / total for that module</span></div>
+    <div id="mods" style="display:grid;gap:12px"></div>
+  </section>
+
+  <p class="foot">Lines = lines of Apps Script code (Pricing-API) a module replaces; setup, saves and switch-off count in steps. Updated as each module moves.</p>
+</div>
+
+<script>
+/* ============ ROADMAP: the data. Change these numbers to update the page. ============
+ * status: done | active | next | later      unit: lines | steps | scripts      done / total: how far along */
+const ROADMAP = {
+  updated: '27 Nov 2026',
+  next: [
+    { text: 'Backend foundation built, 95 tests, running on this PC; parity 3 of 3 with Apps Script', done: true },
+    { text: 'Every Apps Script route mapped; 16 live-only files saved to GitHub (real size 17,533 lines)', done: true },
+    { text: 'ERP mapped: 170 screens files, saves through core.rt_save, rules only in the browser', done: true },
+    { text: 'DigitalOcean Droplet bought ($18/month)', done: true },
+    { text: 'Part 1: copy the 79 ERP SQL files into GitHub (read-only copy, nothing live changes)', done: false },
+    { text: 'Put the backend on the Droplet (6 steps) and stop the copy on this PC', done: false },
+    { text: 'Pause clasp push on the office PC until 3 Dec', done: false },
+    { text: 'Part 1: change log + month lock in rt_save, starting with pt_extraHours', done: false },
+  ],
+  parts: [
+    { key: 'saving',  name: 'Part 1 · Saving: the ERP rules', where: 'Inside Supabase (core.rt_save and SQL functions)', why: 'Today the server takes any data; every rule is in the browser. Fix: rules, numbers, change log and all-or-nothing saves on the server.' },
+    { key: 'getting', name: 'Part 2 · Getting: data coming in', where: 'Node backend on the Droplet (timers + Amazon gateway)', why: 'Today Apps Script timers fetch Amazon and Shopify. Fix: move one dataset at a time, run beside, compare, switch.' },
+    { key: 'sending', name: 'Part 3 · Sending: things going out', where: 'Node backend, behind sign-in', why: 'Today Apps Script sends mails and writes to Amazon and Shopify with a shared key. Fix: each send checks who asks and is logged.' },
+    { key: 'end',     name: 'Finish', where: 'All parts', why: 'Apps Script, the Firebase bridge and the Firebase database are switched off.' },
+  ],
+  modules: [
+    /* ---- Part 1: Saving (ERP rules, in Supabase) ---- */
+    { part: 'saving', code: 'S1', name: 'ERP database code into GitHub', files: '79 SQL files in migration/sql: rt_save, rights, sync engine, orders, stock, hr', unit: 'steps', total: 1, done: 0, status: 'next', week: 'This week', note: 'Today they exist only on one PC. Read-only copy; nothing live changes.' },
+    { part: 'saving', code: 'S2', name: 'Change log + month lock', files: 'core.rt_save: who changed what, and closed months refuse edits', unit: 'steps', total: 6, done: 1, status: 'active', week: 'From sale week', stat: true, note: 'Done: every ERP save listed (~375). Next: extra hours, then pay, stock ledgers, big registers, masters.' },
+    { part: 'saving', code: 'S3', name: 'Numbers made by the server', files: 'challan, print order, sales order', unit: 'steps', total: 3, done: 0, status: 'later', week: 'Early Dec', note: 'Replaces the browser read-then-retry; no duplicate or skipped numbers.' },
+    { part: 'saving', code: 'S4', name: 'All-or-nothing actions', files: 'accept delivery → FG stock → payout; raise sales order; close lines; delete requests', unit: 'steps', total: 4, done: 0, status: 'later', week: 'December', note: 'One server function per flow, so a flow can never be half saved.' },
+    { part: 'saving', code: 'S5', name: 'Server checks', files: 'approvals, delete requests, payouts, vendor portal', unit: 'steps', total: 4, done: 0, status: 'later', week: 'Dec – Jan', note: 'The same rules the screens use, checked again on the server.' },
+
+    /* ---- Part 2: Getting (data in, Node backend) ---- */
+    { part: 'getting', code: 'G0', name: 'Foundation and front door', files: 'Code.gs, SpApi.gs → router, Amazon gateway, switches, job log, queue', unit: 'lines', total: 485, done: 485, status: 'done', week: 'Done · 26 Nov', note: '95 tests pass. Running on this PC; heartbeat logged in Supabase.' },
+    { part: 'getting', code: 'G1', name: 'Setup', files: 'Supabase tables, secrets, server, pause clasp push', unit: 'steps', total: 7, done: 5, status: 'active', week: 'This week', stat: true, note: 'Done: SQL files, backend schema, API_KEY, running on this PC, Droplet bought. Left: backend on the Droplet, pause clasp push.' },
+    { part: 'getting', code: '—', name: 'Live sales', files: 'SalesLive.gs', unit: 'lines', total: 764, done: 764, status: 'done', week: 'Done · 21 Nov', note: "Replaced by Sellora's backend." },
+    { part: 'getting', code: '—', name: 'Old setup and test scripts', files: 'Setup.gs, V2Test.gs, WideTest.gs', unit: 'lines', total: 596, done: 596, status: 'done', week: 'Not needed', note: 'Deleted with Apps Script.' },
+    { part: 'getting', code: 'G2', name: 'ERP jobs: replenish snapshot, orders, shipments, stock', files: 'InvSync.gs, ReplSnap.gs, SupaJob.gs, SbMirror.gs', unit: 'lines', total: 1514, done: 0, status: 'next', week: 'Week of 3 Dec', note: 'Read; final tables designed (schema amazon). Run beside invTick, compare, switch.' },
+    { part: 'getting', code: 'G3', name: 'Ads and PPC', files: 'AdsApi.gs, WeeklyPpc.gs, AdsDecide.gs, AdsEntities.gs', unit: 'lines', total: 1784, done: 0, status: 'later', week: 'Week of 10 Dec', note: 'Ads profiles and PPC week keys already rebuilt.' },
+    { part: 'getting', code: 'G4', name: 'Nightly caches and sales', files: 'Nightly.gs, SalesAnalysis.gs, AmazonMatch.gs, V2Nightly / V2Orders / V2Ads / V2Merge.gs', unit: 'lines', total: 2458, done: 0, status: 'later', week: 'Week of 17 Dec' },
+    { part: 'getting', code: 'G5', name: 'Shopify', files: 'Shopify.gs, ShopifyCache.gs, ShopifySkuSales.gs', unit: 'lines', total: 874, done: 0, status: 'later', week: 'Week of 17 Dec', note: 'Builds on the webhooks Flowmerce-Sync already registers.' },
+    { part: 'getting', code: 'G6', name: 'Listings, research and the rest', files: 'Research, SearchTerms, OrderAudits, ListingHealth, BrandAnalytics, MarketBasket, ListingFix, SkuPictures, InventoryAge, FriBooks, Lookups, ListingMatch', unit: 'lines', total: 4695, done: 0, status: 'later', week: '24 Dec – 7 Jan', note: 'Brand Analytics periods already rebuilt.' },
+    { part: 'getting', code: 'G7', name: 'AI and creators', files: 'ListingOptimiser.gs, CreatorOrders.gs, ListingAI.gs, SalesAI.gs, CreatorProbe.gs', unit: 'lines', total: 2819, done: 0, status: 'later', week: 'January' },
+
+    /* ---- Part 3: Sending (things going out) ---- */
+    { part: 'sending', code: 'X1', name: 'Daily report mail on Supabase', files: 'Report-Mail: stop reading and patching Firebase', unit: 'scripts', total: 1, done: 0, status: 'later', week: 'December' },
+    { part: 'sending', code: 'X2', name: 'Mail and notices', files: 'MailPo.gs, Notifications.gs', unit: 'lines', total: 175, done: 0, status: 'later', week: 'December' },
+    { part: 'sending', code: 'X3', name: 'Amazon writes', files: 'Mcf.gs, McfTrack.gs, ListingImages.gs', unit: 'lines', total: 1369, done: 0, status: 'later', week: 'January' },
+    { part: 'sending', code: 'X4', name: 'Keys and housekeeping', files: 'API keys out of Firestore, backup, checker, FabriCrush Inventory app', unit: 'scripts', total: 4, done: 1, status: 'later', week: 'January', note: 'Done: the nightly backup reads from Supabase (checked 27 Nov).' },
+
+    /* ---- Finish ---- */
+    { part: 'end', code: 'F', name: 'Switch-off', files: 'Apps Script deleted, pushBack off, bridge functions removed, Firebase database retired', unit: 'steps', total: 5, done: 0, status: 'later', week: 'End of January' },
+  ],
+};
+
+(function () {
+  const $ = id => document.getElementById(id);
+  const fmt = n => Number(n || 0).toLocaleString('en-IN');
+  const STATUS = { done: 'Done', active: 'In progress', next: 'Next', later: 'Later' };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const bar = (frac, label) => {
+    const b = el('div', 'bar'); b.setAttribute('role', 'progressbar'); b.setAttribute('aria-label', label);
+    b.setAttribute('aria-valuemin', '0'); b.setAttribute('aria-valuemax', '100'); b.setAttribute('aria-valuenow', String(Math.round(frac * 100)));
+    const i = el('i'); b.appendChild(i);
+    requestAnimationFrame(() => requestAnimationFrame(() => { i.style.width = (frac * 100).toFixed(1) + '%'; }));
+    return b;
+  };
+
+  const mods = ROADMAP.modules;
+  const lines = mods.filter(m => m.unit === 'lines');
+  const total = lines.reduce((s, m) => s + m.total, 0);
+  const done = lines.reduce((s, m) => s + Math.min(m.done, m.total), 0);
+  const frac = total ? done / total : 0, p = Math.round(frac * 100);
+  $('pct').textContent = ''; $('pct').append(String(p), el('small', null, '%'));
+  $('lbl').textContent = ''; $('lbl').append(el('b', null, fmt(done)), ' of ', el('b', null, fmt(total)), ' lines of Apps Script replaced');
+  $('bigbar').setAttribute('aria-valuenow', String(p));
+  requestAnimationFrame(() => requestAnimationFrame(() => { $('bigfill').style.width = (frac * 100).toFixed(1) + '%'; }));
+  $('upd').textContent = 'Updated ' + ROADMAP.updated;
+
+  const doneMods = mods.filter(m => m.status === 'done').length;
+  const cards = [{ v: doneMods, of: mods.length, t: 'modules done', f: doneMods / mods.length }];
+  mods.filter(m => m.stat).forEach(m => cards.push({ v: m.done, of: m.total, t: m.name + ' (' + m.unit + ')', f: m.total ? m.done / m.total : 0 }));
+  cards.slice(0, 3).forEach(c => {
+    const s = el('div', 'card stat'); const v = el('p', 'v num'); v.append(String(c.v), el('small', null, '/ ' + c.of));
+    s.append(v, el('p', 't', c.t), bar(c.f, c.t)); $('stats').appendChild(s);
+  });
+
+  ROADMAP.next.forEach(it => {
+    const li = el('li', it.done ? 'is-done' : ''); li.append(el('span', 'dot', it.done ? '✓' : ''), el('span', null, it.text));
+    $('nextlist').appendChild(li);
+  });
+
+  const renderMod = m => {
+    const st = STATUS[m.status] ? m.status : 'later';
+    const r = el('div', 'mod ' + st);
+    r.appendChild(el('p', 'when', m.week || ''));
+    const mid = el('div', 'mid'); const nm = el('div', 'nm'); nm.append(el('b', null, m.name), el('span', 'code', m.code));
+    mid.appendChild(nm);
+    if (m.files) mid.appendChild(el('p', 'files', m.files));
+    if (m.note) mid.appendChild(el('p', 'note', m.note));
+    mid.appendChild(bar(m.total ? Math.min(m.done, m.total) / m.total : 0, m.name + ' progress'));
+    r.appendChild(mid);
+    const right = el('div', 'right'); right.append(el('span', 'pill ' + st, STATUS[st]), el('span', 'amt num', fmt(Math.min(m.done, m.total)) + ' / ' + fmt(m.total) + ' ' + m.unit));
+    r.appendChild(right);
+    return r;
+  };
+  (ROADMAP.parts || [{ key: undefined }]).forEach(pt => {
+    const list = mods.filter(m => m.part === pt.key);
+    if (!list.length) return;
+    if (pt.name) {
+      const d = list.filter(m => m.status === 'done').length;
+      const h = el('div', 'parthead');
+      const top = el('div', 'pt'); top.append(el('h3', null, pt.name), el('span', 'amt num', d + ' / ' + list.length + ' done'));
+      h.append(top, el('p', 'files', pt.where), el('p', 'note', pt.why));
+      $('mods').appendChild(h);
+    }
+    list.forEach(m => $('mods').appendChild(renderMod(m)));
+  });
+})();
+</script>
+</body>
+</html>

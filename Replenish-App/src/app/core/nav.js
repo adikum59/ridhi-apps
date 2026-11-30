@@ -90,7 +90,7 @@ const NAV_PROD_ONLY = (function navProductionOnly() {
    * Their links stay in the page, hidden, so code that badges or opens them still finds them; the data is untouched
    * (backup: Backups/rtdb-full-2026-10-15.json). Printer Allocation moves into the Printing column. */
   const off = document.createElement('div'); off.hidden = true; off.className = 'nav-off';
-  ['tabVreq', 'tabVord', 'tabRfd', 'tabVlog'].forEach(id => { const x = $(id); if (x) off.appendChild(x); });
+  ['tabVreq', 'tabVord', 'tabRfd', 'tabVlog', 'tabPbase'].forEach(id => { const x = $(id); if (x) off.appendChild(x); });   /* Job Work Register is the Job Work tab of the Store Desk now (Ravi, 29 Nov); its link stays in the page, hidden, so showTab('pbase') and the rights keep working */
   /* THE PRINTER'S VIEW, FOR AN ADMIN (Ravi, 15 Oct: "test order place kiya but vendor ko uske portal par show nahi hua").
    * The Vendors heading is a printer's own since 14 Oct, so an admin had no way left to the portal's "See the portal as
    * printer". This opens it; syncNavGroups shows it to admins only. */
@@ -101,7 +101,7 @@ const NAV_PROD_ONLY = (function navProductionOnly() {
   vpAs.onclick = e => { e.preventDefault(); showTab('vend'); };
   const cols = [col('1 · PPC · Planning', ['tabFlow']),
     col('2 · Printing', ['tabPalloc']),
-    col('3 · Cutting & stitching', ['tabPcut', 'tabPbase', 'tabPpress']),
+    col('3 · Cutting & stitching', ['tabPcut', 'tabPpress']),
     col('4 · Quality Control', ['tabQc'])];
   const sec = $('secProd');
   sec.textContent = '';
@@ -203,7 +203,7 @@ function navHashPrinter() {
   return /^[A-Za-z0-9_-]{1,20}$/.test(code) ? { code, late: q.get('late') === '1' } : null;
 }
 /* Every screen key with a menu link — the same list showTab keys its table on. */
-const TAB_NAV_IDS = ["repl","article","target","follow","top","india","shopify","prod","pack","att","pmdb","mst","pbase","pcut","ppress","qc","ord","so","vord","vreq","rfd","vend","vlog","cx","palloc","fgi","fba","fab","acc","rep","pa","ka","hr","shop","adj"];
+const TAB_NAV_IDS = ["repl","article","target","follow","top","india","shopify","prod","pack","att","pmdb","mst","pbase","pcut","ppress","qc","ord","so","vord","vreq","rfd","vend","vlog","cx","palloc","fgi","fba","fab","acc","rep","pa","ka","hr","shop","adj","flow","gdesk","dash","access"];
 
 /* A Ctrl/Cmd/Shift click opens the link in a new tab or window; it must not ALSO switch this one. The
  * item's own click handler is on the link, so it is stopped here, on the way down. */
@@ -287,7 +287,7 @@ function syncNavGroups() {
     g.head.classList.toggle('hide', dead);
     g.sec.classList.toggle('hide', dead);
   });
-  if ($('tabVpAs')) $('tabVpAs').style.display = ME && (ME.admin || ME.vpView) && !NAV_IS_VENDOR ? '' : 'none';   // the printer's view: admins, and the 'vpview' box
+  if ($('tabVpAs')) $('tabVpAs').style.display = ME && (ME.admin || ME.vpView || ME.vpRecv) && !NAV_IS_VENDOR ? '' : 'none';   // the printer's view: admins, the 'vpview' box, and Printed fabric in (receives there)
 }
 
 /* The hamburger hides the sidebar outright on a wide screen and slides it over the page on a narrow
@@ -438,6 +438,8 @@ const TAB_TABLES = {
 };
 /** Give the page back the megabyte the screen you just left was holding. */
 function tabShed(prev) {
+  /* The Store window may be holding the Job Work pane (inventory/store-ops.js): give it back before another screen shows it. */
+  if (prev === 'fab' && typeof stJwRelease === 'function') stJwRelease();
   (TAB_TABLES[prev] || []).forEach(id => { const el = $(id); if (el && el.innerHTML) el.innerHTML = ''; });
 }
 
@@ -449,14 +451,19 @@ function showTab(which) {
   if (which === 'shopprod') which = 'ord';
   /* 'shopret' (the Shopify returns team, 15 Oct) is the Shopify Orders screen in its narrow form (returns-team.js). */
   if (which === 'shopret') which = 'shop';
+  /* 'shopbkt' (the Shopify production bucket, 2 Nov) is the same screen in the production team's narrow form (bucket-team.js). */
+  if (which === 'shopbkt') which = 'shop';
   /* A production-flow bucket right opens the one flow screen; the guard below lets it in for any bucket held. */
   if (FLOW_TABS.includes(which)) which = 'flow';
+  /* JOB WORK LIVES IN THE STORE DESK (Ravi, 29 Nov: "Job Work ko Store Desk me hi move karo"): every way to the Job Work Register - a button, a link, an old address - opens the Store Desk on its Job Work tab. */
+  if (which === 'pbase' && typeof stJwRedirect === 'function' && stJwRedirect()) which = 'fab';
   if (ME.tabs && ME.tabs.length && !ME.tabs.includes(which)
       && !(which === 'ord' && ME.tabs.includes('shopprod'))
-      && !(which === 'shop' && ME.tabs.includes('shopret'))
+      && !(which === 'shop' && (ME.tabs.includes('shopret') || ME.tabs.includes('shopbkt')))
       && !(which === 'flow' && FLOW_ON && flowBucketsAllowed().length)
       && !(which === 'gdesk' && FLOW_ON && gdAllowed())) which = FLOW_TABS.includes(ME.tabs[0]) ? 'flow' : ME.tabs[0];
   if (which === 'shopret') which = 'shop';   // the returns team's only screen, when it is the first one they hold
+  if (which === 'shopbkt') which = 'shop';   // the production team's only screen, likewise
   if (which === 'shopprod') which = 'ord';
   const panes = { access: 'paneAccess', dash: 'paneDash', repl: 'paneRepl', article: 'paneArticle', ctrend: 'paneCtrend', target: 'paneTarget', follow: 'paneFollow', top: 'paneTop', india: 'paneIndia', shopify: 'paneShopify', prod: 'paneProd', pack: 'panePack', att: 'paneAtt', pmdb: 'panePmdb', mst: 'paneMst', pbase: 'panePbase', pcut: 'panePcut', ppress: 'panePpress', qc: 'paneQc', ord: 'paneOrd', so: 'paneSo', vord: 'paneVord', vreq: 'paneVreq', rfd: 'paneRfd', vend: 'paneVend', vlog: 'paneVlog', cx: 'paneCx', palloc: 'panePalloc', fgi: 'paneFgi', fba: 'paneFba', fab: 'paneFab', acc: 'paneAcc', rep: 'paneRep', pa: 'panePa', ka: 'paneKa', hr: 'paneHr', shop: 'paneShop', adj: 'paneAdj', flow: 'paneFlow', gdesk: 'paneGdesk' };
   const navs = { access: 'tabAccess', dash: 'tabDash', repl: 'tabRepl', article: 'tabArticle', target: 'tabTarget', follow: 'tabFollow', top: 'tabTop', india: 'tabIndia', shopify: 'tabShopify', prod: 'tabProd', pack: 'tabPack', att: 'tabAtt', pmdb: 'tabPmdb', mst: 'tabMst', pbase: 'tabPbase', pcut: 'tabPcut', ppress: 'tabPpress', qc: 'tabQc', ord: 'tabOrd', so: 'tabSo', vord: 'tabVord', vreq: 'tabVreq', rfd: 'tabRfd', vend: 'tabVend', vlog: 'tabVlog', cx: 'tabCx', palloc: 'tabPalloc', fgi: 'tabFgi', fba: 'tabFba', fab: 'tabFab', acc: 'tabAcc', rep: 'tabRep', pa: 'tabPa', ka: 'tabKa', hr: 'tabHr', shop: 'tabShop', adj: 'tabAdj', flow: 'tabFlow', gdesk: 'tabGdesk' };
@@ -466,7 +473,7 @@ function showTab(which) {
   Object.entries(navs).forEach(([k, id]) => $(id).classList.toggle('on', which === k));
   if (SHOP_ONLY() && which === 'ord') { $('pageTitle').textContent = 'Shopify Orders'; }
   const TITLES = { dash: 'Dashboard', repl: 'Replenishment', article: 'Article Review', target: 'Revenue Target', follow: 'Ongoing Purchase Order', top: 'Top ASIN Status', india: 'India Stock', shopify: 'Shopify Stock', prod: 'In Production', pack: 'Packing List', plan: 'Action Plan',
-    att: 'Attendance', pmdb: 'Master Database', mst: 'Masters', pbase: 'Job Work Register', pcut: 'Cutting Data', ppress: 'Press Inventory', qc: 'Quality Control', ord: 'Order Console', so: 'Sales Orders', vord: 'Vendor Orders', vreq: 'Vendor Order Requests', rfd: 'RFD Requirements', vend: 'Vendor Portal', vlog: 'History — what printers have sent', cx: 'Customer Orders', palloc: 'Printer Allocation', fgi: 'Finished Goods', fba: 'FBA Dispatch', fab: 'Fabric Inventory', acc: 'Accessories', rep: 'Reports', pa: 'Production Analysis', ka: 'Karigar Analysis', hr: 'Finance & HR', shop: 'Shopify Orders', adj: 'Adjustments', flow: 'Production flow', gdesk: 'Greige Desk (test)' };
+    att: 'Attendance', pmdb: 'Master Database', mst: 'Masters', pbase: 'Job Work Register', pcut: 'Cutting Data', ppress: 'Press Inventory', qc: 'Quality Control', ord: 'Order Console', so: 'Sales Orders', vord: 'Vendor Orders', vreq: 'Vendor Order Requests', rfd: 'RFD Requirements', vend: 'Vendor Portal', vlog: 'History — what printers have sent', cx: 'Customer Orders', palloc: 'Printer Allocation', fgi: 'Finished Goods', fba: 'FBA Dispatch', fab: 'Store Desk', acc: 'Accessories', rep: 'Reports', pa: 'Production Analysis', ka: 'Karigar Analysis', hr: 'Finance & HR', shop: 'Shopify Orders', adj: 'Adjustments', flow: 'Production flow', gdesk: 'Greige Desk (test)' };
   $('pageTitle').textContent = TITLES[which] || 'Replenishment';
   /* The line under a title, and the button that starts work, for the screens that have them. */
   const SUBS = { pbase: 'Track job work issued to karigars and manage receipts' };
@@ -475,6 +482,7 @@ function showTab(which) {
   VEND_WAS_ON = (which === 'vend');
   const TAB_PREV = TAB_NOW;
   TAB_NOW = which;
+  if (typeof monScreen === 'function') monScreen(which);
   /* THE ADDRESS SAYS THE SCREEN, so a link to it — a new tab, a reload — opens here again. Since 14 Oct it is pushed when
    * you move from one screen to another, so Back goes to the screen before instead of out of the app. */
   /* Back returns to the screen before (14 Oct): a screen picked here is a new step — except the first one shown, and one
@@ -493,7 +501,7 @@ function showTab(which) {
   if (typeof mobSync === 'function') mobSync(which);
   try { meeraBridgeEmit('screen', which); } catch (e) { /* Meera (through her bridge) is not on the page yet — the screen still opens */ }
   /* The screen's name where a name belongs when it is not on the page: the browser tab. */
-  try { document.title = ($('pageTitle').textContent || '') + ($('pageTitle').textContent ? ' · ' : '') + 'Ridhi Home & Living'; } catch (e) { /* nothing depends on it */ }
+  try { document.title = ($('pageTitle').textContent || '') + ($('pageTitle').textContent ? ' · ' : '') + 'R-one'; } catch (e) { /* nothing depends on it */ }
   /* There is no drawer to close any more: the menu is the bar across the top, on every width. */
   if (which === 'dash') ensureDash();
   /* THE REPLENISHMENT SCREENS READ THEIR OWN SNAPSHOT (2026-09-26). Sign-in used to read the full copy and draw the
@@ -504,6 +512,10 @@ function showTab(which) {
   if (which === 'ctrend') ensureReplData().then(renderCtrend, renderCtrend);
   if (which === 'target') ensureTarget();
   if (which === 'follow') ensureFollow();
+  /* Top and Shopify: what they need besides the snapshot is STARTED here, read while the snapshot is — each screen
+   * then finds it under way (both reads share a promise) instead of starting it after the snapshot lands. */
+  if (which === 'top') loadIndiaStock();
+  if (which === 'shopify') { shopifyStart(); ptNeed(PTG_ALL, { why: 'shopify', has: 'mdb' }).catch(() => {}); }
   if (which === 'top') ensureReplData().then(ensureTop, ensureTop);
   if (which === 'india') ensureIndia();
   if (which === 'shopify') ensureReplData().then(ensureShopify, ensureShopify);
@@ -526,9 +538,10 @@ function showTab(which) {
   if (which === 'cx') ensureCx();
   if (which === 'palloc') ensurePal();
   /* The register is re-read every time the tab is opened — Refresh used to do this, and two people
-   * entering stock on the same afternoon have to be able to see each other's work. */
-  if (which === 'fgi') { FGI.rows = null; ensureFgi(); }
-  if (which === 'fba') { FGI.rows = null; ensureFba(); }
+   * entering stock on the same afternoon have to be able to see each other's work. Within two minutes of the last
+   * read it is drawn at once and read again behind the screen (fgiOpen, finished-goods.js). */
+  if (which === 'fgi') fgiOpen('fgi');
+  if (which === 'fba') fgiOpen('fba');
   if (which === 'rep') ensureRep();
   if (which === 'pa' || which === 'ka') ensurePa();
   if (which === 'fab') ensureFab();

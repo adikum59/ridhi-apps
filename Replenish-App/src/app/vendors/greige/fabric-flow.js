@@ -212,6 +212,8 @@ function renderFab() {
    * thousand-row table and a minute of picture lookups, on a pane nobody could see. Opening the tab
    * draws it; that is the moment it is wanted. */
   if (typeof TAB_NOW !== 'undefined' && TAB_NOW && TAB_NOW !== 'fab') return;
+  /* THE STORE WINDOW'S TABS (inventory/store-ops.js): All is the shelf drawn below; the other tabs draw themselves and stop here. */
+  if (typeof stTabsHook === 'function' && stTabsHook()) return;
   /* By hand only (14 Oct): the store needs nothing from the fabric ledger — no waiting for it, no ledger error in the way. */
   if (typeof ST_MANUAL_ONLY !== 'undefined' && ST_MANUAL_ONLY) { if ($('fbView')) $('fbView').value = 'store'; fabTools('store'); return renderStore('store'); }
   if (FAB.busy) { $('fbMsg').className = 'muted'; $('fbMsg').textContent = 'Reading the fabric ledger…'; ptEmpty('fbTable', 'Loading…'); return; }
@@ -332,10 +334,10 @@ $('fbExport').onclick = () => {
   }
   if (v === 'store' || v === 'storemov') {
     const rows = FAB.shown || []; if (!rows.length) return;
-    const head = v === 'store' ? ['Item', 'Kind', 'SKU', 'Fabric', 'Colour', 'In', 'Out', 'Balance', 'Movements', 'Last']
+    const head = v === 'store' ? ['Item', 'Kind', 'SKU', 'Fabric', 'Colour', 'In', 'Out', 'Returned to printers', 'Balance', 'Movements', 'Last']
       : ['Date', 'What', 'Item', 'Kind', 'SKU', 'Fabric', 'Colour', 'In', 'Out', 'Who', 'Cross-checked', 'Remark'];
     const body = v === 'store'
-      ? rows.map(b => [b.name, ST_UNITS[b.unit], b.sku, b.fabric, b.colour, b.inQty, b.outQty, b.qty, b.n, ptIsoDate(b.last) || ''])
+      ? rows.map(b => [b.name, ST_UNITS[b.unit], b.sku, b.fabric, b.colour, b.inQty, Math.round((b.outQty - (b.returned || 0)) * 100) / 100, b.returned || 0, b.qty, b.n, ptIsoDate(b.last) || ''])
       : rows.slice().reverse().map(mv => [mv.date, mv.what, stName(mv), ST_UNITS[mv.unit], mv.sku, mv.fabric, mv.colour,
         mv.qty > 0 ? Math.round(mv.qty * 100) / 100 : '', mv.qty < 0 ? Math.round(-mv.qty * 100) / 100 : '', mv.who,
         mv.src === 'printer' ? (stChecked(mv.checkKey) ? 'Yes' : 'No') : '', mv.remark]);
@@ -655,6 +657,7 @@ function fabEntryOpen(pre) {
       <label style="grid-column:span 2">Remarks <input id="fbeRemarks" placeholder="Optional"></label>
     </div>`,
     saveLabel: 'Save entry',
+    memory: 'fabricEntry',
     onSave: async () => {
       const v = {};
       ['fbeKind', 'fbeDate', 'fbeFab', 'fbeQty', 'fbeLot', 'fbeCp', 'fbeCol', 'fbeChallan', 'fbeRate', 'fbeRemarks', 'fbeOrd', 'fbeSize', 'fbePcs']

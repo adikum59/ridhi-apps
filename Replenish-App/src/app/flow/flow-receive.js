@@ -1,7 +1,7 @@
 /* ================= PRODUCTION FLOW · DEMAND HISTORY — challans, and the printed fabric received against them =================
  * Ravi, 10 Oct: the challans do not belong in Demand; they go to a Demand history tab, and "jab mal aay to yahin se
  * challan guy entry kare ki ye mal aaya h ya nahi, then move ho store me, or yahan se open challan close ho jay".
- *   pt_flowChallans/<no>/receipts/<id> = { date, items: { LINEKEY: metres }, note, at, by }
+ *   pt_flowChallans/<no>/receipts/<id> = { date, items: { LINEKEY: metres }, note, at, by, dateAsk? }   (dateAsk: a changed day waiting for accounts)
  *   pt_flowChallans/<no>/closed = { at, by, why }   — set by itself when every line is back, or by hand ("close short")
  * A line on a challan IS given to that printer (Vendor allocation is done by the challan). Its printed fabric is back
  * in the share received of what was sent; a closed challan sends its lines on to the store (cutting) whatever came. */
@@ -14,6 +14,11 @@ const flowChUnit = l => (l && l.print && l.print.kind === 'sku' ? 'pcs' : 'm');
 const flowChSent = l => (flowChUnit(l) === 'pcs' ? (+l.pcs || 0) : (+l.metres || 0));
 const flowQtyTxt = (q, u) => nf(flowR2(q)) + (u === 'pcs' ? ' pcs' : ' m');
 /** Totals in mixed units, each said in its own: "105.75 m · 45 pcs". */
+/* CLOTH MAY COME 10% OVER THE ORDER (Ravi, 21 Nov: "change from 5% to 10%"). The allowance is 10% of what was ORDERED on the line, not of
+ * what is left: ordered 100 m with 50 m in may still take 60 m (it was 55 m — only 5% of the order). Pieces never come over. */
+const FLOW_CLOTH_OVER = 0.1;
+/** The most a line may still take in: pieces what is left; cloth what is left plus 10% of the order. */
+const flowMostOf = (unit, ordered, back) => flowR2(Math.max(0, unit === 'pcs' ? ordered - back : ordered * (1 + FLOW_CLOTH_OVER) - back));
 const flowMixTxt = parts => { const t = { m: 0, pcs: 0 }; parts.forEach(([q, u]) => { t[u] += +q || 0; });
   return [t.m ? flowQtyTxt(t.m, 'm') : '', t.pcs ? flowQtyTxt(t.pcs, 'pcs') : ''].filter(Boolean).join(' · ') || '0'; };
 /** Every challan's lines, by line key: { no, vendor, sent, recv, closed } — cached on FLOW.ch. */
@@ -72,7 +77,7 @@ function flowVlogRows() {
       out.push({ day, key: voDayKey(day), raw: String(rc.date || ''), li: -1, di: -1, del: { qty, date: rc.date, by: rc.by || '', at: rc.at || '' },
         ok: { qty, at: rc.at || '', by: rc.by || '', note: (test ? 'TEST · ' : '') + (c.recordOnly ? 'record of cloth given earlier · ' : '') + 'received on challan ' + c.no + (rc.note ? ' · ' + rc.note : '') },
         key2: 'flow/' + c.no + '/' + rid + '/' + key, vendorCode: (c.vendor && c.vendor.code) || '', vendor: (c.vendor && c.vendor.name) || '',
-        orderNo: (test ? 'TEST · ' : '') + c.no + ' · ' + (l.orderNo || c.orderNo || ''), id: c.no, run, unit: u, printing: true,
+        orderNo: (test ? 'TEST · ' : '') + c.no + ' · ' + (l.orderNo || c.orderNo || ''), ordNo: String(l.orderNo || c.orderNo || ''), id: c.no, run, unit: u, printing: true,
         sku: run ? code : obUC(l.sku), fabric: run ? (l.fabric || '') : '', colour,
         what: run ? [code, l.fabric, colour].filter(Boolean).join(' · ') + (l.ruffleOnly ? ' (ruffle)' : '') + ' — for ' + obUC(l.sku) : (l.item || l.sku),
         qty, by: rc.by || '', at: rc.at || '', flow: true, test });
@@ -159,6 +164,7 @@ async function flowStandBack(no, key, qty, as, note) {
 /** The order lines this standing cloth can go to: waiting for RFD, planned to this printer, the same fabric and unit. */
 function flowStandTargets(x) {
   return flowRows().filter(y => flowInView('drfd', y.s) && y.s.route !== 'stitch' && String(flowPlanPrinter(y.s)) === String(x.code)
+    && !(typeof flowCpActive === 'function' && flowCpActive(y.s.key))
     && flowFabKey((y.s.plan && y.s.plan.fabric && y.s.plan.fabric.name) || '') === flowFabKey(x.fabric) && (y.s.fabUnit || 'm') === x.unit && flowFabOwed(y.r, y.s).left > 0);
 }
 /** Used for another order: a challan to the same printer for that line, made from the standing cloth — nothing leaves the store. */
@@ -170,7 +176,7 @@ async function flowStandUse(no, key, toKey, qty, note) {
   if (!(q > 0) || q > most + 1e-9) return `Type how much — at most ${flowQtyTxt(most, x.unit)} (what stands, and what the line still needs).`;
   if (x.unit === 'pcs' && q !== Math.round(q)) return 'Pieces are whole.';
   const now = new Date().toISOString(), date = dToday(), metres = flowR2(x.unit === 'pcs' ? (o.left ? o.metres * q / o.left : 0) : q);
-  let cno = flowChallanNo(date, false);
+  let cno = await flowServerNo(flowChallanNo(date, false));
   const ch = { no: cno, date, orderNo: y.r.orderNo, orders: [y.r.orderNo], vendor: { code: x.code, name: x.printer }, at: now, by: ME.email || '',
     standing: { from: no, key, sku: x.sku }, note: `From cloth standing with ${x.printer} (${no}, ${x.orderNo} · ${x.sku})${note ? ' — ' + note : ''}`,
     lines: [{ key: y.s.key, sku: obUC(y.r.sku), item: flowChItem(y.r), print: flowPrintWhat(y.r, y.s.plan), extras: [], fabric: (y.s.plan.fabric && y.s.plan.fabric.name) || x.fabric, pcs: x.unit === 'pcs' ? q : +y.r.qty || 0, metres }] };
@@ -258,8 +264,8 @@ function flowRecvRows(q, testOnly) {
       const day = String(rc.date || String(rc.at || '').slice(0, 10)).slice(0, 10);
       let time = ''; try { time = rc.at ? new Date(rc.at).toTimeString().slice(0, 5) : ''; } catch (e) { time = ''; }
       const orderNo = l.orderNo || String(key).split('__')[0] || c.orderNo || '';
-      out.push({ day, time, at: String(rc.at || ''), rid, no: c.no, printer: (c.vendor && c.vendor.name) || '', orderNo, sku: obUC(l.sku), code, fabric: l.fabric || '',
-        l, unit: flowChUnit(l), qty: flowR2(qty), by: String(rc.by || '').split('@')[0], note: rc.note || '', test: flowIsTest(c.orderNo) });
+      out.push({ day, time, at: String(rc.at || ''), rid, no: c.no, printer: (c.vendor && c.vendor.name) || '', printerCode: String((c.vendor && c.vendor.code) || ''), orderNo, sku: obUC(l.sku), code, fabric: l.fabric || '',
+        l, unit: flowChUnit(l), qty: flowR2(qty), by: String(rc.by || '').split('@')[0], note: [rc.note, flowDateAskNote(rc)].filter(Boolean).join(' · '), test: flowIsTest(c.orderNo) });
     }));
   });
   const hay = r => [r.no, r.printer, r.orderNo, r.sku, r.code, r.fabric, r.note].join(' ').toLowerCase();
@@ -338,22 +344,28 @@ function flowDueRows(q, testOnly) {
   return out.filter(x => !q || hay(x).includes(q))
     .sort((a, b) => a.printer.localeCompare(b.printer) || String(a.orderDate).localeCompare(String(b.orderDate)) || a.orderNo.localeCompare(b.orderNo));
 }
-/* THE RECEIVING SHEET (Ravi, 30 Oct: "ye window bhi excel jese saf dikhni chahiye, printer ke liye filter add kr dena, printer chuno or mal dekho"; "date auto select
- * when order received"): one row per line a printer still owes, eight columns and nothing else — Date, Order Number, Image, Article, Size, Ordered,
- * Vendor Sent, Received. Vendor Sent is the printer's own word from its portal (vSent); Received is typed here, and Save received takes it in on the open
- * challans exactly as the Receive dialog does, dated TODAY by itself. Date shows the day the line was last received. A printer is picked above. */
-const FLOW_DUE = { printer: '', typed: {}, less: '', lateOnly: false };   // less: the line whose "other amount?" box is open (16 Nov); lateOnly: "Late only" (18 Nov)
-/** What the printer said it sent for this line (its portal's batches), shared over the vendor-order lines that stand for it; null when not known. */
-function flowVendorSentOf(x) { return flowVsOfKey(x.l.key, false, x.unit, x.po); }
-/** What the printer says it sent for one flow line — its key, the ruffle cloth or not, in the unit it was given — from the batches
- * on its portal (vSent), shared over the vendor-order lines that stand for it; null when no vendor order of this line is known. */
-/** Every vendor order by printer and id, built once per list of vendor orders: the receiving sheet asks it for every line. */
+/* RECEIVING MOVED TO THE PRINTER'S VIEW (Ravi, 19 Nov: "merge these two pages … receive from this page"). Printed fabric in keeps the
+ * reminders, the challans and what came by date; its button opens Vendors → Printer's portal (view), where printed goods are taken in
+ * (vendors/portal/printer-receive.js). The Excel of what every printer still owes stays here. An old "Orders with printers" choice opens
+ * the reminders. */
+const flowDhistAngle = () => (['challan', 'day'].includes(FLOW_ANGLE.dhist) ? FLOW_ANGLE.dhist : 'remind');
+function flowDhistReceiveBar() {
+  return (flowMay('flchl') ? ` <button type="button" data-flvpgo="1" style="width:auto;padding:4px 12px;font-size:12.5px;margin-left:10px;background:#166534;border-color:#166534" title="Printed goods are received on the printer's view now">Receive printed goods → Printer's view</button>` : '')
+    + ' <button type="button" class="ghost" data-fldxl="1" style="width:auto;padding:4px 12px;font-size:12.5px;margin-left:6px">What printers owe · Excel</button>';
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
+  const t = e.target; if (!t || !t.closest || !t.closest('[data-flvpgo]')) return;
+  e.preventDefault(); showTab('vend');
+});
+/** Every vendor order by printer and id, built once per list of vendor orders: what a printer sent is asked for every line. */
 let FLOW_VOIX = { src: null, map: new Map() };
 function flowVoIndex() {
   const rows = (typeof VO !== 'undefined' && VO.rows) || [];
   if (FLOW_VOIX.src !== rows) FLOW_VOIX = { src: rows, map: new Map(rows.filter(Boolean).map(o => [o.vendorCode + '/' + o.id, o])) };
   return FLOW_VOIX.map;
 }
+/** What the printer says it sent for one flow line — its key, the ruffle cloth or not, in the unit it was given — from the batches
+ * on its portal (vSent), shared over the vendor-order lines that stand for it; null when no vendor order of this line is known. */
 function flowVsOfKey(key, ruffle, unit, poNo, sumOf) {
   try {
     if (typeof vpVsOf !== 'function' || typeof VO === 'undefined' || !VO.rows) return null;
@@ -374,7 +386,7 @@ function flowVsOfKey(key, ruffle, unit, poNo, sumOf) {
   } catch (e) { return null; }
 }
 /* ONLY WHAT THE PRINTER SAYS IT SENT (Ravi, 12 Nov: "instead of giving them option to put how much amount they have received it only
- * gives the fix amount of what the printer has sent"). On every receive screen — the Printed fabric in sheet, Receive from a printer and
+ * gives the fix amount of what the printer has sent"). On every receive screen — the printer's view, Receive from a printer and
  * Receive against a challan — a line offers what the printer put on its portal as sent, less what we have already taken in for that
  * line on any challan. The challan person may take in less (short, damaged) but never more; a line the printer has said nothing about
  * cannot be received until they enter it. A TEST line keeps the old free typing (the automated flow tests). */
@@ -401,7 +413,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   document.addEventListener('change', e => { const t = e.target; if (!t || !t.dataset || t.dataset.flfill == null) return;
     const td = t.closest && t.closest('td'), inp = td && td.querySelector('input[type="number"]'); if (!inp) return;
     inp.value = t.checked ? t.dataset.flfill : ''; inp.dispatchEvent(new Event('input', { bubbles: true })); });
-  document.addEventListener('input', e => { const t = e.target; if (!t || t.type !== 'number' || !t.max || !(t.dataset && (t.dataset.fldrq != null || t.dataset.fldq != null || t.dataset.flrm != null || t.dataset.fldless != null))) return;
+  document.addEventListener('input', e => { const t = e.target; if (!t || t.type !== 'number' || !t.max || !(t.dataset && (t.dataset.fldq != null || t.dataset.flrm != null))) return;
     if (+t.value > +t.max) t.value = t.max;
     const td = t.closest && t.closest('td'), tick = td && td.querySelector('[data-flfill]'); if (tick) tick.checked = +t.value >= +t.max && +t.value > 0; }, true);
 }
@@ -414,106 +426,24 @@ function flowVsCheck(key, ruffle, unit, poNo, q, what) {
   if (q > pv.pending + 1e-9) return `${what}: ${flowQtyTxt(q, unit)} is more than the ${flowQtyTxt(pv.pending, unit)} the printer says it sent and we have not taken in`;
   return '';
 }
-/** The day this line was last received on any challan. */
-function flowDueLastRecv(key) {
-  let day = '';
-  Object.values(FLOW.ch || {}).forEach(c => { if (!c || c.cancelled) return;
-    Object.values(c.receipts || {}).forEach(r => { if (r && r.items && +r.items[key] > 0) { const d = String(r.date || String(r.at || '').slice(0, 10)).slice(0, 10); if (d > day) day = d; } }); });
-  return day;
-}
 const flowDueDay = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
-function flowDuePrinters(testOnly) {
-  const m = new Map(); flowDueRows('', testOnly).forEach(x => m.set(x.code || x.printer, x.printer));
-  return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-}
-/* LATE LINES ON THE RECEIVING SHEET (Ravi, 18 Nov: "can we show the late lines here too"): the printer portal's colours (voDueTone,
- * 16 Nov) by the reminder's own reading of a line (flowRemOf) — red once past its due date, yellow on the due day and the day before. A line
- * still waiting for our RFD cloth stays white: the delay is ours, not the printer's. Each printer's band counts its late lines and "Late only"
- * hides the rest. Display only; nothing is saved. */
-function flowDueTone(x, todayIso) {
-  const st = flowRemOf(x, todayIso);
-  if (st === 'late') return 'late';
-  if (st === 'today' || (st === 'soon' && flowRemDays(todayIso, x.due) === 1)) return 'near';
-  return '';
-}
-function flowDueTable(q, testOnly) {
-  const todayIso = dToday(), shown = FLOW_DUE.printer ? flowDueRows(q, testOnly).filter(x => (x.code || x.printer) === FLOW_DUE.printer) : flowDueRows(q, testOnly);
-  shown.forEach(x => { x.tone = flowDueTone(x, todayIso); });
-  const rows = FLOW_DUE.lateOnly ? shown.filter(x => x.tone === 'late') : shown;
-  const today = flowDueDay(todayIso);
-  /* THE SHP BOARD'S LOOK (Ravi, 31 Oct, "ok deploy krdo"): Date, Order ID, Item (picture, article, colour · SKU), Size, Ordered, Vendor sent, Received — a peach band
-   * over each printer with what it holds. A line with a figure typed shows TODAY in Date: the day it is received on, filled in by itself. */
-  const by = new Map(); rows.forEach(x => { const e = by.get(x.printer) || by.set(x.printer, { rows: [], w: [], n: [] }).get(x.printer); e.rows.push(x); if (x.withPrinter) e.w.push([x.withPrinter, x.unit]); if (x.notSent) e.n.push([x.notSent, x.unit]); });
-  const body = [...by.entries()].map(([nm, g]) => `<tr><td colspan="8" style="text-align:left;background:#fdf0e8;font-weight:700;font-size:13px;padding:7px 12px">${esc(nm)} — ${nf(g.rows.length)} line(s)`
-    + ` <span style="font-weight:500;color:#6b7686;font-size:12px;margin-left:10px">${g.w.length ? flowMixTxt(g.w) + ' of cloth with them' : ''}${g.w.length && g.n.length ? ' · ' : ''}${g.n.length ? `<span style="color:#b45309">${flowMixTxt(g.n)} RFD not sent yet</span>` : ''}</span>`
-    + ((n => n ? ` <span style="color:var(--bad);font-size:12.5px;margin-left:8px">${nf(n)} late</span>` : '')(g.rows.filter(x => x.tone === 'late').length)) + '</td></tr>'
-    + g.rows.map(x => { const pk = x.code || x.printer, id = pk + '|' + x.l.key, vs = flowVendorSentOf(x), day = flowDueLastRecv(x.l.key), m = (typeof mdbOf === 'function' && mdbOf(x.sku)) || {};
-      const typed = +FLOW_DUE.typed[id] > 0, colour = x.r.color || m.color || '';
-      return `<tr${x.tone ? ` class="vo-${x.tone}" title="${x.tone === 'late' ? 'Past its due date' : 'Due today or tomorrow'} (${esc(flowDueDay(x.due))})"` : ''}><td style="text-align:left;white-space:nowrap;font-size:12px;vertical-align:middle">${typed ? `<b>${esc(today)}</b>` : day ? esc(flowDueDay(day)) : '<span class="muted">—</span>'}</td>
-      <td style="text-align:left;vertical-align:middle"><b style="font-size:13.5px;text-decoration:underline dotted">${esc(x.orderNo)}</b>${x.test ? ' <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>' : ''}</td>
-      <td style="text-align:left;vertical-align:middle"><div style="display:flex;gap:8px;align-items:center">${typeof ptImgSpan === 'function' ? ptImgSpan(x.sku, 36) : ''}<div style="line-height:1.3"><div style="font-weight:600;font-size:12.5px">${esc(x.r.articleSubtype || m.subtype || x.r.articleType || m.articleType || '—')}</div>
-        <div style="font-size:11px;color:#6b7686">${colour ? esc(colour) + ' · ' : ''}<span style="font-family:ui-monospace,monospace">${esc(x.sku)}</span></div></div></div></td>
-      <td style="font-size:12.5px;vertical-align:middle;text-align:center"${String(x.r.size || m.size || '').length > 40 ? ` title="${esc(x.r.size || m.size)}"` : ''}>${esc((s => s.length > 40 ? s.slice(0, 38) + '…' : s)(String(x.r.size || m.size || ''))) || '<span class="muted">—</span>'}</td>
-      <td class="num" style="font-weight:700;vertical-align:middle">${flowQtyTxt(x.need, x.unit)}${x.extra ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${esc(flowQtyTxt(x.extra, x.unit))} approved</div>` : ''}</td>
-      <td class="num" style="vertical-align:middle">${vs ? `<b>${flowQtyTxt(vs, x.unit)}</b>` : '<span class="muted">—</span>'}</td>
-      <td class="num" style="vertical-align:middle">${x.back > 0 ? `<b style="color:#166534">${flowQtyTxt(x.back, x.unit)}</b>` : '<span class="muted">—</span>'}</td>
-      <td class="num" style="vertical-align:middle;white-space:nowrap">${flowDueTyped(x)
-        ? `<input data-fldrq="${esc(id)}" type="number" min="0" step="${x.unit === 'pcs' ? 1 : 0.01}" value="${esc(FLOW_DUE.typed[id] || '')}" placeholder="${esc(String(x.left))}" onfocus="this.select()" style="width:84px;padding:3px 6px;font-size:12px;text-align:right" title="${esc(flowQtyTxt(x.left, x.unit))} still to come">`
-        : flowDueRecvCell(x, id)}</td></tr>`; }).join('')).join('');
-  if (typeof ptImgFill === 'function' && typeof setTimeout === 'function') setTimeout(() => { try { ptImgFill(rows.map(x => x.sku), false, typeof ptImgPatch === 'function' ? ptImgPatch : null); } catch (e) { /* the pictures follow */ } }, 0);
-  return '<colgroup><col style="width:8%"><col style="width:11%"><col style="width:31%"><col style="width:9%"><col style="width:9%"><col style="width:9%"><col style="width:9%"><col style="width:14%"></colgroup>'
-    + `<thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order ID</th><th style="text-align:left">Item</th><th>Size</th><th>Ordered</th><th>Printer sent</th><th>Received</th><th>Receive</th></tr></thead><tbody>`
-    + (body || `<tr><td colspan="8" class="muted" style="padding:16px">${FLOW_DUE.lateOnly ? 'Nothing is late' : 'Nothing is owed'} by ${FLOW_DUE.printer ? 'that printer' : 'a printer'}${q ? ` for “${esc(q)}”` : ''}.</td></tr>`) + '</tbody>';
-}
-/* ONE BUTTON ON THE ORDER LINE (Ravi, 16 Nov: "on receiving page the receive button should be at the place where the order number line
- * lies"). Each line offers what the printer entered as sent and we have not taken in: "Receive 3 pcs" takes it in at once, dated today,
- * through the same save as every receive screen (flowDueRecvSave). "other amount?" opens a box filled with that figure.
- * NOT MANDATORY (Ravi, 16 Nov 5 pm: "jab tak vendor nahi bhej raha h me receive nahi kar pa rha hu — isko mandatory mat karo"; 17 Nov:
- * "receive anyway"): a line the printer entered nothing for — or all of whose figure is in — gets the box straight away, with a note; the
- * only limit anywhere is what is still to come on the line, which every save checks. Errors: a failed save is said in red under the
- * toolbar and nothing is taken in. A TEST line, or the automated flow tests (recvFree), keep the old typed figure and Save received. */
-const flowDueTyped = x => !!(x.test || !flowVsRuleOn());
-function flowDueRecvCell(x, id) {
-  const most = flowR2(x.unit === 'pcs' ? x.left : x.left * 1.1), pv = flowVsPending(x.l.key, false, x.unit, x.po), n = flowR2(Math.min(pv.pending, most));
-  const wait = typeof vpVsWait === 'function' ? flowR2(flowVsOfKey(x.l.key, false, x.unit, x.po, vpVsWait) || 0) : 0;
-  const note = (t, c) => `<div style="font-size:11px;color:${c || '#b45309'};margin-top:3px;white-space:normal">${t}</div>`;
-  const waitTxt = wait > 0 ? note(`+${esc(flowQtyTxt(wait, x.unit))} waiting approval`) : '';
-  const box = (val, why) => `<span style="display:inline-flex;gap:4px;align-items:center"><input data-fldless="${esc(id)}" type="number" min="${x.unit === 'pcs' ? 1 : 0.01}" max="${esc(String(most))}" step="${x.unit === 'pcs' ? 1 : 0.01}" value="${esc(String(val || ''))}" placeholder="0" style="width:70px;padding:3px 6px;font-size:12px;text-align:right" aria-label="What came">`
-    + `<button type="button" data-fldgo="${esc(id)}" style="width:auto;padding:4px 10px;font-size:12px">Receive</button>${FLOW_DUE.less === id ? '<button type="button" class="ghost" data-fldlessx="1" style="width:auto;padding:4px 8px;font-size:12px">Cancel</button>' : ''}</span>`
-    + note(`${why}At most ${esc(flowQtyTxt(most, x.unit))} — still to come`, 'var(--muted,#6b7686)') + waitTxt;
-  if (pv.blocked) return box('', '<span style="color:#b45309">Printer has not entered pieces.</span> ');
-  if (!(n > 0)) return box('', '<span style="color:#b45309">All the printer entered is in.</span> ');
-  if (FLOW_DUE.less === id) return box(n, '');
-  return `<button type="button" data-fldgo="${esc(id)}" data-q="${esc(String(n))}" style="width:auto;padding:5px 12px;font-size:12.5px;background:#166534;border-color:#166534">Receive ${esc(flowQtyTxt(n, x.unit))}</button>`
-    + `<div style="margin-top:3px"><a href="#" data-fldless="${esc(id)}" style="font-size:11.5px">other amount?</a></div>${waitTxt}`;
-}
-/** Take one line in from the sheet: the printer's figure, or what was typed — up to what is still to come (flowDueRecvSave checks it). */
-async function flowDueRecvOne(id, q) {
-  const [pk, lk] = String(id).split('|'), x = flowDueRows('', false).find(y => (y.code || y.printer) === pk && y.l.key === lk);
-  if (!x) return 'That line is not owed any more — press Refresh.';
-  if (!(q > 0)) return `Type how much came for ${x.orderNo} ${x.sku}.`;
-  const er = await flowDueRecvSave(pk, { [lk]: q }, { date: dToday(), note: '', deduct: true });
-  if (er) return er;
-  FLOW_DUE.less = '';
-  FLOW.said = flowDueRecvSave.said + " The printer's portal shows it in a few seconds.";
-  return '';
-}
 /* EXTRA PIECES TO APPROVE (Ravi, 16 Nov: "if it's more than that, don't count them until approved by Ravi"; any admin may answer).
  * Every batch a printer entered beyond its order (vSent ask, vendor-portal.js) that nobody has answered. Approve: it counts as sent and
  * the line's order grows by it, so the challan person can receive it. Reject: it never counts. The answer is written on the batch itself,
- * so the printer's portal shows it at once. Errors: a failed save is said in the window in red and nothing changes. */
-function flowExtraAsks() {
+ * so the printer's portal shows it at once. Errors: a failed save is said in the window in red and nothing changes.
+ * Since 19 Nov it is asked on the printer's view, for the printer on screen (vendors/portal/printer-receive.js). */
+function flowExtraAsks(code) {
   if (typeof vpVsAll !== 'function' || typeof VO === 'undefined' || !VO.rows) return [];
   const out = [];
-  VO.rows.forEach(o => { if (!o) return;
+  VO.rows.forEach(o => { if (!o || (code && obUC(o.vendorCode) !== obUC(code))) return;
     vpVsAll(o).filter(vpVsWaits).forEach(b => {
       const l = voLines(o).find(x => vpVsOf(o, x).some(y => y.key === b.key)) || null;
       out.push({ o, b, l: l || {}, ord: l ? vpOrdOf(o, l) : 0, before: l ? vpVsSum(vpVsOf(o, l)) : 0 });
     }); });
   return out.sort((a, b) => String(a.b.at).localeCompare(String(b.b.at)));
 }
-function flowExtraHtml() {
-  const asks = flowExtraAsks();
+function flowExtraHtml(code) {
+  const asks = flowExtraAsks(code);
   if (!asks.length) return '<div class="muted" style="padding:16px;text-align:center">Nothing is waiting for approval.</div>';
   return `<table class="xl" style="width:100%"><thead><tr><th style="text-align:left">Printer</th><th style="text-align:left">Order</th><th style="text-align:left">Item</th><th>Ordered</th><th>Sent before</th><th>Extra asked</th><th></th></tr></thead><tbody>`
     + asks.map(a => { const k = a.o.vendorCode + '|' + a.o.id + '|' + a.b.key, u = a.b.unit || 'pcs';
@@ -529,72 +459,28 @@ async function flowExtraAnswer(k, yes) {
   if (!b || !vpVsWaits(b)) return 'That request is not waiting any more — press Refresh.';
   const val = { at: new Date().toISOString(), by: ME.email || '' }, field = yes ? 'approved' : 'rejected';
   try { await ptPut(`pt_vendorOrders/${code}/${id}/vSent/${key}/${field}`, val); } catch (e) { return 'Could not save: ' + (e.message || e); }
-  o.vSent = Object.assign({}, o.vSent, { [key]: Object.assign({}, b, { [field]: val }) });
+  /* A new order and a new list, not a changed one: what is worked out from the list (what each line may still take in) is worked out again. */
+  const now = Object.assign({}, o, { vSent: Object.assign({}, o.vSent, { [key]: Object.assign({}, b, { [field]: val }) }) });
+  VO.rows = VO.rows.map(r => (r === o ? now : r));
   flowExtraAnswer.said = `${yes ? 'Approved' : 'Rejected'}: +${flowQtyTxt(+b.qty, b.unit || 'pcs')} on ${o.orderNo || o.id}${yes ? ' — it can be received now.' : ' — it does not count.'}`;
   return '';
 }
-function flowExtraOpen() {
+/** The window for one printer's extras; `after` runs when it is closed (the printer's view reads that printer's orders again). */
+function flowExtraOpen(code, after) {
   ptOpenDialog({ title: 'Extra pieces to approve',
-    subtitle: 'A printer entered more than was ordered. The extra does not count, and cannot be received, until it is approved.',
-    html: '<div id="flxBody">' + flowExtraHtml() + '</div><div id="flxMsg" class="muted" style="margin-top:8px"></div>',
-    saveLabel: 'Done', onSave: async () => { renderFlow(); return ''; } });
+    subtitle: 'The printer entered more than was ordered. The extra does not count, and cannot be received, until it is approved.',
+    html: `<div id="flxBody" data-code="${esc(code || '')}">` + flowExtraHtml(code) + '</div><div id="flxMsg" class="muted" style="margin-top:8px"></div>',
+    saveLabel: 'Done', onSave: async () => { if (after) await after(); return ''; }, onCancel: after || null });   // closed any way, the answers are read again
 }
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
   const t = e.target; if (!t || !t.closest) return;
-  if (t.closest('[data-flxopen]')) { e.preventDefault(); flowExtraOpen(); return; }
   const b = t.closest('[data-flxok], [data-flxno]'); if (!b || b.disabled) return;
   e.preventDefault(); b.disabled = true;
   const yes = b.hasAttribute('data-flxok'), er = await flowExtraAnswer(b.getAttribute(yes ? 'data-flxok' : 'data-flxno'), yes);
   const body = document.getElementById('flxBody'), msg = document.getElementById('flxMsg');
-  if (body) body.innerHTML = flowExtraHtml();
+  if (body) body.innerHTML = flowExtraHtml(body.getAttribute('data-code') || '');
   if (msg) { msg.className = er ? 'err' : 'muted'; msg.textContent = er || flowExtraAnswer.said; }
 });
-/** The printer dropdown (name and its lines), the day it is received on, Save received for typed lines, and (admins) the extra pieces to approve. */
-function flowDueBar(testOnly) {
-  const n = Object.values(FLOW_DUE.typed).filter(v => +v > 0).length, cnt = new Map(), due = flowDueRows('', testOnly);
-  due.forEach(x => { const k = x.code || x.printer; cnt.set(k, (cnt.get(k) || 0) + 1); });
-  const asks = ME.admin ? flowExtraAsks().length : 0, todayIso = dToday();
-  const late = due.filter(x => (!FLOW_DUE.printer || (x.code || x.printer) === FLOW_DUE.printer) && flowDueTone(x, todayIso) === 'late').length;
-  const lateBtn = late || FLOW_DUE.lateOnly ? ` <button type="button" data-fldlate="1" class="${FLOW_DUE.lateOnly ? '' : 'ghost'}" style="width:auto;padding:8px 14px;font-size:13px;border-radius:12px;margin-left:6px${FLOW_DUE.lateOnly ? '' : ';color:var(--bad);border-color:var(--bad)'}">${FLOW_DUE.lateOnly ? 'Show all lines' : `Late only (${nf(late)})`}</button>` : '';
-  return `<select data-fldprn style="width:auto;min-width:250px;margin-left:8px;padding:8px 12px;font-size:13.5px;font-weight:700;border-radius:12px;background:#fdf0e8;border:1px solid #f0cdb5" title="Pick a printer to see only its goods"><option value="">All printers · ${nf([...cnt.values()].reduce((a, v) => a + v, 0))} lines</option>`
-    + flowDuePrinters(testOnly).map(([k, nm]) => `<option value="${esc(k)}"${k === FLOW_DUE.printer ? ' selected' : ''}>${esc(nm)} · ${nf(cnt.get(k) || 0)} lines</option>`).join('') + '</select>'
-    + lateBtn
-    + ` <span style="font-size:12.5px;color:#6b7686;margin-left:10px">Received on <b style="color:#17202b">${esc(flowDueDay(dToday()))}</b> — today, by itself</span>`
-    + (due.some(flowDueTyped) ? ` <button type="button" data-fldsave="1" style="width:auto;padding:8px 18px;font-size:13px;border-radius:12px;margin-left:6px"${n ? '' : ' disabled'}>Save received${n ? ' (' + nf(n) + ')' : ''}</button>` : '')
-    + (asks ? ` <button type="button" data-flxopen="1" style="width:auto;padding:8px 14px;font-size:13px;border-radius:12px;margin-left:6px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(asks)}</span></button>` : '');
-}
-if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
-  const t = e.target; if (!t || !t.closest) return;
-  const less = t.closest('a[data-fldless]'); if (less) { e.preventDefault(); FLOW_DUE.less = less.getAttribute('data-fldless'); renderFlow(); return; }
-  if (t.closest('[data-fldlessx]')) { e.preventDefault(); FLOW_DUE.less = ''; renderFlow(); return; }
-  if (t.closest('[data-fldlate]')) { e.preventDefault(); FLOW_DUE.lateOnly = !FLOW_DUE.lateOnly; renderFlow(); return; }
-  const go = t.closest('[data-fldgo]'); if (!go || go.disabled) return;
-  e.preventDefault(); go.disabled = true;
-  const id = go.getAttribute('data-fldgo'), box = document.querySelector(`input[data-fldless="${CSS.escape(id)}"]`);
-  const q = flowR2(+(box ? box.value : go.getAttribute('data-q')) || 0);
-  const er = await flowDueRecvOne(id, q);
-  renderFlow(); $('flMsg').className = er ? 'err' : 'muted'; $('flMsg').textContent = er || FLOW.said;
-});
-/** Take in everything typed on the sheet: one receipt per printer, dated today, through the same save the Receive dialog uses. */
-async function flowDueSaveTyped() {
-  const by = new Map();
-  Object.entries(FLOW_DUE.typed).forEach(([id, v]) => { const q = +v; if (!(q > 0)) return; const [pk, lk] = id.split('|'); const e = by.get(pk) || by.set(pk, {}).get(pk); e[lk] = q; });
-  if (!by.size) return 'Type what came back on at least one line.';
-  const said = [];
-  for (const [pk, got] of by) {
-    const er = await flowDueRecvSave(pk, got, { date: dToday(), note: '', deduct: true });
-    if (er) return er + (said.length ? ' (saved before this: ' + said.join('; ') + ')' : '');
-    said.push(flowDueRecvSave.said); Object.keys(got).forEach(lk => { delete FLOW_DUE.typed[pk + '|' + lk]; });
-  }
-  FLOW.said = said.join(' · '); return '';
-}
-if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-  document.addEventListener('input', e => { const t = e.target; if (t && t.dataset && t.dataset.fldrq != null) { FLOW_DUE.typed[t.dataset.fldrq] = t.value;
-    const b = document.querySelector && document.querySelector('[data-fldsave]'); if (b) { const n = Object.values(FLOW_DUE.typed).filter(v => +v > 0).length; b.disabled = !n; b.textContent = 'Save received' + (n ? ' (' + nf(n) + ')' : ''); } } });
-  document.addEventListener('change', e => { const t = e.target; if (t && t.dataset && t.dataset.fldprn != null) { FLOW_DUE.printer = t.value; renderFlow(); } });
-  document.addEventListener('click', async e => { const b = e.target && e.target.closest && e.target.closest('[data-fldsave]'); if (!b || b.disabled) return; e.preventDefault(); b.disabled = true;
-    const er = await flowDueSaveTyped(); renderFlow(); $('flMsg').className = er ? 'err' : 'muted'; $('flMsg').textContent = er || FLOW.said || 'Saved.'; });
-}
 /* RECEIVED HERE, AGAINST THE ORDER (Ravi, 23 Oct: "printed fabric in me wo sare order dikhne chahiye jo mene printero ko order
  * kiye hue h and bahi par challan wala banda receiving le"). Receive from a printer: every line it owes, each starting at 0.
  * What came is put on the line's open challans, oldest first, up to what each still owes. What came beyond the cloth on
@@ -607,14 +493,66 @@ function flowDueOpenChs(lineKey) {
     return { c, l, rem: flowR2(Math.max(0, flowChSent(l) - (flowChRecv(c)[lineKey] || 0))) };
   }).filter(y => y && y.rem > 0).sort((a, b) => String(a.c.date || '').localeCompare(String(b.c.date || '')) || String(a.c.no).localeCompare(String(b.c.no)));
 }
+/* RECEIVED ON THE DAY IT CAME (Vishesh, 23 Nov: "any date of issue is to be fixed but receiving date can be changed"): a
+ * receipt can be dated back to the day the goods came — never after today, never before they were given (the challan's date).
+ * '' when the date is fine. */
+function flowRecvDateErr(date, given) {
+  if (date > dToday()) return `The goods cannot have come after today (${dToday()}). Put the day they came.`;
+  if (given && date < given) return `The goods cannot have come before ${given}, the day they were given. Put the day they came.`;
+  return '';
+}
+/* A CHANGED RECEIVE DATE WAITS FOR ACCOUNTS (Vishesh, 23 Nov). A receipt typed for any day but today is saved on TODAY and carries
+ * the typed day as a request: dateAsk = { date, status: 'waiting' | 'approved' | 'refused', by, at, decidedBy, decidedAt, why }.
+ * Until it is approved every screen counts the receipt on today. Deciding is Ravi's or the accounts head's (right gdpoappr);
+ * the decision is a compare-and-set on the request (put back if the date cannot be written), so two people deciding at once cannot both win: the second is told
+ * "already decided". Saving the receipt fails loudly (the dialog says so); the bell only reads. */
+const flowDateMay = () => flowMay('gdpoappr');
+/** The request for a typed day, or null when the day is today (nothing to ask). */
+function flowDateAsk(typed) {
+  if (!typed || typed === dToday()) return null;
+  return { at: new Date().toISOString(), by: ME.email || '', date: typed, status: 'waiting' };   // keys in the database's own order, so the compare-and-set below matches
+}
+/** The small note on a receipt whose changed day is still waiting: '' for every other receipt. */
+function flowDateAskNote(rc) {
+  return rc && rc.dateAsk && rc.dateAsk.status === 'waiting' ? `asked: ${rc.dateAsk.date} — waiting for accounts` : '';
+}
+/** Every receipt whose changed day waits for accounts: [{ no, id, rc, ask, ch }], oldest ask first. */
+function flowDateAsksWaiting(chs) {
+  const out = [];
+  Object.entries(chs || FLOW.ch || {}).forEach(([no, ch]) => Object.entries((ch && ch.receipts) || {}).forEach(([id, rc]) => {
+    if (rc && rc.dateAsk && rc.dateAsk.status === 'waiting') out.push({ no, id, rc, ask: rc.dateAsk, ch });
+  }));
+  return out.sort((a, b) => String(a.ask.at || '').localeCompare(String(b.ask.at || '')));
+}
+/** Approve (the receipt moves to the asked day) or refuse (it stays today; the reason is kept). '' when done, else what stopped it. */
+async function flowDateDecide(no, id, ok, why) {
+  if (!flowDateMay()) return 'Only Ravi, or the accounts head, can decide a changed receive date.';
+  const rc = (((FLOW.ch || {})[no] || {}).receipts || {})[id], ask = rc && rc.dateAsk;
+  if (!ask || ask.status !== 'waiting') return 'Already decided — press Refresh.';
+  if (!ok && !String(why || '').trim()) return 'Type why the date is refused, so the store knows.';
+  const decided = Object.assign({}, ask, { status: ok ? 'approved' : 'refused', decidedBy: ME.email || '', decidedAt: new Date().toISOString() }, ok ? {} : { why: String(why).trim() });
+  const path = `pt_flowChallans/${no}/receipts/${id}`, moves = ok ? { [path + '/date']: ask.date } : {};
+  try {
+    if (typeof ptCas === 'function') {
+      if (await ptCas(path + '/dateAsk', ask, decided)) { await flowLoad(true); return 'Already decided by someone else — the screen has been read again.'; }
+      try { if (ok) await ptPatch(moves); } catch (e) { try { await ptCas(path + '/dateAsk', decided, ask); } catch (e2) { /* it stays decided; the message below says the date did not move */ } throw e; }   // the date did not move: the ask waits again
+    } else await ptPatch(Object.assign({ [path + '/dateAsk']: decided }, moves));
+  } catch (e) { return 'Could not save: ' + (e.message || e); }
+  const nr = Object.assign({}, rc, { dateAsk: decided }, ok ? { date: ask.date } : {});
+  FLOW.ch = Object.assign({}, FLOW.ch, { [no]: Object.assign({}, FLOW.ch[no], { receipts: Object.assign({}, FLOW.ch[no].receipts, { [id]: nr }) }) });
+  return '';
+}
 async function flowDueRecvSave(key, got, o) {
   const rows = flowDueOf(key); if (!rows.length) return 'Nothing is owed by that printer any more — press Refresh.';
-  const date = (o && o.date) || dToday(), note = (o && o.note) || '', deduct = !(o && o.deduct === false), now = new Date().toISOString();
+  const typed = (o && o.date) || dToday(), note = (o && o.note) || '', deduct = !(o && o.deduct === false), now = new Date().toISOString();
+  const badDay = flowRecvDateErr(typed, ''); if (badDay) return badDay;
+  const date = dToday(), dateAsk = flowDateAsk(typed);   // a changed day is saved as today, with the ask beside it
   const per = new Map(), extra = [], bad = [];
   rows.forEach(x => {
     const q = flowR2(+got[x.l.key] || 0); if (!(q > 0)) return;
     if (x.unit === 'pcs' && q !== Math.round(q)) return bad.push(`${x.sku}: pieces are whole`);
-    if (q > (x.unit === 'pcs' ? x.left : x.left * 1.1) + 1e-9) return bad.push(`${x.orderNo} ${x.sku}: ${flowQtyTxt(q, x.unit)} is more than the ${flowQtyTxt(x.left, x.unit)} still to come`);
+    const most = flowMostOf(x.unit, x.need, x.back);
+    if (q > most + 1e-9) return bad.push(`${x.orderNo} ${x.sku}: ${flowQtyTxt(q, x.unit)} is more than the ${flowQtyTxt(most, x.unit)} still to come`);
     if (!x.test && flowVsRuleOn()) { const vb = flowVsCheck(x.l.key, false, x.unit, x.po, q, `${x.orderNo} ${x.sku}`); if (vb) return bad.push(vb); }
     let rest = q, last = '';
     flowDueOpenChs(x.l.key).forEach(({ c, rem }) => { last = c.no; if (rest <= 0) return; const t = flowR2(Math.min(rest, rem)); rest = flowR2(rest - t);
@@ -634,6 +572,7 @@ async function flowDueRecvSave(key, got, o) {
   per.forEach((items, no) => {
     const c = FLOW.ch[no], recv = flowChRecv(c), id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const rc = { date, items, note, at: now, by: ME.email || '', via: 'printed fabric in' };
+    if (dateAsk) rc.dateAsk = dateAsk;
     patch[`pt_flowChallans/${no}/receipts/${id}`] = rc;
     const allBack = (c.lines || []).every(l => flowChMoved(c, l) || (recv[l.key] || 0) + (items[l.key] || 0) >= flowChSent(l) - 0.01);
     const nc = Object.assign({}, c, { receipts: Object.assign({}, c.receipts, { [id]: rc }) });
@@ -643,10 +582,10 @@ async function flowDueRecvSave(key, got, o) {
   if (extra.length) {
     const x0 = extra[0].x, test = extra.every(e => e.x.test), orders = [...new Set(extra.map(e => e.x.orderNo))];
     const lines = extra.map(({ x, q }) => Object.assign({}, x.l, { orderNo: x.orderNo, extras: [], pcs: x.unit === 'pcs' ? q : (x.mPerPc ? Math.round(q / x.mPerPc) : 0), metres: flowR2(x.unit === 'pcs' ? q * x.mPerPc : q) }));
-    let no = flowChallanNo(date, test);
+    let no = await flowServerNo(flowChallanNo(date, test));
     const ch = { no, date, orderNo: orders.join(', '), orders, vendor: { code: x0.code, name: x0.printer }, at: now, by: ME.email || '',
       recordOnly: true, noChallan: true, deduct, note: 'Printed goods received with no RFD challan — the cloth went without one' + (note ? ' · ' + note : ''),
-      lines, receipts: { r0: { date, at: now, by: ME.email || '', items: Object.fromEntries(extra.map(({ x, q }) => [x.l.key, q])), note, via: 'printed fabric in' } },
+      lines, receipts: { r0: Object.assign({ date, at: now, by: ME.email || '', items: Object.fromEntries(extra.map(({ x, q }) => [x.l.key, q])), note, via: 'printed fabric in' }, dateAsk ? { dateAsk } : {}) },
       closed: { at: now, by: ME.email || '', why: 'received with no RFD challan — record' } };
     for (let k = 0, taken = []; ; k++) {
       let er = ''; try { er = await flowClaim('pt_flowChallans/' + no, ch); } catch (e) { return 'Could not save: ' + (e.message || e); }
@@ -681,7 +620,7 @@ function flowDueRecvOpen(key, only) {
     /* SEARCH (Ravi, 23 Oct: "add search bar in this bucket jisase sku ya color name dal kar receiving qty add kar sake abhi scroll
      * karke dekhna padega"): typing hides the lines that do not match — what was typed in a hidden line stays and is saved. The
      * figures sit in one column so the box to type in is on screen without scrolling sideways. */
-    html: `<div class="ptgrid" style="grid-template-columns:1fr 2fr"><label>Date<input id="fldrDate" type="date" value="${esc(dToday())}"></label>
+    html: `<div class="ptgrid" style="grid-template-columns:1fr 2fr"><label>Date<input id="fldrDate" type="date" value="${esc(dToday())}" max="${esc(dToday())}" title="The day the goods came — today or earlier"></label>
       <label>Search<input id="fldrQ" type="search" placeholder="SKU, colour, order, printed fabric…" autocomplete="off"></label></div>
       <div id="fldrN" class="muted" style="font-size:12px;margin-top:6px">${nf(rows.length)} line(s)</div>
       <div class="xlwrap" style="max-height:52vh;margin-top:4px"><table class="xl" style="width:100%;table-layout:fixed"><colgroup><col style="width:52px"><col><col style="width:130px"><col style="width:120px"></colgroup>
@@ -693,6 +632,7 @@ function flowDueRecvOpen(key, only) {
       </tbody></table></div>
       <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input id="fldrDed" type="checkbox" checked style="width:auto"> Where no RFD challan was made, take that cloth off RFD stock (it left the store without one)</label>
       <label style="display:block;margin-top:8px">Note (lot, vehicle, quality…)<input id="fldrNote"></label>`,
+    memory: 'flowReceive',  // my previous entry in grey (core/form-memory.js)
     saveLabel: 'Received',
     onSave: async () => {
       const got = {}; rows.forEach((x, i) => { const v = +((document.querySelector(`[data-fldq="${i}"]`) || {}).value || 0); if (v > 0) got[x.l.key] = v; });
@@ -908,13 +848,13 @@ function flowReceiveOpen(no) {
   ptOpenDialog({
     title: `Receive against ${no}`,
     subtitle: `${c.orderNo} · ${c.vendor && c.vendor.name}. Each line offers only what the printer says it sent on its portal — tick it, or type less if fewer came. Never more. When every line is back the challan closes and the lines move to the store by themselves.`,
-    html: `<label>Date<input id="flrDate" type="date" value="${esc(dToday())}"></label>
+    html: `<label>Date<input id="flrDate" type="date" value="${esc(dToday())}" max="${esc(dToday())}" min="${esc(c.date || '')}" title="The day the goods came back — today or earlier, not before the challan"></label>
       <table class="xl" style="margin-top:8px;width:100%"><thead><tr><th style="width:52px">Photo</th><th style="text-align:left">SKU</th><th>Given as</th><th>Sent</th><th>Back so far</th><th>Received now</th></tr></thead><tbody>
       ${/* STARTS AT 0 (Ravi, 22 Oct: "received now me auto 0 aana chahiye jisase cross krne ki need hi n pade jisme aayega usme qty
          fill kar denge"): only the lines typed in are received; a line left at 0 stays owed on the challan. */ ''}
       ${(c.lines || []).map((l, i) => { const u = flowChUnit(l), left = flowChMoved(c, l) ? 0 : flowR2(Math.max(0, flowChSent(l) - (recv[l.key] || 0)));
         /* only what the printer says it sent (12 Nov) — and never more than this challan still owes on the line */
-        const pv = test || !(left > 0) ? null : (p => Object.assign({}, p, { pending: flowR2(Math.min(p.pending, u === 'pcs' ? left : left * 1.1)) }))(flowVsPending(l.key, !!l.ruffleOnly, u, null));
+        const pv = test || !(left > 0) ? null : (p => Object.assign({}, p, { pending: flowR2(Math.min(p.pending, flowMostOf(u, flowChSent(l), recv[l.key] || 0))) }))(flowVsPending(l.key, !!l.ruffleOnly, u, null));
         return `<tr data-flrrow="${i}"><td>${pic(l.sku)}</td><td style="text-align:left">${flowChLineWhat(l, true)}<div class="muted" style="font-size:10.5px">${esc(l.item || '')}</div></td>
           <td style="text-align:left;font-size:11.5px">${u === 'pcs' ? 'Cut pieces' : l.ruffleOnly ? 'Printed ruffle cloth' : 'Printed cloth'}</td>
           <td class="num"><b>${flowQtyTxt(flowChSent(l), u)}</b>${u === 'pcs' ? `<div class="muted" style="font-size:10.5px">${flowQtyTxt(l.metres, 'm')} cloth</div>` : ''}</td><td class="num">${flowQtyTxt(recv[l.key] || 0, u)}</td>
@@ -933,6 +873,7 @@ function flowReceiveOpen(no) {
         if (m > 0) { items[l.key] = flowR2(m); if (flowChUnit(l) === 'pcs' && m !== Math.round(m)) frac.push(l.sku); } });
       if (!Object.keys(items).length) return 'Type what came back for at least one line.';
       if (frac.length) return `Pieces are whole: ${frac.join(', ')}.`;
+      const typed = $('flrDate').value || dToday(), badDay = flowRecvDateErr(typed, c.date); if (badDay) return badDay;
       if (!test) { const vb = (c.lines || []).filter(l => items[l.key] > 0).map(l => flowVsCheck(l.key, !!l.ruffleOnly, flowChUnit(l), null, items[l.key], l.sku)).filter(Boolean);
         if (vb.length) return vb.join(' · '); }
       /* Pieces back are pieces given — never more. Cloth may come back a little over (shrinkage, roll ends): up to 10%. */
@@ -940,7 +881,8 @@ function flowReceiveOpen(no) {
       if (over.length) return `More came back than was given for ${over.join(', ')} — check the figure.`;
       const g = await flowGuard('ch_' + no); if (g) return g;   // two people receiving on one challan at once
       const now = new Date().toISOString(), id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      const rc = { date: $('flrDate').value || dToday(), items, note: $('flrNote').value.trim(), at: now, by: ME.email || '' };
+      const rc = { date: dToday(), items, note: $('flrNote').value.trim(), at: now, by: ME.email || '' };
+      const dateAsk = flowDateAsk(typed); if (dateAsk) rc.dateAsk = dateAsk;   // a changed day waits for accounts; the receipt counts today meanwhile
       const notCame = (c.lines || []).filter((l, i) => FLOW_RX.has(i)).map(l => l.key);
       if (notCame.length) rc.notCame = notCame;
       const allBack = (c.lines || []).every(l => flowChMoved(c, l) || (recv[l.key] || 0) + (items[l.key] || 0) >= flowChSent(l) - 0.01);

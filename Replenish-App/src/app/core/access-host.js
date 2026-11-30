@@ -13,7 +13,7 @@ const ACX_SIDE = 'erp';
  * admin-access.js FACTORY_SECTIONS — change one, change both. */
 const FACTORY_SECTIONS = ['pmdb', 'mst', 'pbase', 'pcut', 'ppress', 'qc', 'qcalt', 'qcret', 'ord', 'so', 'vord', 'vreq', 'rfd', 'att',
   'hr', 'vend', 'vlog', 'cx', 'palloc', 'fgi', 'fgacc', 'fba', 'fab', 'acc', 'rep', 'pa', 'ka', 'shpacc', 'vpview',
-  'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip', 'gdesk', 'gdled', 'gdledit', 'gdappr'];
+  'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip', 'flprn', 'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr'];
 
 /* ---- the production database's own copy of the rights: pt_perms/<email, dots as commas> = { admin, r: {right: true}, t: {tab: true} }.
  * The same shape Sellora's rights-mirror.js writes and Pricing-App/rules/rules-tool.js compares against. */
@@ -48,6 +48,8 @@ async function loadAccessList() {
     snap.forEach(d => rows.push(Object.assign({ email: d.id }, d.data())));
     rows.sort((a, b) => a.email.localeCompare(b.email));
     if (typeof acxMount === 'function') acxMount(rows);
+    /* The "Parts of a page" section under it (core/access-parts.js, 24 Nov 2026): the same people list. */
+    if (typeof acpMount === 'function') acpMount(rows);
   } catch (e) {
     if (src) src.textContent = 'Could not read the access list, so nothing is shown and nobody\'s access has changed — Firestore may be out of reach from this network; try again in a moment. ('
       + String(e && (e.code || e.message) || e) + ')';

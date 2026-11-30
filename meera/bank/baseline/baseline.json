@@ -1,5 +1,5 @@
 {
- "made": "2026-11-14",
+ "made": "2026-11-25",
  "scores": {
   "eval": {
    "right": 115,
@@ -8,8 +8,8 @@
    "none": 36
   },
   "eval2": {
-   "right": 54,
-   "offered": 66,
+   "right": 53,
+   "offered": 67,
    "wrong": 7,
    "none": 33
   },
@@ -22,25 +22,25 @@
  },
  "typos": {
   "count": 238,
-  "right": 85,
-  "offered": 115,
+  "right": 83,
+  "offered": 116,
   "wrong": 8,
-  "none": 30
+  "none": 31
  },
  "extra": {
   "held": {
    "count": 447,
-   "right": 191,
+   "right": 190,
    "offered": 162,
    "wrong": 13,
-   "none": 81
+   "none": 82
   },
   "hindi": {
    "count": 114,
    "right": 50,
-   "offered": 41,
+   "offered": 40,
    "wrong": 0,
-   "none": 23
+   "none": 24
   },
   "everyday": {
    "count": 531,
@@ -52,8 +52,8 @@
  },
  "sizes": {
   "meera-bank.json": {
-   "raw": 8220179,
-   "gzip": 2036176
+   "raw": 8343724,
+   "gzip": 2067044
   },
   "meera-words.bin": {
    "raw": 1591833,
@@ -64,13 +64,13 @@
    "gzip": 118316
   },
   "code in the page": {
-   "raw": 461256,
-   "gzip": 195350,
-   "files": 10
+   "raw": 479244,
+   "gzip": 202412,
+   "files": 11
   }
  },
  "timing": {
-  "loadMs": 1542,
-  "msPerAnswer": 41.7
+  "loadMs": 4796,
+  "msPerAnswer": 171.6
  }
 }

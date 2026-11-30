@@ -35,10 +35,11 @@ let ACC = { items: null, ledger: null, err: '', busy: false, at: '', shown: [] }
 async function ensureAcc() {
   if (ACC.items === null) {
     ACC.busy = true; renderAcc();
-    await ptNeed(PTG_MASTER, { why: 'accessories', has: 'masters' });
     try {
+      /* The ledger with the masters, not after them; the items are taken from the masters once both are in. */
+      const [, led] = await Promise.all([ptNeed(PTG_MASTER, { why: 'accessories', has: 'masters' }), ptGet('pt_accLedger')]);
       ACC.items = ptList((PTG.masters || {}).accessories);
-      ACC.ledger = ptList(await ptGet('pt_accLedger'));
+      ACC.ledger = ptList(led);
       ACC.err = '';
     } catch (e) { ACC.err = e.message || String(e); ACC.items = ACC.items || []; ACC.ledger = ACC.ledger || []; }
     // The issue gate reads these two, so keep the one copy everything uses.
@@ -430,7 +431,7 @@ $('acNewItem').onclick = () => {
     { key: 'name', label: 'Name', value: '' },
     { key: 'category', label: 'Kind', type: 'select', options: ACC_CATS, value: 'Other' },
     { key: 'unit', label: 'Unit', value: 'pcs' },
-    { key: 'reorderLevel', label: 'Re-order level', type: 'number', step: '1', value: '' },
+    { key: 'reorderLevel', label: 'Re-order level', type: 'number', step: 'any', value: '' },
     { key: 'returnable', label: 'Comes back?', type: 'select', options: ['follow the kind', 'yes — it is lent', 'no — it is used up'], value: 'follow the kind', span: true },
   ],
   onSave: async v => {
@@ -502,7 +503,7 @@ function accEditItem(code) {
       { key: 'name', label: 'Name', value: it.name || '' },
       { key: 'category', label: 'Kind', type: 'select', options: ACC_CATS, value: accCat(it) },
       { key: 'unit', label: 'Unit', value: accUnit(it) },
-      { key: 'reorderLevel', label: 'Re-order level', type: 'number', step: '1', value: it.reorderLevel == null ? '' : it.reorderLevel },
+      { key: 'reorderLevel', label: 'Re-order level', type: 'number', step: 'any', value: it.reorderLevel == null ? '' : it.reorderLevel },
       { key: 'returnable', label: 'Comes back?', type: 'select', options: ['follow the kind', 'yes — it is lent', 'no — it is used up'],
         value: it.returnable === true ? 'yes — it is lent' : (it.returnable === false ? 'no — it is used up' : 'follow the kind'), span: true },
     ],
@@ -535,7 +536,7 @@ function accTxnFields(r) {
   return [
     { key: 'txnType', label: 'Movement', type: 'select', value: r ? r.txnType : 'IN', options: ACC_TYPES },
     { key: 'itemCode', label: 'Item', type: 'select', value: r ? r.itemCode : '', options: [''].concat([...new Set([(r || {}).itemCode].filter(Boolean).concat(codes))]) },
-    { key: 'qty', label: 'Quantity', type: 'number', step: '1', value: r ? accQty(r) : '' },
+    { key: 'qty', label: 'Quantity', type: 'number', step: 'any', value: r ? accQty(r) : '' },
     { key: 'date', label: 'Date', type: 'date', value: r ? (r.date || '') : dToday() },
     /* WHO IT WENT TO. Typed, not picked: a cutter goes to a karigar, a reel of thread goes to a
      * department, and a label goes to packing — no one list has all three. */

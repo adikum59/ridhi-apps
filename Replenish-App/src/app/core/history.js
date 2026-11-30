@@ -52,11 +52,26 @@ async function auditTrash(paths, why) {
   try { await ptAuditWrite(patch); } catch (e) { return 0; }
   return Object.keys(patch).length;
 }
+/** A save the database refused, for the monitor (core/monitor.js). Which registers, not the values. Never throws. */
+function ptSaveFailed(kind, paths, status) {
+  try {
+    if (typeof monLog !== 'function') return;
+    const regs = [...new Set((paths || []).map(p => String(p).split('/')[0]))].slice(0, 6).join(', ');
+    monLog('save', `${kind} refused (${status}) on ${regs}`, { status, n: (paths || []).length });
+  } catch (e) { /* never in the way of the error the caller is about to throw */ }
+}
 /** A plain REST read of one path — not the live listener, which may be a moment behind a write just made. */
 async function ptGetFresh(path) {
   const r = await fetch(`${PT_URL}/${ptPath(path)}.json` + await ptAuthQuery());
   if (!r.ok) throw new Error('read ' + r.status);
   return typeof dmJson === 'function' ? dmJson(r, path, 'plain') : r.json();
+}
+/** Only the rows of a register whose `field` is exactly `value`, from the database itself (the rules must index that field). */
+async function ptGetFreshWhere(node, field, value) {
+  const q = await ptAuthQuery(), asked = `orderBy=${encodeURIComponent(JSON.stringify(field))}&equalTo=${encodeURIComponent(JSON.stringify(value))}`;
+  const r = await fetch(`${PT_URL}/${ptPath(node)}.json?${asked}` + (q ? '&' + q.slice(1) : ''));
+  if (!r.ok) throw new Error('read ' + r.status);
+  return typeof dmJson === 'function' ? dmJson(r, node, 'plain') : r.json();
 }
 /** The history's own write: a root PATCH that is never itself logged. */
 async function ptAuditWrite(updates, raw) {
@@ -65,6 +80,7 @@ async function ptAuditWrite(updates, raw) {
   });
   if (raw) return r;                                  // Step 4b: a save that wants the answer itself (see saSend)
   if (!r.ok) throw new Error('audit ' + r.status);
+  if (typeof ptMirror === 'function') ptMirror('patch', updates);   // live mirror (core/mirror.js): the log and the bin too — never waits, never throws
   return true;
 }
 /* ---- DELTA SYNC, phase 1 (2026-10-09): which rows of the gate registers changed, and when ----
@@ -239,23 +255,29 @@ async function ptPut(path, value) {
     if (baseRoutePath(path)) return ptPatch({ [path]: value });
   }
   ptLiveWrote([path]);
+  /* Live mirror (core/mirror.js): sent NOW, at the same moment as this save to Firebase — not after it. If Firebase then
+   * says no, the mirror is put right with what Firebase really holds (ptMirrorFix). Never waits, never throws. */
+  const early = typeof ptMirrorEarly === 'function' ? ptMirrorEarly('put', { [path]: value }) : null;
   let r = null, merged = false;
-  const nl = value === undefined ? null : saNoteLines([path], true, null);
-  if (nl) {
-    r = await saSend(Object.assign({ [saRawPath(path)]: value }, nl));
-    if (r.status === 403) { saRefused([path], 403); r = null; } else merged = true;
-  }
-  if (!r) r = await fetch(`${PT_URL}/${ptPath(path)}.json` + await ptAuthQuery(), {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
-  });
-  ptLiveWrote([path]);
-  if (r.status === 401 || r.status === 403)
-    throw new Error('The production database refused the write (permission denied). Sign out and '
-      + 'sign in again; if it keeps happening, this account is not allowed to change production data.');
-  if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  try {
+    const nl = value === undefined ? null : saNoteLines([path], true, null);
+    if (nl) {
+      r = await saSend(Object.assign({ [saRawPath(path)]: value }, nl));
+      if (r.status === 403) { saRefused([path], 403); r = null; } else merged = true;
+    }
+    if (!r) r = await fetch(`${PT_URL}/${ptPath(path)}.json` + await ptAuthQuery(), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+    });
+    ptLiveWrote([path]);
+    if (!r.ok) ptSaveFailed('put', [path], r.status);
+    if (r.status === 401 || r.status === 403)
+      throw new Error('The production database refused the write (permission denied). Sign out and '
+        + 'sign in again; if it keeps happening, this account is not allowed to change production data.');
+    if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  } catch (e) { if (early) ptMirrorFix(early); throw e; }
   const out = merged ? value : await r.json();
   auditLog('put', { [path]: value });
-  if (typeof ptMirror === 'function') ptMirror('put', { [path]: value });   // live mirror (core/mirror.js): never waits, never throws
+  if (!early && typeof ptMirror === 'function') ptMirror('put', { [path]: value });   // live mirror, the old way (after the save): never waits, never throws
   if (!merged) ptSyncNote([path], true);
   if (typeof oalAfterSave === 'function') oalAfterSave(path, value, 'put');
   return out;
@@ -266,8 +288,11 @@ async function ptPut(path, value) {
  * else has been written there since it was read. '' when written, 'changed' when somebody else got there first.
  * Two people saving at the same moment can then never write over each other (Production flow: challan and print order
  * numbers, and a revision per challan / line / the accessory shelf).
+ * opts.quiet (26 Nov): a short-lived note such as a line hold — no history line, mirror, sync note or order alert, and a
+ * write the rules refuse answers 'refused' (somebody else holds it) instead of failing as a missing right.
  */
-async function ptCas(path, expect, next) {
+async function ptCas(path, expect, next, opts) {
+  const quiet = !!(opts && opts.quiet);
   const url = `${PT_URL}/${ptPath(path)}.json` + await ptAuthQuery();
   const g = await fetch(url, { headers: { 'X-Firebase-ETag': 'true' } });
   if (g.status === 401 || g.status === 403) throw new Error('The production database refused the read (permission denied).');
@@ -275,20 +300,61 @@ async function ptCas(path, expect, next) {
   const cur = await (typeof dmJson === 'function' ? dmJson(g, path, 'plain') : g.json()), tag = g.headers.get('ETag');
   if (JSON.stringify(cur == null ? null : cur) !== JSON.stringify(expect == null ? null : expect)) return 'changed';
   ptLiveWrote([path]);
-  const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'if-match': tag }, body: JSON.stringify(next) });
-  ptLiveWrote([path]);
-  if (r.status === 412) return 'changed';
-  if (r.status === 401 || r.status === 403)
-    throw new Error('The production database refused the change — this account does not hold the right it needs.');
-  if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  const early = !quiet && typeof ptMirrorEarly === 'function' ? ptMirrorEarly('put', { [path]: next }) : null;   // sent with the write itself
+  let r;
+  try {
+    r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'if-match': tag }, body: JSON.stringify(next) });
+    ptLiveWrote([path]);
+    if (r.status === 412) { if (early) ptMirrorFix(early); return 'changed'; }      // somebody else was first: the mirror gets theirs
+    if (quiet && (r.status === 401 || r.status === 403)) return 'refused';
+    if (!r.ok) ptSaveFailed('put', [path], r.status);
+    if (r.status === 401 || r.status === 403)
+      throw new Error('The production database refused the change — this account does not hold the right it needs.');
+    if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  } catch (e) { if (early) ptMirrorFix(early); throw e; }
+  if (quiet) return '';
   auditLog('put', { [path]: next });
-  if (typeof ptMirror === 'function') ptMirror('put', { [path]: next });
+  if (!early && typeof ptMirror === 'function') ptMirror('put', { [path]: next });
   ptSyncNote([path], true);
   if (typeof oalAfterSave === 'function') oalAfterSave(path, next, 'put');
   return '';
 }
 
-/** A single update touching many paths at once. RTDB applies it all or not at all. */
+/** THE SWITCH FOR "TWO SCREENS, ONE SET OF PIECES" (Ravi, 26 Nov, after the PPC test run: two screens saved the same pieces and
+ *  both said saved). Off unless this device's storage says '1' (test link → Ravi's PC → everybody, then the switch is removed).
+ *  Off, every save behaves exactly as it did. Storage only, so it is safe to ask at any time. */
+function lineHoldOn() {
+  try { return localStorage.getItem('lineHold') === '1'; } catch (e) { return false; }
+}
+
+/** True when two records say the same, whatever order their fields are in (the database hands them back sorted). */
+function ptSame(a, b) {
+  const canon = v => (v && typeof v === 'object' ? (Array.isArray(v) ? v.map(canon) : Object.keys(v).sort().reduce((o, k) => { if (k !== '_key') o[k] = canon(v[k]); return o; }, {})) : v);
+  return JSON.stringify(canon(a == null ? null : a)) === JSON.stringify(canon(b == null ? null : b));
+}
+
+/** WHY A PIECE WAS REJECTED (Ravi, 27 Nov): a rejection carrying one of these is scrap — the piece is gone and a new one is cut
+ *  (or issued, on a line that needs no cutting). "Other" needs a short note. Reasons are recorded only with the switch lineHold
+ *  on, so a rejection without one counts as it always did and no start date is needed. */
+const REJ_REASONS = Object.freeze(['Stitching fault', 'Fabric fault or hole', 'Print fault', 'Stain', 'Wrong size', 'Torn or burnt', 'Other']);
+
+/** SAVE A WHOLE RECORD ONLY IF NOBODY CHANGED IT SINCE THIS SCREEN READ IT (Ravi, 26 Nov: a whole-record save by a second person
+ *  wrote over the first). `seen` is the record as the screen holds it, `next` what is to be written. Switch off, or the read
+ *  fails: the plain write, as always (a read never blocks a save on its own). Switch on: the record is read from the database
+ *  itself; if it is not what the screen holds → 'changed', nothing written; else written by compare-and-set, 'changed' if somebody
+ *  got in during that instant. '' = written. The caller shows its own sentence and tells the person to press Refresh. */
+async function ptSaveIfUnchanged(path, seen, next) {
+  if (!lineHoldOn()) { await ptPut(path, next); return ''; }
+  let fresh = null;
+  try { fresh = await ptGetFresh(path); } catch (e) { console.warn('[line hold] could not read ' + path + ' just before saving it — saving the plain way:', e); }
+  if (!fresh || typeof fresh !== 'object') { await ptPut(path, next); return ''; }
+  if (!ptSame(fresh, seen)) return 'changed';
+  return (await ptCas(path, fresh, next)) ? 'changed' : '';
+}
+
+/** A single update touching many paths at once. RTDB applies it all or not at all.
+ *  opts.timeoutMs (28 Nov, FBA lists): give up on a save with no answer after this long. It may still have reached the
+ *  database, so a caller that sets it looks before saving again. */
 async function ptPatch(updates, opts) {
   opts = opts || {};
   /* Completed Job Work entries are written where they now live, and their month's _ver moves (core/job-work-split.js). */
@@ -305,23 +371,32 @@ async function ptPatch(updates, opts) {
     && (k.split('/').filter(Boolean).length <= 2 || /^pt_baseDone\/\d{4}-\d{2}-\d{2}\/[^/]+$/.test(k)));
   if (gone.length) await auditTrash(gone, 'patch');
   ptLiveWrote(Object.keys(updates || {}));
+  const early = typeof ptMirrorEarly === 'function' ? ptMirrorEarly('patch', updates || {}) : null;   // sent with the save itself
   let r = null, merged = false;
-  const nl = saNoteLines(Object.keys(updates || {}), false, updates);
-  if (nl) {
-    r = await saSend(Object.assign({}, updates, nl));
-    if (r.status === 403) { saRefused(Object.keys(updates || {}), 403); r = null; } else merged = true;
+  try {
+    const nl = saNoteLines(Object.keys(updates || {}), false, updates);
+    if (nl) {
+      r = await saSend(Object.assign({}, updates, nl));
+      if (r.status === 403) { saRefused(Object.keys(updates || {}), 403); r = null; } else merged = true;
+    }
+    if (!r) r = await fetch(`${PT_URL}/.json` + await ptAuthQuery(), {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updates),
+      signal: opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined,
+    });
+    ptLiveWrote(Object.keys(updates || {}));
+    if (!r.ok) ptSaveFailed('patch', Object.keys(updates || {}), r.status);
+    if (r.status === 401 || r.status === 403)
+      throw new Error('The production database refused the change — this account does not hold the right '
+        + 'it needs. If the right was only just given, sign out and in again; otherwise ask an admin.');
+    if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  } catch (e) {
+    if (early) ptMirrorFix(early);
+    if (e && e.name === 'TimeoutError') throw new Error(`The production database did not answer within ${Math.round(opts.timeoutMs / 1000)} seconds.`);
+    throw e;
   }
-  if (!r) r = await fetch(`${PT_URL}/.json` + await ptAuthQuery(), {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updates),
-  });
-  ptLiveWrote(Object.keys(updates || {}));
-  if (r.status === 401 || r.status === 403)
-    throw new Error('The production database refused the change — this account does not hold the right '
-      + 'it needs. If the right was only just given, sign out and in again; otherwise ask an admin.');
-  if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
   const out = await r.json();
   auditLog('patch', updates || {});
-  if (typeof ptMirror === 'function') ptMirror('patch', updates || {});
+  if (!early && typeof ptMirror === 'function') ptMirror('patch', updates || {});
   if (!merged) ptSyncNote(Object.keys(updates || {}), false);
   if (typeof oalAfterSave === 'function') oalAfterSave('', updates, 'patch');
   if (baseMonths.length) await baseForget(baseMonths);
@@ -337,17 +412,21 @@ async function ptDelete(path) {
   }
   await auditTrash([path], 'delete');
   ptLiveWrote([path]);
+  const early = typeof ptMirrorEarly === 'function' ? ptMirrorEarly('delete', { [path]: null }) : null;   // sent with the delete itself
   let r = null, merged = false;
-  const nl = saNoteLines([path], true, null);
-  if (nl) {
-    r = await saSend(Object.assign({ [saRawPath(path)]: null }, nl));
-    if (r.status === 403) { saRefused([path], 403); r = null; } else merged = true;
-  }
-  if (!r) r = await fetch(`${PT_URL}/${ptPath(path)}.json` + await ptAuthQuery(), { method: 'DELETE' });
-  ptLiveWrote([path]);
-  if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  try {
+    const nl = saNoteLines([path], true, null);
+    if (nl) {
+      r = await saSend(Object.assign({ [saRawPath(path)]: null }, nl));
+      if (r.status === 403) { saRefused([path], 403); r = null; } else merged = true;
+    }
+    if (!r) r = await fetch(`${PT_URL}/${ptPath(path)}.json` + await ptAuthQuery(), { method: 'DELETE' });
+    ptLiveWrote([path]);
+    if (!r.ok) ptSaveFailed('delete', [path], r.status);
+    if (!r.ok) throw new Error(`The production database answered ${r.status} ${r.statusText || ''}`.trim());
+  } catch (e) { if (early) ptMirrorFix(early); throw e; }
   auditLog('delete', { [path]: null });
-  if (typeof ptMirror === 'function') ptMirror('delete', { [path]: null });
+  if (!early && typeof ptMirror === 'function') ptMirror('delete', { [path]: null });
   if (!merged) ptSyncNote([path], true);
   if (typeof oalAfterSave === 'function') oalAfterSave(path, null, 'delete');
   return true;

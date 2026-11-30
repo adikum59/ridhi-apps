@@ -105,7 +105,7 @@ function fgiScanOpen() {
     note: 'Scan the FNSKU label on the piece (or type a SKU). Each scan adds pieces to that SKU. Nothing is '
       + 'saved until "Save all" — then one entry per SKU, with the same checks as the entry form.',
     html: `<div class="ptgrid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
-        <label><span>Type <b style="color:var(--bad)">*</b></span><select id="fgsType">${Object.keys(FGI_KINDS).map(t =>
+        <label><span>Type <b style="color:var(--bad)">*</b></span><select id="fgsType">${fgiPickTypes().map(t =>
           `<option value="${t}"${t === 'RECEIVE' ? ' selected' : ''}>${esc(FGI_KINDS[t].label)}</option>`).join('')}</select></label>
         <label>Date<input id="fgsDate" type="date" value="${esc(dToday())}"></label>
         <label><span>Pieces per scan</span><input id="fgsPer" type="number" min="1" step="1" value="1"></label>
@@ -194,6 +194,8 @@ function fgiScanHead() {
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const h = { t, k, err: '', date: m ? `${m[3]}/${m[2]}/${m[1]}` : iso, who: '', hand: '', orderNo: '', orderSource: '', extFrom: '' };
   if (t === 'FBA') {
+    const byList = typeof fgiNewTypeWhy === 'function' ? fgiNewTypeWhy(t) : '';
+    if (byList) return { err: byList };
     h.who = String(($('fgsAcct') || {}).value || '').trim();
     if (FGI_FBA_ACCOUNTS.indexOf(h.who) < 0) return { err: `Pick the FBA account — ${FGI_FBA_ACCOUNTS.join(' or ')}.` };
     h.hand = String(($('fgsHand') || {}).value || '').trim();
@@ -221,12 +223,15 @@ function fgiScanHead() {
 async function fgiScanFlush(sku) {
   const r = FGS.rows.get(sku);
   if (!r) return '';
+  const h = fgiScanHead();
+  /* Read before the pieces are counted, so the wait cannot let a second entry count the same scans. */
+  const unread = !h.err && h.k.dir < 0 ? await fgiStockReread() : '';
   const n = fgiNum(r.qty) - fgiNum(r.saved);
   if (n <= 0) { r.why = ''; return ''; }
   const stop = why => { r.why = why; FGS.last = `${sku}: ${why}`; return why; };
   if (!fgiCanEntry()) return stop(FGI_NO_ENTRY);
-  const h = fgiScanHead();
   if (h.err) return stop(h.err);
+  if (unread) return stop(unread);
   if (!(PTG.mdb || []).some(x => x && obUC(x.sku) === sku)) return stop(`${sku} is not in the master database.`);
   let over = 0, ordered = 0;
   if (h.k.dir < 0) {
@@ -244,8 +249,18 @@ async function fgiScanFlush(sku) {
     }
   }
   const old = r.id ? (FGI.rows || []).find(x => fgiRowId(x) === r.id) : null;
+  /* The one write of this scan; to FBA it passes the pieces held for website orders first. '' = saved. */
+  const send = async patch => {
+    if (h.t === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) return fgiFbaWrite([{ sku, qty: n, current: fgiOf(sku).current }], () => ptPatch(patch));
+    await ptPatch(patch);
+    return '';
+  };
   /* A SCAN LEAVES FOR ORDERS TOO (2026-09-25), dealt the Auto way; more scans of the same SKU add to the same parts. */
   const al = h.k.dir < 0 ? fgiOutAlloc(sku, n, h.t, '') : null;
+  const kept = h.t === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty: n, orders: al.orders }]) : '';
+  if (kept) return stop(kept);
+  const repeat = h.t === 'FBA' && typeof fapScanHeld === 'function' ? fapScanHeld(sku, r.id) : '';
+  if (repeat) return stop(repeat);
   if (old) {
     const next = { qty: fgiNum(old.qty) + n };
     if (al && al.orders.length) {
@@ -261,7 +276,8 @@ async function fgiScanFlush(sku) {
     }
     const patch = {};
     Object.keys(next).forEach(f => { patch[`pt_fgiLedger/${r.id}/${f}`] = next[f]; });
-    await ptPatch(patch);
+    const refused = await send(patch);
+    if (refused) return stop(refused);
     Object.assign(old, next);
   } else {
     const rec = { _id: fgiNewId(h.t === 'FBA' ? 'FBA' : (h.t === 'ISSUE' ? 'ISS' : 'RCP')),
@@ -273,7 +289,8 @@ async function fgiScanFlush(sku) {
       ...(over ? { overQty: over, overOrdered: ordered, overReason: String(r.over).trim(), overStatus: 'open' } : {}),
       [h.k.dir < 0 ? 'issuedFor' : 'receivedFrom']: h.who,
       remarks: 'scanned', createdAt: new Date().toISOString(), createdBy: ME.email };
-    await ptPatch({ ['pt_fgiLedger/' + rec._id]: rec });
+    const refused = await send({ ['pt_fgiLedger/' + rec._id]: rec });
+    if (refused) return stop(refused);
     FGI.rows = (FGI.rows || []).concat([rec]);
     r.id = rec._id;
   }
@@ -379,6 +396,16 @@ async function fgiScanSave() {
   if (!fgiCanEntry()) return FGI_NO_ENTRY;
   if (FGS.unknown.size) return `${nf(FGS.unknown.size)} scanned code(s) are not known — remove them (×) or add them to the FNSKU list first.`;
   const auto = fgiScanAuto();
+  /* SKUs sent to FBA in the past 7 days are answered first, together (fg-fba-repeat.js). */
+  const repeat = typeof fapScanSave === 'function' ? await fapScanSave() : { handled: 0, note: '' };
+  if (repeat.err) return repeat.err;
+  if (repeat.handled && !FGS.rows.size) {
+    fbaBadge(); fgiOverBadge();
+    renderFgi();
+    $('fgMsg').className = 'muted';
+    $('fgMsg').textContent = `${nf(repeat.handled)} repeat SKU(s) saved.` + repeat.note;
+    return '';
+  }
   const rows = [...FGS.rows.values()].filter(r => fgiNum(r.qty) > (auto ? fgiNum(r.saved) : 0));
 
   /* Every scan went in as it was made; all that can be left is what a missing reason held back. */
@@ -386,7 +413,12 @@ async function fgiScanSave() {
     const all = [...FGS.rows.values()];
     if (!rows.length && !all.some(r => r.id)) return 'Nothing is scanned yet.';
     for (const r of rows) {
-      const why = await fgiScanFlush(r.sku);
+      /* In the scans' own queue (26 Nov): beside it, Save all and a scan still being entered both counted the same pieces.
+       * A scan that failed earlier in the queue is only noted: its pieces are still waiting, and this enters them. */
+      const note = e => console.warn('[scan queue] a scan was not entered:', e);
+      const turn = Promise.resolve(FGS.q).catch(note).then(() => fgiScanFlush(r.sku));
+      FGS.q = turn.catch(note);
+      const why = await turn;
       if (why) { fgiScanRender(); return `${r.sku}: ${why}`; }
     }
     const total = all.reduce((sum, r) => sum + fgiNum(r.saved), 0);
@@ -396,13 +428,17 @@ async function fgiScanSave() {
     renderFgi();
     $('fgMsg').className = over ? 'err' : 'muted';
     $('fgMsg').textContent = `Scanned ${nf(total)} piece(s) across ${nf(all.length)} SKU(s) — each one entered as it was scanned.`
-      + (over ? ` ⚠ ${nf(over)} SKU(s) came in above the order — flagged for review.` : '');
+      + (over ? ` ⚠ ${nf(over)} SKU(s) came in above the order — flagged for review.` : '') + repeat.note;
     return '';
   }
 
   if (!rows.length) return 'Nothing is scanned yet.';
   const h = fgiScanHead();
   if (h.err) return h.err;
+  if (h.k.dir < 0) {
+    const unread = await fgiStockReread();
+    if (unread) return unread;
+  }
 
   const updates = {}, recs = [];
   for (const r of rows) {
@@ -435,7 +471,13 @@ async function fgiScanSave() {
     updates['pt_fgiLedger/' + rec._id] = rec;
     recs.push(rec);
   }
-  await ptPatch(updates);
+  const kept = h.t === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal(recs) : '';
+  if (kept) return kept;
+  const write = () => ptPatch(updates);
+  if (h.t === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) {
+    const refused = await fgiFbaWrite(recs.map(x => ({ sku: x.sku, qty: x.qty, current: fgiOf(x.sku).current })), write);
+    if (refused) return refused;
+  } else await write();
   FGI.rows = (FGI.rows || []).concat(recs);
   const notListed = [];
   for (const rec of recs) { const line = await lstAlertFor(rec.sku, h.t, rec.qty); if (line) notListed.push(rec.sku); }
@@ -448,7 +490,7 @@ async function fgiScanSave() {
   $('fgMsg').textContent = `Scanned ${nf(total)} piece(s) across ${nf(recs.length)} SKU(s) — ${h.t === 'FBA' ? 'sent to FBA' : (h.t === 'ISSUE' ? 'issued' : 'received')}`
     + (h.orderNo ? ` against ${h.orderNo}` : '') + '.'
     + (over ? ` ⚠ ${nf(over)} SKU(s) came in above the order — flagged for review.` : '')
-    + (notListed.length ? ` ⚠ ${nf(notListed.length)} SKU(s) are not listed on Amazon — the listing team has been alerted.` : '');
+    + (notListed.length ? ` ⚠ ${nf(notListed.length)} SKU(s) are not listed on Amazon — the listing team has been alerted.` : '') + repeat.note;
   return '';
 }
 

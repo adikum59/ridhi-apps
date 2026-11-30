@@ -62,16 +62,25 @@ async function ensureStore(force) {
 async function ensureStoreRead() {
   STORE.busy = true;                       // BEFORE anything is drawn — see above
   renderFab();
+  /* Read together — none of these needs another's answer. Each failure keeps its place in the message (errs[i]),
+   * so it reads in the same order it always did. */
   const errs = [];
-  try { STORE.rows = ptList(await ptGet('pt_storeLedger')); } catch (e) { errs.push('the store book (' + (e.message || e) + ')'); STORE.rows = STORE.rows || []; }
-  try { STORE.checks = (await ptGet('pt_storeChecks')) || {}; } catch (e) { STORE.checks = STORE.checks || {}; }
-  try { await ptNeed(PTG_ALL, { why: 'store', has: 'mdb' }); } catch (e) { errs.push('the master database'); }
-  if (!PT.base) { try { PT.base = ptList(await ptGet('pt_baseData')); } catch (e) { errs.push('the Job Work Register'); } }
-  if (VO.rows === null) { try { await ensureVo(); } catch (e) { errs.push('the printers\' orders'); } }
-  if (typeof FLOW_ON !== 'undefined' && FLOW_ON && typeof flowLoad === 'function') { try { await flowLoad(); } catch (e) { /* the flow's receipts wait */ } }
-  /* The cutting table: a printed-cloth cut takes from the store (stFlowMoves). */
-  if (PT.cut == null) { try { PT.cut = ptList(await ptGet('pt_cuttingData')); } catch (e) { errs.push('the cutting entries'); } }
-  STORE.err = errs.length ? 'Could not read ' + errs.join(' or ') + '.' : '';
+  await Promise.all([
+    ptGet('pt_storeLedger').then(v => { STORE.rows = ptList(v); }, e => { errs[0] = 'the store book (' + (e.message || e) + ')'; STORE.rows = STORE.rows || []; }),
+    ptGet('pt_storeChecks').then(v => { STORE.checks = v || {}; }, () => { STORE.checks = STORE.checks || {}; }),
+    /* The Job Work Register and the cutting table after the order book, as before: the order book reads both, and
+     * a second read is then answered from what the first one left (or skipped, when it filled them). */
+    ptNeed(PTG_ALL, { why: 'store', has: 'mdb' }).catch(() => { errs[1] = 'the master database'; })
+      .then(() => Promise.all([
+        PT.base ? null : ptGet('pt_baseData').then(v => { PT.base = ptList(v); }, () => { errs[2] = 'the Job Work Register'; }),
+        /* The cutting table: a printed-cloth cut takes from the store (stFlowMoves). */
+        PT.cut == null ? ptGet('pt_cuttingData').then(v => { PT.cut = ptList(v); }, () => { errs[5] = 'the cutting entries'; }) : null,
+      ])),
+    VO.rows === null ? ensureVo().catch(() => { errs[3] = 'the printers\' orders'; }) : null,
+    typeof FLOW_ON !== 'undefined' && FLOW_ON && typeof flowLoad === 'function' ? flowLoad().catch(() => { /* the flow's receipts wait */ }) : null,
+  ]);
+  const said = errs.filter(Boolean);
+  STORE.err = said.length ? 'Could not read ' + said.join(' or ') + '.' : '';
   STORE.at = ptStamp(); STORE.busy = false;
   renderFab();
 }
@@ -125,6 +134,74 @@ const ST_MANUAL_ONLY = (() => { try { return localStorage.getItem('storeAuto') !
  *        (no printing) is cut from RFD, not from here.
  * Built, never stored. Pieces received on a challan go to Raw cutting in store (the flow), not here. */
 const ST_AUTO_FROM = '2026-10-16T08:15:00Z';
+/* THE ACCEPTANCE RULE — the only method (Ravi, 30 Nov: "old method ko off hi kardo, only yahi method rakho"; "fabric accept karte hi printed fabric me move hoga").
+ *   A printer's receipt dated ON OR AFTER the cutover day makes no IN by itself: it waits on the Acceptance tab, and only the ACCEPTED metres / pieces count
+ *   (pt_storeAccept, accepted so far). A receipt BEFORE the cutover day keeps the IN it was counted with automatically, and is never offered for acceptance,
+ *   so nothing is counted twice or lost. The same holds for raw cutting: a cutting entry from the cutover day on is issuable to a karigar only as far as it is
+ *   accepted (stCutHeld). A returned quantity never enters the stock, so there is nothing to take out.
+ *   There is no switch and no per-browser override. */
+/* >>> BEFORE THIS GOES TO main (LIVE): set this to the LIVE GO-LIVE DAY (YYYY-MM-DD, the day the store starts accepting). Receipts dated before it were already
+ *     counted into the store automatically under the old rule; if the day is set earlier than the real go-live they would be counted AGAIN when accepted, and if it
+ *     is set later, receipts between go-live and that day would never be counted at all.
+ *     SET 30 Nov 2026 for the live go-live: 1 Dec 2026 (Ravi: the release is made on 30 Nov, so receipts of that day, counted automatically under the old rule, are never asked for again; from 1 Dec the store accepts). 29 Nov was the UAT day. */
+const ST_CUTOVER_DAY = '2026-12-01';
+let ST_ACC = null;        // pt_storeAccept as { <key>: record }; null until it has been read
+let ST_ACC_BUSY = false;
+const stAccKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');
+/** What the store has accepted of one acceptance record (an old record has counted instead of accepted). */
+const stAccQty = r => (!r ? 0 : (r.accepted != null ? (+r.accepted || 0) : (+r.counted || 0)));
+/* What this browser has just written (key -> record). A re-read of pt_storeAccept (Refresh, or a read that was already on its way when the store pressed Accept) can come back
+ * from before that save reached the database; without this the pieces just accepted were held again and Job Work refused them (30 Nov, pillow covers). */
+let ST_ACC_MINE = {};
+/** The one way an acceptance record enters ST_ACC: the map is replaced (never edited), the held-cutting map is dropped, and the record is remembered. */
+function stAccPut(key, rec) {
+  ST_ACC_MINE[key] = rec;
+  ST_ACC = Object.assign({}, ST_ACC || {}, { [key]: rec });
+  ST_HELD = { cut: null, n: -1, acc: null, from: '', sum: 0, at: 0, map: ST_NO_HELD };
+}
+async function stAccLoad() {
+  if (ST_ACC_BUSY) return;
+  ST_ACC_BUSY = true;
+  try {
+    const v = await ptGet('pt_storeAccept'), base = Object.assign({}, v && typeof v === 'object' ? v : {});
+    Object.keys(ST_ACC_MINE).forEach(k => { const m = ST_ACC_MINE[k], x = base[k]; if (!x || stAccQty(x) < stAccQty(m) || String(x.at || '') < String(m.at || '')) base[k] = m; });
+    ST_ACC = base;
+  } catch (e) { ST_ACC = ST_ACC || {}; }
+  ST_ACC_BUSY = false;
+  if (typeof renderFab === 'function') renderFab();
+}
+/** Pieces of one order + SKU that the cutting master has cut since the cutover and the store has not accepted: they are not issuable yet. */
+function stCutHeld(orderNo, sku) { return (stCutHeldMap()[obUC(orderNo) + '|' + obUC(sku)] || 0); }
+/* BUILT ONCE PER CHANGE (30 Nov: the UAT froze, "Page Unresponsive"). The map walks every cutting entry and reads a date for each; stCutHeld asks for it once per order line
+ * (soAvailLines, bdOrdersFor, bdGuard — thousands of lines), so the screen did 3,000 × a full walk. The map is now kept until its sources change: the cutting
+ * array (identity and length), the acceptance records (always replaced, never edited); a checksum of the pieces, re-read at most once a
+ * second, catches an entry edited in place. */
+const ST_NO_HELD = Object.freeze({});
+let ST_HELD = { cut: null, n: -1, acc: null, from: '', sum: 0, at: 0, map: ST_NO_HELD };
+const stCutSum = cut => { let t = 0; for (let i = 0; i < cut.length; i++) { const c = cut[i]; t += c ? (parseFloat(c.pieces) || 0) : 0; } return t; };
+function stCutHeldMap() {
+  if (ST_ACC === null) return ST_NO_HELD;
+  const cut = PT.cut, from = ST_CUTOVER_DAY, n = cut ? cut.length : 0, now = Date.now(), h = ST_HELD;
+  if (h.cut === cut && h.n === n && h.acc === ST_ACC && h.from === from) {
+    if (now - h.at < 1000) return h.map;
+    const sum = cut ? stCutSum(cut) : 0;
+    h.at = now;
+    if (sum === h.sum) return h.map;
+  }
+  const out = {};
+  (cut || []).forEach(c => {
+    if (!c || /^TEST-/.test(String(c.orderNo || ''))) return;
+    const p = parseFloat(c.pieces) || 0;
+    if (!(p > 0)) return;
+    const held = Math.max(0, p - stAccQty(ST_ACC[stAccKey('cut/' + (c.id || c._key))]));
+    if (!(held > 0)) return;
+    const d = ptIsoDate(c.addedAt || c.cutDate) || String(c.addedAt || '').slice(0, 10);
+    if (!d || d < from) return;
+    const k = obUC(c.orderNo) + '|' + obUC(c.sku); out[k] = (out[k] || 0) + held;
+  });
+  ST_HELD = { cut, n, acc: ST_ACC, from, sum: cut ? stCutSum(cut) : 0, at: now, map: out };
+  return out;
+}
 /** Did this PPC plan's printed stock already come off the store (the store took it at the plan)? */
 const stPlanTookOut = p => !!(ST_MANUAL_ONLY && p && String(p.at || '') >= ST_AUTO_FROM);
 /** The flow's movements of the store since ST_AUTO_FROM. */
@@ -133,14 +210,37 @@ function stFlowMoves() {
   if (typeof FLOW_ON === 'undefined' || !FLOW_ON || typeof FLOW === 'undefined' || !FLOW) return out;
   const day = at => ptIsoDate(at) || String(at || '').slice(0, 10);
   const colOf = sku => { let m = {}; try { m = cutSkuOf(sku) || {}; } catch (e) { m = {}; } return String(m.color || '').trim(); };
-  /* IN — printed cloth received on a challan */
+  /* IN — printed cloth AND printed pieces received on a challan: "Store receive" (Ravi, 24 Nov: "receive krne ke bad vendor order yaha store me
+   * dikhne chahiye in out me … cut pcs ho chah running"). The pieces are the same ones "Raw cutting in store" in the flow counts, seen here too. */
+  const pcsIn = new Set();
   try {
     flowVlogRows().forEach(r => {
-      if (r.test || r.unit !== 'm' || !r.fabric || !(r.qty > 0) || String(r.at || '') < ST_AUTO_FROM) return;
-      out.push({ src: 'printer', id: r.key2, unit: 'm', sku: '', fabric: r.fabric, colour: r.colour || '', printer: r.vendor || '',
-        qty: r.qty, what: 'Received from ' + (r.vendor || 'the printer') + ' · ' + r.id, date: r.day || day(r.at), at: r.at, who: r.by || '', remark: r.orderNo || '' });
+      if (r.test || !(r.qty > 0) || String(r.at || '') < ST_AUTO_FROM) return;
+      const pcs = r.unit === 'pcs';
+      if (pcs ? !r.sku : (r.unit !== 'm' || !r.fabric)) return;
+      /* THE RULE: from the cutover day a receipt counts only as far as the store has accepted it */
+      let inQty = r.qty;
+      if ((r.day || day(r.at)) >= ST_CUTOVER_DAY) {
+        if (ST_ACC === null) { stAccLoad(); return; }
+        inQty = stAccQty(ST_ACC[stAccKey(r.key2)]);
+        if (!(inQty > 0)) return;
+      }
+      if (pcs) pcsIn.add(obUC(r.sku));
+      out.push({ src: 'printer', id: r.key2, unit: pcs ? 'pcs' : 'm', sku: pcs ? obUC(r.sku) : '', fabric: pcs ? '' : r.fabric, colour: r.colour || '', printer: r.vendor || '',
+        printerCode: r.vendorCode || '', challan: r.id || '', orderNo: r.ordNo || '',
+        qty: inQty, what: 'Store receive · from ' + (r.vendor || 'the printer') + ' · ' + r.id, date: r.day || day(r.at), at: r.at, who: r.by || '', remark: r.orderNo || '' });
     });
   } catch (e) { /* the challans wait */ }
+  /* OUT — pieces given to a karigar, for the SKUs the printers delivered here. An issue takes only what these goods hold (stBalances),
+   * so a SKU never delivered through a challan is not pulled onto this shelf. */
+  (PT.base || []).forEach(r => {
+    const at = String(r.addedAt || '');
+    if (!at || at < ST_AUTO_FROM || !pcsIn.has(obUC(r.sku)) || /^TEST-/.test(String(r.orderNo || ''))) return;
+    const q = stNum(r.issuePieces);
+    if (!(q > 0)) return;
+    out.push({ src: 'jobwork', id: 'jw-' + r.id, unit: 'pcs', sku: r.sku, fabric: '', colour: '',
+      qty: -q, what: 'Issued to ' + (r.empName || 'a karigar'), date: ptIsoDate(r.issueDate) || day(at), at, who: r.addedBy || '', remark: r.orderNo || '' });
+  });
   /* OUT — what each PPC plan took from the store, and what it took per line (for the cutting below) */
   const took = {};
   Object.entries(FLOW.ppc || {}).forEach(([key, p]) => {
@@ -159,12 +259,15 @@ function stFlowMoves() {
     (p.extra || []).forEach((x, j) => { const q = +x.fromPrinted || 0; if (!(q > 0) || !/^Ruffle — /.test(String(x.what || ''))) return;
       out.push(Object.assign({ id: 'plan-' + key + '-x' + j, unit: 'm', sku: '', fabric: String(x.what).replace(/^Ruffle — /, ''), colour, qty: -q, what: 'Taken by the PPC plan (ruffle)' }, base)); });
   });
-  /* OUT — the cutting table, for printed cloth */
+  /* OUT — the cutting table, for printed cloth. FROM THE CUTOVER DAY the store's own Fabric issue is the OUT (Ravi, 29 Nov: "printed fabric issue kare to cutting data me dikhe ... jo wastage
+   * fabric bache wo wapas printed fabric me in kare"): a cutting entry on or after that day takes nothing off the shelf by itself (it would be counted twice), and the waste it left comes back IN. */
   const used = {};
   (PT.cut || []).slice().sort((a, b) => String(a.addedAt || '').localeCompare(String(b.addedAt || ''))).forEach(c => {
     const at = String(c.addedAt || '');
     if (!at || at < ST_AUTO_FROM || /^TEST-/.test(String(c.orderNo || ''))) return;
     const k = stCutting(c);
+    const cday = ptIsoDate(c.cutDate) || day(at), afterCut = cday >= ST_CUTOVER_DAY;
+    if (afterCut) return;   // the store's own Fabric issue is the OUT
     if (!k.running || !(k.metres > 0) || !k.fabric) return;
     const key = typeof flowKey === 'function' ? flowKey(c.orderNo || '', c.sku || '') : '', p = (FLOW.ppc || {})[key];
     /* PPC sent it to Cutting / Job Work: cut from RFD — unless PPC said the cloth was printed already and is in hand
@@ -177,7 +280,75 @@ function stFlowMoves() {
     out.push({ src: 'cut', id: 'cut-' + c.id, unit: 'm', fabric: k.fabric, colour: k.colour, sku: '', qty: -q,
       what: 'Cut ' + nf(k.pcs) + ' × ' + (c.articleSubtype || c.sku || ''), date: ptIsoDate(c.cutDate) || day(at), at, who: c.addedBy || '', remark: c.orderNo || '' });
   });
+  /* IN - the waste of a cutting entered from a Fabric issue, where the cutter chose "Send to Printed Fabric" (Ravi, 29 Nov) */
+  (STORE.rows || []).forEach(r => {
+    if (!r || !r.cutDone || !r.wasteSend || !(stNum(r.wasteM) > 0) || !r.fabric) return;
+    const o = stIssueOrder(r), at = String(r.cutAt || r.at || '');
+    out.push({ src: 'waste', id: 'waste-' + (r.id || r._key), unit: 'm', fabric: r.fabric, colour: r.colour || '', sku: '', qty: stNum(r.wasteM), what: 'Left over fabric back from cutting' + (o ? ' · ' + o : ''), date: ptIsoDate(at) || at.slice(0, 10), at, who: r.cutBy || '', remark: o, orderNo: o });
+  });
   return out;
+}
+/** The printed cloth the store has issued for one order line (the Fabric issue's OUT entries), and the waste its cutting has put back. */
+let ST_ISSUE_ASKED = false;
+/** The order a Fabric issue was for. A row saved before 29 Nov (evening) did not carry it as a field, only in its remark: "Fabric issue · for <article> · <ORDER> · to <who> · <note>". */
+const ST_ORD_RE = /^[A-Za-z]{2,5}-\d{6,8}(-[A-Za-z0-9]+)*$/;
+function stIssueOrder(r) {
+  if (!r) return '';
+  if (r.orderNo) return obUC(r.orderNo);
+  if (!/^Fabric issue/.test(String(r.remark || ''))) return '';
+  const p = String(r.remark).split(' · ').map(x => x.trim()).find(x => ST_ORD_RE.test(x));
+  return p ? obUC(p) : '';
+}
+const stIssueTo = r => String(r.issuedTo || (String(r.remark || '').split(' · ').map(x => x.trim()).find(x => /^to /.test(x)) || '').replace(/^to /, '') || '');
+function stIssuedForLine(orderNo, sku) {
+  const o = obUC(orderNo), s = obUC(sku), rows = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) === o && (!r.forSku || obUC(r.forSku) === s));
+  const m = rows.reduce((t, r) => t + stNum(r.qty), 0);
+  const waste = rows.filter(r => r.cutDone && r.wasteSend).reduce((t, r) => t + stNum(r.wasteM), 0);   // what went back to Printed Fabric
+  return { m: Math.round(m * 100) / 100, rows, waste: Math.round(waste * 100) / 100 };
+}
+/** The cutting of an issue is entered: kept on the issue row - the pieces, the cloth used, the waste, and whether the waste goes back to Printed Fabric. '' when saved. */
+async function stIssueDone(id, info) {
+  const i = (STORE.rows || []).findIndex(r => r && (r.id || r._key) === id);
+  if (i < 0) return 'That issue is not in the store book any more - press Refresh.';
+  const old = STORE.rows[i], next = Object.assign({}, old, info), put = Object.assign({}, next); delete put._key;
+  try { await ptPut('pt_storeLedger/' + (old.id || old._key), put); } catch (e) { return 'The store book could not be updated: ' + (e.message || e); }
+  STORE.rows = STORE.rows.slice(); STORE.rows[i] = next;
+  return '';
+}
+/** The store book is read once, behind the Cutting Data list, and the list is drawn again. */
+function stIssueAsk() {
+  if (!STORE.busy && !ST_ISSUE_ASKED && typeof ensureStore === 'function') { ST_ISSUE_ASKED = true; Promise.resolve(ensureStore(false)).then(() => { try { if (typeof FLOW_EMB !== 'undefined' && FLOW_EMB.pcut === 'cut' && typeof flowEmbedRender === 'function') flowEmbedRender('pcut'); } catch (e) { /* the list stays as it is */ } }, () => {}); }
+}
+/** How many Fabric issues wait to be cut (the number on the To cut tab); '' until the store book is read. */
+const stIssuedCount = () => (STORE.rows === null ? '' : String((STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) && !r.cutDone).length));
+/** TO CUT (Ravi, 29 Nov: "to cut me sirf ye hi entry aaye ... iske aage hi cutting entry ka option"): the Fabric issues whose cutting has not been entered yet - the cloth the store gave,
+ *  against its order - each with Enter cutting. Returns '' when none, or while the store book is being read. */
+function stIssuedListHtml() {
+  if (STORE.rows === null) { stIssueAsk(); return ''; }
+  const list = (STORE.rows || []).filter(r => r && r.kind === 'OUT' && r.unit === 'm' && stIssueOrder(r) && !r.cutDone).sort((a, b) => String(a.at || a.date || '').localeCompare(String(b.at || b.date || ''))).slice(0, 100);
+  if (!list.length) return '';
+  const tot = Math.round(list.reduce((t, r) => t + stNum(r.qty), 0) * 100) / 100;
+  const row = r => { const o = stIssueOrder(r), sku = obUC(r.forSku || ''), id = r.id || r._key, cut = sku && typeof obCutQty === 'function' ? obCutQty(o, sku) : null, ord = sku && typeof obOrderedQty === 'function' ? obOrderedQty(o, sku) : null;
+    const art = r.article || (String(r.remark || '').split(' · ').map(x => x.trim()).find(x => /^for /.test(x)) || '').replace(/^for /, '');
+    return `<tr><td style="text-align:left;white-space:nowrap">${esc(String(r.date || '').slice(0, 10))}</td><td style="text-align:left"><a href="#" data-ordj="${esc(o)}" style="font-weight:600">${esc(o)}</a>${sku ? `<div class="muted" style="font-size:11.5px">${esc(sku)}${art ? ' · ' + esc(art) : ''}</div>` : (art ? `<div class="muted" style="font-size:11.5px">${esc(art)}</div>` : '')}</td>`
+      + `<td style="text-align:left">${esc([r.fabric, r.colour].filter(Boolean).join(' · '))}</td><td class="num"><b>${nf(stNum(r.qty))} m</b></td><td style="text-align:left">${esc(stIssueTo(r))}</td>`
+      /* HOW MANY TO CUT, HOW MANY CUT, HOW MANY PENDING (Ravi, 29 Nov), and the waste to send back typed right here */
+      + `<td class="num">${ord == null ? '<span class="muted">—</span>' : nf(ord) + ' pcs'}</td><td class="num">${cut == null ? '<span class="muted">—</span>' : nf(cut) + ' pcs'}</td>`
+      + `<td class="num">${ord == null || cut == null ? '<span class="muted">—</span>' : `<b style="${ord - cut > 0 ? 'color:#b45309' : 'color:#166534'}">${nf(Math.max(0, ord - cut))} pcs</b>`}</td>`
+      + `<td class="num"><input type="number" min="0" step="0.01" data-cdkwaste="${esc(id)}" placeholder="m" title="Left over fabric to send back to Printed Fabric" style="width:90px;padding:4px 8px"></td>`
+      + `<td><button type="button" data-cdkissue="${esc(id)}" style="width:auto;padding:4px 12px;font-size:12.5px"${sku ? '' : ' disabled title="This issue was saved before it named the SKU - cut it from the old list"'}>Enter cutting</button></td></tr>`; };
+  return `<div class="card" style="padding:10px 14px;margin-top:12px"><div style="font-weight:700;font-size:14px">Fabric from the store · waiting to be cut <span class="muted" style="font-weight:500;font-size:12.5px">· ${nf(list.length)} issue(s) · ${nf(tot)} m — Enter cutting opens the entry with the cloth filled in; the left over fabric can go back to Printed Fabric</span></div>`
+    + `<div class="xlwrap" style="margin-top:8px"><table class="xl" style="width:100%"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Fabric</th><th>Issued</th><th style="text-align:left">To</th><th>To cut</th><th>Cut so far</th><th>Pending</th><th>Left over fabric (m)</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+}
+function stIssuedHtml(orderNo, sku) {
+  if (STORE.rows === null) {   // the store book is read once, behind the list, and the list is drawn again
+    if (!STORE.busy && !ST_ISSUE_ASKED && typeof ensureStore === 'function') { ST_ISSUE_ASKED = true; Promise.resolve(ensureStore(false)).then(() => { try { if (typeof FLOW_EMB !== 'undefined' && FLOW_EMB.pcut === 'cut' && typeof flowEmbedRender === 'function') flowEmbedRender('pcut'); } catch (e) { /* the list stays as it is */ } }, () => {}); }
+    return '';
+  }
+  const z = stIssuedForLine(orderNo, sku); if (!(z.m > 0)) return '';
+  const last = z.rows[z.rows.length - 1] || {}, what = [last.fabric, last.colour].filter(Boolean).join(' · ');
+  return `<div style="font-size:11px;color:#166534;margin-top:3px"><b>Fabric came from the store: ${nf(z.m)} m</b>${what ? ' · ' + esc(what) : ''}${last.date ? ' · ' + esc(last.date) : ''}${stIssueTo(last) ? ' · to ' + esc(stIssueTo(last)) : ''}`
+    + `<div>This order will be made from it${z.waste > 0 ? ` · left over fabric ${nf(z.waste)} m went back to Printed Fabric` : ' · the left over fabric you enter goes back to Printed Fabric'}</div></div>`;
 }
 function stMoves() {
   const start = stStart();
@@ -187,10 +358,13 @@ function stMoves() {
     if (!r) return;
     const q = stNum(r.qty);
     if (!q) return;
-    out.push({ src: 'typed', id: r.id || r._key, unit: r.unit === 'm' ? 'm' : 'pcs', sku: r.sku || '', fabric: r.fabric || '', colour: r.colour || '',
-      qty: r.kind === 'OUT' ? -Math.abs(q) : (r.kind === 'ADJUST' ? q : Math.abs(q)),
-      what: r.kind === 'OPENING' ? 'Opening stock' : r.kind === 'OUT' ? 'Taken out by hand' : r.kind === 'ADJUST' ? 'Correction' : 'Taken in by hand',
-      date: r.date || day(r.at), at: r.at || '', who: r.by || '', remark: r.remark || '' });
+    const ret = r.kind === 'RETURN';
+    out.push({ src: 'typed', kind: r.kind, id: r.id || r._key, unit: r.unit === 'm' ? 'm' : 'pcs', sku: r.sku || '', fabric: r.fabric || '', colour: r.colour || '',
+      qty: r.kind === 'OUT' || ret ? -Math.abs(q) : (r.kind === 'ADJUST' ? q : Math.abs(q)),
+      what: r.kind === 'OPENING' ? 'Opening stock' : ret ? 'Returned to ' + (r.printer || 'the printer') + (r.challan ? ' · ' + r.challan : '') : r.kind === 'OUT' ? 'Taken out by hand' : r.kind === 'ADJUST' ? 'Correction' : 'Taken in by hand',
+      date: r.date || day(r.at), at: r.at || '', who: r.by || '',
+      remark: ret ? [r.orderNo, r.reason].filter(Boolean).join(' · ') : (r.remark || ''),
+      printer: r.printer || '', orderNo: r.orderNo || '', ref: r.ref || '' });
   });
   /* BY HAND ONLY (Ravi, 14 Oct: "bas store stock balance rahega jo batayega ki mere pas printed fabric kitna pada h jise me
    * manually chadaunga"). The store is what is typed — opening, in, out, correction — and nothing else: the printers'
@@ -226,7 +400,7 @@ function stMoves() {
     }
     if (k.waste > 0 && k.fabric) {
       out.push({ src: 'waste', id: 'waste-' + c.id, unit: 'm', fabric: k.fabric, colour: k.colour, sku: '',
-        qty: k.waste, what: 'Waste back from cutting' + (k.wasteWidth > 0 ? ' · ' + nf(k.wasteWidth) + '" wide' : ''),
+        qty: k.waste, what: 'Left over fabric back from cutting' + (k.wasteWidth > 0 ? ' · ' + nf(k.wasteWidth) + '" wide' : ''),
         date: ptIsoDate(c.cutDate) || day(at), at, who: c.addedBy || '', remark: c.orderNo || '' });
     }
   });
@@ -251,15 +425,16 @@ function stBalances(moves) {
     if (!e) { e = { key: k, unit: mv.unit, sku: mv.sku, fabric: mv.fabric, colour: mv.colour, name: stName(mv), inQty: 0, outQty: 0, qty: 0, n: 0, last: '',
       fromPrinter: 0, cutIn: 0, cutOut: 0, issued: 0, typed: 0, beyond: 0, printers: new Set() }; by.set(k, e); }
     e.n++;
-    if (mv.qty >= 0) e.inQty += mv.qty; else e.outQty += -mv.qty;
+    if (mv.qty >= 0) e.inQty += mv.qty; else if (mv.src !== 'jobwork' && mv.src !== 'cut') e.outQty += -mv.qty;
     /* AN ISSUE TAKES ONLY WHAT THE PRINTERS' GOODS HOLD. Pieces given to a karigar beyond that came from somewhere
      * else — older stock, or the same SKU cut and stitched from white in-house — and are counted as "beyond", never
      * as a shelf below zero. Movements arrive oldest first, so an issue before the first delivery is all beyond. A
      * figure somebody typed (opening, out by hand, correction) goes exactly where it was typed. */
     if (mv.qty < 0 && (mv.src === 'jobwork' || mv.src === 'cut')) {
       const take = Math.min(-mv.qty, Math.max(0, e.qty));
-      e.qty -= take; e.beyond += (-mv.qty - take);
+      e.qty -= take; e.outQty += take; e.beyond += (-mv.qty - take);   /* Out is what really left the shelf; the rest was never on it */
     } else e.qty += mv.qty;
+    if (mv.kind === 'RETURN') e.returned = (e.returned || 0) - mv.qty;   /* sent back to a printer — part of Out, shown on its own */
     if (mv.src === 'printer') { e.fromPrinter += mv.qty; if (mv.printer) e.printers.add(mv.printer); }
     else if (mv.src === 'cut') { if (mv.qty >= 0) e.cutIn += mv.qty; else e.cutOut += -mv.qty; }
     else if (mv.src === 'waste') e.cutIn += mv.qty;
@@ -271,9 +446,20 @@ function stBalances(moves) {
   });
   const r2 = v => Math.round(v * 100) / 100;
   return [...by.values()].map(e => Object.assign(e, { qty: r2(e.qty), inQty: r2(e.inQty), outQty: r2(e.outQty),
-      fromPrinter: r2(e.fromPrinter), cutIn: r2(e.cutIn), cutOut: r2(e.cutOut), issued: r2(e.issued), typed: r2(e.typed), beyond: r2(e.beyond), printers: [...e.printers] }))
+      returned: r2(e.returned || 0), fromPrinter: r2(e.fromPrinter), cutIn: r2(e.cutIn), cutOut: r2(e.cutOut), issued: r2(e.issued), typed: r2(e.typed), beyond: r2(e.beyond), printers: [...e.printers] }))
     .sort((a, b) => a.unit.localeCompare(b.unit) || a.name.localeCompare(b.name));
 }
+/**
+ * One row of the All tab (the shelf), as the six columns Ravi asked for. b is a store balance (inventory/store.js stBalances).
+ * IN Stock = on the shelf now · Received = everything that came in (typed in, or received on a challan) · Issued = everything that left except what
+ * went back to a printer (shown apart as Returned) — so Received − Issued − Returned = IN Stock. Cloth has no SKU, so its SKU is blank.
+ */
+function stAllRow(b) {
+  const r2 = v => Math.round((+v || 0) * 100) / 100, pcs = b.unit === 'pcs', returned = r2(b.returned);
+  return { key: b.key, unit: pcs ? 'pcs' : 'm', sku: pcs ? String(b.sku || '') : '', item: b.name, last: b.last || '',
+    inStock: r2(b.qty), received: r2(b.inQty), issued: r2((+b.outQty || 0) - returned), returned };
+}
+
 /**
  * THE STORE IS WHAT CAME FROM THE PRINTERS (Ravi, 2026-09-26: "sirf printer se aaye maal ka hisab kitab"). An item that
  * no printer ever delivered — pieces issued to karigars out of older or in-house stock, cloth cut that never arrived
@@ -308,9 +494,11 @@ async function stSave(rec) {
   const qty = parseFloat(rec.qty);
   if (!isFinite(qty) || (kind !== 'ADJUST' && qty <= 0)) return unit === 'pcs' ? 'How many pieces?' : 'How many metres?';
   if (kind === 'ADJUST' && qty === 0) return 'A correction of nothing is not a correction.';
-  const row = { id: 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, unit, qty,
+  const row = { id: rec.id || 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, unit, qty,
     sku: '', fabric: '', colour: String(rec.colour || '').trim(), date: String(rec.date || '').trim() || attToday(),
     remark: String(rec.remark || '').trim(), by: ME.email, at: new Date().toISOString() };
+  /* A Fabric issue names the order line it is for (29 Nov): Cutting Data shows the cloth against that line. */
+  if (rec.orderNo) { row.orderNo = String(rec.orderNo).trim(); row.forSku = obUC(rec.forSku || ''); row.article = String(rec.article || '').trim(); row.issuedTo = String(rec.issuedTo || '').trim(); }
   if (unit === 'pcs') {
     row.sku = obUC(rec.sku);
     if (!row.sku) return 'Which SKU?';
@@ -351,8 +539,21 @@ function stEntryOpen(pre) {
       { key: 'date', label: 'Date', type: 'date', value: attToday() },
       { key: 'remark', label: 'Remark', value: '', span: true },
     ],
+    memory: 'storeEntry',  // my previous entry in grey (core/form-memory.js)
     saveLabel: 'Save entry',
-    onSave: async v => { const err = await stSave(v); if (!err) renderFab(); return err; },
+    onSave: async v => {
+      /* ONE NUMBER, DATE AND BIG-FIGURE RULE (switch lineHold): a correction may be minus; nothing else caps this figure, so a big one is asked about */
+      if (lineHoldOn()) {
+        const u = v.unit === 'm' ? 'm' : 'pcs', why = (v.kind === 'ADJUST' ? '' : ptNumErr(v.qty, 'How many', u)) || ptDateErr(v.date, 'Date', 'done');
+        if (why) return why;
+        const big = ptNumBig(Math.abs(parseFloat(v.qty)), 'How many', u);
+        if (big && !confirm(big)) return 'Not saved — change the figure, then save.';
+      }
+      const id = lineHoldOn() ? lineHoldDraftId(SO_DRAFTS, 'st_', v) : '';
+      const err = await stSave(id ? Object.assign({}, v, { id }) : v);
+      if (!err) { if (id) lineHoldDraftDone(SO_DRAFTS, id); renderFab(); }
+      return err;
+    },
   });
 }
 
@@ -410,41 +611,79 @@ async function stSheetRun(list) {
 
 /* ---- the screens ---- */
 /* THE STORE, TYPED BY HAND (Ravi, 14 Oct). One line per printed cloth (fabric + colour, in metres) or printed piece (SKU):
- * what was typed in, typed out, and what is left. "+ Store entry" adds opening stock, In, Out or a correction. */
+ * what was typed in, typed out, and what is left. "+ Store entry" adds opening stock, In, Out or a correction.
+ * THE PAGE (25 Nov): the totals, then quick filters (cloth, pieces, below zero, returned), then the whole list in one go — it was
+ * 50 items a page for an hour, and the store asked for the complete list back (25 Nov). What went back to a printer has its own column and total.
+ * Receiving what a printer sent is done on the Vendor Orders screen only; the list that stood here is gone (25 Nov). */
+const ST_PICKS = [['all', 'All'], ['m', 'Cloth (m)'], ['pcs', 'Pieces'], ['neg', 'Below zero'], ['ret', 'Returned'], ['noord', 'No open order']];
+const stPickHas = (b, pick) => (pick === 'm' || pick === 'pcs' ? b.unit === pick : pick === 'neg' ? b.qty < 0 : pick === 'ret' ? b.returned > 0 : pick === 'noord' ? !!b.noOrder : true);
+/** PRINTED CLOTH NO OPEN ORDER NEEDS (Ravi, 29 Nov: "kitna fabric pada jinka order open nahi h"). A cloth (fabric + colour) on the shelf is flagged when no open order line is for any
+ *  SKU whose master row uses that cloth (the same match the Fabric issue uses to offer its orders). Marked on each balance as b.noOrder; null when the order book is not read yet. */
+function stMarkNoOrder(all) {
+  const open = new Set();
+  (typeof ordLines === 'function' ? ordLines() : []).forEach(l => { if (l && l.open && !l.shopDoneAt && l.qty > 0 && !/^TEST-/.test(String(l.orderNo || ''))) open.add(obUC(l.sku)); });
+  if (!open.size || typeof soFabSame !== 'function' || typeof soColKey !== 'function') { all.forEach(b => { b.noOrder = false; }); return null; }
+  const mrows = [].concat(Array.isArray(PTG.mdb) ? PTG.mdb : [], (typeof MDBX !== 'undefined' && MDBX && Array.isArray(MDBX.custom)) ? MDBX.custom : []).filter(m => m && m.sku && open.has(obUC(m.sku)));
+  let n = 0, metres = 0;
+  all.forEach(b => {
+    b.noOrder = false;
+    if (b.unit !== 'm' || !(b.qty > 0.001)) return;
+    const c = soColKey(b.colour);
+    const has = mrows.some(m => (!c || soColKey(m.color) === c) && [m.fabric, m.ruffleFabric, m.pipingFabric].some(x => x && soFabSame(b.fabric, x)));
+    if (!has) { b.noOrder = true; n++; metres += b.qty; }
+  });
+  return { n, metres: Math.round(metres * 10) / 10 };
+}
 function renderStoreHand() {
   const f = fabFilters();
   const moves = stMoves().filter(mv => (!f.q || [stName(mv), mv.what, mv.remark, mv.who].join(' ').toLowerCase().includes(f.q))
     && (!f.d1 || String(mv.date || '') >= f.d1) && (!f.d2 || String(mv.date || '') <= f.d2));
-  const bal = stBalances(moves).slice().sort((a, b) => (a.unit === b.unit ? 0 : a.unit === 'm' ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
-  const met = bal.filter(b => b.unit === 'm'), pcs = bal.filter(b => b.unit === 'pcs');
+  const all = stBalances(moves).slice().sort((a, b) => (a.unit === b.unit ? 0 : a.unit === 'm' ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
+  const noOrd = stMarkNoOrder(all);
+  const pick = ST_PICKS.some(p => p[0] === STORE.pick) ? STORE.pick : 'all';
+  const bal = all.filter(b => stPickHas(b, pick));
+  const met = all.filter(b => b.unit === 'm'), pcs = all.filter(b => b.unit === 'pcs');
   const sum = (l, k) => Math.round(l.reduce((a, b) => a + b[k], 0) * 10) / 10;
+  const backM = sum(met, 'returned'), backP = sum(pcs, 'returned');
+  const back = [backM ? nf(backM) + ' m' : '', backP ? nf(backP) + ' pcs' : ''].filter(Boolean).join(' · ');
   $('fbKpis').innerHTML = `<div class="kpi" style="flex-basis:100%">
     <div class="kpihead"><span class="kpiname">Printed fabric in store — by hand, and from the production flow since 16 Oct</span>
       <span class="kpiwhen">read live${STORE.at ? ' · ' + esc(STORE.at) : ''}</span></div>
     <div class="metrics">
       <div class="metric"><div class="v"${sum(met, 'qty') < 0 ? ' style="color:var(--bad)"' : ''}>${nf(sum(met, 'qty'))}</div><div class="l">Printed cloth in store (m)</div><div class="l muted">${nf(met.length)} fabric &amp; colour</div></div>
       <div class="metric"><div class="v"${sum(pcs, 'qty') < 0 ? ' style="color:var(--bad)"' : ''}>${nf(sum(pcs, 'qty'))}</div><div class="l">Printed pieces in store</div><div class="l muted">${nf(pcs.length)} SKU(s)</div></div>
+      <div class="metric"><div class="v"${back ? ' style="color:#b45309"' : ''}>${back || '—'}</div><div class="l">Returned to printers</div></div>
+      <div class="metric" title="Printed cloth on the shelf that no open order needs: no open order line is for a SKU whose master row uses that fabric and colour."><div class="v"${noOrd && noOrd.n ? ' style="color:#b45309"' : ''}>${noOrd ? nf(noOrd.metres) + ' m' : '…'}</div><div class="l">Cloth with no open order</div><div class="l muted">${noOrd ? nf(noOrd.n) + ' fabric &amp; colour' : 'order book not read yet'}</div></div>
       <div class="metric"><div class="v">${nf(moves.length)}</div><div class="l">Entries</div></div>
-    </div></div>`;
+    </div>
+    <div class="seg" style="margin-top:10px;flex-wrap:wrap" role="group" aria-label="Show which items">${ST_PICKS.map(p =>
+      `<button type="button" class="segbtn${p[0] === pick ? ' on' : ''}" data-st-pick="${p[0]}">${p[1]} <span class="muted">${nf(all.filter(b => stPickHas(b, p[0])).length)}</span></button>`).join('')}</div></div>`;
   FAB.shown = bal;
   $('fbMsg').className = STORE.err ? 'err' : 'muted';
   $('fbMsg').title = 'The balance is the sum of what was typed by hand and, since 16 Oct, what the production flow moved: printed cloth received on a challan (in), PPC plans and cutting entries that take it (out). Never a stored figure.';
-  $('fbMsg').textContent = (bal.length ? `${nf(bal.length)} item(s)` : 'Nothing entered yet')
+  $('fbMsg').textContent = (bal.length ? `${nf(bal.length)} item(s)` : all.length ? 'No item under this filter' : 'Nothing entered yet')
     + ' · typed by hand, plus since 16 Oct by itself: in when printed cloth is received on a challan, out when a PPC plan or a cutting entry takes it'
     + (STORE.err ? ' · ' + STORE.err : '');
-  if (!bal.length) { ptEmpty('fbTable', 'Nothing in the store yet — press "+ Store entry" to add the printed fabric you have.'); return; }
-  const head = '<thead><tr>' + ['Item', 'Kind', 'In', 'Out', 'Balance', 'Last entry', 'Entries']
-    .map((h, i) => `<th${i === 0 ? ' class="frz"' : ([2, 3, 4, 6].indexOf(i) >= 0 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
-  const drawn = bal.slice(0, ST_MAX_ROWS);
+  if (!all.length) { ptEmpty('fbTable', 'Nothing in the store yet — press "+ Store entry" to add the printed fabric you have.'); return; }
+  if (!bal.length) { ptEmpty('fbTable', 'No item under this filter — press "All" to see every item.'); return; }
+  /* THE SHELF AS RAVI DREW IT (29 Nov, his Excel: SKU · Picture · Item · IN Stock · Issued · Received). IN Stock is what is on the shelf now, Received
+   * is everything that came in (typed in, or received on a challan), Issued is everything that left except what went back to a printer — that is
+   * said under the figure, so no number is lost: Received − Issued − Returned = IN Stock. Cloth has no SKU; the Item says what it is. The entries of
+   * the item (return to a printer, delete one typed by hand) are one click away, under the Item. */
+  const cols = ['SKU', 'Picture', 'Item', 'IN Stock', 'Issued', 'Received', 'Action'];
+  const head = '<thead><tr>' + cols.map((h, i) => `<th${i === 0 ? ' class="frz"' : ([3, 4, 5].indexOf(i) >= 0 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
+  const drawn = bal;
   const z = v => (v ? nf(Math.round(v * 100) / 100) : '<span class="muted">—</span>');
-  $('fbTable').innerHTML = head + '<tbody>' + drawn.map(b => '<tr>'
-    + `<td class="frz" style="text-align:left">${b.unit === 'pcs' ? ptImgSpan(b.sku, 28) + ' ' : ''}${esc(b.name)}</td>`
-    + `<td>${b.unit === 'pcs' ? 'Pieces' : 'Cloth (m)'}</td>`
-    + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(b.inQty)}</td>`
-    + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, b.outQty - (b.planOut || 0) - (b.cutOut || 0))))}">${z(b.outQty)}</td>`
-    + `<td class="num" style="font-weight:700${b.qty < 0 ? ';color:var(--bad)' : ''}">${nf(Math.round(b.qty * 100) / 100)}</td>`
-    + `<td style="font-size:12px">${esc(ptIsoDate(b.last) || '')}</td>`
-    + `<td class="num"><a href="#" data-st-ent="${esc(b.key)}" title="Every entry of this item — one typed by hand can be deleted here">${nf(b.n)}</a></td></tr>`).join('') + '</tbody>';
+  $('fbTable').innerHTML = head + '<tbody>' + drawn.map(b => { const r = stAllRow(b), out = b.outQty - b.returned; return '<tr>'
+    + `<td class="frz" style="text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px">${r.sku ? esc(r.sku) : (r.unit === 'm' && typeof soFabSkuCell === 'function' ? soFabSkuCell(b) : '<span class="muted">—</span>')}</td>`
+    + `<td style="width:60px">${r.unit === 'pcs' ? ptImgSpan(r.sku, 44) : (typeof soFabPicCell === 'function' ? soFabPicCell(b) : '')}</td>`
+    + `<td style="text-align:left"><b>${esc(r.item)}</b> <span class="muted" style="font-size:11px">${r.unit === 'pcs' ? 'pieces' : 'cloth (m)'}</span>`
+    + `<div class="muted" style="font-size:11.5px">last entry ${esc(ptIsoDate(r.last) || '—')} · <button type="button" class="ghost" data-st-ent="${esc(r.key)}" title="Every entry of this item — return goods to the printer, or delete one typed by hand" style="width:auto;padding:1px 10px;font-size:11.5px">View ${nf(b.n)} entr${b.n === 1 ? 'y' : 'ies'}</button></div></td>`
+    + `<td class="num" style="font-weight:700${r.inStock < 0 ? ';color:var(--bad)' : ''}" title="Received − Issued − Returned"${r.inStock < 0 ? ' data-neg="1"' : ''}>${nf(r.inStock)}</td>`
+    + `<td class="num" style="color:var(--bad)" title="${esc('PPC plans: ' + nf(b.planOut || 0) + ' · cutting: ' + nf(b.cutOut || 0) + ' · typed out: ' + nf(Math.max(0, out - (b.planOut || 0) - (b.cutOut || 0))))}">${z(r.issued)}${r.returned ? `<div style="font-size:11px;color:#b45309;white-space:nowrap" title="Sent back to the printer it came from">${nf(r.returned)} returned</div>` : ''}</td>`
+    + `<td class="num" style="color:#166534" title="${esc('typed in: ' + nf(Math.max(0, b.inQty - (b.fromPrinter || 0))) + ' · received on challans: ' + nf(b.fromPrinter || 0))}">${z(r.received)}</td>`
+    + `<td style="white-space:nowrap">${ptCanEdit() ? (r.unit === 'm' ? `<button type="button" class="ghost" data-so-fab="${esc(r.key)}" style="width:auto;padding:5px 14px" title="Issue this printed cloth out of the store">Issue</button>`
+      : `<button type="button" class="ghost" data-so-pcs="${esc(r.sku)}" style="width:auto;padding:5px 14px" title="Issue these pieces to a karigar">Issue</button>`) : ''}</td></tr>`; }).join('') + '</tbody>';
   ptImgFill(drawn.filter(b => b.unit === 'pcs').map(b => b.sku).filter(Boolean), false, ptIfTab('fab', ptImgPatch));
 }
 
@@ -455,20 +694,89 @@ function renderStoreHand() {
 function stEntriesOpen(key) {
   const list = stMoves().filter(mv => stKey(mv) === key).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!list.length) return;
-  const can = ptCanEdit(), q = v => nf(Math.round(v * 100) / 100);
-  const src = { typed: 'typed by hand', plan: 'PPC plan', cut: 'cutting', printer: 'challan', challan: 'challan', waste: 'cutting waste', jobwork: 'job work' };
+  const can = ptCanEdit(), q = v => nf(Math.round(v * 100) / 100), u = list[0].unit === 'pcs' ? 'pcs' : 'm';
+  const src = { typed: 'typed by hand', plan: 'PPC plan', cut: 'cutting', printer: 'challan', challan: 'challan', waste: 'cutting left over', jobwork: 'job work' };
+  /* THE HISTORY (Ravi, 24 Nov): what came in, what went out, what went back to a printer, and what is left — like the fabric stock history. */
+  const came = list.filter(mv => mv.qty > 0).reduce((a, mv) => a + mv.qty, 0), back = list.filter(mv => mv.kind === 'RETURN').reduce((a, mv) => a - mv.qty, 0);
+  const went = list.filter(mv => mv.qty < 0 && mv.kind !== 'RETURN').reduce((a, mv) => a - mv.qty, 0);
+  const tile = (l, v, c) => `<div style="flex:1 1 120px;border:1px solid var(--line);border-radius:10px;padding:7px 10px"><div class="muted" style="font-size:11px">${l}</div><div style="font-size:18px;font-weight:700${c ? ';color:' + c : ''}">${q(v)}</div></div>`;
+  const tiles = '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">' + tile('Came in', came, '#166534') + tile('Went out', went, 'var(--bad)')
+    + tile('Returned to printers', back, back > 0 ? '#b45309' : '') + tile('On the shelf', came - went - back) + '</div>';
+  /* One word in front of each entry says what it is, so the eye finds the receipts (the only lines that can go back). */
+  const tag = mv => (mv.kind === 'RETURN' ? '<span class="pill pill-low">Returned</span>' : mv.src === 'printer' ? '<span class="pill pill-ok">Received</span>'
+    : mv.qty < 0 ? '<span class="pill pill-out">Out</span>' : '<span class="pill pill-ok">In</span>');
+  const act = mv => {
+    if (!can) return '';
+    if (mv.src === 'typed' && mv.id && mv.kind !== 'RETURN') return `<button class="ghost" data-st-del="${esc(mv.id)}" data-st-key="${esc(key)}" style="width:auto;padding:2px 10px;font-size:12px;color:var(--bad)">Delete</button>`;
+    if (mv.kind === 'RETURN' && mv.id) return `<button class="ghost" data-st-del="${esc(mv.id)}" data-st-key="${esc(key)}" title="Entered by mistake? Take this return back — the goods count on the shelf again" style="width:auto;padding:2px 10px;font-size:12px;color:var(--bad)">Undo return</button>`;
+    const left = mv.src === 'printer' && mv.printer ? stReturnLeft(mv) : 0;
+    return left > 0 ? `<button class="ghost" data-st-ret="${esc(mv.id)}" title="${esc('Send back to ' + mv.printer + ' — you choose how much, up to ' + q(left) + ' ' + u)}" style="width:auto;padding:2px 10px;font-size:12px;color:#b45309">Return</button>` : '';
+  };
+  /* Under a receipt: how much of it can still go back, or that all of it has. */
+  const still = mv => { if (mv.src !== 'printer' || !mv.printer) return ''; const left = stReturnLeft(mv);
+    return `<div class="muted" style="font-size:11px">${left > 0 ? (left < mv.qty ? q(left) + ' ' + u + ' of this receipt can still go back' : '') : 'all of this receipt went back'}</div>`; };
   ptOpenDialog({
     title: 'Entries — ' + stName(list[0]),
-    subtitle: nf(list.length) + ' entr' + (list.length === 1 ? 'y' : 'ies') + ' · newest first' + (can ? ' · an entry typed by hand can be deleted (it goes to the recycle bin)' : ''),
-    html: '<div style="max-height:60vh;overflow:auto"><table class="xl" style="font-size:12.5px"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">What</th>'
+    subtitle: nf(list.length) + ' entr' + (list.length === 1 ? 'y' : 'ies') + ' · newest first' + (can ? ' · Return sends goods back to the printer they came from · an entry typed by hand can be deleted (it goes to the recycle bin)' : ''),
+    wide: true,
+    html: tiles + '<div style="max-height:60vh;overflow:auto"><table class="xl" style="font-size:12.5px"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">What</th>'
       + '<th class="num">Qty</th><th style="text-align:left">From</th><th style="text-align:left">By</th><th style="text-align:left">Remark</th><th></th></tr></thead><tbody>'
       + list.map(mv => '<tr>'
-        + `<td style="white-space:nowrap">${esc(mv.date || '')}</td><td style="text-align:left">${esc(mv.what || '')}</td>`
-        + `<td class="num" style="font-weight:700;color:${mv.qty < 0 ? 'var(--bad)' : '#166534'}">${mv.qty > 0 ? '+' : ''}${q(mv.qty)}</td>`
-        + `<td style="text-align:left" class="muted">${esc(src[mv.src] || mv.src || '')}</td>`
+        + `<td style="white-space:nowrap">${esc(mv.date || '')}</td><td style="text-align:left">${tag(mv)} ${esc(mv.what || '')}${still(mv)}</td>`
+        + `<td class="num" style="font-weight:700;color:${mv.kind === 'RETURN' ? '#b45309' : mv.qty < 0 ? 'var(--bad)' : '#166534'}">${mv.qty > 0 ? '+' : ''}${q(mv.qty)}</td>`
+        + `<td style="text-align:left" class="muted">${esc(mv.kind === 'RETURN' ? 'returned to printer' : (src[mv.src] || mv.src || ''))}</td>`
         + `<td style="text-align:left">${esc(String(mv.who || '').split('@')[0])}</td><td style="text-align:left">${esc(mv.remark || '')}</td>`
-        + `<td>${can && mv.src === 'typed' && mv.id ? `<button class="ghost" data-st-del="${esc(mv.id)}" data-st-key="${esc(key)}" style="padding:2px 10px;font-size:12px;color:var(--bad)">Delete</button>` : ''}</td></tr>`).join('')
+        + `<td style="white-space:nowrap">${act(mv)}</td></tr>`).join('')
       + '</tbody></table></div>',
+  });
+}
+/* RETURN TO THE PRINTER (Ravi, 24 Nov: "baad me pata chalta h ki jo pcs aay the wo reject h to store return kare, jaha se aaya wahi wapas jana chahiye, same
+ * method me jisase order track rahe"). Taken from one receipt (the challan line it came in on), never more than is left of it. It is a typed OUT of
+ * the store — "Returned to <printer> · challan" with the order and the reason — and it follows the order into its journey. The order itself does NOT
+ * reopen: if more is needed, a new sales order is opened. */
+function stReturnLeft(mv) {
+  const done = (STORE.rows || []).filter(r => r && r.kind === 'RETURN' && r.ref === mv.id).reduce((a, r) => a + (+r.qty || 0), 0);
+  return Math.round(Math.max(0, mv.qty - done) * 100) / 100;
+}
+async function stReturnSave(mv, rec, id) {
+  if (!ptCanEdit()) return PT_NO_EDIT;
+  if (!mv || mv.src !== 'printer') return 'Only goods received from a printer can be returned to it.';
+  const qty = parseFloat(rec.qty), left = stReturnLeft(mv);
+  /* ONE NUMBER RULE and ONE DATE RULE (switch lineHold): the same words as every other form */
+  if (lineHoldOn()) { const numErr = ptNumErr(rec.qty, 'How many go back', mv.unit === 'pcs' ? 'pcs' : 'm') || ptDateErr(rec.date, 'Return date', 'done'); if (numErr) return numErr; }
+  if (!isFinite(qty) || qty <= 0) return mv.unit === 'pcs' ? 'How many pieces go back?' : 'How many metres go back?';
+  if (mv.unit === 'pcs' && Math.round(qty) !== qty) return 'Pieces have to be a whole number.';
+  if (qty > left + 1e-9) return `Only ${nf(left)} ${mv.unit === 'pcs' ? 'pcs' : 'm'} of this receipt can still go back (the rest is returned already).`;
+  const reason = String(rec.reason || '').trim();
+  if (!reason) return 'Say why it goes back (rejected, wrong colour, damaged ...).';
+  const row = { id: id || 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: 'RETURN', unit: mv.unit, qty,
+    sku: mv.sku || '', fabric: mv.fabric || '', colour: mv.colour || '', printer: mv.printer || '', printerCode: mv.printerCode || '', challan: mv.challan || '',
+    orderNo: mv.orderNo || '', ref: mv.id, reason, date: String(rec.date || '').trim() || attToday(), remark: '', by: ME.email, at: new Date().toISOString() };
+  try { await ptPut('pt_storeLedger/' + row.id, row); }
+  catch (e) { return 'Not saved: ' + (e.message || e); }
+  STORE.rows = (STORE.rows || []).concat([Object.assign({ _key: row.id }, row)]);
+  return '';
+}
+function stReturnOpen(id) {
+  if (!ptCanEdit()) { alert(PT_NO_EDIT); return; }
+  const mv = stMoves().find(x => x.src === 'printer' && x.id === id);
+  if (!mv) { alert('That receipt is not on the list any more - press Refresh.'); return; }
+  const left = stReturnLeft(mv), u = mv.unit === 'pcs' ? 'pcs' : 'm';
+  /* Saved or cancelled, the item's entries come back in front, so the return (or nothing) is seen where it was started. */
+  const backToEntries = () => stEntriesOpen(stKey(mv));
+  ptOpenDialog({
+    title: 'Return to ' + mv.printer,
+    subtitle: stName(mv) + ' · ' + nf(mv.qty) + ' ' + u + ' came on ' + (mv.challan || 'a challan') + (mv.orderNo ? ' for ' + mv.orderNo : ''),
+    note: "It goes out of the store and is recorded against this printer, challan and order, so the order's journey shows it. The order does not reopen - if you need more, open a new sales order.",
+    fields: [
+      { key: 'qty', label: 'How many go back (up to ' + nf(left) + ' ' + u + ')', type: 'number', min: u === 'pcs' ? 1 : 0.01, step: u === 'pcs' ? '1' : '0.01', value: left },
+      { key: 'reason', label: 'Why', value: '', span: true },
+      { key: 'date', label: 'Date', type: 'date', value: attToday() },
+    ],
+    saveLabel: 'Return to printer',
+    /* TWO PCs, ONE STORE (switch lineHold; store-ops.js): the receipt is held, the store book read again, and how much can still go back worked out on that fresh book */
+    onSave: async v => { const err = await stReturnHeld(mv, v); if (!err) { renderFab(); setTimeout(backToEntries, 0); } return err; },
+    onCancel: backToEntries,
   });
 }
 async function stDelete(id) {
@@ -480,6 +788,10 @@ async function stDelete(id) {
   return '';
 }
 document.addEventListener('click', async e => {
+  /* Return sits in the entries dialog, which is not inside the store table — so it is listened for on the whole page (25 Nov:
+   * it was listened for on the table only, and the button did nothing). */
+  const rt = e.target.closest('[data-st-ret]');
+  if (rt) { e.preventDefault(); stReturnOpen(rt.getAttribute('data-st-ret')); return; }
   const d = e.target.closest('[data-st-del]');
   if (!d) return;
   e.preventDefault();
@@ -757,6 +1069,13 @@ $('fbTable').addEventListener('click', async e => {
   const key = (on || off).getAttribute(on ? 'data-st-check' : 'data-st-uncheck');
   const err = await stCheckSet(key, !!on);
   if (err) { $('fbMsg').className = 'err'; $('fbMsg').textContent = err; return; }
+  renderFab();
+});
+/* The quick filters above the store list. */
+$('fbKpis').addEventListener('click', e => {
+  const p = e.target.closest('[data-st-pick]');
+  if (!p) return;
+  STORE.pick = p.getAttribute('data-st-pick');
   renderFab();
 });
 $('fbMsg').addEventListener('click', e => {

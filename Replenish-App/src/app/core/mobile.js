@@ -48,6 +48,7 @@ function mobMay(t) {
   if (ME.tabs.includes(t)) return true;
   if (t === 'ord' && ME.tabs.includes('shopprod')) return true;
   if (t === 'shop' && ME.tabs.includes('shopret')) return true;
+  if (t === 'shop' && ME.tabs.includes('shopbkt')) return true;
   return false;
 }
 
@@ -60,7 +61,7 @@ function mobBuild() {
   if (!app || !main) return;
   const head = document.createElement('div');
   head.id = 'mobHead';
-  head.innerHTML = '<span class="mob-brand">Ridhi</span><b id="mobTitle"></b>';
+  head.innerHTML = '<span class="mob-brand"><img src="/r-one-wordmark.png" alt="R-one" class="r1-mob"></span><b id="mobTitle"></b>';
   main.insertBefore(head, main.firstChild);
 
   const bar = document.createElement('nav');
@@ -649,7 +650,7 @@ function mobSheet(title, sub, html, same) {
       const sz = e.target.closest('[data-mob-size]');
       if (sz) return mobSizeDraw(sz.dataset.mobSize, true);
       const fg = e.target.closest('[data-sku-fgi]');
-      if (fg) { const v = fg.dataset.skuFgi; s.classList.add('hide'); showTab('fgi'); setTimeout(() => { if ($('fgView')) { $('fgView').value = 'ledger'; $('fgQ').value = v; renderFgi(); } }, 150); return; }
+      if (fg) { const v = fg.dataset.skuFgi; s.classList.add('hide'); showTab('fgi'); setTimeout(() => { if ($('fgView')) { $('fgView').value = 'ledger'; $('fgQ').value = v; FGI_KPI = ''; renderFgi(); } }, 150); return; }
       const md = e.target.closest('[data-sku-mdb]');
       if (md) { const v = md.dataset.skuMdb; s.classList.add('hide'); if (TAB_NOW !== 'pmdb') showTab('pmdb'); setTimeout(() => { try { fmToTable(v); } catch (err) { /* the Master Database is open */ } }, 150); }
     });

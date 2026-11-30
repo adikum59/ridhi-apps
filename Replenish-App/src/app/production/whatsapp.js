@@ -267,14 +267,17 @@ function bdApplyRecv(row, addAmt, at) {
   return { row: next };
 }
 
-/** Set the rejection count. Same ceiling, same freeze. */
-function bdApplyRej(row, val) {
+/** Set the rejection count. Same ceiling, same freeze. Newly rejected pieces need a reason and are logged with it
+ *  (production/reject-reason.js). */
+function bdApplyRej(row, val, reason = rejWhyOf(null)) {
   const issued = ptNum(row.issuePieces), recv = ptNum(row.receivedPieces);
   const rej = parseInt(val, 10) || 0;
   if (rej < 0) return { err: 'Rejection cannot be negative.' };
   if (recv + rej > issued)
     return { err: `Received ${recv} plus rejected ${rej} would be more than the ${issued} issued.` };
-  const next = Object.assign({}, row, { rejectionPieces: rej, pendingPieces: issued - recv - rej });
+  const whyErr = rejWhyErr(rej - ptNum(row.rejectionPieces), reason);
+  if (whyErr) return { err: whyErr };
+  const next = Object.assign({}, row, { rejectionPieces: rej, pendingPieces: issued - recv - rej }, rejLogFor(row, rej, reason));
   if (next.pendingPieces <= 0) {
     next.pendingPieces = 0; next.frozen = true;
     next.receivingDate = row.receivingDate || ptNow();
@@ -299,16 +302,31 @@ async function bdSaveRow(next) {
    * read it, nothing is written: the screen takes their version and says so, and the entry is made again on top
    * of it. A read that fails (or finds nothing) keeps the old behaviour — it never blocks a save on its own. */
   const was = (PT.base || []).find(r => r && r.id === next.id);
+  const path = 'pt_baseData/' + next.id;
+  /* A COMPLETED ROW LIVES APART (job-work-split.js) and is written with its month's version, so it keeps the plain path.
+   * Any other row, with the switch on, is read straight from the database (not the screen's live copy) and written only if
+   * it is still exactly as read — the same instant, not just "a moment ago". */
+  const apart = !!(BASE.on && baseRoutePath(path)), guarded = lineHoldOn() && !apart;
   let now = null;
-  try { now = await ptGet('pt_baseData/' + next.id); } catch (e) { now = null; }
-  if (was && now && typeof now === 'object' && Object.keys(now).length
-      && BD_COUNTED.some(k => String(now[k] == null ? '' : now[k]) !== String(was[k] == null ? '' : was[k]))) {
-    PT.base = (PT.base || []).map(r => (r.id === next.id ? Object.assign({ _key: next.id }, now) : r));
+  try { now = guarded ? await ptGetFresh(path) : await ptGet(path); } catch (e) { now = null; }
+  const takeTheirs = fresh => {
+    PT.base = (PT.base || []).map(r => (r.id === next.id ? Object.assign({ _key: next.id }, fresh) : r));
     if (!SP_QUIET) renderPbase();
-    throw new BdChangedError(`somebody else saved this row a moment ago (received is now ${nf(ptNum(now.receivedPieces))}, `
-      + `pending ${nf(ptNum(now.pendingPieces))}). The screen shows their figures — enter yours again on top of them.`);
+    throw new BdChangedError(`somebody else saved this row a moment ago (received is now ${nf(ptNum(fresh.receivedPieces))}, `
+      + `pending ${nf(ptNum(fresh.pendingPieces))}). The screen shows their figures — enter yours again on top of them.`);
+  };
+  const real = !!(now && typeof now === 'object' && Object.keys(now).length);
+  if (was && real && BD_COUNTED.some(k => String(now[k] == null ? '' : now[k]) !== String(was[k] == null ? '' : was[k]))) takeTheirs(now);
+  if (guarded && real) {
+    /* Written only if the row is still what was just read. 'changed' = somebody saved in the last instant: their row is
+     * read again and shown, and nothing of ours is written. A failed read above keeps the old plain write below. */
+    if (await ptCas(path, now, clean) === 'changed') {
+      let theirs = now; try { theirs = await ptGetFresh(path) || now; } catch (e) { console.warn('[line hold] could not read the row again after a clash:', e); }
+      takeTheirs(theirs);
+    }
+  } else {
+    await ptPut(path, clean);
   }
-  await ptPut('pt_baseData/' + next.id, clean);
   PT.base = (PT.base || []).map(r => (r.id === next.id ? Object.assign({ _key: next.id }, clean) : r));
   if (!SP_QUIET) renderPbase();
 }
@@ -553,9 +571,11 @@ function jwRecvOpen(id) {
     subtitle: `${obUC(row.sku)} · ${row.empName}`,
     note: `${nf(iss)} issued · ${nf(rec)} received · ${nf(rej)} rejected · ${nf(pend)} still out`,
     fields: [
-      { key: 'recv', label: 'Pieces received now (added)', type: 'number', min: 0, value: '' },
-      { key: 'rej', label: 'Rejected on this row (total)', type: 'number', min: 0, value: rej || '' },
+      { key: 'recv', label: 'Pieces received now (added)', type: 'number', step: 1, min: 0, value: '' },
+      { key: 'rej', label: 'Rejected on this row (total)', type: 'number', step: 1, min: 0, value: rej || '' },
+      ...rejWhyFields(),
     ],
+    memory: 'jobWorkReceive',  // my previous entry in grey (core/form-memory.js)
     saveLabel: 'Save',
     onSave: async v => {
       const addRecv = String(v.recv || '').trim(), newRej = String(v.rej || '').trim();
@@ -564,7 +584,7 @@ function jwRecvOpen(id) {
       if (addRecv) { const a = bdApplyRecv(next, addRecv); if (a.err) return a.err; next = a.row; }
       if (newRej !== '' && parseInt(newRej, 10) !== ptNum(next.rejectionPieces)) {
         if (next.frozen && !row.frozen && parseInt(newRej, 10) > ptNum(next.rejectionPieces)) return 'Received plus rejected would be more than was issued.';
-        const b = bdApplyRej(Object.assign({}, next, { frozen: false }), newRej); if (b.err) return b.err; next = b.row;
+        const b = bdApplyRej(Object.assign({}, next, { frozen: false }), newRej, rejWhyOf(v)); if (b.err) return b.err; next = b.row;
       }
       /* Only pieces coming back tell the karigar anything — a changed reject count alone does not open WhatsApp. */
       const told = addRecv ? waReceiptRow(next, addRecv) : null;
@@ -650,6 +670,7 @@ function bdEdit(id) {
   $('bdmIssue').value = ptNum(r.issuePieces);
   $('bdmRecv').value = ptNum(r.receivedPieces);
   $('bdmRej').value = ptNum(r.rejectionPieces);
+  rejWhyClear('bdm');
   $('bdmRemarks').value = r.remarks || '';
   $('bdmSku').value = r.sku || '';
   $('bdmIssueDate').value = ptIsoDate(r.issueDate);

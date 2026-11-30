@@ -190,7 +190,7 @@ const FLOW_PPC_CSS = `<style>
 .fpc-sub{color:var(--muted,#64748b);font-size:12px;margin-top:3px}
 .fpc-chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .fpc-chip{border-radius:999px;padding:3px 11px;font-size:11.5px;font-weight:600;background:rgba(148,163,184,.18);white-space:nowrap}
-.fpc-chip.ok{background:rgba(22,163,74,.14);color:#166534}.fpc-chip.bad{background:rgba(220,38,38,.12);color:#b91c1c}.fpc-chip.vio{background:rgba(124,58,237,.12);color:#5b21b6}
+.fpc-chip.yes{background:rgba(22,163,74,.14);color:#166534}.fpc-chip.bad{background:rgba(220,38,38,.12);color:#b91c1c}.fpc-chip.vio{background:rgba(124,58,237,.12);color:#5b21b6}
 .fpc-b{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:4px 22px;padding:12px 14px 14px}
 .fpc-col{min-width:0}
 .fpc-sec{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#64748b);margin:12px 0 6px}
@@ -208,7 +208,16 @@ const FLOW_PPC_CSS = `<style>
 .fpc .pill{display:inline-block;border-radius:999px;padding:1px 10px;font-weight:600;font-size:11.5px}
 .fpc .pill.ok{background:rgba(22,163,74,.14);color:#166534}.fpc .pill.bad{background:rgba(220,38,38,.12);color:#b91c1c}.fpc .pill.mute{background:rgba(148,163,184,.18);color:var(--muted,#64748b)}
 .fpc-gaps{font-size:11.5px;color:#92400e;margin-top:8px}
+.fpc-steps{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px}
+.fpc-steps:empty{display:none}
+.fpc-steps-t{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#64748b);margin-right:4px}
+.fpc-step{background:rgba(79,70,229,.08);color:#3730a3;border-radius:999px;padding:2px 10px;font-weight:600;white-space:nowrap}
+.fpc-step-ar{color:var(--muted,#94a3b8)}
 </style>`;
+
+/** A plan line that raises no cloth: outsourced, straight to Job Work, or cloth already in hand. Its metres a piece may stay 0 and
+ *  its fabric is never a big figure (fix 6, 26 Nov: a Job Work line with 0 m a piece was refused). */
+const flowPpcNoCloth = p => ['outsource', 'jobwork'].includes(flowRouteOf(p)) || flowInHand(p);
 
 /* THE ORDER, COMBINED (Ravi, 11 Oct: "jitna store me pahle order me consume hone ke bad bacha fabric is order me use karne ke
  * bad jo printing se required rahega uska demand dono SKU ke order ka combine karke, jahan jahan demand generate ho"). Under
@@ -354,6 +363,21 @@ function flowMasterPatch(rows, plans, pick, need) {
   return { patch, said };
 }
 
+/* THE WAY A LINE GOES, in the order the floor does it (Ravi, 24 Nov: "correct the flow" — the plan window said "printed by a
+ * vendor, then cut & stitched here" over a tablecloth whose pieces are cut first and printed on the SKU itself). Which way
+ * is still the master row's ("Cutting required"), through flowPrintWhat; this only says it. */
+const FLOW_STEP_CUT_FIRST = 'cut to size here';
+function flowPpcSteps(o) {
+  const done = ['QC', 'Finished Goods'], rfd = `RFD ${o.fabric || 'fabric'}${+o.metres ? ' · ' + nf(o.metres) + ' m' : ''}`, prn = o.printer || 'the printer';
+  if (o.route === 'outsource') return [`${o.vendor || 'the vendor'} makes it`, 'received into Finished Goods'];
+  if (o.route === 'jobwork') return ['raw cutting in store', 'karigar makes it', ...done];
+  if (o.route === 'stitch') return [o.noRfd ? 'printed cloth in hand' : rfd, 'cutting', 'karigar stitches', ...done];
+  const printed = o.noRfd ? ['printed cloth in hand'] : [rfd, `${prn} prints the cloth`];
+  if (o.route === 'emb') return [...printed, ...(o.embDept ? ['cutting', 'embroidery karigar'] : [`embroidery${o.embTo ? ' · ' + o.embTo : ''}`, 'cutting']), ...done];
+  if (o.w && o.w.kind === 'sku') return [rfd, FLOW_STEP_CUT_FIRST, `${prn} prints the pieces`, 'karigar finishes', ...done];
+  return [...printed, 'cutting', 'karigar stitches', ...done];
+}
+
 function flowPpcOpen(orderNo, onlySku, keys) {
   /* SAME SKU, SAME DAY, ONE PLAN (Ravi, 15 Oct: "1 SKU ka same day order aay to wo sare order combine hokar dikhe PPC team
    * ko"): `keys` names lines of several orders, planned in one go — each keeps its own plan, its own print order. */
@@ -389,6 +413,7 @@ function flowPpcOpen(orderNo, onlySku, keys) {
         <div class="fpc-chips" data-chips="${i}"></div>
         ${rows.length > 1 && !rows[i].s.plan ? `<label title="Untick to leave this line in PPC for now — what is typed is kept as a draft" style="display:inline-flex;gap:5px;align-items:center;font-size:12.5px;font-weight:600;white-space:nowrap;margin-left:8px"><input type="checkbox" data-fpick="${i}" style="width:auto"> Raise now</label>` : ''}
       </div>
+      <div class="fpc-steps" data-steps="${i}"></div>
       <div class="fpc-b">
         <div class="fpc-col">
           <div class="fpc-sec">Fabric</div>
@@ -401,7 +426,7 @@ function flowPpcOpen(orderNo, onlySku, keys) {
           ${md ? flowMasterDiffTxt(md).replace('</div>', ` <button type="button" class="ghost" data-usem="${i}" data-n="${esc(md.name)}" data-p="${md.perPc}" style="width:auto;padding:1px 8px;font-size:11px">Use the master data</button></div>`) : ''}
           <div class="fpc-sec">Printing</div>
           <div class="fpc-g">
-            ${fld('How it is made', `<select data-fp="${i}" data-k="route">${FLOW_ROUTES.map(([k, l]) => `<option value="${k}"${flowRouteOf(p) === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`, 'w2')}
+            ${fld('How it is made', `<select data-fp="${i}" data-k="route">${FLOW_ROUTES.map(([k, l]) => `<option value="${k}"${flowRouteOf(p) === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`, 'w3')}
             ${d.dirs.length > 1 ? fld('Print direction', `<select data-fp="${i}" data-k="print.dir"><option value="">— pick —</option>${d.dirs.map(x => `<option${x === d.cur ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`) : ''}
             ${fld('Printer', `<select data-fp="${i}" data-k="printer.code"><option value="">— PPC decides —</option>${flowPrinterOpts((p.printer || {}).code)}</select>`
               + `<small class="fpc-why">${esc((p.printer || {}).why || '')}</small>`, 'w2')}
@@ -416,7 +441,7 @@ function flowPpcOpen(orderNo, onlySku, keys) {
           ${(p.acc || []).length ? `<div class="fpc-sec">Accessories</div><div class="fpc-g">${p.acc.map((a, j) => fld(`${esc(a.what)} <small>code ${esc(a.code)}</small>`, inp(i, 'acc.' + j + '.qty', a.qty, 'number'))).join('')}</div>` : ''}
           <div class="fpc-sec">Planned dates</div>
           <div class="fpc-g">
-            ${fld('Cut', inp(i, 'dates.cut', p.dates.cut, 'date'))}${fld('QC', inp(i, 'dates.qc', p.dates.qc, 'date'))}${fld('Ready', inp(i, 'dates.ready', p.dates.ready, 'date'))}
+            ${fld(`<span data-cutlbl="${i}">Cut</span>`, inp(i, 'dates.cut', p.dates.cut, 'date'))}${fld('QC', inp(i, 'dates.qc', p.dates.qc, 'date'))}${fld('Ready', inp(i, 'dates.ready', p.dates.ready, 'date'))}
             ${fld('Note', inp(i, 'note', p.note), 'w3')}
           </div>
         </div>
@@ -436,7 +461,7 @@ function flowPpcOpen(orderNo, onlySku, keys) {
   ptOpenDialog({
     title: editing ? `Edit plan — ${orderNo} · ${obUC(rows[0].r.sku)}` : `PPC — ${orderNo}`,
     subtitle: editing ? `Change what was planned and save; the line moves to wherever it now belongs.${locked ? ` Its fabric is on challan ${rows[0].s.challan.no}: fabric, route and printer stay as they are until that challan is cancelled (Demand history).` : ''}`
-      : `${nf(rows.length)} line(s). Worked out from cloth per piece, the recipe and the print rules — check, change, save. Saving raises it: the line moves on to Demand by itself.`,
+      : `${nf(rows.length)} line${rows.length > 1 ? 's' : ''}, filled in from the master data. Check, change, then raise the plan — the line moves on to Demand.`,
     html: `<div id="flpDraft" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:12.5px"><span id="flpDraftSay" class="muted">Auto-save is on: what you type is kept on this computer.</span>`
       + `<button type="button" id="flpDraftBtn" class="ghost" style="width:auto;padding:3px 12px;font-size:12.5px">Save as draft</button>`
       + `<a href="#" id="flpDraftDrop" style="font-size:12px;color:#b91c1c;display:none">Discard draft</a></div>`
@@ -450,6 +475,17 @@ function flowPpcOpen(orderNo, onlySku, keys) {
       const pick = i => { const el = document.querySelector(`[data-fpick="${i}"]`); return !el || !!el.checked; };
       if (rows.length > 1 && !rows.some((x, i) => pick(i))) return 'Tick at least one line to raise — or press Save as draft.';
       if (editing && $('flpUndo') && $('flpUndo').checked) { const er = await flowUnplan(rows[0].s); if (er) return er; flowPpcDraftDrop(rows.map(x => x.s.key)); renderFlow(); return ''; }
+      /* ONE NUMBER RULE (fix 6, 26 Nov; switch lineHold): a ticked line's metres a piece and accessory figures are checked
+       * before anything is kept — the test raised -5 m a piece, -250 m in all. A line that raises no cloth may keep 0 (flowPpcNoCloth). */
+      if (lineHoldOn()) {
+        const box = (i, k) => document.querySelector(`[data-fp="${i}"][data-k="${k}"]`) || {};
+        const numErr = [...document.querySelectorAll('[data-fp][type="number"]')].filter(inp => pick(+inp.dataset.fp) && !inp.disabled).map(inp => {
+          const i = +inp.dataset.fp, fab = inp.dataset.k === 'fabric.perPc';
+          const noCloth = flowPpcNoCloth({ route: box(i, 'route').value, fabric: { noRfd: !!box(i, 'fabric.noRfd').checked } });
+          return ptNumErr(inp.value, `${rows[i].r.sku} · ${fab ? 'Metres / piece' : 'accessory quantity'}`, 'm', !fab || noCloth);
+        }).find(Boolean);
+        if (numErr) return numErr;
+      }
       /* A box's value into the plan; a part the plan has lost (a refused save can leave printer null) is made again. */
       const set = (o, path, v) => { const ks = path.split('.'); let t = o; ks.slice(0, -1).forEach(k => { const kk = /^\d+$/.test(k) ? +k : k; if (t[kk] == null) t[kk] = {}; t = t[kk]; }); t[ks[ks.length - 1]] = v; };
       document.querySelectorAll('[data-fp]').forEach(inp => {
@@ -494,6 +530,22 @@ function flowPpcOpen(orderNo, onlySku, keys) {
       /* READY DATE REQUIRED (28 Oct): the PPC report measures a line's delay against it — a plan without one could never be late. */
       const noReady = plans.filter((p, i) => pick(i) && !String((p.dates || {}).ready || '').trim()).map(p => p.sku);
       if (noReady.length) return `When is it ready? Pick the Ready date for ${noReady.join(', ')}.`;
+      /* ONE DATE RULE (fix 7, 26 Nov; switch lineHold): the test raised Ready 03-11-0008. Planned dates are from today to a year
+       * ahead and in order; a date an edited plan already had is left alone. */
+      if (lineHoldOn()) {
+        const dateErr = plans.map((p, i) => {
+          if (!pick(i)) return '';
+          const d = p.dates || {}, was = ((rows[i].s.plan || {}).dates) || {};
+          const each = [['cut', 'Cut'], ['qc', 'QC'], ['ready', 'Ready']].map(([k, label]) => ptDateErr(d[k], `${p.sku} · ${label} date`, 'plan', was[k])).find(Boolean);
+          if (each) return each;
+          const order = ptDateOrderErr([['Cut', d.cut], ['QC', d.qc], ['Ready', d.ready]]);
+          return order ? `${p.sku} · ${order}` : '';
+        }).find(Boolean);
+        if (dateErr) return dateErr;
+      }
+      /* A big figure is asked about, not refused (Ravi, 26 Nov: above 3,000 m). Switch lineHold. */
+      if (lineHoldOn()) { const big = plans.map((p, i) => pick(i) && !flowPpcNoCloth(p) ? ptNumBig(flowR2((+p.fabric.perPc || 0) * (+p.qty || 0)), p.sku + ' · fabric', 'm') : '').find(Boolean);
+        if (big && !confirm(big)) return 'Not raised — change the metres a piece, then raise the plan.'; }
       plans.forEach((p, i) => {
         if (!pick(i)) return;   // left in PPC for now
         p.fabric.metres = flowR2(p.fabric.perPc * p.qty); delete p.fabric.was;
@@ -509,9 +561,19 @@ function flowPpcOpen(orderNo, onlySku, keys) {
         /* In hand: no RFD raised — the metres stay, so the cutting table knows what the line takes (16 Oct). */
         if ((p.route === 'stitch' || p.route === 'emb') && p.fabric && p.fabric.noRfd) p.fabric = Object.assign({}, p.fabric, { fromPrinted: 0, noRfd: true });
         if (p.route === 'emb' && p.fabric && p.fabric.noRfd) { p.printer = null; p.rufflePrinter = null; }   // in hand: no printer
-        /* THE DAY IT WAS FIRST PLANNED (28 Oct, the PPC report): kept through every re-plan; a plan from before then starts from its last save. */
-        const was = rows[i].s.plan;
-        const rec = Object.assign({}, p, { firstAt: (was && (was.firstAt || was.at)) || now, at: now, by: ME.email || '' }); delete rec.gaps;
+        /* THE DAY IT WAS FIRST PLANNED (28 Oct, the PPC report) and THE LOT KEEPS ITS NUMBER (production lots 001-GR…, ppc-one.js):
+         * both kept through every re-plan; a plan from before then starts from its last save. */
+        const was = rows[i] && rows[i].s && rows[i].s.plan;
+        const rec = Object.assign({}, p, { firstAt: (was && (was.firstAt || was.at)) || now, at: now, by: ME.email || '', lotAt: (was && (was.lotAt || was.at)) || now }); delete rec.gaps;
+        /* WHAT A RE-PLAN CHANGED (Ravi, 2 Nov: a lot's history on the PPC page): the ready date, the route, the printer, the
+         * fabric — each kept as [was, now] with who and when, the last 20 on the plan itself. */
+        if (was) { const pn = v => (v && typeof v === 'object' ? (v.name || v.code || '') : String(v || '')).trim(), ch = {};
+          const pair = (f, a, b) => { if (String(a || '') !== String(b || '')) ch[f] = [a || '', b || '']; };
+          pair('ready', was.dates && was.dates.ready, p.dates && p.dates.ready); pair('route', flowRouteOf(was), flowRouteOf(p));
+          pair('printer', pn(was.printer), pn(p.printer)); pair('fabric', was.fabric && was.fabric.name, p.fabric && p.fabric.name);
+          const prev = Array.isArray(was.changes) ? was.changes : [];
+          rec.changes = Object.keys(ch).length ? prev.concat([Object.assign({ at: now, by: ME.email || '' }, ch)]).slice(-20) : prev;
+          if (!rec.changes.length) delete rec.changes; }
         patch['pt_ppc/' + flowKey(p.orderNo, p.sku)] = rec;
       });
       /* A re-plan: what it undoes downstream, written in the same save and said. */
@@ -624,6 +686,14 @@ function flowPpcOpen(orderNo, onlySku, keys) {
           : route === 'stitch' ? 'Nothing — no printing; the RFD goes straight to the cutting department.'
           : route === 'jobwork' ? 'Nothing — no printing, no cutting; the line goes straight to Raw cutting in store, to be issued to a karigar.'
           : 'Nothing — made outside.'}</span>`;
+      /* THE WAY THE LINE GOES (Ravi, 24 Nov: the route said "cut & stitched here" while the printer got cut pieces with no
+       * cutting after) — drawn again with the route, the printer and the fabric; the master row still decides which way. */
+      /* the printer picked in the box (or on the plan), looked up once for the steps and the chip */
+      const pc = val(i, 'printer.code') ?? (p.printer && p.printer.code), pv = pc ? flowChVendors().find(v => String(v.code) === String(pc)) : null;
+      const pvName = pv ? pv.desc || pv.name || pv.code : '', stp = document.querySelector(`[data-steps="${i}"]`);
+      const steps = flowPpcSteps({ route, w, noRfd, fabric: fname, metres, printer: pvName, embTo, embDept: embDeptOn, vendor: val(i, 'outVendor') ?? p.outVendor });
+      if (stp) stp.innerHTML = '<span class="fpc-steps-t">The way it goes</span>' + steps.map(s => `<span class="fpc-step">${esc(s)}</span>`).join('<span class="fpc-step-ar">→</span>');
+      const cl = document.querySelector(`[data-cutlbl="${i}"]`); if (cl) cl.textContent = steps.includes(FLOW_STEP_CUT_FIRST) ? 'Cut (before printing)' : 'Cut';
       const mat = document.querySelector(`[data-mat="${i}"]`); if (!mat) return;
       if (out) { mat.innerHTML = '<tr><td colspan="4" class="muted" style="text-align:left">Outsourced — nothing is raised from our stock.</td></tr>';
         const ch = document.querySelector(`[data-chips="${i}"]`); if (ch) ch.innerHTML = '<span class="fpc-chip vio">Outsourced</span>'; return; }
@@ -697,12 +767,12 @@ function flowPpcOpen(orderNo, onlySku, keys) {
         pg.innerHTML += `<div style="color:#166534">✓ ${nf(cover[i].fab)}${u} from printed stock — <b>print ${nf(left)}${u}</b>${Object.values(cover[i].extra).some(v => v > 0) ? ` · ruffle ${nf(Object.values(cover[i].extra).reduce((a, v) => a + v, 0))} m from printed stock` : ''}</div>`; }
       /* The chips: how it is made, the printer, and whether everything is there. */
       const ch = document.querySelector(`[data-chips="${i}"]`);
-      if (ch) { const pc = val(i, 'printer.code'), pv = pc ? flowChVendors().find(v => String(v.code) === String(pc)) : null;
+      if (ch) {
         const short = /pill bad/.test(mat.innerHTML);
         ch.innerHTML = `<span class="fpc-chip vio">${esc((FLOW_ROUTES.find(x => x[0] === route) || [, , route])[2])}</span>`
-          + (flowPrinted(route) && !noRfd ? `<span class="fpc-chip">${pv ? '🖨 ' + esc(pv.desc || pv.name || pv.code) : 'printer not chosen'}</span>` : noRfd ? '<span class="fpc-chip">printed cloth in hand</span>' : '')
+          + (flowPrinted(route) && !noRfd ? `<span class="fpc-chip">${pvName ? '🖨 ' + esc(pvName) : 'printer not chosen'}</span>` : noRfd ? '<span class="fpc-chip">printed cloth in hand</span>' : '')
           + (route === 'emb' ? `<span class="fpc-chip vio">🧵 ${esc(flowEmbWho(val(i, 'emb.code')).name)}</span>` : '')
-          + `<span class="fpc-chip ${short ? 'bad' : 'ok'}">${short ? '⚑ something is short' : '✓ all in stock'}</span>`; }
+          + `<span class="fpc-chip ${short ? 'bad' : 'yes'}">${short ? '⚑ something is short' : '✓ all in stock'}</span>`; }
     });
     flowComboPaint(combo, run, com, names, shelf);
   };

@@ -41,6 +41,7 @@ async function loadReplCache(wantFull) {
   if (REPL_LOADING) { try { await REPL_LOADING.p; } catch (e) { /* the full read below stands on its own */ } }
   if (REPL_MODE === 'full') return;
   const p = loadReplCacheRun(full).then(() => { REPL_MODE = full ? 'full' : 'slim'; try { replMasterSync(); } catch (e) { /* the snapshot's details stay */ }
+    if (full && typeof fgaNeedNote === 'function') fgaNeedNote();   // the India store is told what FBA needs (never throws)
     /* a full read after a slim one listens to the full header instead */
     try { if (REPL_WATCH && full) { REPL_WATCH.forEach(u => { try { u(); } catch (e) {} }); REPL_WATCH = null; } replWatch(); }
     catch (e) { /* no listening (or a test page without it): the next read is fresh anyway */ } }).finally(() => { if (REPL_LOADING && REPL_LOADING.p === p) REPL_LOADING = null; });
@@ -127,9 +128,9 @@ function replMasterSync() {
 async function saveReplCache(brand, rows, recCols, catalogSkus) {
   const chunks = Math.ceil(rows.length / REPL_CHUNK) || 1;
   for (let i = 0; i < chunks; i++) {
-    await setDoc(doc(db, 'replrows', `${brand}_${i}`), { r: rows.slice(i * REPL_CHUNK, (i + 1) * REPL_CHUNK) });
+    await fsSetDoc(doc(db, 'replrows', `${brand}_${i}`), { r: rows.slice(i * REPL_CHUNK, (i + 1) * REPL_CHUNK) });
   }
-  await setDoc(doc(db, 'repl', brand), { chunks, n: rows.length, recCols: recCols || [], catalogSkus: catalogSkus || [], rows: null, at: serverTimestamp() });
+  await fsSetDoc(doc(db, 'repl', brand), { chunks, n: rows.length, recCols: recCols || [], catalogSkus: catalogSkus || [], rows: null, at: serverTimestamp() });
   await saveReplSlim(brand, rows, catalogSkus);
 }
 /** The slim copy, written every time the full one is: what a SKU is and what FBA holds, nothing else. */
@@ -137,9 +138,9 @@ async function saveReplSlim(brand, rows, catalogSkus) {
   const slim = (rows || []).map(replSlimRow);
   const chunks = Math.ceil(slim.length / REPL_SLIM_CHUNK) || 1;
   for (let i = 0; i < chunks; i++) {
-    await setDoc(doc(db, 'replslimrows', `${brand}_${i}`), { r: slim.slice(i * REPL_SLIM_CHUNK, (i + 1) * REPL_SLIM_CHUNK) });
+    await fsSetDoc(doc(db, 'replslimrows', `${brand}_${i}`), { r: slim.slice(i * REPL_SLIM_CHUNK, (i + 1) * REPL_SLIM_CHUNK) });
   }
-  await setDoc(doc(db, 'replslim', brand), { chunks, n: slim.length, catalogSkus: catalogSkus || [], at: serverTimestamp() });
+  await fsSetDoc(doc(db, 'replslim', brand), { chunks, n: slim.length, catalogSkus: catalogSkus || [], at: serverTimestamp() });
   await saveReplShop(brand, rows);
 }
 
@@ -161,14 +162,14 @@ async function saveReplShop(brand, rows, dataAt) {
   const out = (rows || []).map(r => { const o = {}; REPL_SHOP_FIELDS.forEach(k => { if (r && r[k] != null && r[k] !== '') o[k] = r[k]; }); return o; });
   const chunks = Math.ceil(out.length / REPL_SHOP_CHUNK) || 1;
   for (let i = 0; i < chunks; i++) {
-    await setDoc(doc(db, 'replshoprows', `${brand}_${i}`), { r: out.slice(i * REPL_SHOP_CHUNK, (i + 1) * REPL_SHOP_CHUNK) });
+    await fsSetDoc(doc(db, 'replshoprows', `${brand}_${i}`), { r: out.slice(i * REPL_SHOP_CHUNK, (i + 1) * REPL_SHOP_CHUNK) });
   }
   /* `dataAt` is WHEN AMAZON'S FIGURES WERE READ — the snapshot's own time, not the moment this copy was written. A copy
    * written today from last week's snapshot must say last week, or it looks fresher than it is. `ful` is SKU → Fulfillable
    * on its own (well under 100 KB), so Shopify Orders reads this one record and never the rows. */
   const ful = {};
   out.forEach(r => { if (r.sku) ful[r.sku] = Number(r.fulfillable) || 0; });
-  await setDoc(doc(db, 'replshop', brand), { chunks, n: out.length, at: serverTimestamp(), dataAt: dataAt || serverTimestamp(), ful });
+  await fsSetDoc(doc(db, 'replshop', brand), { chunks, n: out.length, at: serverTimestamp(), dataAt: dataAt || serverTimestamp(), ful });
 }
 /** When the copy's figures were read from Amazon: `dataAt`, or — for a copy written before it existed — `at`. */
 const replShopAt = d => { const t = (d && (d.dataAt || d.at)) || null; return t && t.toDate ? t.toDate() : null; };
@@ -398,12 +399,17 @@ loadLead();
 // Forecast horizon — remembered per browser so it survives a reload.
 try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value = h; } catch (e) {}
 // Season on the Proj columns (22 Nov) — remembered per browser. Declared HERE: this file runs before core/multi-select-filter.js.
-var FC_SEASON = true;
-try { FC_SEASON = localStorage.getItem('repl_season') !== '0'; } catch (e) { /* default on */ }
-$('rSeason').value = FC_SEASON ? '1' : '0';
+/* WHICH PROJECTION TO LOOK AT (Ravi, 25 Nov: "hath se dale hue projection me 1 option de do — jo hath se add kiya h usko dekhna chahta hu ya nahi, ya only
+ * season ke according, ya flat"). One select, four views: '1' typed by hand else season (as before), '0' typed by hand else flat, 's' season only, 'f' flat
+ * only. FC_HAND off = the typed numbers are NOT used (they stay saved, nothing is deleted); every screen that reads the forecast follows. */
+var FC_SEASON = true, FC_HAND = true;
+const fcViewSet = v => { FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f'; };
+const fcViewOf = () => (FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
+try { fcViewSet(localStorage.getItem('repl_season') || '1'); } catch (e) { /* default: typed by hand, else season */ }
+$('rSeason').value = fcViewOf();
 $('rSeason').addEventListener('change', () => {
-  FC_SEASON = $('rSeason').value !== '0';
-  try { localStorage.setItem('repl_season', FC_SEASON ? '1' : '0'); } catch (e) {}
+  fcViewSet($('rSeason').value);
+  try { localStorage.setItem('repl_season', fcViewOf()); } catch (e) {}
   renderRepl();
 });
 $('rHorizon').addEventListener('change', () => {
@@ -430,7 +436,8 @@ $('rTable').addEventListener('change', async e => {
   if (val) STATUS_OVR[skuU] = val; else delete STATUS_OVR[skuU];
   PROJ_VER++;                                            // stopped feeds the forecast too → drop its cache
   renderRepl();                                          // status change flips stopped → Req columns + subtotals
-  try { await setDoc(doc(db, 'repl', 'prodstatus'), { statusOverride: { [skuU]: val || null } }, { merge: true }); }
+  if (typeof fgaNeedNote === 'function') fgaNeedNote();
+  try { await fsSetDoc(doc(db, 'repl', 'prodstatus'), { statusOverride: { [skuU]: val || null } }, { merge: true }); }
   catch (err) { rMsg('Could not save status: ' + (err.message || err), true); }
 });
 $('rTable').addEventListener('focusout', e => {                 // opened but clicked away with no change → back to the pill
@@ -453,12 +460,14 @@ async function saveProjOvr(inp) {
   if (val == null) delete PROJ_OVR[key]; else PROJ_OVR[key] = val;
   PROJ_VER++;                                            // a manual Proj changes the forecast → drop its cache
   renderRepl();                                          // Excess + every later month carry from this
-  try { await setDoc(doc(db, 'repl', 'projoverride'), { map: { [key]: val }, by: ME.email, at: serverTimestamp() }, { merge: true }); }
+  try { await fsSetDoc(doc(db, 'repl', 'projoverride'), { map: { [key]: val }, by: ME.email, at: serverTimestamp() }, { merge: true }); }
   catch (err) { rMsg('Could not save the projection: ' + (err.message || err), true); }
 }
 $('rTable').addEventListener('click', e => {
   const cell = e.target.closest('.projcell'); if (!cell) return;
   if (!ME.projEdit) { rMsg('You do not have permission to change projections — ask an admin for “Edit projections”.', true); return; }
+  /* typed numbers are hidden in this view: one typed now would be saved and not shown */
+  if (!FC_HAND) { rMsg('Hand-typed projections are hidden in this view — pick “Proj: typed by hand…” to type one.', true); return; }
   const td = cell.closest('td'); if (!td || td.querySelector('.projin')) return;
   const key = String(cell.dataset.sku).trim().toUpperCase() + '|' + cell.dataset.mk;
   const cur = PROJ_OVR[key];
@@ -512,20 +521,25 @@ $('pjFile').onchange = async e => {
     const iSku = colIdx(head, ['sku']);
     const iQty = colIdx(head, ['qty', 'quantity', 'projection', 'proj', 'units', 'forecast']);
     if (iSku < 0 || iQty < 0) { pjErr('The file needs a "SKU" column and a "QTY" column.'); return; }
-    const patch = {}; let n = 0, bad = 0;
+    const patch = {}, part = []; let n = 0, bad = 0;   // part: rows asking for part of a piece (28 Nov)
     for (let i = 1; i < rows.length; i++) {
       const sku = cellAt(rows[i], iSku); if (!sku) continue;
       const raw = String(cellAt(rows[i], iQty)).replace(/[, ]/g, '');
       const q = Number(raw);
       if (raw === '' || !isFinite(q)) { bad++; continue; }
+      if (!Number.isInteger(q)) { part.push(`row ${i + 1} · ${sku} · ${raw}`); continue; }
       patch[sku.trim().toUpperCase() + '|' + mk] = Math.max(0, Math.round(q));
       n++;
+    }
+    if (part.length) {   // the whole file is refused, never partly saved
+      const why = 'Quantities must be whole pieces. Correct the file and choose it again: ' + part.slice(0, 6).join(', ') + (part.length > 6 ? ' and ' + (part.length - 6) + ' more' : '') + '.';
+      pjErr(why); wpShow('This file cannot be saved', why); return;
     }
     if (!n) { pjErr('No usable SKU/QTY rows found.'); return; }
     if (!confirm(`Set the ${mLabel} projection for ${n} SKU(s)?${bad ? `\n(${bad} row(s) had no usable QTY and will be skipped.)` : ''}\n\nSKUs not in this file keep whatever they already have.`)) return;
     Object.assign(PROJ_OVR, patch); PROJ_VER++;
     renderRepl();
-    await setDoc(doc(db, 'repl', 'projoverride'), { map: patch, by: ME.email, at: serverTimestamp() }, { merge: true });
+    await fsSetDoc(doc(db, 'repl', 'projoverride'), { map: patch, by: ME.email, at: serverTimestamp() }, { merge: true });
     pjHave();
     rMsg(`${mLabel} projection set for ${nf(n)} SKU(s).`);
     $('projModal').classList.add('hide');
@@ -540,7 +554,7 @@ $('pjClear').onclick = async () => {
   keys.forEach(k => { patch[k] = null; delete PROJ_OVR[k]; }); PROJ_VER++;
   renderRepl();
   try {
-    await setDoc(doc(db, 'repl', 'projoverride'), { map: patch, by: ME.email, at: serverTimestamp() }, { merge: true });
+    await fsSetDoc(doc(db, 'repl', 'projoverride'), { map: patch, by: ME.email, at: serverTimestamp() }, { merge: true });
     pjHave(); pjErr('');
     rMsg(`Cleared ${keys.length} manual projection(s) for ${mLabel}.`);
   } catch (err) { pjErr('Could not clear: ' + (err.message || err)); }

@@ -19,6 +19,9 @@ function sdWall(ms, tz) {
 const sdPT = ms => sdWall(ms, 'America/Los_Angeles');
 function sdToday() { const d = sdPT(Date.now()); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 const sdShift = (iso, days) => new Date(new Date(iso + 'T00:00:00Z').getTime() + days * 86400000).toISOString().slice(0, 10);
+/* A day that is on the calendar. "2026-15-11" has the shape and is no day: sdShift throws "Invalid time value" on it, and
+ * that stopped the whole check of older shipped orders (27 Nov 2026). Any date read off a stored record passes here first. */
+const sdIsDay = d => { const t = Date.parse(d + 'T00:00:00Z'); return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === d; };
 /**
  * A timestamp in the MARKETPLACE's day, not UTC.
  *
@@ -100,11 +103,27 @@ async function loadShopMeta() {
   try {
     const s = await getDoc(doc(db, 'audit', 'shoporders'));
     SHOP_META = s.exists() ? (s.data().m || {}) : {};
+    SHOP_META_LAST = JSON.stringify(SHOP_META);   // what is stored now: saving it unchanged is skipped
   } catch (e) { /* nothing saved yet, or no read access */ }
 }
-async function saveShopMeta() {
-  await setDoc(doc(db, 'audit', 'shoporders'),
-    { m: SHOP_META, n: Object.keys(SHOP_META).length, by: ME.email, saved: serverTimestamp() });
+/* ONE WRITE AT A TIME, NONE WHEN NOTHING CHANGED (30 Nov). The whole list is one ~0.5 MB document. On 30 Nov one screen saved
+ * it 95 times in an hour and the database's save queue stuck behind those copies for two hours. Now: calls that arrive while a
+ * save is running share ONE follow-up save (it carries every change, SHOP_META is shared); a save of exactly what this page
+ * saved last is skipped. "await saveShopMeta()" still means "my change is saved" (or throws), as before. */
+let SHOP_META_RUN = null, SHOP_META_NEXT = null, SHOP_META_LAST = '';
+function saveShopMeta() {
+  if (SHOP_META_NEXT) return SHOP_META_NEXT;
+  if (SHOP_META_RUN) {
+    SHOP_META_NEXT = SHOP_META_RUN.catch(() => {}).then(() => { SHOP_META_NEXT = null; return saveShopMeta(); });
+    return SHOP_META_NEXT;
+  }
+  const text = JSON.stringify(SHOP_META);
+  if (text === SHOP_META_LAST) return Promise.resolve();
+  SHOP_META_RUN = Promise.resolve(fsSetDoc(doc(db, 'audit', 'shoporders'),
+    { m: SHOP_META, n: Object.keys(SHOP_META).length, by: ME.email, saved: serverTimestamp() }))
+    .then(() => { SHOP_META_LAST = text; })
+    .finally(() => { SHOP_META_RUN = null; });
+  return SHOP_META_RUN;
 }
 
 /**
@@ -147,7 +166,7 @@ async function loadShopSku() {
   } catch (e) { /* nothing saved yet, or no read access */ }
 }
 async function saveShopSku() {
-  await setDoc(doc(db, 'audit', 'skumeta'),
+  await fsSetDoc(doc(db, 'audit', 'skumeta'),
     { m: SHOP_SKU, n: Object.keys(SHOP_SKU).length, by: ME.email, saved: serverTimestamp() });
 }
 const soSku = sku => SHOP_SKU[String(sku || '').trim().toUpperCase()] || {};
@@ -227,8 +246,8 @@ function soArticlePack(sku) {
 /* SKU — product name, off the orders themselves. soPackFit is handed a SKU and nothing else by nine
  * call sites, so the name it needs has to be findable from the code alone. */
 let SO_SKU_NAME = {};
-function soIndexNames() {
-  SHOP.orders.concat(soImpLive()).forEach(o => (o.items || []).forEach(i => {
+function soIndexNames(more) {
+  SHOP.orders.concat(soImpLive(), more || []).forEach(o => (o.items || []).forEach(i => {
     const k = String(i.sku || '').trim().toUpperCase();
     if (k && i.name && !SO_SKU_NAME[k]) SO_SKU_NAME[k] = i.name;
   }));
@@ -441,7 +460,7 @@ async function saveStockDoc(brand, map) {
       + 'so nothing was saved — the quantities you already had are untouched. '
       + 'Amazon is usually still building the report; try again in a few minutes.');
   }
-  await setDoc(doc(db, 'stock', brand), { m: map, n, at: serverTimestamp() });
+  await fsSetDoc(doc(db, 'stock', brand), { m: map, n, at: serverTimestamp() });
   return n;
 }
 
@@ -677,6 +696,18 @@ function soIndiaKey(sku) {
   return '';
 }
 
+/** The lines of an order that still have a claim on India stock: the queue's own rule, shared with the pieces held from FBA. */
+function soIndiaClaimLines(o) {
+  if (o.cancelled) return [];
+  if (/^ful/i.test(String(o.ff || ''))) return [];     // Shopify shipped the whole order: it holds nothing on the shelf
+  const sm = SHOP_META[o.id] || {};
+  if (sm.mcfId && !Array.isArray(sm.mcfSkus)) return []; // the whole order went to Amazon
+  /* A part-order: the lines Amazon did not take still need India, or production. */
+  const lines = o.items.filter(i => soIndiaOwed(i) > 0 && soSendQty(o.id, i.sku, soIndiaOwed(i)) > 0 && !soMcfHas(o.id, i.sku));
+  if (!lines.length || soMcf(o).v === 'yes') return [];  // Amazon has it covered; leave India alone
+  return lines;
+}
+
 function soAllocIndia(orders) {
   SO_INDIA_TAKEN = {};
   if (!SHOP_INDIA_LOADED || SHOP_INDIA_ERR) return;   // nothing read, nothing to share out
@@ -686,14 +717,8 @@ function soAllocIndia(orders) {
     String(a.at || '').localeCompare(String(b.at || '')) || String(a.no || '').localeCompare(String(b.no || '')));
 
   queue.forEach(o => {
-    if (o.cancelled) return;
-    if (/^ful/i.test(String(o.ff || ''))) return;     // Shopify shipped the whole order: it holds nothing on the shelf
-    const sm = SHOP_META[o.id] || {};
-    if (sm.mcfId && !Array.isArray(sm.mcfSkus)) return; // the whole order went to Amazon
-    /* A part-order: the lines Amazon did not take still need India, or production. */
-    const lines = o.items.filter(i => soIndiaOwed(i) > 0 && soSendQty(o.id, i.sku, soIndiaOwed(i)) > 0 && !soMcfHas(o.id, i.sku));
+    const lines = soIndiaClaimLines(o);
     if (!lines.length) return;
-    if (soMcf(o).v === 'yes') return;                  // Amazon has it covered; leave India alone
 
     const take = {};
     lines.forEach(i => {
@@ -712,6 +737,218 @@ function soAllocIndia(orders) {
     });
     SO_INDIA_TAKEN[o.id] = take;
   });
+}
+
+/* ---------- India stock HELD FROM FBA for these orders (inventory/fg-shop-hold.js, switch shopHold) ---------- */
+
+/** Still owed in the ERP: Shopify's flags, our notes, and the store's pending sheet for old orders. */
+function soHoldOrderOpen(o) {
+  const f = soFlags(o, SHOP_META[o.id] || {});
+  return !(f.cancelled || f.shipped || f.chargeback || f.mcfDone || f.handled) && shpSheetAllows(o);
+}
+/** The order's production number, as store issues name it; '' when another order owns the plain one. */
+function soHoldOrderNo(o, taken) {
+  const own = (PTG.ob || []).find(r => r && String(r.shopOrderId || '') === String(o.id));
+  if (own) return own.orderNo;
+  const base = shpOrderNo(o.no);
+  return taken.get(base) ? '' : base;
+}
+/** What one store's open orders need from India, line by line, for shpHoldNeed. copyOrders (test website): the shared
+ *  copy's orders, counted in place of the ones read from Shopify. */
+function soHoldClaims(store, copyOrders) {
+  soIndexNames(copyOrders);
+  /* The older unshipped orders (soHoldReadOld) beside the ones on screen, each order once, the screen's copy winning. */
+  const orders = copyOrders || [...new Map((SHOP.holdOld || []).concat(SHOP.orders).map(o => [String(o.id), o])).values()];
+  soApplyTypedSkus(orders);
+  const taken = shpTakenNumbers(), claims = [];
+  orders.filter(o => soOrdBrand(o) === store && soHoldOrderOpen(o)).forEach(o => {
+    const orderNo = soHoldOrderNo(o, taken);
+    soIndiaClaimLines(o).forEach(i => {
+      const sku = soIndiaKey(i.sku) || obUC(i.sku);      // never in India yet: held under its own code, for when it arrives
+      if (!sku) return;
+      const fit = soPackFit(i.sku);
+      /* The Shopify order's name and date go with it (the stock list shows them); nothing about the customer does. */
+      claims.push({ orderNo, sku, sets: soSendQty(o.id, i.sku, soIndiaOwed(i)),
+        perSet: fit && fit.ok ? fit.pack : obPcsPerPack(sku), ref: String(o.no || ''), on: String(o.at || '').slice(0, 10) });
+    });
+  });
+  return claims;
+}
+/** When each store was read in full by this fetch (0 = not): a failed store, a cut-off list or narrowed dates would
+ *  count too few orders, and that would let held pieces go to FBA. */
+function soHoldReadOf(answers, want, at) {
+  const wholeWindow = want.start <= sdShift(sdToday(), -SO_COPY.windowDays) && want.end >= sdToday();
+  const out = {};
+  SO_BRANDS.forEach(b => { out[b] = wholeWindow && !answers[b].err && !answers[b].more ? at : 0; });
+  return out;
+}
+/** THE OLDER UNSHIPPED ORDERS: the tab's dates cover a fortnight, so every order not yet shipped, as far back as the tab can
+ *  reach, is asked apart and kept in holdOld (the tab shows what it showed before). Only then is a store stamped as read:
+ *  stamps is soHoldReadOf's answer for the tab's own fetch. Never throws. */
+async function soHoldReadOld(shop, stamps, bookIn) {
+  shop.holdAsking = true;
+  const ask = { start: sdShift(sdToday(), -SHP_REACH_MAX_DAYS), end: sdToday(), open: '1' };
+  const answers = await Promise.all(SO_BRANDS.map(b => soAskStore(b, ask, [], { timeoutMs: 90000 })
+    .catch(e => ({ orders: [], err: e.message || String(e) }))));
+  const read = {}, why = {};
+  SO_BRANDS.forEach((b, i) => {
+    const a = answers[i], cut = a.err || (a.more ? 'Shopify had more unshipped orders than one answer holds' : '');
+    read[b] = bookIn && !cut ? stamps[b] : 0;
+    if (!bookIn) why[b] = 'the order book was not loaded yet — press Fetch orders again';
+    else if (cut) why[b] = 'the older unshipped orders were not read: ' + cut;
+  });
+  Object.assign(shop, { holdOld: answers.flatMap(a => a.orders || []), holdWhy: why, holdRead: read, holdAsking: false });
+}
+const SO_HOLD_NOT_NOTED = 'Pieces held for website orders were not noted: ';
+/** Say on the tab why the figure was not noted; nothing to say takes an earlier such line away. */
+function soHoldSay(whys) {
+  if (!whys.length) { if (String($('soMsg').textContent).startsWith(SO_HOLD_NOT_NOTED)) soMsg(''); return; }
+  const line = SO_HOLD_NOT_NOTED + whys.join('; ');
+  console.warn('India store hold: ' + line);
+  soMsg(line, true);
+}
+/** Is the order book in? Without it an order's production number, and what was issued to it, cannot be known. */
+const soHoldBookIn = () => (prOn() ? ptRegLoaded('ob') : !!PTG.at);
+/** Why the stock a need is judged by is not in yet, or ''. */
+const soHoldStockWhy = () => (SHOP_INDIA_ERR ? 'India stock could not be read: ' + SHOP_INDIA_ERR
+  : SHOP_STOCK_DENIED ? 'this account may not read Amazon stock'
+    : !SHOP_STOCK_LOADED || !SHOP_INDIA_AT ? 'Amazon or India stock has not been read yet' : '');
+/** The store ledger, read once the Master Database (pack sizes) is in. Throws when either cannot be read. */
+async function soHoldLedger() {
+  await ptNeed(PTG_ALL, { why: 'shop-hold', has: 'mdb' });
+  if (!(PTG.mdb || []).length) throw new Error('the Master Database (pack sizes) was not read');
+  return ptList(await ptGet('pt_fgiLedger'));
+}
+/** After the orders, India stock and Amazon stock are all in: note each fully read store's need. Never throws. */
+async function soHoldPublish() {
+  if (typeof shpHoldOn !== 'function' || !shpHoldOn()) return;
+  if (soHoldFromCopy()) return soHoldPublishCopy();
+  if (!SHOP.holdRead) return soHoldSay([SHOP.holdAsking ? 'the older unshipped orders are still being read'
+    : 'these orders were not just read from Shopify — press Fetch orders']);
+  if (soHoldStockWhy()) return soHoldSay([soHoldStockWhy()]);
+  try {
+    const ledger = await soHoldLedger();
+    /* Orders and their read time are taken together, after the waits: a newer fetch may have replaced both. */
+    const read = SHOP.holdRead || {};
+    const figures = SO_BRANDS.filter(b => read[b]).map(b => [b,
+      Object.assign({ at: read[b], by: ME.email }, shpHoldNeed(soHoldClaims(b), ledger))]);
+    const whys = SO_BRANDS.filter(b => !read[b]).map(b => soAcctName(b) + ': '
+      + ((SHOP.holdWhy || {})[b] || 'its orders were not read in full (narrowed dates, or a failed or cut-off answer)'));
+    for (const [b, figure] of figures) {
+      const why = await shpHoldPublish(b, figure);
+      if (why) whys.push(soAcctName(b) + ': ' + why);
+    }
+    soHoldSay(whys);
+  } catch (e) { soHoldSay([e.message || String(e)]); }
+}
+
+/* THE TEST WEBSITE COUNTS FROM THE SHARED COPY (27 Nov): live Shopify is off there (it shares the live ERP's Shopify limit), so
+ * the need is counted from the shared copy of the orders (shopify-copy.js) and noted with the time that copy last heard from
+ * Shopify, so the 6-hour rule judges its real age. A store the copy cannot answer for is not noted, and the tab says why. A
+ * copy that does not reach back as far as the tab does is still counted (test website only), and the tab says from which day. */
+const soHoldFromCopy = () => typeof shpHoldOn === 'function' && shpHoldOn() && shpOnTestSite();
+const SO_HOLD_COPY_MS = 90000;          // the copy not read by then: said on the tab
+const SO_HOLD_COPY_AT_ONCE = 10;        // days asked for together
+/* Days already read, by 'STORE_day': one is read again only when the copy's contents page says it changed. */
+const SO_HOLD_DAYS = new Map();
+let SO_HOLD_COPY_READING = null;        // opening the tab and pressing Fetch share one read
+
+async function soHoldCopyDay(brand, day, changedAt) {
+  const key = brand + '_' + day, had = SO_HOLD_DAYS.get(key);
+  if (had && had.changedAt === changedAt) return had.orders;
+  const orders = await soSharedDay(brand, day);
+  if (!orders) throw new Error('the shared copy lists the orders of ' + day + ' but they are not there');
+  SO_HOLD_DAYS.set(key, { changedAt, orders });
+  return orders;
+}
+/** One store's orders in the shared copy, placed on `floor` or later: { orders, at: the copy's last sync, from: the first day
+ *  the copy holds in full }. Throws why the store cannot be counted. */
+async function soHoldCopyStore(brand, contents, floor) {
+  const st = (contents.stores || {})[brand] || {};
+  if (!st.syncedAt || !st.filledFrom) throw new Error('the shared copy has not been filled for this store');
+  const days = soSharedDaysToRead(st, {}, floor), orders = {};
+  if (!days.length) throw new Error('the shared copy holds no orders for this store');
+  for (let i = 0; i < days.length; i += SO_HOLD_COPY_AT_ONCE) {
+    const part = await Promise.all(days.slice(i, i + SO_HOLD_COPY_AT_ONCE).map(d => soHoldCopyDay(brand, d, st.days[d])));
+    part.forEach(dayOrders => soCopyMerge(orders, Object.values(dayOrders)));
+  }
+  /* The copy's orders do not name their store. */
+  const mark = o => Object.assign({}, o, { shopBrand: brand, channel: brand === 'CPC' ? 'CPC Shopify' : o.channel || 'Shopify' });
+  return { orders: Object.values(orders).map(mark), at: st.syncedAt, from: st.filledFrom > floor ? st.filledFrom : floor };
+}
+const soHoldCopyWhy = e => (e.code === 'permission-denied'
+  ? 'this account may not read the shared copy of the orders — ask an admin for the Shopify right' : e.message || String(e));
+/** Both stores from the shared copy: { floor, SP, CPC }, a store that cannot be counted as { why }. */
+async function soHoldCopyReadBoth() {
+  const contents = await soSharedContents();
+  const out = { floor: sdShift(sdToday(), -SHP_REACH_MAX_DAYS) };
+  await Promise.all(SO_BRANDS.map(async b => {
+    out[b] = await soHoldCopyStore(b, contents, out.floor).catch(e => ({ why: soHoldCopyWhy(e) }));
+  }));
+  return out;
+}
+function soHoldCopyRead() {
+  if (!SO_HOLD_COPY_READING) {
+    SO_HOLD_COPY_READING = ptWithin(soHoldCopyReadBoth(), SO_HOLD_COPY_MS).finally(() => { SO_HOLD_COPY_READING = null; });
+  }
+  return SO_HOLD_COPY_READING;
+}
+const soHoldCopyTime = at => new Date(at).toLocaleString('en-GB',
+  { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+/** The line for the stores noted from the copy: its time, the first day counted, and what that leaves out. */
+function soHoldCopyNoted(read, brands) {
+  if (!brands.length) return '';
+  const parts = brands.map(b => soAcctName(b) + ': copy of ' + soHoldCopyTime(read[b].at) + ', orders counted from ' + read[b].from);
+  const short = brands.some(b => read[b].from > read.floor);
+  const old = brands.some(b => Date.now() - read[b].at > SHP_HOLD_MAX_AGE_MS);
+  return 'Test website: pieces held for website orders were noted from the shared copy of the orders — ' + parts.join('; ') + '.'
+    + (short ? ' The copy does not reach back ' + SHP_REACH_MAX_DAYS + ' days, so an older unshipped order may be missing.' : '')
+    + (old ? ' TEST ONLY: a copy is over 6 hours old, so newer orders are missing; the test website still allows FBA.' : '');
+}
+/** Its own line on the tab, because the order list redraws the other one. */
+function soHoldCopySay(text, bad) {
+  const el = $('soHoldMsg');
+  el.textContent = text;
+  el.className = bad ? 'err' : 'muted';
+  if (bad) console.warn('India store hold: ' + text);
+}
+/** The test website's soHoldPublish. Never throws. '' when both stores were noted, else why not (as the tab says it). */
+async function soHoldPublishCopy() {
+  if (soHoldStockWhy()) return soHoldCopyFail(SO_HOLD_NOT_NOTED + soHoldStockWhy());
+  try {
+    const ledger = await soHoldLedger();
+    if (!soHoldBookIn()) throw new Error('the order book was not loaded yet — press Fetch orders again');
+    const read = await soHoldCopyRead(), noted = [], whys = [];
+    for (const b of SO_BRANDS) {
+      const s = read[b];
+      const why = s.why || await shpHoldPublish(b,
+        Object.assign({ at: s.at, by: ME.email }, shpHoldNeed(soHoldClaims(b, s.orders), ledger)));
+      if (why) whys.push(soAcctName(b) + ': ' + why); else noted.push(b);
+    }
+    const notNoted = whys.length ? SO_HOLD_NOT_NOTED + whys.join('; ') : '';
+    soHoldCopySay([soHoldCopyNoted(read, noted), notNoted].filter(Boolean).join(' '), !!whys.length);
+    return notNoted;
+  } catch (e) { return soHoldCopyFail(SO_HOLD_NOT_NOTED + soHoldCopyWhy(e)); }
+}
+function soHoldCopyFail(text) { soHoldCopySay(text, true); return text; }
+
+/* NOTED WITHOUT OPENING THIS TAB (28 Nov): Finished Goods asks for the figure when it opens and before every FBA check
+ * (fg-shop-hold.js, shpHoldNoteIfMissing), and the test website notes it here from the shared copy, loading the Amazon and India
+ * stock and the order book first. Why it was missing before: it was noted only as a side effect of this tab's fetch, and on the
+ * test website that note is kept in UAT mode on this browser only, so a reset, another browser or UAT mode off left nothing.
+ * One at a time. Error strategy: loud to the user (it is said in the refusal), never throws. */
+let SO_HOLD_NOTING = null;
+function soHoldNoteFromCopy() {
+  if (!SO_HOLD_NOTING) SO_HOLD_NOTING = soHoldNoteRun().finally(() => { SO_HOLD_NOTING = null; });
+  return SO_HOLD_NOTING;
+}
+async function soHoldNoteRun() {
+  if (typeof window !== 'undefined' && window.__UAT && !window.__UAT.on)
+    return SO_HOLD_NOT_NOTED + 'UAT mode is off, so the figure cannot be kept on this PC — turn UAT mode on (the switch in the top bar) and try again.';
+  try {
+    await Promise.all([SHOP_STOCK_LOADED ? null : loadShopStock(), loadShopIndia(), ptNeed(PTG_ALL, { why: 'shop-hold', has: 'ob' })]);
+  } catch (e) { return SO_HOLD_NOT_NOTED + (e.message || String(e)); }
+  return soHoldPublishCopy();
 }
 
 function soIndia(order) {
@@ -1134,7 +1371,7 @@ function shpOldestOpen() {
   let oldest = '';
   const older = d => {
     d = String(d || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    if (!sdIsDay(d)) return;
     if (!oldest || d < oldest) oldest = d;
   };
   (PTG.ob || []).forEach(r => {
@@ -1158,6 +1395,9 @@ function shpOldestOpen() {
 
 async function ensureShop_() {
   soDirectSync();
+  /* THE NOTES FIRST, on their own: the old unfinished orders asked for by id (soOldOpen) are found in them, so the
+   * Shopify call below needs them. The bins and the stock do not, and are read while Shopify is asked. */
+  if (!Object.keys(SHOP_META).length) await loadShopMeta();
   if (!$('soFrom').value) {
     // The upper end is TOMORROW, not today. "Today" here is the marketplace's PT date, while the
     // Shopify store keeps its own — and an order placed this evening in the store's zone can
@@ -1174,9 +1414,9 @@ async function ensureShop_() {
      * dates stay short. Widen the dates by hand to see older shipped orders. */
     $('soFrom').value = sdShift(sdToday(), -SO_COPY.windowDays);
   }
-  /* The three reads at the same time — notes, bins, Amazon stock. Each fills its own map. */
-  await Promise.all([
-    Object.keys(SHOP_META).length ? null : loadShopMeta(),
+  /* THE BINS AND THE STOCK ARE READ WHILE SHOPIFY IS ASKED, not before it. Shopify is the long wait; the fetched
+   * orders are drawn, and the sync asked, once these two are in as well. */
+  const side = Promise.all([
     Object.keys(SHOP_SKU).length ? null : loadShopSku(),
     Object.keys(SHOP_STOCK).length ? null : loadShopStock(),
   ]);
@@ -1191,7 +1431,7 @@ async function ensureShop_() {
    * everything else up. */
   /* India landing is one of the two moments the "has to be made" answer can change — before it,
    * every order reads as pending, which is exactly why the sync refuses to run until it is in. */
-  loadShopIndia().then(() => { renderShop(); shpSyncSoon(); }).catch(() => {});
+  loadShopIndia().then(() => { renderShop(); shpSyncSoon(); soHoldPublish(); }).catch(() => {});
   loadShopImported().then(() => renderShop()).catch(() => {});
   // Re-fetched on the way back in, not only the first time. This is a queue of what has to ship
   // today: showing what Shopify said twenty minutes ago is the same as showing nothing.
@@ -1200,17 +1440,19 @@ async function ensureShop_() {
     if (soCopyMode() === 'copy' && !SHOP.orders.length) {
       const want = soWant();
       let shown = false;
-      try { shown = await soCopyOpen(want); } catch (e) { shown = false; }
+      try { await side.catch(() => {}); shown = await soCopyOpen(want); } catch (e) { shown = false; }
       if (shown) {
         soMsg('Showing this device\'s copy — asking Shopify what has changed…');
         renderShop();
-        soCopyRefresh(want);
+        soCopyRefresh(want).then(() => soHoldPublish());   // a copy is never counted: the tab says so
         return;
       }
     }
-    await fetchShopOrders();
-  }
-  else renderShop();
+    /* What was fetched a few minutes ago stays on screen while the new list is asked for — a blank tab for those
+     * seconds told nobody anything. The sync still waits for the fresh orders: it is run only after a fetch. */
+    if (SHOP.orders.length) renderShop();
+    await fetchShopOrders({ ready: side });
+  } else { await side; renderShop(); }
 }
 
 /** The window the toolbar asks for. */
@@ -1236,25 +1478,41 @@ async function fetchShopOrders(opts) {
   /* COPY MODE: the button asks what CHANGED, not everything again (soCopyRefresh fills the full way by itself when
    * the dates have moved outside what the copy holds). { live: true } is the fall-back to today's way. */
   const live = !!(opts && opts.live === true);
-  if (!live && soCopyMode() === 'copy' && SHOP.copy) { soMsg('Asking Shopify what has changed…'); await soCopyRefresh(soWant(), { now: true }); return; }
+  /* ready: what has to be in before the fetched orders are drawn (the bins and the stock, read alongside). */
+  const ready = opts && opts.ready;
+  /* The pieces held from FBA are counted only from a full read of Shopify, so with that switch on the button reads in full.
+   * Not on the test website, which counts them from the shared copy. */
+  const fromCopy = soHoldFromCopy();
+  const holding = !fromCopy && typeof shpHoldOn === 'function' && shpHoldOn();
+  if (!live && !holding && soCopyMode() === 'copy' && SHOP.copy) {
+    if (ready) await ready.catch(() => {});
+    soMsg('Asking Shopify what has changed…'); await soCopyRefresh(soWant(), { now: true });
+    if (fromCopy) soHoldPublish();
+    return;
+  }
   const btn = $('soGo');
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>…';
-  let fetched = false;
+  let fetched = false, holdStamps = null, bookIn = false;
   try {
     soMsg('Asking Shopify…');
     const win = soWant(), liveAt = Date.now();
     /* The old unfinished orders, by id — see ensureShop_. Asked of both stores; each answers for its own. An old
      * line with no Shopify id can only be found by date, so for that one the dates stretch back as they used to. */
+    /* Without the order book the old unfinished orders cannot be known, so nothing is counted for the hold. */
+    if (holding) bookIn = soHoldBookIn();
     const old = soOldOpen(win.start);
     const ask = Object.assign({}, win, old.reach && old.reach < win.start ? { start: old.reach } : {});
     /* Two stores, asked at the same time. CPC's own failure must not cost us Ridhi's orders — this
      * screen is the shipping queue, and half of it is worth much more than none of it. */
+    /* NINETY SECONDS, then it says so. Apps Script that never answers left "Asking Shopify…" on screen for good. */
+    const lim = { timeoutMs: 90000 };
     const [r, cpc] = await Promise.all([
-      soAskStore('SP', ask, old.ids),
-      soAskStore('CPC', ask, old.ids).catch(e => ({ orders: [], err: e.message || String(e) })),
+      soAskStore('SP', ask, old.ids, lim),
+      soAskStore('CPC', ask, old.ids, lim).catch(e => ({ orders: [], err: e.message || String(e) })),
     ]);
     SHOP = { orders: r.orders.concat(cpc.orders || []), from: r.from, to: r.to, tz: r.tz || '', at: soStamp(),
       cpcErr: cpc.err || '' };
+    if (holding) holdStamps = soHoldReadOf({ SP: r, CPC: cpc }, win, liveAt);
     const cpcErr = cpc.err;
     fetched = true;
     /* Shadow and copy mode keep this as the device's copy (shadow compares first). Not awaited, never in the way. */
@@ -1271,7 +1529,10 @@ async function fetchShopOrders(opts) {
     soMsg('Could not reach Shopify: ' + (e.message || e), true);
   }
   btn.disabled = false; btn.textContent = 'Fetch orders';
+  if (ready) await ready.catch(() => {});
   renderShop();
+  if (holdStamps) soHoldReadOld(SHOP, holdStamps, bookIn).then(() => soHoldPublish());
+  if (fromCopy) soHoldPublish();
   /* PHOTOS AFTER THE ORDERS (phase 0): the list is on screen first; the pictures fill in a moment later. The
    * production sync waits for them, because it copies each line's photo onto its production row. */
   if (fetched) soPhotosLoad().catch(() => {}).then(() => { renderShop(); shpSyncSoon(); });
@@ -1668,6 +1929,7 @@ function renderShop() {
   const pane = $('paneShop');
   if (pane && pane.classList && pane.classList.contains('hide')) { try { soRows(); } catch (e) { /* drawn on the way in */ } return; }
   /* The returns team (returns-team.js): its three tools, never the orders table. */
+  if (typeof SHOP_BKT_ONLY === 'function' && SHOP_BKT_ONLY()) { renderShopBkt(); return; }   // the production team: the bucket only
   if (typeof SHOP_RET_ONLY === 'function' && SHOP_RET_ONLY()) { renderShopRet(); return; }
   const esc = s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
   const money = v => '$' + Math.round(v || 0).toLocaleString('en-US');
