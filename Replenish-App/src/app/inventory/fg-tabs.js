@@ -41,7 +41,7 @@ function fgtOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('fgTabs'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Finished Goods tabs: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 }
 const fgtShown = () => fgtOn() && !ME.fgAccOnly;
 const fgtStockTab = () => fgtShown() && FGTAB.tab === 'stock';
@@ -74,7 +74,7 @@ function fgtTabFor(view) {
 
 function fgtDrawSwitch() {
   const box = $('fgtSwitch'); if (!box) return;
-  const offered = typeof window !== 'undefined' && !!window.__TEST_ERP && fgaOn() && !ME.fgAccOnly;
+  const offered = (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') && fgaOn() && !ME.fgAccOnly;
   box.classList.toggle('hide', !offered);
   const page = fgtOn() ? '1' : '0';
   box.querySelectorAll('[data-fgtpage]').forEach(b => {

@@ -14,7 +14,7 @@
  * Remove this file (and its line in ORDER, and the 3 lines in core/auth.js) and nothing of it is left.
  */
 const ASH = {
-  on: typeof window !== 'undefined' && (!!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
+  on: typeof window !== 'undefined' && ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
   url: 'https://eaklutqgopejtnxacamd.supabase.co',          // ERP TEST in MUMBAI (10 Nov; the Singapore one was koxcyzwwbrptauplblpe)
   key: 'sb_publishable_ybYG7Y1iAZerulnwWREWaw_EzubVDPT',   // its publishable key (made for browsers; opens only the shadow doors)
 };

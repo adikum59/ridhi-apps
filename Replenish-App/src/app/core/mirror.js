@@ -25,8 +25,8 @@
  */
 const MIR_LIVE = false;
 const MIR = {
-  on: typeof window !== 'undefined' && (MIR_LIVE || !!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
-  early: typeof window !== 'undefined' && !window.__TEST_ERP,      // sent with the save itself (not on the test ERP: saving is off there)
+  on: typeof window !== 'undefined' && (MIR_LIVE || (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
+  early: typeof window !== 'undefined' && !(typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live'),      // sent with the save itself (not on the test ERP: saving is off there)
   url: 'https://eaklutqgopejtnxacamd.supabase.co',          // ERP TEST in Mumbai
   key: 'sb_publishable_ybYG7Y1iAZerulnwWREWaw_EzubVDPT',   // its publishable key (made for browsers; opens only the doors)
   store: 'r1.mirror.queue', q: [], busy: false, timer: null, refused: false, sent: 0, lastError: '',

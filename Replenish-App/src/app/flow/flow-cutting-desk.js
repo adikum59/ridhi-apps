@@ -32,7 +32,7 @@ const CDK_FORM = ['cwSku', 'cwOrd', 'cwPcs', 'cwFabric', 'cwDate', 'cwUsed', 'cw
 function cdkSwitchOn() {
   try { const v = localStorage.getItem('cuttingDesk'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Cutting Desk: this browser blocks saved settings, so the switch uses its default.'); }
-  const testLink = typeof window !== 'undefined' && (!!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
+  const testLink = typeof window !== 'undefined' && ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
   const branchLink = typeof baseOnPreview === 'function' && baseOnPreview();
   return CDK_DEFAULT || testLink || branchLink;
 }
