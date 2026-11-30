@@ -22,7 +22,7 @@ function load(o) {
     $: el, localStorage: { getItem: () => null, setItem() {} }, document: { addEventListener: (type, fn) => { if (type === 'click') pageClicks.push(fn); }, querySelectorAll: () => [], querySelector: () => null },
     esc: s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])),
     nf: v => String(v), ptIsoDate: v => String(v || '').slice(0, 10), attToday: () => '2026-11-24', ptCanEdit: () => true, PT_NO_EDIT: 'no', ME: { email: 'ravi@x' },
-    ptCi: (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase(), alert() {},
+    ptCi: (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase(), alert() {}, lineHoldOn: () => false,
     fabFilters: () => ({ q: '', fab: '', col: '', d1: '', d2: '' }), FAB: { rows: [], shown: null }, PTG: { mdb: [] },
     __STORE: { rows: o.rows || [{ id: 'o1', kind: 'OPENING', unit: 'm', fabric: 'Sheeting 62', colour: 'Sage Green', qty: 10, at: '2026-10-14T09:00:00Z', date: '2026-10-14' }], checks: {}, at: 'now', busy: false, err: '' },
     voLogRows: () => [], FLOW_ON: true, FLOW: { ppc: {} }, flowKey: (a, b) => a + '__' + b, cutSkuOf: () => ({ color: 'Light Steel Blue' }), mdbOf: sku => ({ sku, color: 'Light Steel Blue' }),

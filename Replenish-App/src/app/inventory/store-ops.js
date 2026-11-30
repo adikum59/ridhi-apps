@@ -433,6 +433,27 @@ function soFind(kind, key) {
 }
 function soSay(msg) { try { alert(msg); } catch (e) { /* no dialog */ } }
 
+/* ==== TWO PCs, ONE STORE (Ravi, 30 Nov; behind the switch lineHold, the one the cutting form uses: core/line-hold.js) ====
+ * Accept, Fabric issue and Return to printer each check what is left and then write. Two PCs doing that at the same moment both saw
+ * the same figure: a delivery settled twice, a shelf issued below zero, a receipt sent back twice. Now what is being settled (a delivery,
+ * a cloth, a receipt) is HELD by one PC at a time, the acceptance record / store book is read again from the database inside the hold,
+ * the check is made on that fresh copy, and Save pressed again for the same figures writes the same entry (never a second one).
+ * ERRORS (one rule): stock is at stake, so anything that stops the hold or the fresh read fails loudly and nothing is saved.
+ * Letting go of the hold is the one quiet step (core/line-hold.js says why). Switch off: every save behaves exactly as it did. */
+const SO_DRAFTS = new Map();   // the figures of a save → the id they are written under, so a second Save press writes the same entry
+const stHeldWhy = e => 'Nothing was saved — what the store holds could not be read again (' + ((e && e.message) || e) + '). Check the connection and press Save again.';
+/** Runs save(held) while this PC holds what is being settled; `key` names it (a delivery, a cloth, a receipt). Switch off: save(false), as before. */
+function stHeldSave(register, key, form, save) {
+  if (!lineHoldOn()) return save(false);
+  return lineHoldRun({ register, orderNo: key, sku: '', form }, () => save(true));
+}
+/** Inside a hold: the store book is read again from the database. '' when read, 'saved' when `id` is already in it (an earlier press of Save got through), else the sentence to show. */
+async function stHeldBook(id) {
+  try { STORE.rows = ptList(await ptGetFresh('pt_storeLedger')); }
+  catch (e) { console.warn('[store hold] could not read the store book before saving:', e); return stHeldWhy(e); }
+  return id && STORE.rows.some(x => x && (x.id || x._key) === id) ? 'saved' : '';
+}
+
 /** ACCEPT: what the store settles of a delivery — accept all, accept part, return (quantities add up over visits). Nothing is counted into the stock except what is accepted. */
 function soAcceptOpen(r, mode) {
   if (!ptCanEdit()) return soSay('Only store users can accept.');
@@ -449,21 +470,14 @@ function soAcceptOpen(r, mode) {
     ],
     saveLabel: 'Save',
     onSave: async v => {
+      /* ONE NUMBER RULE (switch lineHold): the same words as every other form; pieces are whole, a blank box is 0 */
+      if (lineHoldOn()) { const numErr = ptNumErr(v.accepted, 'Accepted', u === 'pcs' ? 'pcs' : 'm', true) || ptNumErr(v.returned, 'Returned', u === 'pcs' ? 'pcs' : 'm', true); if (numErr) return numErr; }
       const a = parseFloat(v.accepted) || 0, rt = parseFloat(v.returned) || 0, rj = 0, note = String(v.note || '').trim();
       if (a < 0 || rt < 0 || rj < 0) return 'A quantity cannot be negative.';
       if (!(a + rt + rj > 0)) return 'Type what was accepted or returned.';
       if (a + rt + rj > left + 0.001) return 'That is more than the ' + nf(left) + ' ' + u + ' still to settle.';
       if ((rt > 0 || rj > 0) && !note) return 'Write why it is returned, so ' + back + ' can be told.';
-      const at = new Date().toISOString();
-      const rec = Object.assign({}, rec0 || {}, { key: r.key, kind: r.kind, orderNo: r.order, ref: r.ref, item: r.material, unit: u, recorded, from: r.from,
-        accepted: soRound(soAccepted(rec0) + a), returned: soRound(soReturned(rec0) + rt), rejected: soRound(soRejected(rec0) + rj), note: note || (rec0 && rec0.note) || '', by: ME.email || '', at,
-        log: ((rec0 && rec0.log) || []).concat([{ at, by: ME.email || '', accepted: a, returned: rt, rejected: rj, note }]) });
-      delete rec.counted; delete rec.short; delete rec.damaged;
-      rec.status = soAccStatus(rec, recorded);
-      try { await ptPut('pt_storeAccept/' + soKey(r.key), rec); } catch (e) { return 'Not saved: ' + (e.message || e); }
-      stAccPut(soKey(r.key), rec);
-      renderFab();
-      return '';
+      return soAcceptSave(r, rec0, { a, rt, rj, note });
     },
   });
   const sel = $('ptf_action');
@@ -471,6 +485,59 @@ function soAcceptOpen(r, mode) {
     const set = (a, rt) => { $('ptf_accepted').value = a; $('ptf_returned').value = rt; };
     const x = sel.value; if (x === 'all') set(left, ''); else if (x === 'part') set('', ''); else set('', left);
   });
+}
+/** Saves one acceptance step (accept / return) of a delivery: held, checked on a fresh read, written once. '' when saved, else the sentence to show. */
+async function soAcceptSave(r, rec0, f) {
+  const form = lineHoldDraftId(SO_DRAFTS, 'sa_', { key: r.key, a: f.a, rt: f.rt, note: f.note });
+  const err = await stHeldSave('storeAccept', r.key, form, held => soAcceptWrite(r, rec0, f, held ? form : ''));
+  if (!err) lineHoldDraftDone(SO_DRAFTS, form);
+  return err;
+}
+/** Saves a Fabric issue of cloth `z`: the cloth is held, the book read again, the shelf and the order checked on it, the entry written once. */
+async function soIssueSave(z, f) {
+  const form = lineHoldDraftId(SO_DRAFTS, 'st_', { cloth: z.key, qty: f.qty, to: f.to, art: f.art, ordSku: f.ordSku, note: f.note });
+  const err = await stHeldSave('storeCloth', z.key, form, held => soIssueWrite(z, f, held ? form : ''));
+  if (!err) lineHoldDraftDone(SO_DRAFTS, form);
+  return err;
+}
+/** Saves a Return to printer of `v` from receipt `mv`: the receipt is held, the book read again, how much can still go back worked out on it, the entry written once. */
+async function stReturnHeld(mv, v) {
+  const form = lineHoldDraftId(SO_DRAFTS, 'st_', { ref: mv.id, qty: v.qty, reason: v.reason, date: v.date });
+  const err = await stHeldSave('storeReturn', mv.id, form, async held => {
+    if (held) { const fresh = await stHeldBook(form); if (fresh === 'saved') return ''; if (fresh) return fresh; }
+    return stReturnSave(mv, v, held ? form : '');
+  });
+  if (!err) lineHoldDraftDone(SO_DRAFTS, form);
+  return err;
+}
+/** Writes one acceptance step. `rec0` is the record as the dialog opened on it. With a `form` (the hold is on): the record is read again, the figures are
+ *  checked against what is STILL to settle there, and it is written only if nobody wrote it in between. '' when saved, else the sentence to show. */
+async function soAcceptWrite(r, rec0, f, form) {
+  const key = soKey(r.key), path = 'pt_storeAccept/' + key, cut = r.kind === 'cut', recorded = r.recorded != null ? r.recorded : r.qty, u = r.unit;
+  let base = rec0;
+  if (form) {
+    try { base = (await ptGetFresh(path)) || null; } catch (e) { console.warn('[store hold] could not read ' + path + ' before saving:', e); return stHeldWhy(e); }
+    if (base && (base.log || []).some(x => x && x.form === form)) { stAccPut(key, base); renderFab(); return ''; }   // an earlier press of Save got through
+    const left = soPending(recorded, base);
+    if (f.a + f.rt + f.rj > left + 0.001) {
+      if (base) stAccPut(key, base);
+      renderFab();
+      return 'Not saved — somebody else settled part of this delivery meanwhile: ' + nf(left) + ' ' + u + ' is still to settle. Check the list and try again.';
+    }
+  }
+  const at = new Date().toISOString();
+  const rec = Object.assign({}, base || {}, { key: r.key, kind: r.kind, orderNo: r.order, ref: r.ref, item: r.material, unit: u, recorded, from: r.from,
+    accepted: soRound(soAccepted(base) + f.a), returned: soRound(soReturned(base) + f.rt), rejected: soRound(soRejected(base) + f.rj), note: f.note || (base && base.note) || '', by: ME.email || '', at,
+    log: ((base && base.log) || []).concat([Object.assign({ at, by: ME.email || '', accepted: f.a, returned: f.rt, rejected: f.rj, note: f.note }, form ? { form } : {})]) });
+  delete rec.counted; delete rec.short; delete rec.damaged;
+  rec.status = soAccStatus(rec, recorded);
+  try {
+    if (form) { if (await ptCas(path, base, rec)) return 'Not saved — somebody else saved this ' + (cut ? 'cutting' : 'delivery') + ' at the same moment. Press Save again.'; }
+    else await ptPut(path, rec);
+  } catch (e) { return 'Not saved: ' + (e.message || e); }
+  stAccPut(key, rec);
+  renderFab();
+  return '';
 }
 function soViewOpen(r) {
   const a = r.acc || {};
@@ -634,20 +701,15 @@ function soFabricIssue(pre) {
     saveLabel: 'Issue',
     onSave: async v => {
       const z = rowMode ? sel : cloth.find(x => x.key === v.cloth); if (!z) return 'Pick the printed cloth.';
+      /* ONE NUMBER RULE (switch lineHold) */
+      if (lineHoldOn()) { const numErr = ptNumErr(v.qty, 'Metres to issue', 'm'); if (numErr) return numErr; }
       const qty = parseFloat(v.qty), to = String(v.to || '').trim(), art = String(v.article || '').trim(), ordSku = String(v.order || '');
       if (!isFinite(qty) || qty <= 0) return 'How many metres?';
       if (!to) return 'Who is it issued to?';
       const arts = soArticlesFor(z.fabric, z.colour);
       if (Object.keys(arts).length && !art) return 'Pick the article it is made into.';
       if (art && soOrdersFor(arts[art] || []).length && !ordSku) return 'Pick the order it is for (only the open orders of ' + art + ' are listed).';
-      /* NOT MORE THAN THE ORDER TAKES (Ravi, 29 Nov: "jitna fabric us order me lage usase jyada issue n ho pay") */
-      const line = ordSku ? soOrdersFor(arts[art] || []).find(l => l.orderNo + '|' + l.sku === ordSku) : null, left = line ? soLeftM(line) : null;
-      if (left != null && qty > left + 0.005) return line.pcs <= 0 ? 'Nothing is left to make on ' + line.orderNo + ' (' + line.sku + '), so it needs no more cloth.' : left <= 0.005 ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed).'
-        : 'Only ' + nf(left) + ' m more is needed for ' + line.orderNo + ' (' + nf(line.pcs) + ' pcs need ' + nf(line.need) + ' m; ' + nf(Math.round((line.need - left) * 100) / 100) + ' m is already issued).';
-      const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
-      if (qty > have + 0.001) return 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.';
-      const ord = ordSku.split('|')[0], remark = ['Fabric issue', art ? 'for ' + art : '', ord, 'to ' + to, String(v.note || '').trim()].filter(Boolean).join(' · ');
-      const err = await stSave({ kind: 'OUT', unit: 'm', fabric: z.fabric, colour: z.colour || '', qty, date: attToday(), remark, orderNo: ord, forSku: ordSku.split('|')[1] || '', article: art, issuedTo: to });
+      const err = await soIssueSave(z, { qty, to, art, ordSku, arts, note: String(v.note || '').trim() });
       if (err) return err;
       renderFab();
       return '';
@@ -675,6 +737,28 @@ function soFabricIssue(pre) {
   };
   articles();
   if (body) body.addEventListener('change', e => { if (e.target && e.target.id === 'ptf_cloth') articles(); else if (e.target && e.target.id === 'ptf_article') orders(); else if (e.target && e.target.id === 'ptf_order') qtyHint(); });
+}
+/** What stops a Fabric issue of `f.qty` m of cloth `z`: more than the order takes, or more than the shelf holds. '' when it may go. Reads STORE.rows, so with the hold on it is the fresh book. */
+function soIssueWhy(z, f) {
+  /* NOT MORE THAN THE ORDER TAKES (Ravi, 29 Nov: "jitna fabric us order me lage usase jyada issue n ho pay") */
+  const line = f.ordSku ? soOrdersFor(f.arts[f.art] || []).find(l => l.orderNo + '|' + l.sku === f.ordSku) : null, left = line ? soLeftM(line) : null;
+  if (left != null && f.qty > left + 0.005) return line.pcs <= 0 ? 'Nothing is left to make on ' + line.orderNo + ' (' + line.sku + '), so it needs no more cloth.' : left <= 0.005 ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed).'
+    : 'Only ' + nf(left) + ' m more is needed for ' + line.orderNo + ' (' + nf(line.pcs) + ' pcs need ' + nf(line.need) + ' m; ' + nf(Math.round((line.need - left) * 100) / 100) + ' m is already issued).';
+  const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
+  return f.qty > have + 0.001 ? 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.' : '';
+}
+/** Writes the store's OUT entry of a Fabric issue. With an `id` (the hold is on): the store book is read again first and the checks are made on it, so what another PC
+ *  issued a moment ago is counted; the entry is written under `id`, so a second press of Save never writes a second one. '' when saved, else the sentence to show. */
+async function soIssueWrite(z, f, id) {
+  if (id) {
+    const fresh = await stHeldBook(id);
+    if (fresh === 'saved') return '';
+    if (fresh) return fresh;
+  }
+  const why = soIssueWhy(z, f);
+  if (why) { if (id) renderFab(); return why; }
+  const ord = f.ordSku.split('|')[0], remark = ['Fabric issue', f.art ? 'for ' + f.art : '', ord, 'to ' + f.to, f.note].filter(Boolean).join(' · ');
+  return stSave({ id: id || undefined, kind: 'OUT', unit: 'm', fabric: z.fabric, colour: z.colour || '', qty: f.qty, date: attToday(), remark, orderNo: ord, forSku: f.ordSku.split('|')[1] || '', article: f.art, issuedTo: f.to });
 }
 async function soAct(kind, key, act) {
   const r = soFind(kind, key); if (!r) return soSay('That row is not on the list any more - press Refresh.');

@@ -172,7 +172,7 @@ t(G1.G.stCutHeld('AMZ-1', 'RPC2') === 0 && G1.G.stCutHeld('TEST-1', 'RPC1') === 
 /* ---- wiring (source checks) ---- */
 t(!/data-so-go="(custom|issue)"|soListIssue|soListKrecv|soIssue|Issue to karigar<|Custom order issue</.test(src) && !/soKpi[(]'(Ready to issue|Out with karigars|Issued today)'/.test(src) && src.includes("if (tab === 'jobwork') { stJwEmbed(); return true; }"), 'the Job Work tab shows only the old Job Work pane: no cards, list, buttons or toolbar of ours');
 t(/kind: 'OUT', unit: 'm'/.test(src) && /Only ' \+ nf\(have\)/.test(src) && /soOrdersFor\(/.test(src), 'Fabric issue writes the store OUT entry, offers only the article\'s open orders and refuses more than the shelf holds');
-t(/ptPut\('pt_storeAccept\/'/.test(src) && /Write why it is returned, so/.test(src) && /more than the/.test(src), 'acceptance saves pt_storeAccept, needs a reason to return and refuses more than is left');
+t(/'pt_storeAccept\/' \+ key/.test(src) && /await ptPut\(path, rec\)/.test(src) && /Write why it is returned, so/.test(src) && /more than the/.test(src), 'acceptance saves pt_storeAccept, needs a reason to return and refuses more than is left');
 t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to another screen');
 
 /* ---- tolerant fabric names, fabric SKUs, article matching, one-row issue (30 Nov) ---- */

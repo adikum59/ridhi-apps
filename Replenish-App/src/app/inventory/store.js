@@ -493,7 +493,7 @@ async function stSave(rec) {
   const qty = parseFloat(rec.qty);
   if (!isFinite(qty) || (kind !== 'ADJUST' && qty <= 0)) return unit === 'pcs' ? 'How many pieces?' : 'How many metres?';
   if (kind === 'ADJUST' && qty === 0) return 'A correction of nothing is not a correction.';
-  const row = { id: 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, unit, qty,
+  const row = { id: rec.id || 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, unit, qty,
     sku: '', fabric: '', colour: String(rec.colour || '').trim(), date: String(rec.date || '').trim() || attToday(),
     remark: String(rec.remark || '').trim(), by: ME.email, at: new Date().toISOString() };
   /* A Fabric issue names the order line it is for (29 Nov): Cutting Data shows the cloth against that line. */
@@ -540,7 +540,19 @@ function stEntryOpen(pre) {
     ],
     memory: 'storeEntry',  // my previous entry in grey (core/form-memory.js)
     saveLabel: 'Save entry',
-    onSave: async v => { const err = await stSave(v); if (!err) renderFab(); return err; },
+    onSave: async v => {
+      /* ONE NUMBER, DATE AND BIG-FIGURE RULE (switch lineHold): a correction may be minus; nothing else caps this figure, so a big one is asked about */
+      if (lineHoldOn()) {
+        const u = v.unit === 'm' ? 'm' : 'pcs', why = (v.kind === 'ADJUST' ? '' : ptNumErr(v.qty, 'How many', u)) || ptDateErr(v.date, 'Date', 'done');
+        if (why) return why;
+        const big = ptNumBig(Math.abs(parseFloat(v.qty)), 'How many', u);
+        if (big && !confirm(big)) return 'Not saved — change the figure, then save.';
+      }
+      const id = lineHoldOn() ? lineHoldDraftId(SO_DRAFTS, 'st_', v) : '';
+      const err = await stSave(id ? Object.assign({}, v, { id }) : v);
+      if (!err) { if (id) lineHoldDraftDone(SO_DRAFTS, id); renderFab(); }
+      return err;
+    },
   });
 }
 
@@ -725,16 +737,18 @@ function stReturnLeft(mv) {
   const done = (STORE.rows || []).filter(r => r && r.kind === 'RETURN' && r.ref === mv.id).reduce((a, r) => a + (+r.qty || 0), 0);
   return Math.round(Math.max(0, mv.qty - done) * 100) / 100;
 }
-async function stReturnSave(mv, rec) {
+async function stReturnSave(mv, rec, id) {
   if (!ptCanEdit()) return PT_NO_EDIT;
   if (!mv || mv.src !== 'printer') return 'Only goods received from a printer can be returned to it.';
   const qty = parseFloat(rec.qty), left = stReturnLeft(mv);
+  /* ONE NUMBER RULE and ONE DATE RULE (switch lineHold): the same words as every other form */
+  if (lineHoldOn()) { const numErr = ptNumErr(rec.qty, 'How many go back', mv.unit === 'pcs' ? 'pcs' : 'm') || ptDateErr(rec.date, 'Return date', 'done'); if (numErr) return numErr; }
   if (!isFinite(qty) || qty <= 0) return mv.unit === 'pcs' ? 'How many pieces go back?' : 'How many metres go back?';
   if (mv.unit === 'pcs' && Math.round(qty) !== qty) return 'Pieces have to be a whole number.';
   if (qty > left + 1e-9) return `Only ${nf(left)} ${mv.unit === 'pcs' ? 'pcs' : 'm'} of this receipt can still go back (the rest is returned already).`;
   const reason = String(rec.reason || '').trim();
   if (!reason) return 'Say why it goes back (rejected, wrong colour, damaged ...).';
-  const row = { id: 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: 'RETURN', unit: mv.unit, qty,
+  const row = { id: id || 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind: 'RETURN', unit: mv.unit, qty,
     sku: mv.sku || '', fabric: mv.fabric || '', colour: mv.colour || '', printer: mv.printer || '', printerCode: mv.printerCode || '', challan: mv.challan || '',
     orderNo: mv.orderNo || '', ref: mv.id, reason, date: String(rec.date || '').trim() || attToday(), remark: '', by: ME.email, at: new Date().toISOString() };
   try { await ptPut('pt_storeLedger/' + row.id, row); }
@@ -759,7 +773,8 @@ function stReturnOpen(id) {
       { key: 'date', label: 'Date', type: 'date', value: attToday() },
     ],
     saveLabel: 'Return to printer',
-    onSave: async v => { const err = await stReturnSave(mv, v); if (!err) { renderFab(); setTimeout(backToEntries, 0); } return err; },
+    /* TWO PCs, ONE STORE (switch lineHold; store-ops.js): the receipt is held, the store book read again, and how much can still go back worked out on that fresh book */
+    onSave: async v => { const err = await stReturnHeld(mv, v); if (!err) { renderFab(); setTimeout(backToEntries, 0); } return err; },
     onCancel: backToEntries,
   });
 }
