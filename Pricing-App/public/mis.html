@@ -75,6 +75,22 @@ table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:
 .st .a{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#64748b}.st .b{font-size:17px;font-weight:700;margin:1px 0}.st .c{font-size:11.5px;color:#64748b;white-space:nowrap}
 .st .u{height:3px;border-radius:2px;background:#eef1f5;margin-top:7px;overflow:hidden}.st .u i{display:block;height:100%;width:0;border-radius:2px;transition:width .9s cubic-bezier(.2,.7,.2,1)}
 .st.on{background:#1c2434;border-color:#1c2434;color:#fff}.st.on .a,.st.on .c{color:#cbd2dc}.st.fut{opacity:.55;cursor:default}.st.fut:hover{transform:none;box-shadow:none}
+/* sharp text everywhere: one font, crisp rendering, charts never stretched (see the chart code) */
+body{text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 1,"cv11" 1}
+svg text{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif!important;text-rendering:geometricPrecision}
+/* month rows (Is every month beating last year?) */
+.mrows{display:flex;flex-direction:column;gap:3px;margin-top:4px}
+.mr{display:grid;grid-template-columns:46px 1fr 92px 58px;align-items:center;gap:10px;padding:3px 4px;border-radius:8px;font-size:12.5px;animation:stin .4s ease both;animation-delay:calc(var(--i)*30ms)}
+.mr:hover{background:#f6f7fb}.mr.cur{background:#f3f6fd}
+.mr .mn{color:#475569;font-weight:600;line-height:1.05}.mr .mn small{display:block;font-size:9.5px;font-weight:500;color:#94a3b8}
+.mr .mt{position:relative;height:12px;background:#f1f3f7;border-radius:6px}
+.mr .mt .ty{position:absolute;left:0;top:0;bottom:0;width:0;background:#4867b5;border-radius:6px;transition:width .9s cubic-bezier(.2,.7,.2,1)}
+.mr .mt .hf{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:repeating-linear-gradient(135deg,#c9d4ee 0 4px,#e6e9fb 4px 8px)}
+.mr .mt .lyk{position:absolute;top:-3px;bottom:-3px;width:2.5px;margin-left:-1px;background:#1c2434;border-radius:2px}
+.mr .mv{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05}.mr .mv small{display:block;font-size:10px;font-weight:500;color:#94a3b8}
+.mp{justify-self:end;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap}.mp.ok{background:#e7f6ee;color:#3a8a61}.mp.bad{background:#fdecea;color:#b9493e}.mp.n{background:#f1f3f7;color:#64748b}
+.mleg{display:flex;gap:14px;font-size:11.5px;color:#64748b;margin-top:8px}.mleg i{display:inline-block;width:14px;height:8px;border-radius:4px;margin-right:5px;vertical-align:0}
+.mleg i.ty{background:#4867b5}.mleg i.lyk{width:3px;height:12px;background:#1c2434;vertical-align:-2px}.mleg i.hf{background:repeating-linear-gradient(135deg,#c9d4ee 0 3px,#e6e9fb 3px 6px)}
 .evp{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;white-space:nowrap}
 .take{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;margin-top:16px}.take .card{flex-direction:row;gap:14px;align-items:flex-start}
 .take ul{margin:4px 0 0;padding-left:18px;line-height:1.7;font-size:13px}.take .bigi{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
@@ -158,7 +174,7 @@ body{background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-seri
   <div class="card c4" data-tab="all"><div class="hd"><div><h2>Sales mix</h2><div class="s"><span class="pname"></span> · which brand and channel the sales came from</div></div></div><div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:200px"><svg id="pie" viewBox="0 0 42 42" width="210" height="210"></svg></div><div id="pieL"></div></div>
   <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Daily sales</h2><div class="s" id="dS">last 30 days</div></div></div><div style="position:relative;flex:1;min-height:170px"><svg id="dl" style="width:100%;height:100%;display:block"></svg><div class="tip" id="tip2"></div></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">This year</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#d0923a">Goal</span></div><div class="ins"><div class="ri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div id="dIns"></div></div></div>
 
-  <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Is every month beating last year?</h2><div class="s" id="mbS">each month this year, with last year behind it</div></div></div><div style="position:relative;flex:1;min-height:240px"><svg id="mb" style="width:100%;height:260px;display:block"></svg><div class="tip" id="tip"></div></div></div>
+  <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Is every month beating last year?</h2><div class="s" id="mbS">each month this year, with last year behind it</div></div></div><div id="mb" class="mrows"></div><div class="mleg"><span><i class="ty"></i>This year</span><span><i class="lyk"></i>Last year</span><span><i class="hf"></i>Heading for</span></div></div>
 
   <div class="card c4" data-tab="all ads amazon"><div class="hd"><div><h2>Ads by type</h2><div class="s"><span class="pname"></span> · sales each $1 of ads brought back</div></div></div><div id="adsB"></div><table id="ads" style="margin-top:auto"></table></div>
   <div class="card c4" data-tab="all"><div class="hd"><div><h2>Today by the hour</h2><div class="s" id="tdS"></div></div></div><div style="flex:1;min-height:170px"><svg id="hr" style="width:100%;height:100%;display:block"></svg></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">Today</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#8ccbb0">Last week</span><span style="--c:#d0923a">Goal</span></div></div>
@@ -328,19 +344,17 @@ function draw(){
   // One bar per month: this year solid, LAST YEAR as a wide pale bar behind it — so the gap is what you see — and the growth
   // written on top in words a founder reads at a glance. The month still running shows sold-so-far + a dotted "heading for".
   const cur=M[12],dIn=+T.slice(8),dAll=+endOf(mon,1).slice(8),proj=cur[1]/Math.max(1,dIn-(hourPT()<12?1:0)+.0001)*dAll;
-  const W=900,H=200,top=34,mx=Math.max(...M.map(r=>Math.max(r[1],r[2])),proj)*1.08||1,slot=(W-10)/M.length,yy=v=>top+H-v/mx*H;let s='';
-  [.5,1].forEach(f=>s+=`<line x1=0 x2=${W} y1=${yy(mx*f)} y2=${yy(mx*f)} stroke="#f0f1f4"/><text x=2 y=${yy(mx*f)-3} font-size=10 fill="#b0b6c0">${m(mx*f)}</text>`);
-  M.forEach((r,i)=>{const cx=5+slot*i+slot/2,bw=slot*.46,gw=slot*.7,g=gr(r[1],r[2]),last=i==12;
-   if(r[2])s+=`<rect x=${cx-gw/2} y=${yy(r[2])} width=${gw} height=${top+H-yy(r[2])} rx=5 fill="#e9c98d" opacity=".45"><title>${r[0]} last year: ${m(r[2])}</title></rect>`;
-   if(last&&proj>r[1])s+=`<rect x=${cx-bw/2} y=${yy(proj)} width=${bw} height=${top+H-yy(proj)} rx=5 fill="none" stroke="#4867b5" stroke-dasharray="3 3" opacity=".7"><title>${r[0]} heading for ${m(proj)}</title></rect>`;
-   s+=`<rect x=${cx-bw/2} y=${yy(r[1])} width=${bw} height=${top+H-yy(r[1])} rx=5 fill="#4867b5"><title>${r[0]}: ${m(r[1])}${last?' so far':''} · last year ${m(r[2])}</title></rect>`;
-   const lab=isFinite(g)?(g>=0?'+':'')+Math.round(g*100)+'%':'new';
-   s+=`<text x=${cx} y=${yy(Math.max(r[1],r[2],last?proj:0))-6} text-anchor=middle font-size=11 font-weight=700 fill="${!isFinite(g)?'#9aa4b5':g>=0?'#3f9a6b':'#cf5a4e'}">${lab}</text>`;
-   s+=`<text x=${cx} y=${top+H+16} text-anchor=middle font-size=11 fill="${last?'#1c2434':'#64748b'}" font-weight="${last?700:400}">${r[0]}</text>`;
-   if(last)s+=`<text x=${cx} y=${top+H+29} text-anchor=middle font-size=9.5 fill="#9aa4b5">so far</text>`});
-  s+=`<g font-size=11 fill="#64748b"><rect x=0 y=0 width=10 height=10 rx=2 fill="#4867b5"/><text x=15 y=9>This year</text><rect x=82 y=0 width=14 height=10 rx=2 fill="#e9c98d" opacity=".45"/><text x=101 y=9>Last year (behind)</text><rect x=216 y=0 width=10 height=10 rx=2 fill="none" stroke="#4867b5" stroke-dasharray="2 2"/><text x=231 y=9>Heading for</text></g>`;
-  const sv=$('mb');sv.setAttribute('viewBox',`0 0 ${W} ${top+H+34}`);sv.setAttribute('preserveAspectRatio','none');sv.innerHTML=s;
-  const full=M.slice(0,12).filter(r=>r[2]>0),beat=full.filter(r=>r[1]>=r[2]).length,best=M.slice(0,12).reduce((a,r)=>r[1]>a[1]?r:a),t12=M.slice(0,12).reduce((a,r)=>a+r[1],0),l12=M.slice(0,12).reduce((a,r)=>a+r[2],0);
+  // One ROW per month, newest at the top: month · bar (this year) with a dark tick where last year was · amount · growth pill.
+  // A month whose last year was tiny (under 10% of this year: Shopify's first weeks) says "new", not "+4603%".
+  const mx=Math.max(...M.map(r=>Math.max(r[1],r[2])),proj)||1;
+  $('mb').innerHTML=M.slice().reverse().map((r,i)=>{const last=i==0,g=gr(r[1],r[2]),tiny=!r[2]||r[2]<r[1]*.1;
+   const pillH=tiny?'<span class="mp n">new</span>':`<span class="mp ${g>=0?'ok':'bad'}">${g>=0?'▲':'▼'} ${Math.abs(Math.round(g*100))}%</span>`;
+   return`<div class="mr ${last?'cur':''}" style="--i:${i}" title="${r[0]}: ${m(r[1])}${last?' so far, heading for '+m(proj):''} · last year ${m(r[2])}">
+    <span class="mn">${r[0]}${last?'<small>so far</small>':''}</span>
+    <span class="mt">${last&&proj>r[1]?`<i class="hf" style="width:${proj/mx*100}%"></i>`:''}<i class="ty" data-w="${r[1]/mx*100}"></i>${r[2]?`<b class="lyk" style="left:${r[2]/mx*100}%"></b>`:''}</span>
+    <span class="mv">${m(r[1])}${last&&proj>r[1]?`<small>→ ${m(proj)}</small>`:''}</span>${pillH}</div>`}).join('');
+  requestAnimationFrame(()=>requestAnimationFrame(()=>$('mb').querySelectorAll('.mt .ty').forEach(x=>x.style.width=x.dataset.w+'%')));
+  const full=M.slice(0,12).filter(r=>r[2]>=r[1]*.1),beat=full.filter(r=>r[1]>=r[2]).length,best=M.slice(0,12).reduce((a,r)=>r[1]>a[1]?r:a),t12=M.slice(0,12).reduce((a,r)=>a+r[1],0),l12=M.slice(0,12).reduce((a,r)=>a+r[2],0);
   $('mbS').innerHTML=full.length?`<b class="${beat==full.length?'up':''}">${beat} of ${full.length}</b> months beat last year · best <b>${best[0]} ${m(best[1])}</b> · 12 months ${m(t12)} <b class="${t12>=l12?'up':'dn'}">${isFinite(gr(t12,l12))?(gr(t12,l12)>=0?'+':'')+Math.round(gr(t12,l12)*100)+'%':''}</b> · ${cur[0]} heading for <b>${m(proj)}</b>`:`no sales last year to compare · ${cur[0]} heading for <b>${m(proj)}</b>`}
  // ---- goals: progress bars ----
  { const G=[['Today',T,T,lt.s,lt.w,lt.h/24],['This month',mon,endOf(mon,1)],['This quarter',qtr,endOf(qtr,3)],['This year',yr,T.slice(0,5)+'12-31']].map(g=>{if(g[0]=='Today')return[g[0],tNow,g[3]*2,g[4]*2,g[5],g[3]];const act=sum(g[1],T).s,now=lySum(g[1],T).s,all=sumLY(g[1],g[2]).s;return[g[0],act,now*2,all*2,all?now/all:0,now]});
@@ -369,13 +383,14 @@ function draw(){
   $('adsB').innerHTML=R.map(r=>{const ro=r[2]/r[1];return`<div class="pb"><div class="t"><span><b>${r[0]}</b> <span class="s">· spend ${m(r[1])} · sales ${m(r[2])}</span></span><b class="${ro>=3?'up':ro>=2?'':'dn'}">${ro.toFixed(1)}×</b></div><div class="trk"><i style="width:${ro/mx*100}%;background:${r[3]}"></i></div></div>`}).join('');
   if(R.length&&PER!='day')$('ads').innerHTML=`<tr><th>${PL}</th><th>Spend</th><th>Ad sales</th><th>ROAS</th><th>TACoS</th></tr><tr><td><b>Total</b></td><td><b>${m(ts)}</b></td><td><b>${m(tv)}</b></td><td><b>${ts?(tv/ts).toFixed(1)+'×':'—'}</b></td><td><b>${pc(s7?ts/s7:NaN)}</b></td></tr>`}
  // ---- daily line ----
- { const CW=R.chart,P=CW.map(d=>[d,sum(d,d).s,d===T?lyToday().s:sumLY(d,d).s]),W=800,H=190,mx=Math.max(...P.map(p=>Math.max(p[1],p[2]*2)))*1.08||1,x=i=>34+i*(W-34)/(P.length-1),yy=v=>H-v/mx*H+8,cv=k=>P.map((p,i)=>(i?'L':'M')+x(i).toFixed(1)+','+yy(k(p)).toFixed(1)).join(' ');
+ { const CW=R.chart,P=CW.map(d=>[d,sum(d,d).s,d===T?lyToday().s:sumLY(d,d).s]),BX=chartBox('dl',150),W=BX.W,H=BX.H,mx=Math.max(...P.map(p=>Math.max(p[1],p[2]*2)))*1.08||1,x=i=>34+i*(W-34)/(P.length-1),yy=v=>H-v/mx*H+8,cv=k=>P.map((p,i)=>(i?'L':'M')+x(i).toFixed(1)+','+yy(k(p)).toFixed(1)).join(' ');
   let s=[0,.5,1].map(f=>`<line x1=34 x2=${W} y1=${yy(mx*f)} y2=${yy(mx*f)} stroke="#eef1f5"/><text x=0 y=${yy(mx*f)+3} font-size=10 fill="#9aa4b5">${m(mx*f)}</text>`).join('');
   s+=`<path d="${cv(p=>p[1])} L${W},${H+8} L34,${H+8} Z" fill="rgba(72,103,181,.08)"/><path d="${cv(p=>p[2]*2)}" fill=none stroke="#d0923a" stroke-width=1.5 stroke-dasharray="5 4"/><path d="${cv(p=>p[2])}" fill=none stroke="#e6dcc8" stroke-width=2 /><path d="${cv(p=>p[1])}" fill=none stroke="#4867b5" stroke-width=2.8 stroke-linejoin=round />`;
   { const i0=P.findIndex(p=>p[0]>=PA),i1=P.length-1-[...P].reverse().findIndex(p=>p[0]<=PE);if(i0>=0&&i1>=i0){const hw=(W-34)/Math.max(1,P.length-1)/2;s=`<rect x=${x(i0)-hw} y=0 width=${x(i1)-x(i0)+2*hw} height=${H+8} fill="#eef2ff" rx=6 /><text x=${x(i0)-hw+6} y=14 font-size=11 font-weight=700 fill="#4867b5">${PL}</text>`+s}}
   const stp=Math.max(1,Math.ceil(P.length/7));P.forEach((p,i)=>{if(i%stp==0&&P.length-1-i>stp/2||i==P.length-1)s+=`<text x=${x(i)} y=${H+24} text-anchor=middle font-size=10.5 fill="#64748b">${new Date(p[0]+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric'})}</text>`});
   s+=`<line id="hl" y1=0 y2=${H+8} stroke="#1c2434" stroke-dasharray="3 3" style="display:none"/><circle id="hcc" r=4.5 fill="#4867b5" stroke="#fff" stroke-width=2 style="display:none"/>`;
-  const sv=$('dl');sv.setAttribute('viewBox',`0 0 ${W} ${H+30}`);sv.setAttribute('preserveAspectRatio','none');sv.innerHTML=s;
+  // drawn at the card's real width, never stretched: text stays sharp
+  const sv=$('dl');sv.setAttribute('viewBox',`0 0 ${W} ${H+30}`);sv.removeAttribute('preserveAspectRatio');sv.style.height=(H+30)+'px';sv.innerHTML=s;
   const hit=P.filter(p=>p[1]>=p[2]*2).length,t=P.reduce((a,p)=>a+p[1],0),l=P.reduce((a,p)=>a+p[2],0);
   { const best=P.reduce((a,p)=>p[1]>a[1]?p:a),wk=[0,0,0,0,0,0,0],wn=[0,0,0,0,0,0,0];P.forEach(p=>{const d=new Date(p[0]+'T12:00:00Z').getUTCDay();wk[d]+=p[1];wn[d]++});const avg=wk.map((v,i)=>wn[i]?v/wn[i]:0),bd=avg.indexOf(Math.max(...avg));
    $('dIns').innerHTML=`<b>Best day</b> ${new Date(best[0]+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})} at ${m(best[1])}. <b>${['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'][bd]}</b> sell the most on average (${m(avg[bd])}).`}$('dS').innerHTML=`${R.chartLabel} · ${m(t)} · <b class="${t>=l?'up':'dn'}">${isFinite(gr(t,l))?(gr(t,l)>=0?'+':'')+Math.round(gr(t,l)*100)+'%':''}</b> vs last year · goal hit on ${hit} of ${P.length} days`;
@@ -393,12 +408,12 @@ function draw(){
   const lg=v=>Math.log10(Math.max(1,v)),mx=lg(a7.i)||1;
   $('fn').innerHTML=CH=='shopify'?'<div class="s">Shopify has no Amazon ads — pick All or Amazon.</div>':st.map((s,i)=>`<div style="display:grid;grid-template-columns:110px 1fr 130px;gap:10px;align-items:center"><div><b>${s[0]}</b></div><div class="trk" style="height:22px;border-radius:7px"><i style="width:${Math.max(6,(i==3?lg(a7.s):lg(s[1]))/mx*100)}%;background:${s[3]};border-radius:7px"></i></div><div style="text-align:right"><b style="font-size:15px">${i==3?m(s[1]):nn(s[1])}</b><div class="s">${s[2]}</div></div></div>`).join('')}
  // ---- today by hour ----
- { const cum=k=>{const a=Array(24).fill(0);BRS().forEach(b=>CHS().forEach(c=>((((PD.hours||{})[b]||{})[c]||{})[k]||[]).forEach(x=>a[+x[0]]+= +x[3]||0)));let r=0;return a.map(v=>r+=v)},now=cum('now'),l=cum('ly'),lw=cum('lw'),hh=lt.h,W=600,H=170,mx=Math.max(...l.map(v=>v*2),...lw,...now)*1.05||1,x=i=>34+i*(W-34)/23,yy=v=>H-v/mx*H+8,P=a=>a.map((v,i)=>x(i)+','+yy(v)).join(' ');
+ { const cum=k=>{const a=Array(24).fill(0);BRS().forEach(b=>CHS().forEach(c=>((((PD.hours||{})[b]||{})[c]||{})[k]||[]).forEach(x=>a[+x[0]]+= +x[3]||0)));let r=0;return a.map(v=>r+=v)},now=cum('now'),l=cum('ly'),lw=cum('lw'),hh=lt.h,BX=chartBox('hr',150),W=BX.W,H=BX.H,mx=Math.max(...l.map(v=>v*2),...lw,...now)*1.05||1,x=i=>34+i*(W-34)/23,yy=v=>H-v/mx*H+8,P=a=>a.map((v,i)=>x(i)+','+yy(v)).join(' ');
   let s=[0,.5,1].map(f=>`<line x1=34 x2=${W} y1=${yy(mx*f)} y2=${yy(mx*f)} stroke="#eef1f5"/><text x=0 y=${yy(mx*f)+3} font-size=10 fill="#9aa4b5">${m(mx*f)}</text>`).join('');
   s+=`<polyline fill=none stroke="#d0923a" stroke-width=1.4 stroke-dasharray="5 4" points="${P(l.map(v=>v*2))}"/><polyline fill=none stroke="#e6dcc8" stroke-width=2 points="${P(l)}"/><polyline fill=none stroke="#8ccbb0" stroke-width=2 points="${P(lw)}"/>`;
   s+=`<polygon points="${x(0)},${H+8} ${P(now.slice(0,hh+1))} ${x(hh)},${H+8}" fill="rgba(72,103,181,.10)"/><polyline fill=none stroke="#4867b5" stroke-width=2.8 points="${P(now.slice(0,hh+1))}"/><circle cx=${x(hh)} cy=${yy(now[hh])} r=4.5 fill="#4867b5" stroke="#fff" stroke-width=2 />`;
-  [0,6,12,18,23].forEach((i,k)=>s+=`<text x=${x(i)} y=${H+24} text-anchor=middle font-size=10.5 fill="#64748b">${['12am','6am','12pm','6pm','11pm'][k]}</text>`);
-  const sv=$('hr');sv.setAttribute('viewBox',`0 0 ${W} ${H+30}`);sv.setAttribute('preserveAspectRatio','none');sv.innerHTML=s;
+  [0,6,12,18,23].forEach((i,k)=>s+=`<text x=${x(i)} y=${H+24} text-anchor=${k==0?'start':k==4?'end':'middle'} font-size=11 fill="#64748b">${['12am','6am','12pm','6pm','11pm'][k]}</text>`);
+  const sv=$('hr');sv.setAttribute('viewBox',`0 0 ${W} ${H+30}`);sv.removeAttribute('preserveAspectRatio');sv.style.height=(H+30)+'px';sv.innerHTML=s;
   $('tdS').innerHTML=`<b style="color:#1c2434">${m(now[hh])}</b> so far · last year same hour ${m(l[hh])} · day goal ${m(l[23]*2)}`}
  // ---- shopify ----
  { // Shopify's own breakdown is per whole day, so it runs to yesterday (today's arrives with tonight's read)
@@ -438,6 +453,10 @@ let CH_USER='all';
 $('nav').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('nav').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));TAB=b.dataset.t;
  const forced=TAB=='amazon'?'amazon':TAB=='shop'?'shopify':null;CH=forced||CH_USER;$('chn').value=CH;$('chn').disabled=!!forced;if(PD)draw();else applyTab();window.scrollTo({top:0,behavior:'smooth'})});
 $('brd').onchange=e=>{BR=e.target.value;if(PD)draw()};$('chn').onchange=e=>{CH=CH_USER=e.target.value;if(PD)draw()};
+// The chart's real size: as wide as its card, as tall as the space the card has left (so no empty gap below it)
+function chartBox(id,minH){const sv=$(id),p=sv.parentElement;sv.style.height='0px';const r=p.getBoundingClientRect();return{W:Math.max(320,Math.round(r.width)||600),H:Math.max(minH,Math.min(420,Math.round(r.height)-30))}}
+// charts are drawn at their real width: redraw when the window changes size (debounced)
+{let rt=0,lw=innerWidth;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(PD&&Math.abs(innerWidth-lw)>20){lw=innerWidth;draw()}},250)})}
 // mis.html#stock opens the Stock tab (the calm page links here)
 {const h=location.hash.slice(1),b=h&&document.querySelector('#nav [data-t="'+h+'"]');if(b)b.click()}
 /* ---------- MIS feeds (sellora.mis_data, filled hourly by selloraMisTick) ----------
