@@ -46,7 +46,10 @@ export interface Amazon {
 export class SpApi implements Amazon {
   calls = 0;
   private last = 0;
-  constructor(private cred: LwaCred, private gapMs = 550, private host = SP_HOST) {}
+  private cred: LwaCred;
+  private gapMs: number;
+  private host: string;
+  constructor(cred: LwaCred, gapMs = 550, host = SP_HOST) { this.cred = cred; this.gapMs = gapMs; this.host = host; }
 
   async get<T = any>(what: string, path: string, query: Record<string, string> = {}): Promise<T> {
     const wait = this.last + this.gapMs - Date.now();
