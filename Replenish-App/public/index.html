@@ -7957,7 +7957,7 @@ const APX = { on: false, hidden: new Set() };
 /** Is the feature on for this PC? localStorage wins ('1' on, '0' off); else the default, plus the test link and localhost. */
 function apxSwitchOn() {
   try { const v = localStorage.getItem('pageParts'); if (v === '1') return true; if (v === '0') return false; } catch (e) { /* storage blocked: use the default */ }
-  const testLink = typeof window !== 'undefined' && (!!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
+  const testLink = typeof window !== 'undefined' && ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
   return APX_DEFAULT || testLink;
 }
 
@@ -19103,8 +19103,8 @@ function lineHoldDraftDone(drafts, id) { drafts.forEach((d, k) => { if (d.id ===
  */
 const MIR_LIVE = false;
 const MIR = {
-  on: typeof window !== 'undefined' && (MIR_LIVE || !!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
-  early: typeof window !== 'undefined' && !window.__TEST_ERP,      // sent with the save itself (not on the test ERP: saving is off there)
+  on: typeof window !== 'undefined' && (MIR_LIVE || (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
+  early: typeof window !== 'undefined' && !(typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live'),      // sent with the save itself (not on the test ERP: saving is off there)
   url: 'https://eaklutqgopejtnxacamd.supabase.co',          // ERP TEST in Mumbai
   key: 'sb_publishable_ybYG7Y1iAZerulnwWREWaw_EzubVDPT',   // its publishable key (made for browsers; opens only the doors)
   store: 'r1.mirror.queue', q: [], busy: false, timer: null, refused: false, sent: 0, lastError: '',
@@ -42349,7 +42349,7 @@ const CDK_FORM = ['cwSku', 'cwOrd', 'cwPcs', 'cwFabric', 'cwDate', 'cwUsed', 'cw
 function cdkSwitchOn() {
   try { const v = localStorage.getItem('cuttingDesk'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Cutting Desk: this browser blocks saved settings, so the switch uses its default.'); }
-  const testLink = typeof window !== 'undefined' && (!!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
+  const testLink = typeof window !== 'undefined' && ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
   const branchLink = typeof baseOnPreview === 'function' && baseOnPreview();
   return CDK_DEFAULT || testLink || branchLink;
 }
@@ -72743,7 +72743,7 @@ const SHP_HOLD_TRIES = 3;
 const FGI_FBA_BY_LIST = 'FBA lists are on: tick the SKUs on Finished Goods and press Make FBA list — stock goes to FBA only that way.';
 
 /** Is this the test website? */
-const shpOnTestSite = () => typeof window !== 'undefined' && !!window.__TEST_ERP;
+const shpOnTestSite = () => (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 
 /** Is the hold on for this PC? localStorage wins ('1' on, '0' off), else the default:
  *  on for the test website, off elsewhere. */
@@ -73212,7 +73212,7 @@ function fgaOn() {
   if (!shpHoldOn()) return false;
   try { const v = localStorage.getItem('storeAlloc'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('India store shares: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 }
 
 const FGA_NO_LIST = { packed: 0, lanes: [0, 0, 0] };   // a SKU on no FBA list
@@ -73312,7 +73312,7 @@ function fgaAskedAt() {
  *  only; not from the test website, which must not set the live backend working by itself. Never throws. */
 async function fgaAskFresh() {
   if (!replFull() || Date.now() - fgaAskedAt() < FGA_ASK_EVERY_MS) return;
-  if (typeof window !== 'undefined' && window.__TEST_ERP) return console.warn('India store shares: the FBA need is old; the test website does not ask for fresh Amazon figures by itself.');
+  if ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live')) return console.warn('India store shares: the FBA need is old; the test website does not ask for fresh Amazon figures by itself.');
   FGA_ASKED_AT = Date.now();
   try { localStorage.setItem(FGA_ASKED_KEY, String(FGA_ASKED_AT)); } catch (e) { console.warn('India store shares: the time of this ask is remembered by this tab only.'); }
   try { await prGet({ inv: 'run', job: 'refresh', brand: 'all', by: ME.email || '' }); }
@@ -74291,7 +74291,7 @@ function fblOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('fbaList'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('FBA lists: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 }
 /** Why this person cannot work on FBA lists here, or ''. */
 const fblBlocked = () => (!fblOn() ? FBL_OFF : (fbaCan() ? '' : FBL_NOT_TEAM));
@@ -75363,7 +75363,7 @@ function fgtOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('fgTabs'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Finished Goods tabs: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 }
 const fgtShown = () => fgtOn() && !ME.fgAccOnly;
 const fgtStockTab = () => fgtShown() && FGTAB.tab === 'stock';
@@ -75396,7 +75396,7 @@ function fgtTabFor(view) {
 
 function fgtDrawSwitch() {
   const box = $('fgtSwitch'); if (!box) return;
-  const offered = typeof window !== 'undefined' && !!window.__TEST_ERP && fgaOn() && !ME.fgAccOnly;
+  const offered = (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') && fgaOn() && !ME.fgAccOnly;
   box.classList.toggle('hide', !offered);
   const page = fgtOn() ? '1' : '0';
   box.querySelectorAll('[data-fgtpage]').forEach(b => {
@@ -92110,7 +92110,7 @@ if ($('secShopify') && $('paneShop') && typeof $('paneShop').after === 'function
  * Remove this file (and its line in ORDER, and the 3 lines in core/auth.js) and nothing of it is left.
  */
 const ASH = {
-  on: typeof window !== 'undefined' && (!!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
+  on: typeof window !== 'undefined' && ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)),
   url: 'https://eaklutqgopejtnxacamd.supabase.co',          // ERP TEST in MUMBAI (10 Nov; the Singapore one was koxcyzwwbrptauplblpe)
   key: 'sb_publishable_ybYG7Y1iAZerulnwWREWaw_EzubVDPT',   // its publishable key (made for browsers; opens only the shadow doors)
 };

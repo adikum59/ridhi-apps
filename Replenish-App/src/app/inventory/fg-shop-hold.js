@@ -39,7 +39,7 @@ const SHP_HOLD_TRIES = 3;
 const FGI_FBA_BY_LIST = 'FBA lists are on: tick the SKUs on Finished Goods and press Make FBA list — stock goes to FBA only that way.';
 
 /** Is this the test website? */
-const shpOnTestSite = () => typeof window !== 'undefined' && !!window.__TEST_ERP;
+const shpOnTestSite = () => (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 
 /** Is the hold on for this PC? localStorage wins ('1' on, '0' off), else the default:
  *  on for the test website, off elsewhere. */

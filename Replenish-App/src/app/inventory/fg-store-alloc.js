@@ -49,7 +49,7 @@ function fgaOn() {
   if (!shpHoldOn()) return false;
   try { const v = localStorage.getItem('storeAlloc'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('India store shares: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 }
 
 const FGA_NO_LIST = { packed: 0, lanes: [0, 0, 0] };   // a SKU on no FBA list
@@ -149,7 +149,7 @@ function fgaAskedAt() {
  *  only; not from the test website, which must not set the live backend working by itself. Never throws. */
 async function fgaAskFresh() {
   if (!replFull() || Date.now() - fgaAskedAt() < FGA_ASK_EVERY_MS) return;
-  if (typeof window !== 'undefined' && window.__TEST_ERP) return console.warn('India store shares: the FBA need is old; the test website does not ask for fresh Amazon figures by itself.');
+  if ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live')) return console.warn('India store shares: the FBA need is old; the test website does not ask for fresh Amazon figures by itself.');
   FGA_ASKED_AT = Date.now();
   try { localStorage.setItem(FGA_ASKED_KEY, String(FGA_ASKED_AT)); } catch (e) { console.warn('India store shares: the time of this ask is remembered by this tab only.'); }
   try { await prGet({ inv: 'run', job: 'refresh', brand: 'all', by: ME.email || '' }); }

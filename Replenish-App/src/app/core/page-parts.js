@@ -142,7 +142,7 @@ const APX = { on: false, hidden: new Set() };
 /** Is the feature on for this PC? localStorage wins ('1' on, '0' off); else the default, plus the test link and localhost. */
 function apxSwitchOn() {
   try { const v = localStorage.getItem('pageParts'); if (v === '1') return true; if (v === '0') return false; } catch (e) { /* storage blocked: use the default */ }
-  const testLink = typeof window !== 'undefined' && (!!window.__TEST_ERP || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
+  const testLink = typeof window !== 'undefined' && ((typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live') || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname));
   return APX_DEFAULT || testLink;
 }
 

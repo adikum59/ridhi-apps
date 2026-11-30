@@ -59,7 +59,7 @@ function fblOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('fbaList'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('FBA lists: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 }
 /** Why this person cannot work on FBA lists here, or ''. */
 const fblBlocked = () => (!fblOn() ? FBL_OFF : (fbaCan() ? '' : FBL_NOT_TEAM));
