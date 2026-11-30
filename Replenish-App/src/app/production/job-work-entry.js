@@ -511,20 +511,32 @@ function bdMatFill() {
   const notes = [];
 
   if (isZip) {
-    $('bwZipName').textContent = zip && zip.what ? zip.what : 'Zippers';
-    if (!$('bwZip').dataset.typed) $('bwZip').value = zip && zip.qty != null ? zip.qty : '';
+    /* ZIPPERS ARE LOCKED TO THE PIECES (Ravi, 29 Nov: "jitne pcs banenge utni hi zip issue ho, auto lock ho jaye, aur kis size ka zip dena hai wo batay"):
+     * when the master row says which zipper (chain length) and how many a piece takes, the box holds pieces × zips per piece and cannot be typed over,
+     * and it names the size to hand over. Only a zip SKU with no chain length keeps a typed box, because nothing says what to give. */
+    const zipLocked = !!(zip && zip.what && zip.qty != null);
+    $('bwZipName').textContent = zipLocked ? zip.what + ' ×' : 'Zippers';
+    if (zipLocked) { $('bwZip').dataset.typed = ''; $('bwZip').value = zip.qty; }
+    else if (!$('bwZip').dataset.typed) $('bwZip').value = zip && zip.qty != null ? zip.qty : '';
+    $('bwZip').readOnly = zipLocked;
+    $('bwZip').title = zipLocked ? 'Locked: one zipper size per piece, so the count is always the pieces issued × zips per piece.' : 'How many zippers go with this issue.';
     if (zip && zip.why) notes.push('⚠ ' + zip.why + ' — type how many went');
     else if (zip) {
       if (zip.have != null) notes.push('shelf ' + nf(zip.have));
-      if (zip.missing) notes.push('not on the accessories list yet — it will be added on save');
-      const typed = parseFloat($('bwZip').value);
-      if ($('bwZip').dataset.typed && isFinite(typed) && typed !== zip.qty)
-        notes.push('worked out ' + nf(zip.qty) + ', you have typed ' + nf(typed));
+      /* THE GATE, SHOWN WHILE TYPING: no zipper on the shelf, no pieces issued (ptZipCheck also stops the save). */
+      const zGate = pcs > 0 ? ptZipCheck(sku, pcs, null) : '';
+      if (zGate) notes.push('⚠ ' + zGate);
+      else if (zip.missing) notes.push('⚠ this zipper is not on the accessories list — cannot be issued');
     }
   }
 
   if (isRuf) {
     const fabs = cutFabrics();
+    /* THE RUFFLE IS LOCKED TOO WHEN THE MASTER KNOWS IT: the fabric and the metres per piece come from the SKU row, else its recipe, else the old rule;
+     * the box holds pieces × metres per piece. A ruffle SKU nothing describes keeps typed boxes, so it can still be issued. */
+    const rufLocked = !!(ruf && ruf.what && ruf.qty != null);
+    if (rufLocked) { $('bwRufFab').dataset.typed = ''; $('bwRuf').dataset.typed = ''; }
+    $('bwRufFab').disabled = rufLocked; $('bwRuf').readOnly = rufLocked;
     const want = $('bwRufFab').dataset.typed ? $('bwRufFab').value : (ruf && ruf.what) || '';
     $('bwRufFab').innerHTML = '<option value="">— Ruffle fabric —</option>'
       + fabs.map(f => `<option value="${esc(f)}"${f === want ? ' selected' : ''}>${esc(f)}</option>`).join('')
@@ -532,7 +544,7 @@ function bdMatFill() {
     $('bwRufFab').value = want;
     if (!$('bwRuf').dataset.typed) $('bwRuf').value = ruf && ruf.qty != null ? ruf.qty : '';
     if (ruf && ruf.why) notes.push('no ruffle rule for this subtype and size — type the fabric and the metres, or set the rule under Masters → Ruffle fabric');
-    else if (ruf) notes.push(nf(ruf.per) + ' m a piece by the rule');
+    else if (ruf) notes.push(nf(ruf.per) + ' m a piece · comes off the fabric stock on save');
   }
 
   $('bwMatNote').textContent = notes.join(' · ');

@@ -18,6 +18,12 @@
 !/.github/
 !/meera-router/
 !/meera/
+# Sellora's own backend (Firebase Functions → Supabase schema sellora), Ravi 21 Nov 2026
+!/Sellora-Backend/
+# Flowmerce's sync backend (Firebase Functions → Supabase schema flowmerce), Ravi 24 Nov 2026
+!/Flowmerce-Sync/
+# R-one's own backend, replacing Apps Script one job at a time (Firebase Functions → Supabase schema backend), 24 Nov 2026
+!/Backend/
 
 # Firebase's local deploy cache, and anything installed.
 .firebase/
@@ -39,6 +45,10 @@ firebase-debug.log
 # Built copy of Replenish-App/public (node tests/build-dist.js); never edited by hand
 Replenish-App/dist/
 !/Backup-Script/
+# Monday/Thursday company report mail and Tuesday/Friday printer delay mail (Apps Script), Ravi 17-19 Nov 2026
+!/Report-Mail/
+# The ERP database (Supabase): every function, rule and table as SQL. Copied from migration/sql on 27 Nov 2026.
+!/ERP-DB/
 # Lighter local builds (node Replenish-App/tests/build-dist-opt.js [app folder]); for trying out, never deployed
 Replenish-App/dist-opt/
 Pricing-App/dist-opt/

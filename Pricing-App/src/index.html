@@ -15,6 +15,11 @@
      Caslon Text for one thing only, the name on the sign-in screen. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Libre+Caslon+Text:wght@400&display=swap">
 <link rel="apple-touch-icon" href="/logo.png">
+<!-- The "By product" report on Live vs Last Year, shared with live.html (public/products.js). Bump ?v= when it changes:
+     .js files are served with an hour's cache. -->
+<script src="/products.js?v=3" defer></script>
+<!-- Live vs Last Year's figures from Sellora's own backend (Supabase sellora.page_data), shared with live.html. Ravi 21 Nov 2026. -->
+<script src="/live-data.js?v=2" defer></script>
 <style>
 <!--@include styles.css-->
 </style>
@@ -128,12 +133,13 @@
       <button id="tabLhist" class="nav">Listing History</button></div>
     </div></div>
 
-    <div class="navwrap"><button class="navgrp" id="grpAds" type="button" aria-controls="secAds" data-grp="ads" data-tabs="trends,weekly,ppcn,st,ngram,plc,ppch,deals">
+    <div class="navwrap"><button class="navgrp" id="grpAds" type="button" aria-controls="secAds" data-grp="ads" data-tabs="trends,weekly,ppcn,yoy,st,ngram,plc,ppch,deals">
       <span class="caret">&#9656;</span> Advertising</button>
     <div class="navsec" id="secAds">
       <button id="tabTrends" class="nav">Overview</button>
       <button id="tabWeekly" class="nav">PPC &amp; Organic</button>
       <button id="tabPpcn" class="nav">Product Performance</button>
+      <button id="tabYoy" class="nav">Live vs Last Year</button>
       <button id="tabSt" class="nav">Search Term Analysis</button>
       <button id="tabNgram" class="nav">N-Gram Analysis</button>
       <button id="tabPlc" class="nav">Placement</button>
@@ -1600,6 +1606,200 @@
       </div>
     </details>
   </div><!-- /paneTrends -->
+
+  <!-- ============ Live vs Last Year (sales/live-yoy.js) ============
+       The Prime Day tracker made general: any day, by the hour, against the matching day last year — live from
+       Amazon's Sales API through the backend (Pricing-API/SalesLive.gs). In the Advertising menu; comes with PPC & Organic or Sales Dashboard (TAB_INHERIT). -->
+  <div id="paneYoy" class="hide">
+    <div class="toolbar sa-gap-12 sa-sd-head">
+      <span id="yoyMsg" class="muted"></span>
+      <div class="yoy-ctl">
+        <input id="yoyDay" type="date" class="sa-date-sm" title="The day to look at (Pacific time, Amazon.com's day)">
+        <select id="yoyMode" title="Which day last year to compare with">
+          <option value="weekday">Same weekday last year</option>
+          <option value="date">Same date last year</option>
+        </select>
+        <button id="yoyRefresh" class="ghost sa-btn-sm" title="Ask Amazon again now. It also re-reads every 5 minutes while this screen is open on today.">Refresh</button>
+      </div>
+      <!-- The period (Ravi, 2026-11-20: "day, week, month, quarterly and year"): Day = today by the hour, as before; the
+           others = that period to date against the same period last year, from the nightly history (?live=hist) plus today. -->
+      <div class="sd-toggle" id="yoyPeriod" title="Today by the hour, or a period to date against the same period last year">
+        <button data-p="day" class="on">Today</button>
+        <button data-p="yesterday">Yesterday</button>
+        <button data-p="week" title="Sunday to Saturday">Week</button>
+        <button data-p="month">Month</button>
+        <button data-p="quarter">Quarter</button>
+        <button data-p="year">Year</button>
+        <button data-p="events">Events</button>
+        <button data-p="products" title="Month by month per ASIN or SKU since January 2025, with uploaded ad reports">By product</button>
+      </div>
+      <!-- Which month or financial quarter (Apr–Mar year), shown for Month and Quarter (yoyFillPick). -->
+      <select id="yoyPick" hidden title="Which month or quarter"></select>
+      <!-- Which channel to show (Ravi, 2026-11-20: "a toggle at top which shows Shopify and Amazon"). Remembered per browser. -->
+      <div class="sd-toggle" id="yoyChan" title="Show Amazon, Shopify, or both with the all-channels totals">
+        <button data-v="both" class="on">Amazon + Shopify</button>
+        <button data-v="amz">Amazon</button>
+        <button data-v="shop">Shopify</button>
+      </div>
+      <div class="sd-toggle" id="yoyBrand">
+        <button data-ch="ALL" class="on">Ridhi + CPC</button>
+        <button data-ch="SP">Ridhi</button>
+        <button data-ch="CPC">CPC</button>
+      </div>
+    </div>
+
+    <!-- Three framed sections (Ravi, 2026-11-20: "Shopify highlighted in Shopify colours and Amazon in Amazon's … formal and
+         simple"): the Overview of both channels first, then Amazon (its cards and charts, unchanged inside), then Shopify.
+         Shopify's store opened in January 2026, so its "last year" is $0 and is shown as such. -->
+    <p class="yoy-pnote" id="yoyPnote"></p>
+    <!-- Events (Ravi, 2026-11-20): one card per Amazon shopping event — what it is, and how we did (yoyRenderEvents). -->
+    <div class="yoy-events" id="yoyEvents"></div>
+    <!-- By product (Ravi, 2026-11-20): month by month per ASIN / SKU since Jan 2025, drawn by public/products.js (shared with
+         live.html); ad reports for old months are uploaded here (yoyRenderProducts). -->
+    <div class="yoy-prod" id="yoyProd"></div>
+    <!-- LAYOUT A (Ravi, 2026-11-20: "every section has everything, easy to read"): Total, Amazon and Shopify each have the same
+         parts in the same order — four sales numbers, four ad numbers, the hour-by-hour chart beside a Today / comparison table —
+         and the bigger charts under "Show more". Figures this layout does not show sit in the hidden holder at the end. -->
+    <p class="yoy-cmp yoy-dayonly" id="yoyCmp"></p>
+    <div data-chan="all" class="yoy-sec">
+    <div class="yoy-sec-h"><span class="yoy-sec-tag">Total</span><span class="yoy-sec-sub" id="yoyAllNote">Amazon + Shopify</span></div>
+    <div class="sd-kpis yoy-kpis yoy-ponly" id="yoyPAll"></div>
+    <div class="sd-kpis yoy-kpis yoy-k4">
+      <div class="sd-card sd-b-indigo"><div class="lbl">Sales today</div><div class="val" id="yoyAllSales">—</div><div class="sub" id="yoyAllSalesSub">—</div></div>
+      <div class="sd-card sd-b-orange" title="Both channels against the same weekday last year, by the same time. Shopify counts as $0 last year: the store opened in January 2026.">
+        <div class="lbl">vs last year</div><div class="val" id="yoyAllVsLy">—</div><div class="sub" id="yoyAllVsLySub">—</div></div>
+      <div class="sd-card sd-b-teal"><div class="lbl">vs last week</div><div class="val" id="yoyAllVsLw">—</div><div class="sub" id="yoyAllVsLwSub">—</div></div>
+      <div class="sd-card yoy-b-spend" title="All ad spend (Amazon + Meta), and TACoS = that ÷ all sales (Amazon + Shopify). Lower is better.">
+        <div class="lbl">Ad spend · TACoS</div><div class="val" id="yoyAllSpend">—</div><div class="sub" id="yoyAllSpendSub">—</div></div>
+    </div>
+    <div class="yoy-splitrow"><span>Channel split</span><span class="yoy-split" aria-hidden="true"><i id="yoySplitAmz"></i><i id="yoySplitShop"></i></span><span id="yoyAllAmzSub">—</span></div>
+    </div>
+
+    <div data-chan="amz" class="yoy-sec">
+    <div class="yoy-sec-h"><span class="yoy-sec-tag">Amazon</span><span class="yoy-sec-sub">Sales API and Ads API · <span id="yoySalesNote"></span></span></div>
+    <div class="sd-kpis yoy-kpis yoy-ponly" id="yoyPAmz"></div>
+    <div class="sd-kpis yoy-kpis yoy-k4">
+      <div class="sd-card sd-b-cyan"><div class="lbl" id="yoyTodayLbl">Sales today</div><div class="val" id="yoyToday">—</div><div class="sub" id="yoyTodaySub">—</div></div>
+      <div class="sd-card sd-b-orange"><div class="lbl">vs last year</div><div class="val" id="yoyVsLy">—</div><div class="sub" id="yoyVsLySub">—</div></div>
+      <div class="sd-card sd-b-teal"><div class="lbl">vs last week</div><div class="val" id="yoyVsLw">—</div><div class="sub" id="yoyVsLwSub">—</div></div>
+      <div class="sd-card sd-b-indigo" title="Today so far, scaled by how much of last year's day was still to come at this hour.">
+        <div class="lbl">Pace for the day</div><div class="val" id="yoyPace">—</div><div class="sub" id="yoyPaceSub">—</div></div>
+    </div>
+    <div class="sd-kpis yoy-kpis yoy-k4">
+      <div class="sd-card yoy-b-spend" title="Spend on Sponsored Products, Brands and Display today, from Amazon's ad reports. It runs behind the sales figures. Underneath: yesterday and the last 7 days.">
+        <div class="lbl">Ad spend</div><div class="val" id="yoyAdSpend">—</div><div class="sub" id="yoyAdSpendSub">—</div></div>
+      <div class="sd-card yoy-b-tacos" title="TACoS = ad spend ÷ ALL Amazon sales today. Lower is better.">
+        <div class="lbl">TACoS</div><div class="val" id="yoyTacos">—</div><div class="sub" id="yoyTacosSub">—</div></div>
+      <div class="sd-card yoy-b-acos" title="ACoS = ad spend ÷ the sales Amazon credits to the ads (7-day for Products, 14-day for Brands and Display, as in the Ads console). ROAS is the other way round.">
+        <div class="lbl">ACoS · ROAS</div><div class="val" id="yoyAcos">—</div><div class="sub" id="yoyAcosSub">—</div></div>
+      <div class="sd-card yoy-b-adsales" title="Sales Amazon credits to the ads (Products, Brands and Display), and their share of all sales.">
+        <div class="lbl">Ad sales</div><div class="val" id="yoyAdSales">—</div><div class="sub" id="yoyAdSalesSub">—</div></div>
+    </div>
+    <p class="yoy-rownote" id="yoyAdsNote"></p>
+    <div class="yoy-two">
+      <div class="sd-panel">
+        <h2 class="sd-h2">Hour by hour</h2>
+        <div class="yoy-legend"><span><i style="background:var(--yoy-now)"></i><b id="yoyLgNow">Today</b></span><span><i style="background:var(--yoy-ly)"></i><b id="yoyLgLy">Last year</b></span><span><i class="yoy-dash"></i><b id="yoyLgLw">Last week</b></span></div>
+        <div class="yoy-chart" id="yoyHours"></div>
+      </div>
+      <div class="sd-panel yoy-tcard" id="yoyAmzTbl"></div>
+    </div>
+    <details class="yoy-more"><summary>Show more · running total, day by day, every hour</summary>
+    <div class="sd-panel">
+      <h2 class="sd-h2">Running total</h2>
+      <div class="yoy-chart" id="yoyCum"></div>
+    </div>
+
+    <div class="sd-panel">
+      <div class="toolbar sa-gap-12 mb-12">
+        <h2 class="sd-h2 sa-flush">Amazon · day by day</h2>
+        <input id="yoyFrom" type="date" class="sa-date-sm" title="First day of the run (Pacific)">
+        <span class="muted sa-fs-14">to</span>
+        <input id="yoyTo" type="date" class="sa-date-sm" title="Last day of the run (Pacific). Days still to come show last year only.">
+      </div>
+      <div class="sd-stats" id="yoyRangeStats">
+        <div class="sd-stat"><div class="lbl" id="yoyRsNowLbl">This year, days done</div><div class="val" id="yoyRsNow">—</div><div class="yoy-note" id="yoyRsNowSub"></div></div>
+        <div class="sd-stat"><div class="lbl">Last year, same days</div><div class="val" id="yoyRsLy">—</div><div class="yoy-note" id="yoyRsLySub"></div></div>
+        <div class="sd-stat"><div class="lbl">Change</div><div class="val" id="yoyRsChg">—</div><div class="yoy-note" id="yoyRsChgSub"></div></div>
+        <div class="sd-stat"><div class="lbl">Last year, whole run</div><div class="val" id="yoyRsLyAll">—</div><div class="yoy-note" id="yoyRsLyAllSub"></div></div>
+      </div>
+      <div class="yoy-legend" style="margin-top:12px"><span><i style="background:var(--yoy-now)"></i>This year</span><span><i style="background:var(--yoy-ly)"></i><b id="yoyLgRange">Last year, lined up by weekday</b></span><span><i class="yoy-ev"></i>Black Friday / Cyber Monday</span></div>
+      <div class="yoy-chart" id="yoyDays"></div>
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Show the days</summary><div id="yoyRangeTable" class="sa-scroll-x"></div></details>
+    </div>
+
+    <div class="sd-panel">
+      <details><summary class="sd-h2" style="cursor:pointer">Show the numbers</summary><div id="yoyTable" class="sa-scroll-x"></div></details>
+      <div class="yoy-note">Source: Amazon Sales API (order metrics) per brand — every order placed on Amazon.com, pending ones included,
+        by Pacific hour. Sales are what buyers were charged for the items. Last year's figures are kept for six hours; today is asked fresh.</div>
+    </div>
+    </details>
+    </div>
+
+    <!-- Shopify (Ravi, 2026-11-20): the brand's own store by PACIFIC hour, so it lines up with Amazon. The store opened in
+         January 2026, so "last year" is $0 and the change is shown in dollars; last week and four weeks ago are like for like.
+         Meta switches on when its token is set. -->
+    <div data-chan="shop" class="yoy-sec">
+    <div class="yoy-sec-h"><span class="yoy-sec-tag">Shopify</span><span class="yoy-sec-sub" id="yoyShopNote">Shopify Admin API · Pacific day</span></div>
+    <div class="sd-kpis yoy-kpis yoy-ponly" id="yoyPShop"></div>
+    <!-- Shopify's own Total sales breakdown (Ravi, 21 Nov 2026) — the day or period on view; drawn by yoyRenderBreakdown. -->
+    <div class="yoy-bdrow" id="yoyShopBd"></div>
+    <div class="sd-kpis yoy-kpis yoy-k4">
+      <div class="sd-card sd-b-cyan" title="The brand's Shopify store today, Pacific day (the same day as the Amazon figures). Line-item sales, no shipping or tax.">
+        <div class="lbl">Sales today</div><div class="val" id="yoyShToday">—</div><div class="sub" id="yoyShTodaySub">—</div></div>
+      <div class="sd-card sd-b-orange" title="The same weekday last year. The store opened in January 2026, so last year is $0.">
+        <div class="lbl">vs last year</div><div class="val" id="yoyShVsLy">—</div><div class="sub" id="yoyShVsLySub">—</div></div>
+      <div class="sd-card sd-b-teal"><div class="lbl">vs last week</div><div class="val" id="yoyShVsLw">—</div><div class="sub" id="yoyShVsLwSub">—</div></div>
+      <div class="sd-card sd-b-purple" title="The same weekday four weeks ago, by the same time.">
+        <div class="lbl">vs 4 weeks ago</div><div class="val" id="yoySh4w">—</div><div class="sub" id="yoySh4wSub">—</div></div>
+    </div>
+    <div class="sd-kpis yoy-kpis yoy-k4">
+      <div class="sd-card yoy-b-spend" title="Meta (Facebook + Instagram) ad spend today, from the Meta Marketing API. About 15 minutes behind, in the ad account's own timezone.">
+        <div class="lbl">Meta spend</div><div class="val" id="yoyMetaSpend">—</div><div class="sub" id="yoyMetaSpendSub">—</div></div>
+      <div class="sd-card yoy-b-tacos" title="Meta spend ÷ Shopify sales: the store's own TACoS. Lower is better.">
+        <div class="lbl">Shopify TACoS</div><div class="val" id="yoyShTacos">—</div><div class="sub" id="yoyShTacosSub">—</div></div>
+      <div class="sd-card yoy-b-acos" title="Shopify sales ÷ Meta spend (how many dollars of store sales each Meta dollar comes with), and what Meta itself counts as purchases.">
+        <div class="lbl">Meta ROAS</div><div class="val" id="yoyMetaRoas">—</div><div class="sub" id="yoyMetaRoasSub">—</div></div>
+      <div class="sd-card sd-b-pink"><div class="lbl">Average order</div><div class="val" id="yoyShAov">—</div><div class="sub" id="yoyShAovSub">—</div></div>
+    </div>
+    <div class="yoy-two">
+      <div class="sd-panel">
+        <h2 class="sd-h2">Hour by hour</h2>
+        <div class="yoy-legend"><span><i style="background:#5E8E3E"></i><b id="yoyShLgNow">Today</b></span><span><i style="background:#C3DE96"></i><b id="yoyShLgLw">Last week</b></span><span><i class="yoy-dash" style="border-color:#8A94A3"></i><b id="yoyShLg4w">4 weeks ago</b></span></div>
+        <div class="yoy-chart" id="yoyShHours"></div>
+      </div>
+      <div class="sd-panel yoy-tcard" id="yoyShTbl"></div>
+    </div>
+    <details class="yoy-more"><summary>Show more · running total</summary>
+      <div class="sd-panel">
+        <h2 class="sd-h2">Running total</h2>
+        <div class="yoy-chart" id="yoyShCum"></div>
+      </div>
+    </details>
+    </div>
+
+    <!-- Trend (Ravi, 2026-11-20: "add day by day and week by week"): the last 30 days or 26 weeks, each beside the same
+         weekday last year, for the brand and channels on view (yoyRenderTrend). Shown in every period but Events. -->
+    <div class="yoy-sec yoy-trend">
+    <div class="yoy-sec-h"><span class="yoy-sec-tag">Trend</span><span class="yoy-sec-sub" id="yoyTrendNote"></span>
+      <div class="sd-toggle" id="yoyTrendSeg" style="margin-left:auto"><button data-t="day" class="on">Day by day</button><button data-t="week">Week by week</button></div>
+    </div>
+    <div class="sd-kpis yoy-kpis yoy-k4 yoy-always" id="yoyTrendK"></div>
+    <div class="sd-panel yoy-always-b">
+      <div class="yoy-legend"><span><i style="background:var(--yoy-now)"></i>This year</span><span><i style="background:var(--yoy-ly)"></i>Last year, same weekday</span><span>paler bar = still running</span></div>
+      <div class="yoy-chart" id="yoyTrendChart"></div>
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Show the numbers</summary><div id="yoyTrendTable" class="sa-scroll-x"></div></details>
+    </div>
+    </div>
+
+    <!-- Figures layout A does not show as cards; the code still fills them, and the tables beside the charts carry them. -->
+    <div hidden>
+      <span id="yoyAllTacos"></span><span id="yoyAllTacosSub"></span><span id="yoyAllAmz"></span>
+      <span id="yoyLyDay"></span><span id="yoyLyDaySub"></span><span id="yoyAov"></span><span id="yoyAovSub"></span>
+      <span id="yoyOrganic"></span><span id="yoyOrganicSub"></span><span id="yoyClicks"></span><span id="yoyClicksSub"></span>
+      <span id="yoyShPace"></span><span id="yoyShPaceSub"></span>
+    </div>
+  </div>
 
   <!-- ============ Sales Dashboard ============ -->
   <!-- NUMBERS CHECK (21 Nov 2026, app/sales/sales-check.js): the rule book for every sales / ads / stock number, and the same number

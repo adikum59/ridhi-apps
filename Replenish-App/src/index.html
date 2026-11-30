@@ -125,6 +125,7 @@
     <div class="navsec" id="secPlan">
       <a id="tabRepl" class="nav" href="#repl">Replenishment</a>
       <a id="tabArticle" class="nav" href="#article">Article Review</a>
+      <a id="tabCtrend" class="nav" href="#ctrend">Colour Trend</a>
       <a id="tabTarget" class="nav" href="#target">Revenue Target</a>
       <a id="tabTop" class="nav" href="#top">Top ASIN Status</a>
       <a id="tabProd" class="nav" href="#prod">In Production</a>
@@ -269,6 +270,7 @@
             <option value="projman">✎ Manual projection</option>
           </select>
           <input id="rFilter" style="flex:1 1 150px;min-width:0" placeholder="Filter SKU / ASIN / product">
+          <button id="rNewLaunch" class="ghost" title="A size set for a new colour: what the same colour family sells, by size, in the launch months">New launch</button>
           <button id="rProj" class="ghost" title="Upload a month's projection from Excel (SKU + QTY)">Projection</button>
           <button id="rCsv" class="ghost">Export</button>
           <button id="rPo" class="ghost">Create PO from view</button>
@@ -300,6 +302,12 @@
             <option value="10">Forecast 10 months</option>
             <option value="11">Forecast 11 months</option>
             <option value="12">Forecast 12 months</option>
+          </select>
+          <select id="rSeason" style="flex:0 0 250px" title="Which projection to look at. Typed by hand: a Proj somebody typed wins, the rest is calculated. Hand-typed hidden: every Proj is calculated, the typed numbers are kept but not used on this screen. With season: each month's Proj follows last year's pattern for that SKU (last year's same month against last year over the days today's Avg/day comes from). Flat: Avg/day × days, every month the same.">
+            <option value="1">Proj: typed by hand, else season</option>
+            <option value="0">Proj: typed by hand, else flat</option>
+            <option value="s">Proj: season only (hand-typed hidden)</option>
+            <option value="f">Proj: flat only (hand-typed hidden)</option>
           </select>
           <select id="rSupply" style="flex:0 0 190px" title="Show, inside every forecast month, where that month's shortfall comes from: India stock, a batch already in production, or fresh production. Adds three columns per month.">
             <option value="1" selected>Supply columns: on</option>
@@ -348,6 +356,9 @@
 
     <!-- ============ Follow-ups (ongoing POs) ============ -->
     <!-- ====== Article Review: one row per SKU, article by article, with a Remark you can write ====== -->
+    <div id="paneCtrend" class="hide">
+      <div class="card"><style>.ct-tbl{border-collapse:collapse;font-size:13px;width:100%}.ct-tbl th{font-size:11.5px;color:#5B6475;text-align:left;padding:5px 6px;border-bottom:2px solid #E4E7EC;white-space:nowrap;position:sticky;top:0;background:#fff}.ct-tbl td{padding:5px 6px;border-bottom:1px solid #F1F3F6;white-space:nowrap}</style><div id="ctBody"></div></div>
+    </div>
     <div id="paneArticle" class="hide">
       <div class="card">
         <div class="toolbar">
@@ -1389,13 +1400,9 @@
       <div id="odKpis" class="jw-kpiwrap"></div>
       <div class="card" style="padding:12px 14px">
         <div class="toolbar">
-          <select id="odView" style="flex:0 0 235px" title="Shopify combined is where the work is done; the order book shows every platform; the three Demand reports are for printing and cloth.">
-            <option value="shopsku">Shopify / Online — by SKU, combined</option>
+          <select id="odView" style="flex:0 0 235px" title="The order book shows every platform; the boards (SHP, AMZ, B2B, SPY) are where each channel is worked.">
             <option value="book">Order book — pending</option>
             <option value="bookdone">Order book — complete &amp; handed over</option>
-            <option value="demand">Demand — printing &amp; cloth</option>
-            <option value="democol">Demand — by colour &amp; product</option>
-            <option value="demtot">Demand — fabric &amp; colour totals</option>
           </select>
           <select id="odOrd" style="flex:0 0 200px"><option value="">All orders</option></select>
           <select id="odArt" style="flex:0 0 150px"><option value="">All articles</option></select>

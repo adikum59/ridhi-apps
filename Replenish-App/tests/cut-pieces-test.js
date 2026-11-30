@@ -155,7 +155,7 @@ const rec = key => ((ctx.FLOW.dem[key] || {}).cutPc) || null;
   const w = { flowCpActive: () => ({ no: 'CP-1' }) };
   w.flowClothOver = () => "";   /* the cloth limit has its own tests (too-much-test) */
   vm.createContext(w);
-  vm.runInContext(slice(challan, 'async function flowChallanWrite(', '  let no = flowChallanNo(') + "return 'went';\n}\nglobalThis.W = flowChallanWrite;", w);
+  vm.runInContext(slice(challan, 'async function flowChallanWrite(', '  let no = await flowServerNo(flowChallanNo(') + "return 'went';\n}\nglobalThis.W = flowChallanWrite;", w);
   const line1 = { at: '', vendor: { name: 'V' }, lines: [{ key: 'k1', sku: 'MAT1' }] };
   ok('an ordinary challan refuses a line in Cut to size', /is in Cut to size/.test(await w.W(Object.assign({}, line1), {}, {})));
   ok('its own send goes through', (await w.W(Object.assign({}, line1), {}, { fromCut: 'CP-1' })) === 'went');

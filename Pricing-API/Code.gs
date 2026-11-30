@@ -1,4 +1,4 @@
-﻿/* ================================ PRICING-API — FILE MAP ================================
+/* ================================ PRICING-API — FILE MAP ================================
  * Until 2026-10-09 this backend was this one file of 7,584 lines. It is now split by topic, with
  * no line of code changed. All .gs files share ONE global scope, so a function in any file can
  * call a function in any other; nothing runs when a file loads except plain `var X = value`.
@@ -17,7 +17,6 @@
  *   SearchTerms.gs       search terms and targeting
  *   Shopify.gs           Shopify: store tokens, REST calls, orders, daily totals
  *   Mcf.gs               MCF: shipping a Shopify order out of FBA, "in progress" mark
- *   CreatorOrders.gs     Content Creators: Creator Setu's gift orders in (?creator=order), status back out (creator: report)
  *   OrderAudits.gs       audits of the Orders workbooks + editor checks
  *   Nightly.gs           the nightly pipeline
  *   WeeklyPpc.gs         Weekly PPC & Organic dashboard
@@ -165,6 +164,13 @@ function doGet(e) {
     if (p.daily === 'sales')   return json_(dailySalesChunk_(p.book, p.start, p.n, p.days));
     // The live top-up: today and the few days around it, read from the tail of each sheet.
     if (p.daily === 'recent')  return json_(dailyRecent_(p.days));
+    // Live vs Last Year: one brand's day by hour against the matching day last year, live from Amazon (SalesLive.gs).
+    if (p.live === 'yoy')      return json_(liveYoy_(p.brand, p.day, p.ly));
+    if (p.live === 'range')    return json_(liveRange_(p.brand, p.from, p.to, p.shift));
+    // Week / Month / Quarter / Year on that screen: the nightly history slice (SalesLive.gs liveHist_).
+    if (p.live === 'hist')     return json_(liveHist_(String(p.day || '')));
+    // By product: month by month per ASIN/SKU, and the uploaded ad reports (SalesLive.gs liveMonths_).
+    if (p.live === 'months')   return json_(liveMonths_());
     // Product photos for the deal planner, 20 ASINs a call.
     if (p.imgs)                { setBrand_(p.brand); return json_(lhImages_(p.imgs)); }
     // Parent ASIN per child ASIN, 20 a call — the Master Database fills its Parent ASIN column from this.
@@ -376,6 +382,12 @@ function doPost(e) {
     delete p.idToken;
 
     if (p.mail === 'po') return json_(mailPo_(p));
+    /* The boards' Report bucket by mail (MailPo.gs mailReport_, 23 Nov 2026): a signed-in person with rights only. */
+    if (p.mail === 'report') { var repWho = writerOf_(p.idToken); delete p.idToken;
+      return json_(repWho.email ? mailReport_(p, repWho) : { ok: false, error: 'Sign in again — the backend could not confirm who you are (' + repWho.why + ').' }); }
+    /* Old Ads console reports for the month-by-product report (SalesLive.gs liveAdsPut_ / liveAdsDrop_). */
+    if (p.lads === 'put') return json_(liveAdsPut_(p));
+    if (p.lads === 'drop') return json_(liveAdsDrop_(p));
     if (p.limg === 'patch') return json_(limgPatch_(p));
     if (p.lfix === 'patch') return json_(lfixPatch_(p));
     if (p.lcreate === 'put') return json_(lcreatePut_(p));   // Create Listing (ListingCreate.gs): a NEW SKU, Amazon's check first

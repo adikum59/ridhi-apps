@@ -15873,6 +15873,8 @@ console.log('\n== the store enters what actually went with the pieces ==');
       color: 'Sage', size: '24X24', isRuffle: true, packOf: '1' },
     { sku: 'ENT-PLAIN', brand: 'RBP', articleType: 'Napkin', subtype: 'Plain Napkin',
       color: 'Red', size: '18X18', packOf: '1' },
+    { sku: 'ENT-RUF2', brand: 'RBP', articleType: 'Pillow Cover', subtype: 'Ruffle Pillow Cover',
+      color: 'Blue', size: '18X18', isRuffle: true, ruffleFabric: 'Cambric', ruffleMeters: 0.4, packOf: '1' },
   ];
   A.setPTG(Object.assign({}, wasPTG, { mdb: MDB, masters: Object.assign({}, (wasPTG.masters || {}), {
     ruffleRule: [],
@@ -15902,16 +15904,29 @@ console.log('\n== the store enters what actually went with the pieces ==');
     /no ruffle rule/.test(els.bwMatNote.textContent), els.bwMatNote.textContent);
   ok('…offering the fabrics the master has', /Voil 92/.test(els.bwRufFab.innerHTML));
 
-  /* ---- what is typed wins, and is remembered ---- */
+  /* ---- the zipper count is locked to the pieces (Ravi, 29 Nov) ---- */
   fill('ENT-ZIP', 10);
+  ok('the zipper box is read-only once the master says which zipper', els.bwZip.readOnly === true && String(els.bwZip.value) === '20');
   els.bwZip.value = '15'; els.bwZip.dataset.typed = '1'; A.bdMatFill();
-  ok('a typed count is not overwritten', String(els.bwZip.value) === '15');
-  ok('…and the difference is said out loud', /worked out 20, you have typed 15/.test(els.bwMatNote.textContent),
-    els.bwMatNote.textContent);
+  ok('a typed count is put back: the zips always follow the pieces', String(els.bwZip.value) === '20' && !els.bwZip.dataset.typed);
   els.bwPcs.value = '11'; A.bdMatFill();
-  ok('correcting the piece count does not wipe what was typed', String(els.bwZip.value) === '15');
+  ok('correcting the piece count moves the zipper count with it', String(els.bwZip.value) === '22');
   fill('ENT-PLAIN', 5); fill('ENT-ZIP', 10);
-  ok('but changing the SKU does — another product takes other materials', String(els.bwZip.value) === '20');
+  ok('and changing the SKU gives the new product its own count', String(els.bwZip.value) === '20');
+  fill('ENT-ZIP', 60);
+  ok('pieces that need more zippers than the shelf has are refused out loud (shelf 100, need 120)',
+    /Cannot issue 120 zipper/.test(els.bwMatNote.textContent) && els.bwMatNote.className === 'err', els.bwMatNote.textContent);
+  fill('ENT-ZIP', 10);
+
+  /* ---- the ruffle is locked when the master knows it ---- */
+  fill('ENT-RUF2', 10);
+  ok('a ruffle with a fabric and metres on its master row fills both and locks them',
+    String(els.bwRuf.value) === '4' && els.bwRufFab.value === 'Cambric' && els.bwRuf.readOnly === true && els.bwRufFab.disabled === true,
+    els.bwRuf.value + ' / ' + els.bwRufFab.value);
+  els.bwRuf.value = '9'; els.bwRuf.dataset.typed = '1'; A.bdMatFill();
+  ok('typing over it does nothing: 0.4 m × 10 pieces', String(els.bwRuf.value) === '4');
+  fill('ENT-RUF', 4);
+  ok('a ruffle nothing describes stays typeable', els.bwRuf.readOnly === false && els.bwRufFab.disabled === false);
 
   /* ---- what reaches the entry ---- */
   fill('ENT-ZIP', 10);

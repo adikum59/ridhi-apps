@@ -37,7 +37,7 @@ function shpReadyLines() {
   }).filter(x => x.ready > 0).sort((a, b) => String(a.l.orderDate || '').localeCompare(String(b.l.orderDate || '')) || a.key.localeCompare(b.key));
 }
 /** The shipping team takes the goods: whoever works the Shopify tab, anybody who records production, an admin. */
-const shpCanReceive = () => !spIsVendor() && !!(ME.admin || ptCanEdit() || ME.shpAccOnly || (ME.tabs || []).indexOf('shopify') >= 0);
+const shpCanReceive = () => !spIsVendor() && !!(ME.admin || ptCanEdit() || ME.shpAccOnly || ME.shpBoardOnly || (ME.tabs || []).indexOf('shopify') >= 0);
 /** items: [{ orderNo, sku, qty }] — what arrived. More than a line still owes refuses the whole save (28 Nov: 9 of 8 was saved
  *  as 8 without a word). */
 async function shpReceive(items) {
