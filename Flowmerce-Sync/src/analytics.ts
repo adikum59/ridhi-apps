@@ -47,14 +47,14 @@ const withDay = (r: Row, c: Ctx, extra: Row): Row | null => {
 
 export const TABLES: Def[] = [
   { table: 'sq_sales_daily', required: true, chunkDays: 31, key: ['day', 'referrer_source'],
-    ql: (f, t) => q('sales', 'orders, gross_sales, discounts, returns, net_sales, shipping_charges, taxes, total_sales', 'day, referrer_source', f, t),
-    map: (r, c) => withDay(r, c, { referrer_source: txt(r.referrer_source), orders: int(r.orders), gross_sales: money(r.gross_sales), discounts: money(r.discounts),
+    ql: (f, t) => q('sales', 'orders, gross_sales, discounts, returns, net_sales, shipping_charges, taxes, total_sales', 'day, order_referrer_source', f, t),
+    map: (r, c) => withDay(r, c, { referrer_source: txt(r.order_referrer_source), orders: int(r.orders), gross_sales: money(r.gross_sales), discounts: money(r.discounts),
       returns: money(r.returns), net_sales: money(r.net_sales), shipping: money(r.shipping_charges), taxes: money(r.taxes), total_sales: money(r.total_sales), currency: c.currency }) },
 
   { table: 'sq_sessions_daily', required: true, chunkDays: 7, key: ['day', 'device', 'channel', 'country', 'region'],
     ql: (f, t) => q('sessions', 'sessions, bounce_rate, sessions_with_cart_additions, sessions_that_reached_checkout, sessions_that_completed_checkout',
-      'day, device_type, referrer_source, session_country, session_region', f, t),
-    map: (r, c) => withDay(r, c, { device: txt(r.device_type), channel: txt(r.referrer_source), country: txt(r.session_country), region: txt(r.session_region),
+      'day, session_device_type, referrer_source, session_country, session_region', f, t),
+    map: (r, c) => withDay(r, c, { device: txt(r.session_device_type), channel: txt(r.referrer_source), country: txt(r.session_country), region: txt(r.session_region),
       sessions: int(r.sessions), sessions_with_cart: int(r.sessions_with_cart_additions), sessions_reached_checkout: int(r.sessions_that_reached_checkout),
       sessions_completed_checkout: int(r.sessions_that_completed_checkout), bounce_rate: num(r.bounce_rate) }) },
 
@@ -64,9 +64,9 @@ export const TABLES: Def[] = [
       sessions_completed_checkout: int(r.sessions_that_completed_checkout) } : null; } },
 
   { table: 'sq_landing_page_daily', required: true, chunkDays: 3, key: ['day', 'page_path', 'page_type', 'channel', 'device'],
-    ql: (f, t) => q('sessions', 'sessions, bounce_rate, conversion_rate, sessions_with_cart_additions', 'day, landing_page_path, landing_page_type, referrer_source, device_type', f, t),
+    ql: (f, t) => q('sessions', 'sessions, bounce_rate, conversion_rate, sessions_with_cart_additions', 'day, landing_page_path, landing_page_type, referrer_source, session_device_type', f, t),
     map: (r, c) => { const s = int(r.sessions); return withDay(r, c, { page_path: txt(r.landing_page_path), page_type: txt(r.landing_page_type), channel: txt(r.referrer_source),
-      device: txt(r.device_type), sessions: s, bounce_rate: num(r.bounce_rate), conversion_rate: num(r.conversion_rate),
+      device: txt(r.session_device_type), sessions: s, bounce_rate: num(r.bounce_rate), conversion_rate: num(r.conversion_rate),
       add_to_cart_rate: s ? Math.round((int(r.sessions_with_cart_additions) ?? 0) / s * 10000) / 10000 : null, currency: c.currency }); } },
 
   { table: 'sq_product_sales_daily', required: true, chunkDays: 7, key: ['day', 'product_external_id'],
@@ -74,35 +74,39 @@ export const TABLES: Def[] = [
     map: (r, c) => { const id = txt(r.product_id); return id ? withDay(r, c, { product_external_id: id, gross_sales: money(r.gross_sales), discounts: money(r.discounts),
       returns: money(r.returns), net_sales: money(r.net_sales), items_sold: int(r.quantity_ordered), orders: int(r.orders), currency: c.currency }) : null; } },
 
-  { table: 'sq_product_sessions_daily', required: false, chunkDays: 7, key: ['day', 'product_external_id', 'device'],
-    ql: (f, t) => q('sessions', 'sessions, sessions_with_cart_additions, sessions_that_reached_checkout, sessions_that_completed_checkout', 'day, product_id, device_type', f, t),
-    map: (r, c) => { const id = txt(r.product_id); return id ? withDay(r, c, { product_external_id: id, device: txt(r.device_type), sessions: int(r.sessions),
-      sessions_with_cart: int(r.sessions_with_cart_additions), sessions_reached_checkout: int(r.sessions_that_reached_checkout),
-      sessions_completed_checkout: int(r.sessions_that_completed_checkout) }) : null; } },
+  // sq_product_sessions_daily is NOT filled: Shopify's sessions report has no product dimension (checked in the ShopifyQL
+  // reference, 30 Nov 2026). Product-level traffic would need Shopify's product analytics, which has no query for it.
 
   { table: 'sq_discount_sales_daily', required: false, chunkDays: 14, key: ['day', 'discount_code'],
-    ql: (f, t) => q('sales', 'orders, gross_sales, discounts, net_sales, average_order_value', 'day, order_discount_code', f, t),
-    map: (r, c) => { const code = txt(r.order_discount_code); return code ? withDay(r, c, { discount_code: code, orders: int(r.orders), gross_sales: money(r.gross_sales),
+    ql: (f, t) => q('sales', 'orders, gross_sales, discounts, net_sales, average_order_value', 'day, discount_code', f, t),
+    map: (r, c) => { const code = txt(r.discount_code); return code ? withDay(r, c, { discount_code: code, orders: int(r.orders), gross_sales: money(r.gross_sales),
       discount_amount: money(r.discounts), net_sales: money(r.net_sales), average_order_value: money(r.average_order_value), currency: c.currency }) : null; } },
 
   { table: 'sq_customer_type_daily', required: false, chunkDays: 31, key: ['day', 'customer_type'],
-    ql: (f, t) => q('sales', 'orders, net_sales, average_order_value', 'day, customer_type', f, t),
-    map: (r, c) => { const v = txt(r.customer_type).toLowerCase(); const type = /new|first/.test(v) ? 'new' : /return/.test(v) ? 'returning' : '';
+    ql: (f, t) => q('sales', 'orders, net_sales, average_order_value', 'day, new_or_returning_customer', f, t),
+    map: (r, c) => { const v = txt(r.new_or_returning_customer).toLowerCase(); const type = /new|first/.test(v) ? 'new' : /return/.test(v) ? 'returning' : '';
       return type ? withDay(r, c, { customer_type: type, orders: int(r.orders), net_sales: money(r.net_sales), average_order_value: money(r.average_order_value), currency: c.currency }) : null; } },
 
   { table: 'sq_payments_daily', required: false, chunkDays: 31, key: ['day', 'payment_method'],
-    ql: (f, t) => q('payments', 'payment_attempts, successful_payments, failed_payments', 'day, payment_method', f, t),
-    map: (r, c) => { const m = txt(r.payment_method); return m ? withDay(r, c, { payment_method: m, attempts: int(r.payment_attempts), successful: int(r.successful_payments), failed: int(r.failed_payments) }) : null; } },
+    ql: (f, t) => q('payment_attempts', 'total_payment_attempts, successful_payments, failed_payment_attempts', 'day, payment_method', f, t),
+    map: (r, c) => { const m = txt(r.payment_method); return m ? withDay(r, c, { payment_method: m, attempts: int(r.total_payment_attempts),
+      successful: int(r.successful_payments), failed: int(r.failed_payment_attempts) }) : null; } },
 
+  // Shopify's search report counts search terms and the ones that got a click; it has no "sessions with search" or "zero result" metric
   { table: 'sq_site_search_daily', required: false, chunkDays: 14, key: ['day', 'search_term'],
-    ql: (f, t) => q('searches', 'sessions_with_search, searches, zero_result_searches, searches_with_clicks', 'day, search_term', f, t),
-    map: (r, c) => { const s = txt(r.search_term); return s ? withDay(r, c, { search_term: s, sessions_with_search: int(r.sessions_with_search), searches: int(r.searches),
-      zero_result_searches: int(r.zero_result_searches), searches_with_clicks: int(r.searches_with_clicks) }) : null; } },
+    ql: (f, t) => q('search_queries', 'search_queries, search_queries_with_clicks', 'day, search_query', f, t),
+    map: (r, c) => { const s = txt(r.search_query); return s ? withDay(r, c, { search_term: s, searches: int(r.search_queries),
+      searches_with_clicks: int(r.search_queries_with_clicks) }) : null; } },
 
-  { table: 'sq_web_vitals_daily', required: false, chunkDays: 7, key: ['day', 'device', 'page_type', 'page_path'],
-    ql: (f, t) => q('web_performance', 'page_loads, lcp_p75, inp_p75, cls_p75', 'day, device_type, page_type, page_path', f, t),
+  { table: 'sq_web_vitals_daily', required: false, chunkDays: 3, key: ['day', 'device', 'page_type', 'page_path'],
+    ql: (f, t) => q('web_performance', `page_loads, lcp_p75_ms, inp_p75_ms, p75_cls, lcp_good_view_count, lcp_okay_view_count, lcp_poor_view_count,
+      inp_good_view_count, inp_okay_view_count, inp_poor_view_count, cls_good_view_count, cls_okay_view_count, cls_poor_view_count`.replace(/\s+/g, ' '),
+      'day, device_type, page_type, page_path', f, t),
     map: (r, c) => withDay(r, c, { device: txt(r.device_type), page_type: txt(r.page_type), page_path: txt(r.page_path), page_loads: int(r.page_loads),
-      lcp_p75_ms: int(r.lcp_p75), inp_p75_ms: int(r.inp_p75), cls_p75: num(r.cls_p75) }) },
+      lcp_p75_ms: int(r.lcp_p75_ms), inp_p75_ms: int(r.inp_p75_ms), cls_p75: num(r.p75_cls),
+      lcp_good: int(r.lcp_good_view_count), lcp_okay: int(r.lcp_okay_view_count), lcp_poor: int(r.lcp_poor_view_count),
+      inp_good: int(r.inp_good_view_count), inp_okay: int(r.inp_okay_view_count), inp_poor: int(r.inp_poor_view_count),
+      cls_good: int(r.cls_good_view_count), cls_okay: int(r.cls_okay_view_count), cls_poor: int(r.cls_poor_view_count) }) },
 ];
 
 // ---- the run ------------------------------------------------------------------------------------------------------

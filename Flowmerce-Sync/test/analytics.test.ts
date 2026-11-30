@@ -25,8 +25,8 @@ function fakeShop(script: (ql: string) => any[]) {
 test('first run reads 13 months of history up to 4 days ago, then the last days as not final', async () => {
   const db = fakeDb();
   const shop = fakeShop(ql => {
-    if (/FROM sales/.test(ql)) return [{ day: '2026-11-01', referrer_source: null, orders: '3', gross_sales: '300.5', net_sales: '280', discounts: '20.5' },
-                                       { day: '2026-11-28', referrer_source: 'direct', orders: '1', gross_sales: '10', net_sales: '9' }];
+    if (/FROM sales/.test(ql)) return [{ day: '2026-11-01', order_referrer_source: null, orders: '3', gross_sales: '300.5', net_sales: '280', discounts: '20.5' },
+                                       { day: '2026-11-28', order_referrer_source: 'direct', orders: '1', gross_sales: '10', net_sales: '9' }];
     return [];
   });
   const r = await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_sales_daily'));
@@ -72,16 +72,16 @@ test('six hours later it reads the last days again, and a day that has aged out 
 
 test('an optional table that Shopify refuses does not stop the run and is not asked again for 24 hours', async () => {
   const db = fakeDb();
-  const shop = fakeShop(ql => { if (/FROM payments/.test(ql)) throw new Error('ShopifyQL: dataset payments does not exist'); return []; });
+  const shop = fakeShop(ql => { if (/FROM payment_attempts/.test(ql)) throw new Error('ShopifyQL: dataset payment_attempts does not exist'); return []; });
   const r = await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_sales_daily', 'sq_payments_daily'));
   assert.equal(r.ok, true);
-  assert.match(r.tables.sq_payments_daily.error!, /payments does not exist/);
+  assert.match(r.tables.sq_payments_daily.error!, /payment_attempts does not exist/);
   const st = db.finished[0].cursor.tables.sq_payments_daily;
   assert.ok(st.failed_at);
   const asked = shop.asked.length;
   const db2 = fakeDb(db.finished[0].cursor);
   await runAnalytics(db2, shop, 'owner', 120_000, 'schedule', () => NOW + 3_600_000, pick('sq_sales_daily', 'sq_payments_daily'));
-  assert.ok(!shop.asked.slice(asked).some((q: string) => /FROM payments/.test(q)));
+  assert.ok(!shop.asked.slice(asked).some((q: string) => /FROM payment_attempts/.test(q)));
 });
 
 test('a required table that Shopify refuses makes the run fail with Shopify\'s own words', async () => {
@@ -96,10 +96,10 @@ test('a required table that Shopify refuses makes the run fail with Shopify\'s o
 test('mapping: customer type, landing page rate, hour, and rows with the same key are merged', async () => {
   const db = fakeDb();
   const shop = fakeShop(ql => {
-    if (/customer_type/.test(ql)) return [{ day: '2026-11-01', customer_type: 'First-time', orders: '5' }, { day: '2026-11-01', customer_type: 'Returning', orders: '2' }, { day: '2026-11-01', customer_type: 'Other' }];
+    if (/new_or_returning_customer/.test(ql)) return [{ day: '2026-11-01', new_or_returning_customer: 'First-time', orders: '5' }, { day: '2026-11-01', new_or_returning_customer: 'Returning', orders: '2' }, { day: '2026-11-01', new_or_returning_customer: 'Other' }];
     if (/GROUP BY hour/.test(ql)) return [{ hour: '2026-11-01T10:00:00-05:00', sessions: '40' }];
-    if (/landing_page_path/.test(ql)) return [{ day: '2026-11-01', landing_page_path: '/', landing_page_type: 'home', referrer_source: 'direct', device_type: 'mobile', sessions: '200', sessions_with_cart_additions: '20', conversion_rate: 0.02 }];
-    if (/FROM sales/.test(ql)) return [{ day: '2026-11-01', referrer_source: 'x', orders: '1' }, { day: '2026-11-01', referrer_source: 'x', orders: '9' }];
+    if (/landing_page_path/.test(ql)) return [{ day: '2026-11-01', landing_page_path: '/', landing_page_type: 'home', referrer_source: 'direct', session_device_type: 'mobile', sessions: '200', sessions_with_cart_additions: '20', conversion_rate: 0.02 }];
+    if (/FROM sales/.test(ql)) return [{ day: '2026-11-01', order_referrer_source: 'x', orders: '1' }, { day: '2026-11-01', order_referrer_source: 'x', orders: '9' }];
     return [];
   });
   await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_customer_type_daily', 'sq_sessions_hourly', 'sq_landing_page_daily', 'sq_sales_daily'));
@@ -107,6 +107,7 @@ test('mapping: customer type, landing page rate, hour, and rows with the same ke
   assert.deepEqual([...new Set(by('sq_customer_type_daily').map((x: any) => x.customer_type))].sort(), ['new', 'returning']);   // 'Other' is dropped
   assert.equal(by('sq_sessions_hourly')[0].hour_start, '2026-11-01T15:00:00.000Z');
   assert.equal(by('sq_landing_page_daily')[0].add_to_cart_rate, 0.1);
+  assert.equal(by('sq_landing_page_daily')[0].device, 'mobile');
   assert.ok(by('sq_sales_daily').every((x: any) => x.orders === 9 || x.referrer_source !== 'x'), 'the last of two rows with one key wins');
 });
 
