@@ -18,7 +18,16 @@ export const SECRET_NAMES = [
   'SHOPIFY_WEBHOOK_SECRET_RBP', 'SHOPIFY_WEBHOOK_SECRET_CPC',   // each store's own webhook signing key
   'FLOWMERCE_RBP_CLIENT_ID', 'FLOWMERCE_RBP_CLIENT_SECRET',     // the Ridhi store's Flowmerce app (24 Nov 2026)
   'FLOWMERCE_CPC_CLIENT_ID', 'FLOWMERCE_CPC_CLIENT_SECRET',     // the CPC store's Flowmerce app
+  'SP_CLIENT_ID', 'SP_CLIENT_SECRET', 'SP_REFRESH_TOKEN',        // Amazon login, Ridhi — Sellora's names (already in Secret Manager)
+  'CPC_CLIENT_ID', 'CPC_CLIENT_SECRET', 'CPC_REFRESH_TOKEN',     // Amazon login, CPC
 ] as const;
+
+/** The store's Amazon login: Ridhi (RBP) = SP_*, CPC = CPC_*. null when not set. */
+export function amazonCred(env: Env, code: StoreCode): { clientId: string; clientSecret: string; refreshToken: string } | null {
+  const p = code === 'RBP' ? 'SP_' : 'CPC_';
+  const clientId = env(p + 'CLIENT_ID'), clientSecret = env(p + 'CLIENT_SECRET'), refreshToken = env(p + 'REFRESH_TOKEN');
+  return clientId && clientSecret && refreshToken ? { clientId, clientSecret, refreshToken } : null;
+}
 
 /** The ERP data project (Mumbai). SUPABASE_URL in the environment points the backend at a test project instead. */
 export const SUPABASE_URL = 'https://xkpktnsdmpkwaingvdbd.supabase.co';

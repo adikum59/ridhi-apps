@@ -16,7 +16,10 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
 import * as logger from 'firebase-functions/logger';
-import { SECRET_NAMES, STORES, SUPABASE_URL, WEBHOOK_URL, appCred, processEnv, storeBase, type ShopCred, type StoreBase } from './config.ts';
+import { SECRET_NAMES, STORES, SUPABASE_URL, WEBHOOK_URL, amazonCred, appCred, processEnv, storeBase, type ShopCred, type StoreBase } from './config.ts';
+import { SpApi } from './amazon.ts';
+import { runMcf } from './mcf.ts';
+import { runAnalytics } from './analytics.ts';
 import { resolveCred } from './auth.ts';
 import { Db } from './db.ts';
 import { Shopify } from './shopify.ts';
@@ -70,10 +73,35 @@ export const flowmerceShopifyOrders = onSchedule(
   async () => { await runAll('incremental', 480_000); },
 );
 
+/** The data feeds beyond Shopify orders (Amazon MCF …). They ride on the 5-minute timer below, so they add no scheduler job
+ * (Cloud Scheduler charges for jobs beyond the free three). Each feed is a database job in flowmerce.sync_job that is switched
+ * off until checked, and each store/feed fails on its own without stopping the others. */
+async function runFeeds(budgetMs: number) {
+  const d = db();
+  const out: unknown[] = [];
+  for (const code of STORES) {
+    const cred = amazonCred(processEnv, code);
+    if (!cred) { out.push({ feed: 'amazon.mcf', store: code, skipped: 'no Amazon login set' }); continue; }
+    try { out.push(await runMcf(d, new SpApi(cred), code, `mcf:${process.env.K_REVISION || 'local'}:${Date.now()}`, budgetMs * 0.65 / STORES.length)); }
+    catch (e) { out.push({ feed: 'amazon.mcf', store: code, ok: false, error: String((e as Error).message).slice(0, 300) }); }
+  }
+  // Shopify analytics (ShopifyQL) needs the store's own app (read_reports); the Sellora token is not used for it
+  const { list, notes } = await creds(d);
+  for (const c of list) {
+    if (c.via !== 'app') { out.push({ feed: 'shopify.analytics', store: c.code, skipped: 'the Flowmerce app cannot log in: ' + (notes[c.code] || '') }); continue; }
+    try { out.push(await runAnalytics(d, new Shopify(c), `analytics:${process.env.K_REVISION || 'local'}:${Date.now()}`, budgetMs * 0.35 / list.length)); }
+    catch (e) { out.push({ feed: 'shopify.analytics', store: c.code, ok: false, error: String((e as Error).message).slice(0, 300) }); }
+  }
+  logger.info('flowmerce feeds', { results: out });
+}
+
 export const flowmerceShopifyBackfill = onSchedule(
-  { schedule: 'every 5 minutes', region: 'asia-south1', memory: '512MiB', timeoutSeconds: 300,
+  { schedule: 'every 5 minutes', region: 'asia-south1', memory: '512MiB', timeoutSeconds: 540,
     maxInstances: 1, retryCount: 0, secrets },
-  async () => { await runAll('backfill', 240_000); },
+  async () => {
+    await runAll('backfill', 240_000);      // old Shopify orders: skips at once when the history is done
+    await runFeeds(300_000);
+  },
 );
 
 export const flowmerceShopifySetup = onSchedule(

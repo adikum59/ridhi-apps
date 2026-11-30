@@ -94,6 +94,31 @@ export class Shopify {
   /** Any query (used by setup.ts for the app's own webhooks). Errors are thrown as they come. */
   query(q: string, variables: Record<string, unknown> = {}): Promise<any> { return this.gql(q, variables); }
 
+  /** The store's currency (e.g. "USD"). */
+  async currency(): Promise<string> {
+    const d = await this.gql('{ shop { currencyCode } }', {});
+    return String(d.shop.currencyCode || 'USD');
+  }
+
+  /** A ShopifyQL report (the same language as Shopify's Analytics). Needs the read_reports permission.
+   * Returns the rows as objects keyed by column name. Shopify's own parse error is thrown as the message. */
+  async shopifyql(ql: string): Promise<Record<string, any>[]> {
+    const ask = (pe: string) => this.gql(
+      `query($q: String!) { shopifyqlQuery(query: $q) { tableData { columns { name } rows } parseErrors${pe} } }`, { q: ql });
+    let d: any;
+    try { d = await ask(''); }
+    catch (e) {
+      if (!/selection|subfield|Object type/i.test(String((e as Error).message))) throw e;
+      d = await ask(' { message }');                         // newer schemas return objects instead of strings
+    }
+    const r = d.shopifyqlQuery;
+    const errs: any[] = r.parseErrors || [];
+    if (errs.length) throw new Error('ShopifyQL: ' + errs.map(x => (typeof x === 'string' ? x : x.message)).join('; ').slice(0, 400));
+    const td = r.tableData || { columns: [], rows: [] };
+    const names: string[] = (td.columns || []).map((c: any) => c.name);
+    return (td.rows || []).map((row: any) => Array.isArray(row) ? Object.fromEntries(names.map((n, i) => [n, row[i]])) : row);
+  }
+
   /** One page of orders matching a Shopify search (e.g. "updated_at:>='…'"). */
   async ordersPage(search: string, sortKey: 'UPDATED_AT' | 'CREATED_AT', reverse: boolean, after: string | null) {
     const data = await this.gqlAdaptive(

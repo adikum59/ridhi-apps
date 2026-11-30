@@ -61,6 +61,18 @@ export class Db {
     return this.rpc<void>('webhook_subscription_save', { p_store: store, p_topic: topic, p_external_id: externalId, p_url: url, p_status: status });
   }
 
+  // Amazon MCF (migration 19)
+  mcfIngest(store: string, rows: unknown[], runId?: string | null) {
+    return this.rpc<{ orders: number; items: number; packages: number }>('mcf_ingest', { p_store: store, p_rows: rows, p_run: runId ?? null });
+  }
+  mcfPackageUpdate(store: string, rows: unknown[]) { return this.rpc<number>('mcf_package_update', { p_store: store, p_rows: rows }); }
+  mcfNeedDetail(store: string, limit = 20) { return this.rpc<string[]>('mcf_need_detail', { p_store: store, p_limit: limit }); }
+  mcfMarkDetail(store: string, ids: string[]) { return this.rpc<number>('mcf_mark_detail', { p_store: store, p_ids: ids }); }
+  mcfNeedTracking(store: string, limit = 20) { return this.rpc<{ o: string; n: number }[]>('mcf_need_tracking', { p_store: store, p_limit: limit }); }
+
+  // Shopify analytics (migration 20)
+  sqIngest(store: string, table: string, rows: unknown[]) { return this.rpc<number>('sq_ingest', { p_store: store, p_table: table, p_rows: rows }); }
+
   appUninstalled(store: string) { return this.rpc<void>('store_app_uninstalled', { p_store: store }); }
   appOk(store: string) { return this.rpc<void>('store_app_ok', { p_store: store }); }
 }
