@@ -15,9 +15,7 @@
      Caslon Text for one thing only, the name on the sign-in screen. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Libre+Caslon+Text:wght@400&display=swap">
 <link rel="apple-touch-icon" href="/logo.png">
-<!-- The "By product" report on Live vs Last Year, shared with live.html (public/products.js). Bump ?v= when it changes:
-     .js files are served with an hour's cache. -->
-<script src="/products.js?v=3" defer></script>
+<!-- By product was removed from Live vs Last Year on 30 Nov 2026 (as on live.html, 25 Nov). -->
 <!-- Live vs Last Year's figures from Sellora's own backend (Supabase sellora.page_data), shared with live.html. Ravi 21 Nov 2026. -->
 <script src="/live-data.js?v=2" defer></script>
 <style>
@@ -1064,7 +1062,6 @@
         <button data-p="quarter">Quarter</button>
         <button data-p="year">Year</button>
         <button data-p="events">Events</button>
-        <button data-p="products" title="Month by month per ASIN or SKU since January 2025, with uploaded ad reports">By product</button>
       </div>
       <!-- Which month or financial quarter (Apr–Mar year), shown for Month and Quarter (yoyFillPick). -->
       <select id="yoyPick" hidden title="Which month or quarter"></select>
@@ -1087,9 +1084,6 @@
     <p class="yoy-pnote" id="yoyPnote"></p>
     <!-- Events (Ravi, 2026-11-20): one card per Amazon shopping event — what it is, and how we did (yoyRenderEvents). -->
     <div class="yoy-events" id="yoyEvents"></div>
-    <!-- By product (Ravi, 2026-11-20): month by month per ASIN / SKU since Jan 2025, drawn by public/products.js (shared with
-         live.html); ad reports for old months are uploaded here (yoyRenderProducts). -->
-    <div class="yoy-prod" id="yoyProd"></div>
     <!-- LAYOUT A (Ravi, 2026-11-20: "every section has everything, easy to read"): Total, Amazon and Shopify each have the same
          parts in the same order — four sales numbers, four ad numbers, the hour-by-hour chart beside a Today / comparison table —
          and the bigger charts under "Show more". Figures this layout does not show sit in the hidden holder at the end. -->
