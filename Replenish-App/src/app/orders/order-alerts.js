@@ -247,7 +247,13 @@ function oalLog(rec) {
 async function oalLease() {
   const cur = await ptGetFresh(OAL_NODE + '/lease'), now = Date.now();
   if (cur && cur.until > now && cur.by !== OAL.me) return false;
-  return (await ptCas(OAL_NODE + '/lease', cur == null ? null : cur, { by: OAL.me, until: now + OAL_CHECK_MS })) === '';
+  if ((await ptCas(OAL_NODE + '/lease', cur == null ? null : cur, { by: OAL.me, until: now + OAL_CHECK_MS })) !== '') return false;
+  /* READ IT BACK (30 Nov). When the database's save queue is behind, a lease just taken does not show yet: every open page then
+   * saw "nobody holds it", took it, and rewrote thousands of alert lines (13,000 saves stuck in one hour). Only a lease that
+   * reads back as ours counts; a page that cannot see its own lease skips this round. */
+  const back = await ptGetFresh(OAL_NODE + '/lease');
+  if (!back || back.by !== OAL.me) { oalSkip('the lease just taken does not read back yet (the save queue is behind)'); return false; }
+  return true;
 }
 
 /** The strip's items as comparable text (order of equal lines does not matter). */

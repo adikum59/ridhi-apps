@@ -103,11 +103,27 @@ async function loadShopMeta() {
   try {
     const s = await getDoc(doc(db, 'audit', 'shoporders'));
     SHOP_META = s.exists() ? (s.data().m || {}) : {};
+    SHOP_META_LAST = JSON.stringify(SHOP_META);   // what is stored now: saving it unchanged is skipped
   } catch (e) { /* nothing saved yet, or no read access */ }
 }
-async function saveShopMeta() {
-  await fsSetDoc(doc(db, 'audit', 'shoporders'),
-    { m: SHOP_META, n: Object.keys(SHOP_META).length, by: ME.email, saved: serverTimestamp() });
+/* ONE WRITE AT A TIME, NONE WHEN NOTHING CHANGED (30 Nov). The whole list is one ~0.5 MB document. On 30 Nov one screen saved
+ * it 95 times in an hour and the database's save queue stuck behind those copies for two hours. Now: calls that arrive while a
+ * save is running share ONE follow-up save (it carries every change, SHOP_META is shared); a save of exactly what this page
+ * saved last is skipped. "await saveShopMeta()" still means "my change is saved" (or throws), as before. */
+let SHOP_META_RUN = null, SHOP_META_NEXT = null, SHOP_META_LAST = '';
+function saveShopMeta() {
+  if (SHOP_META_NEXT) return SHOP_META_NEXT;
+  if (SHOP_META_RUN) {
+    SHOP_META_NEXT = SHOP_META_RUN.catch(() => {}).then(() => { SHOP_META_NEXT = null; return saveShopMeta(); });
+    return SHOP_META_NEXT;
+  }
+  const text = JSON.stringify(SHOP_META);
+  if (text === SHOP_META_LAST) return Promise.resolve();
+  SHOP_META_RUN = Promise.resolve(fsSetDoc(doc(db, 'audit', 'shoporders'),
+    { m: SHOP_META, n: Object.keys(SHOP_META).length, by: ME.email, saved: serverTimestamp() }))
+    .then(() => { SHOP_META_LAST = text; })
+    .finally(() => { SHOP_META_RUN = null; });
+  return SHOP_META_RUN;
 }
 
 /**
