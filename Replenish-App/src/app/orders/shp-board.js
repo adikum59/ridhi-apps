@@ -164,8 +164,12 @@ function shpbStages(lines) {
     /* A QUILT IS NOT PRESSED (Ravi, 4 Nov: "quilt artile press nahi hota h direct filling ke liye jata h"): after QC it goes to the filler
      * vendor, and what comes back filled stands where pressed pieces stand — so Complete, shipping and the reports need no other change. */
     const prs = shpbIsQuilt(r) ? Math.min(qc, cap(shpbFillSum(shpbFillOf(r), 'rec'))) : Math.min(qc, cap(((SHPB.pressBy || {})[shpbKey(r.orderNo, r.sku)] || {}).pcs));
+    /* WORK FURTHER ON SAYS IT WAS CUT (Ravi, 30 Nov: 9034 and RBP9628 showed "Cut 8 waiting" although the 8 were issued, received and at QC — the
+     * pieces were given to the karigar with no cutting entry on that order). A piece issued, received or passed is past the cutting table, the same
+     * rule Printer receive follows: Cut counts at least that many. */
+    const cutSeen = Math.max(cutGood, iss, rec, qc);
     s.pcs += q0; s.stk += stk;
-    if (r.cutReq) { const c = cutGood; s.cutX += c; s.cutMv += Math.min(c, iss); s.toCut += Math.max(0, q - c); s.toIssue += Math.max(0, c - iss); }
+    if (r.cutReq) { const c = cutSeen; s.cutX += c; s.cutMv += Math.min(c, iss); s.toCut += Math.max(0, q - c); s.toIssue += Math.max(0, c - iss); }
     else { s.cutNone += q; s.toIssue += Math.max(0, q - iss); }
     s.issX += iss; s.issMv += Math.min(iss, rec);
     s.recX += rec; s.recMv += Math.min(rec, qc);
@@ -179,8 +183,8 @@ function shpbStages(lines) {
     const fl = shpbFlowOf(r), past = Math.max(r.cutReq ? cap(r.cut) : 0, iss, rec, qc, prs), flBack = fl ? Math.min(q, Math.max(+fl.back || 0, past)) : 0;
     const base = shpbGated(r) ? 0 : (fl ? flBack : q);
     if (fl) { s.prcA += q; s.prcD += flBack; s.prcW += q - flBack; }
-    const cutDone = r.cutReq ? cutGood : base;
-    if (r.cutReq) { s.cutA += base; s.cutD += cutGood; s.cutW += Math.max(0, base - cutGood); }
+    const cutDone = r.cutReq ? cutSeen : base;
+    if (r.cutReq) { s.cutA += base; s.cutD += cutSeen; s.cutW += Math.max(0, base - cutSeen); }
     s.issA += cutDone; s.issD += iss; s.issW += Math.max(0, cutDone - iss);
     s.recA += iss; s.recD += rec; s.recW += Math.max(0, iss - rec);
     s.qcA += rec; s.qcD += qc; s.qcW += Math.max(0, rec - qc);
