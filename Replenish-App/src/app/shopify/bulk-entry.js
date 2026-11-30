@@ -30,12 +30,13 @@ function spBulkState(sku) {
     const holders = {};
     open.forEach(r => { const k = String(r.empName || '').trim(); if (k) holders[k] = (holders[k] || 0) + ptNum(r.pendingPieces); });
     return { l, orderNo: l.orderNo, shop: l.shopOrderNo || l.orderNo, date: l.orderDate,
-      ordered: obOrderedQty(l.orderNo, s), cut: obCutQty(l.orderNo, s), used: obIssueUsed(l.orderNo, s),
+      ordered: obOrderedQty(l.orderNo, s), cut: obCutQty(l.orderNo, s), scrap: flowRejOf(l.orderNo, s).scrap,
+      used: obIssueOfOrder(l.orderNo, s), cutUsed: obIssueOfCut(l.orderNo, s),
       pressed: obPressQty(l.orderNo, s), received: ptNum(l.received), holders };
   });
   const room = {
-    cut: x => x.ordered - x.cut,
-    issue: x => Math.min(x.ordered - x.used, cutReq ? Math.max(x.cut, x.pressed) - x.used : Infinity),
+    cut: x => x.ordered - Math.max(0, x.cut - x.scrap),   // a scrapped piece may be cut again (Ravi, 27 Nov)
+    issue: x => Math.min(x.ordered - x.used, cutReq ? Math.max(x.cut, x.pressed) - x.cutUsed : Infinity),
     press: x => Math.min(x.ordered - x.pressed, x.received - x.pressed),
   };
   const sum = f => lines.reduce((a, x) => a + Math.max(0, f(x)), 0);
@@ -160,12 +161,13 @@ function spBulkPlan(entries, defaultDate) {
       const who = spBulkWho(en.karigar);
       if (who.err) problems.push(`${sku}: ${who.err === 'no karigar' ? 'which karigar are the ' + nf(n.issue) + ' going to?' : who.err} — issue not saved.`);
       else {
-        const extraRoom = x => (st.cutReq ? Math.max(x.cut, x.pressed) - x.used : Infinity);
-        let left = share('issue', n.issue, st.room.issue, { empType: who.type, empName: who.name }, (x, t) => { x.used += t; });
+        const extraRoom = x => (st.cutReq ? Math.max(x.cut, x.pressed) - x.cutUsed : Infinity);
+        const issued = (x, t) => { x.used += t; x.cutUsed += t; };
+        let left = share('issue', n.issue, st.room.issue, { empType: who.type, empName: who.name }, issued);
         /* Beyond the orders: only cut pieces nobody has, oldest order first. */
         const free = st.lines.reduce((a, x) => a + Math.max(0, Math.min(1e9, extraRoom(x))), 0);
         if (left > 0 && free > 0 && !reason) { needReason('issue', Math.min(left, free)); left -= Math.min(left, free); }
-        else if (left > 0 && reason) left = extraOn('issue', left, st.cutReq ? st.lines : newest, extraRoom, { empType: who.type, empName: who.name }, (x, t) => { x.used += t; });
+        else if (left > 0 && reason) left = extraOn('issue', left, st.cutReq ? st.lines : newest, extraRoom, { empType: who.type, empName: who.name }, issued);
         unplaced('issue', n.issue, left, st.cutReq ? 'not enough cut pieces — cut them first' : 'the open orders are fully issued');
       }
     }
@@ -694,9 +696,9 @@ function spOpenQuilt(orderNo, sku, line) {
     note: 'A quilt goes to the quilt team as a job, not to a karigar by the piece, so it is counted here '
       + 'rather than issued in Job Work Register. Each figure is bounded by the one before it.',
     fields: [
-      { key: 'cut', label: 'Cut', type: 'number', value: sp.cut == null ? '' : sp.cut },
-      { key: 'issued', label: 'Issued', type: 'number', value: sp.issued == null ? '' : sp.issued },
-      { key: 'received', label: 'Received', type: 'number', value: sp.received == null ? '' : sp.received },
+      { key: 'cut', label: 'Cut', type: 'number', step: 1, value: sp.cut == null ? '' : sp.cut },
+      { key: 'issued', label: 'Issued', type: 'number', step: 1, value: sp.issued == null ? '' : sp.issued },
+      { key: 'received', label: 'Received', type: 'number', step: 1, value: sp.received == null ? '' : sp.received },
       { key: 'remarks', label: 'Remarks', value: sp.remarks || '', span: true },
     ],
     onSave: v => spSave(orderNo, sku, Object.assign({}, v, { pressed: sp.pressed || 0 })),
@@ -854,7 +856,7 @@ function spPrintOpen(orderNo, sku) {
     subtitle: `${line.sku}  ·  ${[line.articleType, line.articleSubtype, line.color, line.size].filter(Boolean).join(' · ')}  ·  ${nf(line.qty)} piece(s)${line.pcsPer > 1 ? ` (${nf(line.packs)} × pack of ${nf(line.pcsPer)})` : ''}`,
     note: 'How many pieces of this have been printed. Nothing else on the line is yours to change, '
       + 'and nothing can be cut from it until this is recorded.',
-    fields: [{ key: 'printed', label: 'Printed', type: 'number', value: line.printed || '' }],
+    fields: [{ key: 'printed', label: 'Printed', type: 'number', step: 1, value: line.printed || '' }],
     onSave: v => spPrint(orderNo, sku, v.printed),
     saveLabel: 'Save',
   });
@@ -983,6 +985,7 @@ function renderOrd() {
   if (ORD.busy) { $('odMsg').className = 'muted'; $('odMsg').textContent = 'Reading the order book…'; ptEmpty('odTable', 'Loading…'); return; }
   if (PTG.err) { $('odMsg').className = 'err'; $('odMsg').textContent = 'Could not read it: ' + PTG.err; ptEmpty('odTable', 'Nothing to show.'); $('odKpis').innerHTML = ''; return; }
 
+  ordLinkView();   // a linked order picks its view, before the view is read (orders/order-ticker.js)
   /* The order dropdown lists every order in the book — six hundred of them are Shopify — and it
    * means nothing at all once rows are combined by SKU. Hidden on the Shopify views rather than
    * left there filtering something the reader cannot see. */
@@ -1225,7 +1228,11 @@ if ($('odSort')) $('odSort').addEventListener('change', () => { ORD_CAP = 600; r
 ptDebounce('odQ', renderOrd);
 /* Clear means clear. Source and brand were added later and never joined this list, so Clear left two
  * of its own filters set and the screen kept hiding rows somebody had just asked to see. */
-$('odClear').onclick = () => { ['odOrd', 'odArt', 'odSub', 'odCol', 'odSz', 'odStatus', 'odSrc', 'odBrand', 'odType', 'odQ', 'odD1', 'odD2'].forEach(id => { if ($(id)) $(id).value = ''; }); ORD_KPI = ''; renderOrd(); };
+function ordClearFilters() {
+  ['odOrd', 'odArt', 'odSub', 'odCol', 'odSz', 'odStatus', 'odSrc', 'odBrand', 'odType', 'odQ', 'odD1', 'odD2'].forEach(id => { if ($(id)) $(id).value = ''; });
+  ORD_KPI = '';
+}
+$('odClear').onclick = () => { ordClearFilters(); renderOrd(); };
 function ordKpiClick(e) {
   const t = e.target.closest('[data-odkpi]');
   if (!t) return;

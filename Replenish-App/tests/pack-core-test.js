@@ -18,8 +18,10 @@ function load(o) {
     fgiOutAlloc: (sku, qty, type, first, taken) => { const t = taken || new Map(); const c = ctx.fgiOutOrders(sku, type).map(x => ({ orderNo: x.orderNo, store: x.store - (t.get(x.orderNo) || 0) })).filter(x => x.store > 0); let left = qty; const orders = []; c.forEach(x => { if (left <= 0) return; const q = Math.min(left, x.store); orders.push({ orderNo: x.orderNo, qty: q }); left -= q; }); return { orders, loose: Math.max(0, left) }; },
     fgiOutCheck: (sku, qty) => qty > ctx.fgiOf(sku).current ? `You don't have enough stock — ${up(sku)} has ${ctx.fgiOf(sku).current} piece(s) in the India Store and this dispatch asks for ${qty}.` : '',
     fgiCanEntry: () => o.right !== false, FGI_NO_ENTRY: 'Only somebody with "Can add stock entries"…', FGI_FBA_ACCOUNTS: ['Ridhi FBA', 'CPC FBA'],
+    shpHoldKey: k => String(k).toUpperCase(),
     fgiNewId: p => p + '-' + (patches.length + 1) + '-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
-    ptPatch: async patch => { if (o.patchFails) throw new Error('offline'); patches.push(patch); },
+    ptGet: async path => (o.db || {})[path] || patches.reduce((f, x) => f || x[path], null),
+    ptPatch: async patch => { if (o.patchFails) throw new Error('offline'); patches.push(patch); }, fgiStockReread: async () => '',
     fbaBadge: () => {}, fgiOverBadge: () => {}, lstAlertFor: async (sku) => { alerts.push(sku); return ''; },
     mdbOf: sku => (o.mdb || {})[up(sku)] || null, PK_WT: o.wt || {},
   };

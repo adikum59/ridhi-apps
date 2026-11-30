@@ -2,7 +2,7 @@
  *
  * Finished pieces coming off the press, against an order. One gate rather than Base Data's three —
  * pressing is capped at what the order asked for, and nothing else. (Pressed pieces then count twice
- * over in Base Data: as allowance consumed, and as proof that a piece was cut. See obIssueUsed.)
+ * over in Base Data: as allowance consumed, and as proof that a piece was cut. See obIssueOfCut.)
  *
  * The register is PTG.press, the same array the gates read, so a new entry tightens the caps the
  * moment it is saved instead of after a reload.
@@ -10,8 +10,13 @@
 let PP = { err: '', busy: false, at: '', freeze: null };
 
 async function ensurePpress() {
-  if (ptLack(PTG_ALL, 'mdb')) { PP.busy = true; renderPpress(); await ptNeed(PTG_ALL, { why: 'ppress', has: 'mdb' }); PP.busy = false; }
-  if (PP.freeze === null) { try { PP.freeze = (await ptGet('pt_pressFreezes')) || {}; } catch (e) { PP.freeze = {}; } }
+  if (ptLack(PTG_ALL, 'mdb')) { PP.busy = true; renderPpress(); }
+  /* The freezes with the order book, not after it. */
+  await Promise.all([
+    ptNeed(PTG_ALL, { why: 'ppress', has: 'mdb' }),
+    PP.freeze === null ? ptGet('pt_pressFreezes').then(v => { PP.freeze = v || {}; }, () => { PP.freeze = {}; }) : null,
+  ]);
+  PP.busy = false;
   PP.at = ptStamp();
   renderPpress();
 }
@@ -142,6 +147,7 @@ function pressScope() {
 }
 
 function renderPressForm() {
+  frmWire('pressEntry', $('pwBox'));   // my previous press entry in grey, Tab fills (core/form-memory.js)
   const cur = $('pwOrd').value;
   $('pwOrd').innerHTML = '<option value="">— Select Order ID —</option>'
     + pressOpenOrders().map(o => `<option value="${esc(o.orderNo)}">${esc(o.orderNo)} — ${nf(o.bal)} pcs open</option>`).join('');
@@ -246,6 +252,7 @@ $('pwSave').onclick = async () => {
   pressFormMsg('Saving…');
   try {
     await ptPut('pt_pressInventory/' + entry.id, entry);
+    frmRemember('pressEntry', $('pwBox'));
     PTG.press = (PTG.press || []).concat(Object.assign({ _key: entry.id }, entry));
     pressClearForm();
     renderPpress();

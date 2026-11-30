@@ -48,6 +48,7 @@ function authSharedOn() { try { return localStorage.getItem('sharedDevice') === 
 }
 
 let AUTH_SEEN = false;
+let ASH_DOC = null, ASH_MS = null;   // access shadow test (core/access-shadow.js) — test ERP only
 onAuthStateChanged(auth, async user => {
   $('loginView').classList.toggle('hide', !!user);
   $('appView').classList.toggle('hide', !user);
@@ -68,8 +69,11 @@ onAuthStateChanged(auth, async user => {
   /* A downloaded copy kept by ANOTHER account (or by nobody we know) is deleted before this one is used (core/delta-sync.js). */
   try { if (typeof deltaSignedIn === 'function') await deltaSignedIn(ME.email); } catch (e) { /* nothing kept */ }
   try {
-    const s = await getDoc(doc(db, 'perms', ME.email));
-    if (s.exists()) { const d = s.data(); ME.admin = d.admin === true; ME.repl = d.repl === true;
+    ASH_DOC = null; ASH_MS = null; const ashT0 = performance.now();
+    const ashSb = typeof accessFromSupabase === 'function' ? await accessFromSupabase(user) : null;   // test ERP: Supabase only, Firebase not waited for (null = use Firebase)
+    const s = ashSb ? null : await getDoc(doc(db, 'perms', ME.email));
+    if (s) { ASH_DOC = s.exists() ? s.data() : null; ASH_MS = Math.round(performance.now() - ashT0); }
+    if (ashSb || (s && s.exists())) { const d = ashSb || s.data(); ME.admin = d.admin === true; ME.repl = d.repl === true;
       // Per-section access: perms.replTabs = ['repl','follow','top']. Empty but repl=true → all (legacy).
       const rt = Array.isArray(d.replTabs) ? d.replTabs.filter(t => REPL_TABS.includes(t)) : [];
       /* Whether these sections were CHOSEN for this account or inherited as "all of them". A tab that
@@ -115,12 +119,17 @@ onAuthStateChanged(auth, async user => {
       ME.fgiEdit = d.fgiEdit === true;
       /* …and a narrower one: may ADD a stock entry — receive, issue, send to FBA — and nothing more. */
       ME.fgiEntry = d.fgiEntry === true;
+      /* …and: may approve a repeat FBA dispatch of a SKU sent in the past 7 days (inventory/fg-fba-repeat.js, the shipping head). */
+      ME.fbaRepeatApprove = d.fbaRepeatApprove === true;
       /* …and: may add, change and DELETE people on the employee list. It opens the Employee list on
        * its own — pay, rates and slips stay shut unless Finance & HR is granted as well. */
       ME.empEdit = d.empEdit === true;
       /* …and: may SEE the Access page (who can open what) and change nothing (core/access-host.js). */
-      ME.accessView = d.accessView === true; }
+      ME.accessView = d.accessView === true;
+      /* The role this person is given in the Access page, which decides the parts of a page they see (core/page-parts.js). */
+      ME.accessRole = String(d.accessRole || ''); }
   } catch (e) { /* no perms = no access */ }
+  if (typeof accessShadow === 'function') accessShadow(user, ASH_DOC, ASH_MS);   // test ERP only (core/access-shadow.js): never waits, never throws
   /* A perms read that fails leaves ME.tabs empty, which is the correct answer — but the cover still
    * has to come off, or a denied account sits looking at nothing at all. */
   if (ME.empEdit && !ME.tabs.includes('hr')) { ME.tabs = ME.tabs.concat('hr'); ME.hrEmpOnly = true; }
@@ -237,6 +246,11 @@ onAuthStateChanged(auth, async user => {
     const b = $('tabShop');
     if (b) { b.style.display = ''; const t = b.querySelector && b.querySelector('.nav-t'); (t || b).textContent = 'Returns & delivery'; }
   }
+  /* THE SHOPIFY PRODUCTION BUCKET (2 Nov): the production team's one screen is Shopify Orders in the bucket form (bucket-team.js). */
+  if (typeof SHOP_BKT_ONLY === 'function' && SHOP_BKT_ONLY()) {
+    const b = $('tabShop');
+    if (b) { b.style.display = ''; const t = b.querySelector && b.querySelector('.nav-t'); (t || b).textContent = 'Production bucket'; }
+  }
   syncNavGroups();
   /* The sidebar is now telling the truth, so it can be seen. The data loads below take their own
    * time behind it. */
@@ -260,7 +274,9 @@ onAuthStateChanged(auth, async user => {
      * the Replenishment snapshot at sign-in — a vendor's among them. */
     'vlog', 'cx', ...FLOW_TABS,
     /* The Greige Desk's four rights (2026-10-13) are factory screens too. */
-    'gdesk', 'gdled', 'gdledit', 'gdappr'];
+    'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr',
+    /* Approving a change of printer on an RFD challan is a factory right too (Vishesh, 23 Nov). */
+    'flprn'];
   const FACTORY_ONLY = ME.tabs.every(t => FACTORY_TABS.includes(t));
   /* DATA METER (Step 0): remember what kind of user this is, ask the Firestore flag config/flags.dataMeter in the
    * background and keep its answer for the NEXT page load. Never waits, never blocks sign-in; a missing document or a
@@ -287,22 +303,25 @@ onAuthStateChanged(auth, async user => {
         if (typeof deltaSaveFlag === 'function') deltaSaveFlag(!!d && (d.deltaUse === true || d.deltaUse === 1 || d.deltaUse === '1' || d.deltaUse === 'on'));
         /* ...and the Finished Goods light-open switch (inventory/finished-goods.js), also from the next page load. */
         if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(!!d && (d.fgLite === true || d.fgLite === 1 || d.fgLite === '1' || d.fgLite === 'on'));
+        /* ...and the printer's hold switch (flow/flow-printorder.js: a new plan's Vendor Order waits for its RFD challan), also from the next page load. */
+        if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(!(d && (d.printerHold === false || d.printerHold === 0 || d.printerHold === '0' || d.printerHold === 'off')));   // on unless switched off (24 Nov)
       })
-        .catch(() => { dmSaveFlag(false, dmKind); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); });
+        .catch(() => { dmSaveFlag(false, dmKind); if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(true); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); });
     }
     if (typeof dmStart === 'function') dmStart();
   } catch (e) { console.warn('[data meter]', e); }
 
+  /* The cached snapshot, which every tab EXCEPT the factory ones is built on — started now, read while the two
+   * backend addresses are, since it needs neither. Awaited below, where it always was. */
+  const slim = FACTORY_ONLY ? null : ensureReplSlim();
   if (!FACTORY_ONLY) try {
-    const c = await getDoc(doc(db, 'config', 'replapi'));
+    /* Both addresses at once. The second is separate, and allowed to fail on its own, so a denial there does not
+     * look like the whole app having no backend. India stock and the Shopify tab both depend on it. */
+    const [c, p] = await Promise.all([getDoc(doc(db, 'config', 'replapi')), getDoc(doc(db, 'config', 'api')).catch(() => false)]);
     if (c.exists()) { const d = c.data(); API = { url: String(d.url || '').trim(), key: String(d.key || '').trim() }; }
     else rMsg('⚠️ Backend not configured — create Firestore doc config/replapi with {url, key}.', true);
-    // Separate, and allowed to fail on its own, so a denial here does not look like the whole app
-    // having no backend. India stock and the Shopify tab both depend on it.
-    try {
-      const p = await getDoc(doc(db, 'config', 'api'));
-      if (p.exists()) { const d = p.data(); PRAPI = { url: String(d.url || '').trim(), key: String(d.key || '').trim() }; }
-    } catch (e) { PRAPI = null; }
+    if (p === false) PRAPI = null;
+    else if (p.exists()) { const d = p.data(); PRAPI = { url: String(d.url || '').trim(), key: String(d.key || '').trim(), writeKey: String(d.writeKey || '').trim() }; }
   } catch (e) {
     // Distinguish "the rules said no" from anything else — a denied read here means this account does
     // not satisfy canRepl() in firestore.rules (perms/<email>.repl must be true, or admin), even though
@@ -313,15 +332,19 @@ onAuthStateChanged(auth, async user => {
     rMsg(ACCESS_ERR, true);
   }
 
-  // The cached snapshot, which every tab EXCEPT the factory ones is built on.
-  if (!FACTORY_ONLY) await ensureReplSlim();
+  if (slim) await slim;
+  /* Which parts of a page this person sees (core/page-parts.js): read before the first screen shows; never throws, falls back to everything shown. */
+  if (typeof apxLoad === 'function') await apxLoad();
   /* The screen the address names, when this account may open it — a tab opened from a menu link, or a
    * reload. showTab itself sends anything else to the first screen this account has. A report link to one order
    * ("#ord?q=…") is read first, because showTab rewrites the address to the bare screen. */
+  /* …and it stays there: My work today does not open over a linked screen (28 Nov). */
+  if (navHashTab() && typeof frStayOnLink === 'function') frStayOnLink();
   const linkOrder = navHashOrder(), linkPrinter = navHashPrinter();
   if (linkPrinter && typeof flowVpLinkPrepare === 'function') flowVpLinkPrepare(linkPrinter);
   showTab(navHashTab() || ME.tabs[0]);
   if (linkOrder) ordOpenOrder(linkOrder);
+  if (typeof fgaSignInCheck === 'function') fgaSignInCheck();   // an old FBA need for the India store asks for fresh figures; never throws
   /* A REPORT LINK OPENS ITS SCREEN, NOT MY WORK TODAY (18 Nov: the printer delay mail's link "still the same"): My work
    * today opens on top at sign-in unless the person already went somewhere (core/friendly.js FR.touched) — a link that
    * names an order or a printer has. */

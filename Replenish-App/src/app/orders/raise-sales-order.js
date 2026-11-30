@@ -114,13 +114,24 @@ const soLinesOf = (o, sku) => soLines(o)
 /** What this order says it wants of one SKU today. */
 const soQtyOf = (o, sku) => soLinesOf(o, sku).reduce((a, x) => a + (parseFloat(x.l.qty) || 0), 0);
 
+/** AN APPROVED ORDER'S QUANTITIES MOVE ONLY WITH THE ORDER BOOK (Ravi, 26 Nov). Its lines are on the order book, where PPC and the
+ *  floor work to them; Save writes the sales order alone. '' when `lines` ask for the same SKUs in the same quantities as the
+ *  order already does, else the SKUs that differ. */
+function soQtyDrift(o, lines) {
+  const want = new Map();
+  lines.forEach(l => want.set(obUC(l.sku), (want.get(obUC(l.sku)) || 0) + (parseFloat(l.qty) || 0)));
+  const skus = new Set([...want.keys(), ...soLines(o).map(l => obUC(l.sku))]);
+  return [...skus].filter(k => Math.abs((want.get(k) || 0) - soQtyOf(o, k)) > 1e-9).join(', ');
+}
+
 /** The order-book row an approved sales order writes for one SKU — the id soApproveRun uses. */
 const soBookId = (orderNo, sku) => 'ob_so_' + obUC(orderNo) + '_' + obUC(sku);
 
-function soCurrentNetQty(sku, typeKey) {
+/** Pieces of a SKU and type on approved orders, leaving out the order `skipId` (the one being saved). */
+function soCurrentNetQty(sku, typeKey, skipId) {
   const S = obUC(sku), tk = typeKey === 'newdev' ? 'newdev' : 'regular';
   let net = 0;
-  (SOX.rows || []).filter(s => s.status === 'approved').forEach(s => {
+  (SOX.rows || []).filter(s => s.status === 'approved' && !(skipId && s._id === skipId)).forEach(s => {
     const headerKey = s.orderTypeKey === 'newdev' ? 'newdev' : 'regular';
     soLines(s).forEach(l => {
       if (obUC(l.sku) !== S) return;
@@ -212,6 +223,15 @@ async function soQtyRun(o, sku, want, why) {
   const reason = String(why || '').trim();
   /* A CHANGE WITH NO REASON IS THE ONE NOBODY CAN EXPLAIN LATER. */
   if (!reason) return 'Say why it is changing — it goes on the order beside the figure.';
+  /* A big new quantity is asked about (the number rule, Ravi 27 Nov; for everybody since 28 Nov). */
+  const big = ptNumBig(plan.to, plan.sku, 'pcs');
+  if (big && !confirm(big)) return 'Not asked — change the quantity.';
+  if (typeof VO !== 'undefined' && VO.rows == null && typeof ensureVo === 'function') {
+    try { await ensureVo(); }
+    catch (e) { console.warn('[printer holds more] the printers\' orders could not be read; the quantity is changed without the question:', e); }
+  }
+  const held = soPrinterAsk(o._id, plan.sku, plan.to);
+  if (held && !confirm(held)) return 'Not asked — the quantity stays as it is.';
   const now = new Date().toISOString();
   /* PADDED SO IT SORTS AS A NUMBER, and strictly after everything the order already holds. Two asks
    * in one millisecond tie on `at`, and then five random characters decide which reads as the later
@@ -305,6 +325,12 @@ function soB2BMeta(sku) {
 /* ---- the form ---- */
 let SOF = { id: null, lines: [], page: 0 };
 const SOF_PAGE = 200;
+/* The order form's line columns: heading → page part (core/page-parts.js). #, Product, SKU, Article, Colour, Size and Qty are always there.
+ * A hidden column keeps what the line already holds; it is only not shown. */
+const SOF_COL_PART = { 'Type': 'so.dlg.form.col.type', 'Priority': 'so.dlg.form.col.priority', 'Delivery': 'so.dlg.form.col.lineDelivery',
+  'Image': 'so.dlg.form.col.image', 'Brand': 'so.dlg.form.col.brand', 'Label': 'so.dlg.form.col.label', 'Material': 'so.dlg.form.col.material',
+  'Customization': 'so.dlg.form.col.customization' };
+const sofColPart = h => (SOF_COL_PART[h] ? soPart(SOF_COL_PART[h]) : '');
 
 function soSkuMeta(sku) {
   const s = obUC(sku);
@@ -320,6 +346,7 @@ function soSkuMeta(sku) {
 }
 
 function soFormOpen(id) {
+  if (!soPopupAllowed('so.dlg.form')) return;
   const editing = (SOX.rows || []).find(x => x._id === id) || null;
   if (id && !editing) return;
   const canEdit = soCanEdit(editing);
@@ -346,21 +373,21 @@ function soFormOpen(id) {
       <option value="">— AIR or SEA —</option>${SO_MODES.map(m => `<option${(o.shipMode || soModeOf(o._id)) === m ? ' selected' : ''}>${m}</option>`).join('')}
     </select></label>
     <label>Order date<input id="sof_date" type="date" value="${esc(o.orderDate || today)}"${ro}></label>
-    <label title="The month this order is meant to sell in — the sales projection it answers (e.g. January 2027)">Sale month<input id="sof_smonth" type="month" value="${esc(o.saleMonth || '')}"${ro}></label>
-    <div class="sof-f">Order type<input id="sof_type" type="hidden" value="${nd ? 'newdev' : 'regular'}">
+    <label data-part="so.dlg.form.fld.saleMonth" title="The month this order is meant to sell in — the sales projection it answers (e.g. January 2027)">Sale month<input id="sof_smonth" type="month" value="${esc(o.saleMonth || '')}"${ro}></label>
+    <div class="sof-f" data-part="so.dlg.form.fld.orderType">Order type<input id="sof_type" type="hidden" value="${nd ? 'newdev' : 'regular'}">
       <div class="sof-seg" role="group" aria-label="Order type">
         <button type="button" data-softype="regular" class="${nd ? '' : 'on'}"${ro}>Regular</button>
         <button type="button" data-softype="newdev" class="${nd ? 'on' : ''}"${ro}>New development</button>
       </div></div>
-    <label>Delivery<input id="sof_delivery" type="date" value="${esc(o.deliveryDate || '')}"${ro}></label>
-    <label>Reference<input id="sof_legacy" type="text" value="${esc(o.legacyOrderId || '')}" placeholder="optional"${ro}></label>
+    <label data-part="so.dlg.form.fld.delivery">Delivery<input id="sof_delivery" type="date" value="${esc(o.deliveryDate || '')}"${ro}></label>
+    <label data-part="so.dlg.form.fld.reference">Reference<input id="sof_legacy" type="text" value="${esc(o.legacyOrderId || '')}" placeholder="optional"${ro}></label>
   </div>`;
 
   /* What the paragraph beside these buttons used to say is their tooltip now. */
   const tools = `<div class="sof-bar"><span class="sof-h">Order lines</span><span style="flex:1"></span>${canEdit ? `
-      <button id="sof_add" class="ghost" type="button">+ Add line</button>
-      <button id="sof_tmpl" class="ghost" type="button" title="A file to fill in: SKU, quantity, delivery date.">Template</button>
-      <button id="sof_up" class="ghost" type="button" title="A file replaces or adds to the lines below. One unknown SKU rejects the whole file. A negative quantity subtracts from what is already on order.">Upload</button>
+      <button id="sof_add" data-part="so.dlg.form.btn.addLine" class="ghost" type="button">+ Add line</button>
+      <button id="sof_tmpl" data-part="so.dlg.form.btn.template" class="ghost" type="button" title="A file to fill in: SKU, quantity, delivery date.">Template</button>
+      <button id="sof_up" data-part="so.dlg.form.btn.upload" class="ghost" type="button" title="A file replaces or adds to the lines below. One unknown SKU rejects the whole file. A negative quantity subtracts from what is already on order.">Upload</button>
       <input id="sof_file" type="file" accept=".csv,.xlsx,text/csv" style="display:none">` : ''}
     </div>`;
 
@@ -370,6 +397,7 @@ function soFormOpen(id) {
     titleExtra: '<span id="sof_id" class="sof-no none">—</span>',
     footLeft: '<span id="sof_tot" class="sof-tot"></span>',
     altPrimary: true,
+    memory: editing ? '' : 'salesOrder',  // my previous entry in grey (core/form-memory.js)
     saveLabel: canEdit ? 'Save draft' : '',
     /* Only what is true of THIS order. The standing sentence about drafts and approval is gone. */
     subtitle: editing
@@ -391,6 +419,8 @@ function soFormOpen(id) {
     deleteWhat: editing ? `Sales order ${editing._id} · ${nf(soLines(editing).length)} line(s)`
       + (soStatus(editing) === 'approved' ? ' · its order-book lines are NOT removed with it' : '') : '',
   });
+  soDlgButtonOff('ptDlgSave', 'so.dlg.form.btn.saveDraft');
+  soDlgButtonOff('ptDlgDelete', 'so.dlg.form.btn.delete');
   soFormLines();
   soIdPreview();
   if (canEdit) {
@@ -439,26 +469,26 @@ function soFormLines() {
     const inp = (i, f, l, w, ph) => `<input data-sof="${f}" data-i="${i}" value="${esc(l[f] == null ? '' : l[f])}" placeholder="${ph || ''}"${d} style="width:${w}px">`;
     $('sof_table').innerHTML = '<thead><tr>'
       + ['#', 'Image', 'Brand', 'SKU', 'Article', 'Color', 'Size', 'Label', 'Material', 'Qty', 'Customization', 'Delivery', ''].map((h, i) =>
-        `<th${i === 9 ? ' class="num"' : ''}>${h}</th>`).join('') + '</tr></thead><tbody>'
+        `<th${i === 9 ? ' class="num"' : ''}${sofColPart(h)}>${h}</th>`).join('') + '</tr></thead><tbody>'
       + slice.map((l, k) => {
         const i = from + k;
         const extra = l.extra && Object.keys(l.extra).length ? Object.entries(l.extra).map(([a, b]) => a + ': ' + b).join(' · ') : '';
         return `<tr><td class="muted">${i + 1}</td>`
-          + `<td style="padding:3px 6px">${(() => { const pic = String(l.img || '').trim() || l.imgData || B2BIMG.map[obUC(l.sku)] || '';
+          + `<td${sofColPart('Image')} style="padding:3px 6px">${(() => { const pic = String(l.img || '').trim() || l.imgData || B2BIMG.map[obUC(l.sku)] || '';
             return pic ? `<img src="${esc(pic)}" alt="" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:6px;display:block;margin-bottom:2px">` : ''; })()}`
           + `${!String(l.img || '').trim() && (l.imgData || B2BIMG.map[obUC(l.sku)]) ? '<div class="muted" style="font-size:10px">picture from the sheet</div>' : ''}`
           + `${soImgLink(l.img).page ? '<div style="font-size:10px;color:var(--bad);max-width:120px;white-space:normal">a page link, not a picture — copy the picture\'s own address</div>' : ''}${inp(i, 'img', l, 110, 'image link')}</td>`
-          + `<td>${inp(i, 'brand', l, 110, 'brand')}</td>`
+          + `<td${sofColPart('Brand')}>${inp(i, 'brand', l, 110, 'brand')}</td>`
           + `<td><input data-sof="sku" data-i="${i}" value="${esc(l.sku)}" placeholder="blank = new code"${d} style="width:140px;font-family:ui-monospace,monospace;text-transform:uppercase">`
           + `<div id="sof_meta_${i}" style="font-size:10.5px;text-align:left">${soB2BMeta(l.sku)}</div></td>`
           + `<td>${inp(i, 'itemName', l, 160, 'article')}</td>`
           + `<td>${inp(i, 'color', l, 110, 'color name')}</td>`
           + `<td>${inp(i, 'size', l, 80, 'size')}</td>`
-          + `<td>${inp(i, 'label', l, 120, 'No, or the details')}</td>`
-          + `<td>${inp(i, 'material', l, 100, 'material')}</td>`
+          + `<td${sofColPart('Label')}>${inp(i, 'label', l, 120, 'No, or the details')}</td>`
+          + `<td${sofColPart('Material')}>${inp(i, 'material', l, 100, 'material')}</td>`
           + `<td class="num"><input data-sof="qty" data-i="${i}" type="number" step="1" min="0" value="${esc(l.qty)}"${d} style="width:80px;text-align:right"></td>`
-          + `<td>${inp(i, 'customization', l, 140, 'No, or the details')}${extra ? `<div class="muted" style="font-size:10.5px;max-width:160px;white-space:normal">${esc(extra)}</div>` : ''}</td>`
-          + `<td><input data-sof="deliveryDate" data-i="${i}" type="date" value="${esc(l.deliveryDate)}"${d}></td>`
+          + `<td${sofColPart('Customization')}>${inp(i, 'customization', l, 140, 'No, or the details')}${extra ? `<div class="muted" style="font-size:10.5px;max-width:160px;white-space:normal">${esc(extra)}</div>` : ''}</td>`
+          + `<td${sofColPart('Delivery')}><input data-sof="deliveryDate" data-i="${i}" type="date" value="${esc(l.deliveryDate)}"${d}></td>`
           + `<td>${ro ? '' : `<button class="ghost" data-sofdel="${i}" style="padding:2px 8px;color:var(--bad)">✕</button>`}</td></tr>`;
       }).join('') + '</tbody>';
     $('sof_pager').innerHTML = pages > 1 ? `Showing ${nf(from + 1)}–${nf(Math.min(total, from + SOF_PAGE))} of ${nf(total)}
@@ -472,22 +502,22 @@ function soFormLines() {
    * off the right-hand edge — the old table scrolled sideways and hid Qty and Delivery. */
   $('sof_table').innerHTML = '<thead><tr>'
     + ['#', 'Product', 'Type', 'Priority', 'Qty', 'Delivery', ''].map((h, i) =>
-      `<th${i === 4 ? ' class="num"' : ''}${i === 0 ? ' style="width:36px"' : ''}>${h}</th>`).join('') + '</tr></thead><tbody>'
+      `<th${i === 4 ? ' class="num"' : ''}${sofColPart(h)}${i === 0 ? ' style="width:36px"' : ''}>${h}</th>`).join('') + '</tr></thead><tbody>'
     + slice.map((l, k) => {
       const i = from + k, meta = soSkuMeta(l.sku);
       return `<tr${obUC(l.sku) && !meta.ok ? ' class="bad"' : ''}><td class="muted">${i + 1}</td>`
         + `<td><div class="sof-prod"><span id="sof_img_${i}">${soThumb(l.sku)}</span><div style="min-width:0">`
         + `<input class="sof-sku" data-sof="sku" data-i="${i}" value="${esc(l.sku)}" placeholder="SKU"${d}>`
         + `<div id="sof_meta_${i}" class="sof-meta">${meta.html}</div></div></div></td>`
-        + `<td><select data-sof="orderTypeKey" data-i="${i}"${d}>`
+        + `<td${sofColPart('Type')}><select data-sof="orderTypeKey" data-i="${i}"${d}>`
         + `<option value="regular"${l.orderTypeKey !== 'newdev' ? ' selected' : ''}>Regular</option>`
         + `<option value="newdev"${l.orderTypeKey === 'newdev' ? ' selected' : ''}>New dev</option></select></td>`
-        + `<td><select data-sof="priority" data-i="${i}"${d}><option value="">—</option>`
+        + `<td${sofColPart('Priority')}><select data-sof="priority" data-i="${i}"${d}><option value="">—</option>`
         + ['P1', 'P2', 'P3', 'P4'].map(p => `<option value="${p}"${l.priority === p ? ' selected' : ''}>${p}</option>`).join('')
         + `</select></td>`
         + `<td class="num"><input class="sof-qty" data-sof="qty" data-i="${i}" type="number" step="1" value="${esc(l.qty)}"${d}`
         + ` title="Positive adds. Negative subtracts from what is already on order."></td>`
-        + `<td><input data-sof="deliveryDate" data-i="${i}" type="date" value="${esc(l.deliveryDate)}"${d}></td>`
+        + `<td${sofColPart('Delivery')}><input data-sof="deliveryDate" data-i="${i}" type="date" value="${esc(l.deliveryDate)}"${d}></td>`
         + `<td>${ro ? '' : `<button class="sof-del" type="button" data-sofdel="${i}" aria-label="Remove line ${i + 1}" title="Remove this line">×</button>`}</td></tr>`;
     }).join('') + '</tbody>';
 
@@ -587,13 +617,27 @@ const soNormType = v => {
   return null;
 };
 
+/** A file's priority cell: '' or P1 to P4; anything else null. */
+function soFilePriority(raw) {
+  const p = String(raw || '').trim().toUpperCase();
+  return !p || /^P[1-4]$/.test(p) ? p : null;
+}
+/** A file's quantity cell: whole pieces, with or without thousands commas (1,000 · 1,00,000). Blank is 0; anything else null. */
+function soFileQty(raw) {
+  const t = String(raw == null ? '' : raw).trim();
+  if (!t) return 0;
+  return /^-?(\d+|\d{1,3}(,\d{2,3})*,\d{3})(\.0+)?$/.test(t) ? Number(t.replace(/,/g, '')) : null;
+}
+
+/** A file's date cell: DD-MM-YYYY, or the day count an .xlsx keeps a date as. ISO date, or null. */
+const soFileDate = v => soParseDMY(/^\d{5}(\.\d+)?$/.test(String(v == null ? '' : v).trim()) ? spBulkDate(v, '') : v);
+
 /** DD-MM-YYYY to ISO, with a real calendar check — 31-02-2026 is not a date. */
 function soParseDMY(v) {
   if (v == null || String(v).trim() === '') return null;
   const s = String(v).trim();
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) return s;
-  const m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})$/);
+  const m = iso ? [s, iso[3], iso[2], iso[1]] : s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})$/);
   if (!m) return null;
   let d = +m[1], mo = +m[2], y = +m[3];
   if (m[3].length === 2) y += 2000;
@@ -632,13 +676,14 @@ async function soBulkFile(file) {
     const row = 'Row ' + (n + 2) + ': ';
     if (at(ix.lg) && !legacy) legacy = at(ix.lg);
     if (!sku) { errors.push(row + 'no SKU.'); return; }
-    const qty = parseFloat(qtyRaw) || 0;
+    const qty = soFileQty(qtyRaw);
+    if (qty === null) { errors.push(row + 'the quantity for ' + sku + ' must be whole pieces, not "' + qtyRaw + '".'); return; }
     if (!qty) { errors.push(row + 'the quantity is zero or missing for ' + sku + '. Positive adds, negative subtracts.'); return; }
     const ot = soNormType(otRaw);
     if (!ot) { errors.push(row + 'order type must be "Regular" or "New Development" for ' + sku + (otRaw ? ', not "' + otRaw + '".' : ', and it is blank.')); return; }
-    const od = soParseDMY(odRaw);
+    const od = soFileDate(odRaw);
     if (!od) { errors.push(row + 'the order date must be DD-MM-YYYY for ' + sku + (odRaw ? ', not "' + odRaw + '".' : ', and it is blank.')); return; }
-    const dd = soParseDMY(ddRaw);
+    const dd = soFileDate(ddRaw);
     if (!dd) { errors.push(row + 'the delivery date must be DD-MM-YYYY for ' + sku + (ddRaw ? ', not "' + ddRaw + '".' : ', and it is blank.')); return; }
     /* ONLINE takes a SKU the master lacks — it goes on the Custom SKUs list when the order is saved (2026-09-30). */
     /* SAY WHAT THE MASTER HAS INSTEAD (Ravi, 24 Oct: "ye sabhi sku master data me h but it's showing not available" — the sheet
@@ -648,8 +693,9 @@ async function soBulkFile(file) {
     if (!known.has(sku)) newSkus.add(sku);
     if (qty < 0 && soCurrentNetQty(sku, ot) <= 0) { errors.push(row + sku + ' has nothing on order to subtract from.'); return; }
     dates.add(od);
-    const pr = at(ix.pr).toUpperCase();
-    parsed.push({ sku, qty, deliveryDate: dd, orderTypeKey: ot, priority: /^P[1-4]$/.test(pr) ? pr : '' });
+    const pr = soFilePriority(at(ix.pr));
+    if (pr === null) { errors.push(row + 'priority for ' + sku + ' must be blank or P1 to P4, not "' + at(ix.pr) + '".'); return; }
+    parsed.push({ sku, qty, deliveryDate: dd, orderTypeKey: ot, priority: pr });
   });
   if (dates.size > 1) errors.push('Every row must carry the same order date. This file has ' + dates.size + ': ' + [...dates].sort().join(', ') + '.');
   /* One bad row rejects the file. A part-loaded order is worse than none — nobody can tell what is missing. */
@@ -697,7 +743,7 @@ function soB2BRows(rows) {
     const qty = Number(qtyRaw);
     if (!(qty > 0) || !Number.isInteger(qty)) { errors.push(where + `the quantity for ${sku || item} must be a whole number above 0${qtyRaw ? ', not "' + qtyRaw + '"' : ''}.`); return; }
     let dd = '';
-    if (cell('deliveryDate')) { dd = soParseDMY(cell('deliveryDate')); if (!dd) { errors.push(where + `the delivery date for ${sku || item} must be DD-MM-YYYY, not "${cell('deliveryDate')}".`); return; } }
+    if (cell('deliveryDate')) { dd = soFileDate(cell('deliveryDate')); if (!dd) { errors.push(where + `the delivery date for ${sku || item} must be DD-MM-YYYY, not "${cell('deliveryDate')}".`); return; } }
     const extra = {};
     extraCols.forEach(([h, i]) => { const v = String(r[i] == null ? '' : r[i]).trim(); if (v) extra[h] = v; });
     const line = { sku, qty, deliveryDate: dd || '', orderTypeKey: ($('sof_type') || {}).value || 'regular', priority: '' };
@@ -764,6 +810,75 @@ async function soB2BFile(file, rows) {
 }
 
 /* ---- saving ---- */
+/* WRONG ENTRIES ON THE ORDER FORM (28 Nov 2026, "test all the possible errors of this screen"). Errors: loud — the form says
+ * what is wrong and nothing is saved; the two questions (a very big line, the same line twice) save on OK. */
+/** A line with something on it but no SKU or no quantity used to be left out of the saved order without a word. An empty row
+ *  is still ignored. A B2B line may have a name instead of a SKU (it is given one once it has a quantity). A 0 the order
+ *  already holds (Change quantity cuts a line to 0) passes. */
+function soHalfLineErr(rawLines, b2b, existing) {
+  const held = new Set(soLines(existing || {}).map(l => obUC(l.sku)));
+  return rawLines.map((l, i) => {
+    const sku = obUC(l.sku), name = String(l.itemName || '').trim(), typed = String(l.qty == null ? '' : l.qty).trim(), qty = parseFloat(typed) || 0;
+    if (!sku && !typed && !name) return '';
+    if (!sku && !(b2b && name)) return `Line ${i + 1}: the quantity ${typed} has no SKU. Type the SKU, or remove the line.`;
+    if (!sku && qty < 0) return `Line ${i + 1} (${name}): a B2B line is a quantity to make — type a quantity above 0.`;   // 4
+    return qty || (typed && Number(typed) === 0 && held.has(sku)) ? '' : `Line ${i + 1} (${sku || name}): type a quantity, or remove the line.`;
+  }).find(Boolean) || '';
+}
+/** The sale month cannot be before the month of the order. One the order already had is left alone. */
+function soSaleMonthErr(month, orderDate, existing) {
+  const m = String(month || '').trim();
+  if (!m || (existing && existing.saleMonth === m) || m >= String(orderDate).slice(0, 7)) return '';
+  const words = x => `${x.slice(5, 7)}-${x.slice(0, 4)}`;
+  return `Sale month ${words(m)} is before the order's month ${words(String(orderDate))}. Pick that month or a later one.`;
+}
+/** Minus lines may take off no more than is on approved orders for that SKU and type (-9,99,999 was saved on a few pieces). */
+function soTakeErr(lines, skipId) {
+  const take = new Map();
+  lines.filter(l => l.qty < 0).forEach(l => { const k = l.sku + '|' + l.orderTypeKey; take.set(k, (take.get(k) || 0) - l.qty); });
+  for (const [k, n] of take) {
+    const [sku, type] = k.split('|'), on = soCurrentNetQty(sku, type, skipId);
+    if (n > on) return `${sku}: ${nf(n)} pieces cannot be taken off — only ${nf(Math.max(0, on))} are on approved orders.`;
+  }
+  return '';
+}
+/** A question when one SKU sits on two lines of the same type and delivery date, or ''. */
+function soTwiceAsk(lines) {
+  const seen = new Set(), twice = new Set();
+  lines.forEach(l => { const k = [l.sku, l.orderTypeKey, l.deliveryDate].join('|'); if (seen.has(k)) twice.add(l.sku); seen.add(k); });
+  return twice.size ? `${[...twice].slice(0, 5).join(', ')} is on more than one line with the same delivery date. Save both lines?` : '';
+}
+
+/** The question before an order is cut below what a printer was already asked for (28 Nov: cut to 5, the printer's order
+ *  stayed at 998). Nothing is changed at the printer: PPC does that. '' when no printer holds more. */
+function soPrinterAsk(orderNo, sku, to) {
+  const v = typeof ordVendorOf === 'function' ? ordVendorOf(orderNo, sku) : null;
+  if (!v && (typeof VO === 'undefined' || VO.rows == null)) console.warn('[printer holds more] no printer figures read for ' + sku + ' on ' + orderNo);
+  return v && v.given > to ? `The printer already has an order for ${nf(v.given)} pcs of ${sku}, and this makes the order ${nf(to)}. The printer's order does not change by itself: tell PPC. Go on?` : '';
+}
+
+/* THE NUMBER AND DATE RULES, WHERE AN ORDER STARTS (Ravi, 27 Nov 2026: a draft saved with the year 0008, delivery in 2099 and
+ * 2.5 pieces — PPC plans from these orders). For everybody since 28 Nov, with the same words as the PPC forms: pieces whole (a
+ * minus line, which takes from an existing order, stays allowed); the order date today or up to 60 days back; delivery dates
+ * from today to a year ahead. A date the order already had is left alone. '' or what to fix. */
+function soEntryErr(rawLines, existing, orderDate, delivery) {
+  const had = existing || {}, oldDates = new Set(soLines(had).map(l => l.deliveryDate).concat(had.deliveryDate).filter(Boolean));
+  const dateErr = ptDateErr(orderDate, 'Order date', 'done', had.orderDate);
+  if (dateErr) return dateErr;
+  const deliveryErr = (d, label) => (!d || oldDates.has(d)) ? '' : ptDateErr(d, label, 'plan');   // from today on, so never before the order date
+  const headErr = deliveryErr(delivery, 'Delivery date');
+  if (headErr) return headErr;
+  return rawLines.map((l, i) => {
+    const qty = String(l.qty == null ? '' : l.qty).trim(), name = obUC(l.sku) || String(l.itemName || '').trim() || `Line ${i + 1}`;
+    return (qty ? ptNumErr(qty.replace(/^-/, ''), `${name} · Quantity`, 'pcs', true) : '') || deliveryErr(l.deliveryDate, `${name} · Delivery date`);
+  }).find(Boolean) || '';
+}
+/** One "is that right?" for the whole order, naming the first big line; '' when no line is above the big figure. */
+function soBigAsk(lines) {
+  const big = lines.filter(l => ptNumBig(Math.abs(l.qty), l.sku, 'pcs'));
+  if (!big.length) return '';
+  return ptNumBig(Math.abs(big[0].qty), big[0].sku, 'pcs') + (big.length > 1 ? ` (${big.length - 1} more line(s) are as big.)` : '');
+}
 async function soFormSave(place) {
   const orderDate = $('sof_date').value || '';
   if (!orderDate) return 'Pick the order date.';
@@ -783,6 +898,10 @@ async function soFormSave(place) {
       minted.add(l.sku);
     });
   }
+  const existing = (SOX.rows || []).find(x => x._id === SOF.id) || null;
+  if (existing && !soCanEdit(existing)) return 'This order is no longer yours to change.';
+  const halfDone = soHalfLineErr(SOF.lines, b2b, existing);
+  if (halfDone) return halfDone;
   const lines = SOF.lines.map(l => Object.assign({
     sku: obUC(l.sku), qty: parseFloat(l.qty) || 0, deliveryDate: l.deliveryDate || '',
     orderTypeKey: (l.orderTypeKey === 'newdev' || l.orderTypeKey === 'regular') ? l.orderTypeKey : headerType,
@@ -800,11 +919,14 @@ async function soFormSave(place) {
    * than as a failed write halfway through the order book. */
   const unwritable = [...new Set(lines.filter(l => /[.$#\[\]\/]/.test(l.sku)).map(l => l.sku))];
   if (unwritable.length) return `These SKUs contain a character the production database cannot use in a key: ${unwritable.join(', ')}.`;
-  const negBad = [...new Set(lines.filter(l => l.qty < 0 && soCurrentNetQty(l.sku, l.orderTypeKey) <= 0).map(l => l.sku))];
+  const negBad = [...new Set(lines.filter(l => l.qty < 0 && soCurrentNetQty(l.sku, l.orderTypeKey, existing && existing._id) <= 0).map(l => l.sku))];
   if (negBad.length) return `A negative line subtracts from an existing order, and these have nothing on order: ${negBad.join(', ')}.`;
 
-  const existing = (SOX.rows || []).find(x => x._id === SOF.id) || null;
-  if (existing && !soCanEdit(existing)) return 'This order is no longer yours to change.';
+  const entryErr = soEntryErr(SOF.lines, existing, orderDate, $('sof_delivery').value || '')
+    || soSaleMonthErr(($('sof_smonth') || {}).value, orderDate, existing) || soTakeErr(lines, existing && existing._id);
+  if (entryErr) return entryErr;
+  const ask = [soBigAsk(lines), soTwiceAsk(lines)].filter(Boolean).join('\n');
+  if (ask && !confirm(ask)) return 'Not saved — change the lines, then save.';
   const now = new Date().toISOString();
   const rec = existing ? Object.assign({}, existing) : { _id: '', createdAt: now, createdBy: ME.email };
 
@@ -840,7 +962,12 @@ async function soFormSave(place) {
   rec.lines = lines;
   rec.buyerEmail = existing ? existing.buyerEmail : ME.email;
   rec.buyerName = existing ? existing.buyerName : (ME.email || '').split('@')[0];
-  rec.status = place ? 'submitted' : 'draft';
+  /* A PLACED ORDER STAYS PLACED (Ravi, 26 Nov, PPC test: an admin's Save on an approved order turned it back into a Draft, silently,
+   * while PPC and the floor worked to it). Save keeps its status; Return to buyer is the way back. For everybody since 28 Nov. */
+  const keepPlaced = !place && existing && !['draft', 'returned'].includes(soStatus(existing));
+  const drift = keepPlaced && soStatus(existing) === 'approved' ? soQtyDrift(existing, lines) : '';
+  if (drift) return `${existing._id} is approved and on the order book — Save cannot change its quantities or SKUs (${drift}). Use Change quantity on the order, which moves the order book with it, or Return to buyer.`;
+  rec.status = place ? 'submitted' : (keepPlaced ? existing.status : 'draft');
   if (place) { rec.submittedAt = now; rec.saRemarks = ''; }
   rec.updatedAt = now;
 
@@ -928,6 +1055,7 @@ async function soFormSave(place) {
   $('sxMsg').className = 'muted';
   $('sxMsg').textContent = place
     ? `${rec._id} placed — it is now waiting for approval, and nothing is in the order book until then.`
+    : keepPlaced ? `${rec._id} saved — it stays ${soStatus(rec)}, as it was.`
     : `${rec._id} saved as a draft. It is not in production until it is placed and approved.`;
   if (customAdded > 0) $('sxMsg').textContent += ` ${nf(customAdded)} new item(s) went on the Custom SKUs list${onl ? '' : ' with their brand'} — complete them in Master Database → Custom SKUs.`;
   if (customAdded < 0 || customUnread) { $('sxMsg').className = 'err'; $('sxMsg').textContent += ' The new items could NOT be put on the Custom SKUs list — save again to retry.'; }
@@ -955,6 +1083,7 @@ async function soDeleteOrder(id) {
 function soReview(id) {
   const o = (SOX.rows || []).find(x => x._id === id); if (!o) return;
   if (!ME.admin) return;
+  if (!soPopupAllowed('so.dlg.review')) return;
   const w = soWork(), s = soSummary(o, w);
   const perLine = o.deliveryMode === 'lines' || o.deliveryMode === 'partial';
   ptOpenDialog({
@@ -973,19 +1102,21 @@ function soReview(id) {
           value="${esc(o.saRemarks || '')}" placeholder="Required to send it back; optional to approve"></label>
       </div>
       <div class="xlwrap" style="max-height:34vh;border:1px solid var(--line);border-radius:10px;margin-top:10px">
-        <table class="xl"><thead><tr><th>SKU</th><th>Image</th>${soIsB2B(o.channel) ? '<th>Brand</th><th>Article</th><th>Color</th><th>Size</th><th>Label</th><th>Material</th><th>Customization</th>' : ''}<th class="num">Qty</th><th>Delivery</th><th>In order book</th></tr></thead>
+        <table class="xl"><thead><tr><th>SKU</th><th${soPart('so.dlg.review.col.image')}>Image</th>${soIsB2B(o.channel) ? '<th>Brand</th><th>Article</th><th>Color</th><th>Size</th><th>Label</th><th>Material</th><th>Customization</th>' : ''}<th class="num">Qty</th><th>Delivery</th><th${soPart('so.dlg.review.col.inBook')}>In order book</th></tr></thead>
         <tbody>${s.groups.slice(0, 300).map(g => { const bl = soIsB2B(o.channel) ? (soLines(o).find(x => obUC(x.sku) === obUC(g.sku)) || {}) : null; return `<tr><td style="font-family:ui-monospace,monospace;text-align:left">${esc(g.sku)}${bl && !(PTG.mdb || []).some(m => obUC(m.sku) === obUC(g.sku)) ? '<div style="font-size:10px;color:#7f6000">custom SKU</div>' : ''}</td>`
-          + (bl && bl.img ? ptImgCellSrc(g.sku, bl.img) : ptImgCell(g.sku))
+          + soMarkTd(bl && bl.img ? ptImgCellSrc(g.sku, bl.img) : ptImgCell(g.sku), 'so.dlg.review.col.image')
           + (bl ? ['brand', 'itemName', 'color', 'size', 'label', 'material', 'customization'].map(k => `<td style="text-align:left;white-space:normal;max-width:180px;font-size:12px">${esc(bl[k] || '') || '<span class="muted">—</span>'}</td>`).join('') : '')
           + `<td class="num" style="font-weight:700">${nf(g.qty)}</td>`
           + `<td>${esc(g.delivery) || '<span class="muted">—</span>'}</td>`
-          + `<td>${g.inBook ? '<span class="pill pill-ok">already</span>' : '<span class="muted">will be added</span>'}</td></tr>`; }).join('')}</tbody>
+          + `<td${soPart('so.dlg.review.col.inBook')}>${g.inBook ? '<span class="pill pill-ok">already</span>' : '<span class="muted">will be added</span>'}</td></tr>`; }).join('')}</tbody>
       </table></div>`
       + (s.groups.length > 300 ? `<div class="muted" style="margin-top:8px;font-size:12px">Showing the first 300 of ${nf(s.groups.length)} SKUs. All of them are approved.</div>` : ''),
     onSave: () => soApproveRun(o._id),
     saveLabel: 'Approve into production',
     alt: { label: 'Send back to the buyer', run: () => soReturnRun(o._id) },
   });
+  soDlgButtonOff('ptDlgSave', 'so.dlg.review.btn.approve');
+  soDlgButtonOff('ptDlgAlt', 'so.dlg.review.btn.sendBack');
   ptImgFill(s.groups.slice(0, 300).map(g => g.sku), false, ptImgPatch);
 }
 
@@ -1014,6 +1145,9 @@ async function soApproveRun(id) {
   if (mode === 'complete') {
     const d = $('sor_date').value;
     if (!d) return 'Set the delivery date for the order, or switch to the date already on each line.';
+    /* The date rule at approval (Ravi, 27 Nov; for everybody since 28 Nov): a delivery date newly set here is from today on. */
+    const dateErr = ptDateErr(d, 'Delivery date', 'plan', o.deliveryDate);
+    if (dateErr) return dateErr;
     lines = lines.map(l => Object.assign({}, l, { deliveryDate: d }));
   } else {
     const missing = lines.filter(l => !l.deliveryDate).length;

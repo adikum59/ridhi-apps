@@ -101,7 +101,7 @@ function ordStatePillWork(r) {
   if (r.pendingCut > 0) return '<span class="jw-st pend">' + nf(r.pendingCut) + ' to cut</span>';
   if (r.pendingMake > 0) return '<span class="jw-st prog">' + nf(r.pendingMake) + ' to make</span>';
   /* Saying "0 to make" here would be silence in a louder font. */
-  return '<span class="jw-st prog">' + nf(r.madeToPress) + ' to press</span>';
+  return '<span class="jw-st prog">' + nf(r.madeToPress) + ' waiting for QC</span>';
 }
 
 function renderOrdShopify(bySku, done) {
@@ -377,6 +377,9 @@ function renderOrdShopify(bySku, done) {
  * mean doing those eighteen one at a time. Each one that is left behind is named with its reason,
  * and every handover can be undone.
  */
+/** Why one ticked line stayed behind, its item code named once (a "not all done" refusal names it already). */
+const spLeftWhy = (code, err) => (err.indexOf(code + ':') === 0 ? err
+  : code + ': ' + err.replace(/^Nothing has been received[^,]*, so there is nothing to hand over\.$/, 'nothing received yet'));
 async function spHandoverPicked() {
   if (!ptCanEdit()) return PT_NO_EDIT;
   const picked = [...(ORD.pick || new Set())];
@@ -388,7 +391,7 @@ async function spHandoverPicked() {
     /* spHandover redraws on success. The list being walked is ORD.pick, which is state rather than
      * anything on the screen, so the redraw cannot take it away mid-loop. */
     const err = await spHandover(no, sku, true);
-    if (err) left.push((sku || no) + ': ' + err.replace(/^Nothing has been received[^,]*, so there is nothing to hand over\.$/, 'nothing received yet'));
+    if (err) left.push(spLeftWhy(sku || no, err));
     else done.push(k);
   }
   done.forEach(k => ORD.pick.delete(k));
@@ -469,8 +472,7 @@ async function spIssueReal(orderNo, sku, type, name, pcs, date, remarks, extraRe
     try { await ptEnsureCustom(); } catch (e) { /* the line alone, as before */ }
     meta = (MDBX.custom || []).find(r => r && obUC(r.sku) === obUC(sku)) || {};
   }
-  const entry = {
-    id: 'bd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+  const fields = {
     empType: t, empName: emp[1], sku: obUC(sku),
     articleType: line.articleType || meta.articleType || '', articleSubtype: line.articleSubtype || meta.subtype || '',
     color: line.color || meta.color || '', size: line.size || meta.size || '',
@@ -484,9 +486,9 @@ async function spIssueReal(orderNo, sku, type, name, pcs, date, remarks, extraRe
     shopOrderNo: line.shopOrderNo || '', src: 'SHP',
     addedBy: ME.email, addedAt: new Date().toISOString(),
   };
-  try { await ptPut('pt_baseData/' + entry.id, entry); }
+  const entry = Object.assign({ id: lineHoldDraftId(BD_DRAFTS, 'bd_', fields) }, fields);
+  try { const why = await bdWrite(entry); if (why) { waPreClose(waWin); return why; } }
   catch (e) { waPreClose(waWin); return 'Not saved: ' + (e.message || e); }
-  PT.base = (PT.base || []).concat([Object.assign({ _key: entry.id }, entry)]);
   if (!SP_QUIET) SP_WA_NOTE = await waAfterIssue(waWin, entry);
   /* WHAT GOES WITH THE PIECES, as the form does it: the zippers, and a ruffle's fabric. Both are keyed
    * on this row, so they can never be taken twice, and deleting the issue gives them back. The issue
@@ -558,8 +560,7 @@ async function spCutReal(orderNo, sku, pcs, date, fabric, remarks, extraReason) 
   const extra = String(extraReason || '').trim();
   const gErr = cutGuard(obUC(orderNo), obUC(sku), q, undefined, !!extra);
   if (gErr) return gErr;
-  const entry = {
-    id: 'cut_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+  const fields = {
     sku: obUC(sku), articleType: line.articleType || '', articleSubtype: line.articleSubtype || '',
     color: line.color || '', size: line.size || '',
     pieces: q, cutDate: ptStampDate(d), fabricWidth: String(fabric || '').trim(),
@@ -568,9 +569,9 @@ async function spCutReal(orderNo, sku, pcs, date, fabric, remarks, extraReason) 
     ...(typeof flowPlanQcDirect === 'function' && flowPlanQcDirect(orderNo, sku) ? { qcDirect: true } : {}),   // embroidered: straight to QC
     addedBy: ME.email, addedAt: new Date().toISOString(),
   };
-  try { await ptPut('pt_cuttingData/' + entry.id, entry); }
+  const entry = Object.assign({ id: cutEntryId(fields) }, fields);
+  try { const why = await cutWrite(entry); if (why) return why; }
   catch (e) { return 'Not saved: ' + (e.message || e); }
-  PT.cut = (PT.cut || []).concat([Object.assign({ _key: entry.id }, entry)]);
   if (!SP_QUIET) renderOrd();
   return '';
 }

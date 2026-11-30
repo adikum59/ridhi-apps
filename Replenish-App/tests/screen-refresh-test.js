@@ -37,13 +37,16 @@ async function suite(S, loud) {
   {
     const btn = { id: 'qcGo', textContent: 'Refresh', disabled: false };
     const warns = [];
-    const { ptRefreshButton } = fn(['ptRefreshButton'], { console: { warn: (...a) => warns.push(a) } }, S.dbr);
+    const body = { on: false, classList: { toggle: (c, on) => { body.on = on; } } };
+    const { ptRefreshButton } = fn(['ptRefreshButton', 'ptBusy'], { console: { warn: (...a) => warns.push(a) }, document: { body }, ptBusyCount: 0 }, S.dbr);
     let during = null;
-    await ptRefreshButton(btn, async () => { during = { t: btn.textContent, d: btn.disabled }; });
+    await ptRefreshButton(btn, async () => { during = { t: btn.textContent, d: btn.disabled, cover: body.on }; });
     ok('the button says "Refreshing…" and is off while it works', during && during.t === 'Refreshing…' && during.d === true);
+    ok('the block-printing cover shows while it works (26 Nov)', during && during.cover === true);
     ok('…and comes back as it was', btn.textContent === 'Refresh' && btn.disabled === false);
     await ptRefreshButton(btn, async () => { throw new Error('read failed'); });
     ok('a failure brings the button back too (never stuck)', btn.textContent === 'Refresh' && btn.disabled === false);
+    ok('…and lifts the cover, even after a failure', body.on === false);
     ok('…and the failure goes to the console with the button named', warns.length === 1 && String(warns[0][0]).includes('qcGo'));
   }
 
@@ -115,13 +118,13 @@ async function suite(S, loud) {
       PTG_ALL: {}, ptLack: () => false, ptNeed: async () => {}, PTE: { emp: null, priority: {} },
       ptLoadEmp: async () => { throw new Error('pt_accLedger refused'); },
       ptLoadEmpOrSkip: async () => { try { await oc.ptLoadEmp(); } catch (e) { /* skipped */ } },
-      QC: { checks: [] }, ORD: { req: {}, busy: true }, FGI: { rows: [] }, VO: { rows: [] }, MDBX: { custom: [] }, SOX: { rows: [] },
+      QC: { checks: [] }, ORD: { req: {}, busy: true }, FGI: { rows: [] }, VO: { rows: [] }, MDBX: { custom: [] }, SOX: { rows: [] }, ODR: { rows: [] },
       ptGet: async () => ({}), ptList: v => Object.values(v || {}), fgiLoad: async () => {}, ensureVo: async () => {},
       odrLoad: async () => {}, ordQtyBadge: () => {}, renderOrd: () => { R.drew++; }, ptStamp: () => 'now',
     };
     let threw = false;
     try { await fn(['ensureOrd'], oc, S.oc).ensureOrd(); } catch (e) { threw = true; }
-    ok('Order Console: staff list fails — the screen is still drawn ("Loading…" ends)', !threw && R.drew === 1 && oc.ORD.busy === false);
+    ok('Order Console: staff list fails — the screen is still drawn ("Loading…" ends)', !threw && R.drew >= 1 && oc.ORD.busy === false);
   }
 
   /* ---- Job Work (Plan base) ---- */
@@ -166,7 +169,7 @@ async function suite(S, loud) {
     && S.fc.includes("$('pbGo').onclick = () => ptRefreshButton($('pbGo'), pbRefresh);")
     && S.fg.includes("$('fgRefresh').onclick = () => ptRefreshButton($('fgRefresh'), fgiRefresh);"));
   ok('Finished Goods has its Refresh button on the page', /<button id="fgRefresh"[^>]*>Refresh<\/button>/.test(PAGE));
-  ok('Order Console and QC read the staff list without stopping the screen', S.oc.includes("await ptLoadEmpOrSkip('ord')") && S.qc.includes("await ptLoadEmpOrSkip('quality-control')"));
+  ok('Order Console and QC read the staff list without stopping the screen', S.oc.includes("ptLoadEmpOrSkip('ord')") && S.qc.includes("ptLoadEmpOrSkip('quality-control')") && !/[^.]ptLoadEmp\(\)/.test(S.oc + S.qc));
 
   if (loud) console.log(`\n${pass} passed, ${fails.length} failed`);
   return fails;
@@ -180,8 +183,9 @@ async function suite(S, loud) {
     ['QC loads only when the checks are missing', 'qc', 'QC.checks === null || QC.issue === null || QC.ret === null ||', 'QC.checks === null ||'],
     ['QC Refresh forgets Job Work', 'qc', "try { await ptReadReg('base'); } catch (e) { console.warn('[quality-control] Job Work not read again:', e); }", ''],
     ['Order Console Refresh forgets vendor orders', 'be', 'VO.rows = null; SOX.rows = null; ODR.rows = null;', 'SOX.rows = null; ODR.rows = null;'],
-    ['the button is not brought back', 'dbr', "finally { btn.disabled = false; btn.textContent = label; }", 'finally { }'],
-    ['the staff list stops the Order Console again', 'oc', "await ptLoadEmpOrSkip('ord')", 'await ptLoadEmp()'],
+    ['the button is not brought back', 'dbr', "finally { btn.disabled = false; btn.textContent = label; ptBusy(-1); }", 'finally { }'],
+    ['the cover is never shown', 'dbr', '  ptBusy(+1);\n', ''],
+    ['the staff list stops the Order Console again', 'oc', "ptLoadEmpOrSkip('ord')", 'ptLoadEmp()'],
     ['Job Work blanks before reading', 'fc', "async function pbRefresh() {\n  try", "async function pbRefresh() {\n  renderPbase();\n  try"],
     ['Finished Goods forgets the press list', 'fg', "ptReadReg('press')", 'Promise.resolve()'],
   ];

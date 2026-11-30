@@ -23,17 +23,21 @@ async function flowReads(parts) {
 /** Everything the lines are worked out from — also read by the Finished Goods screen's "From QC — to accept". */
 async function flowEnsureData() {
   const errs = [];
-  if (ptLack(PTG_ALL, 'mdb')) errs.push(...await flowReads([['the order book and registers', ptNeed(PTG_ALL, { why: 'flow' })]]));
+  /* ALL AT ONCE, the order book with the rest. Everything below that needs the order book waits for it by itself (each
+   * asks ptLoadGates, which reads it once for all of them); nothing else waited for anything. Each read is named, so the
+   * line under the toolbar says which are still coming, and one that fails is said (FLOW.readErr). */
   /* Printer Allocation too: PPC's printer is suggested from it. */
   /* The store too: the printed stock PPC sees beside the RFD balance (Store Stock Balance; its Job Work and cutting
    * registers are the ones the order book has already read). */
-  /* QC checks and the Finished Goods ledger: the QC bucket and the hand-over read them. All at once now — they were read
-   * one after the other before the rest (23 Oct); the QC checks the gates have just read are not read a second time. */
+  /* QC checks and the Finished Goods ledger: the QC bucket and the hand-over read them. */
   if (typeof QC !== 'undefined' && QC.checks == null && PTG.qc && PTG.qc.length) QC.checks = PTG.qc;
   errs.push(...await flowReads([
+    ['the order book and registers', ptLack(PTG_ALL, 'mdb') ? ptNeed(PTG_ALL, { why: 'flow' }) : null],
     ['QC checks', typeof QC !== 'undefined' && QC.checks == null ? ptGet('pt_qcChecks').then(v => { QC.checks = ptList(v); }) : null],
     ['Finished Goods', typeof FGI !== 'undefined' && FGI.rows == null && typeof fgiLoad === 'function' ? fgiLoad() : null],
     ['plans and challans', flowLoad()], ['the fabric register', flowFabLoad()],
+    /* the printers' copies of the RFD challans: what is still on its way to them (flow-challan.js, CLOTH ON ITS WAY) */
+    ['cloth at printers', FLOW.cloth == null ? flowClothLoad() : null],
     ['store stock', typeof STORE !== 'undefined' && STORE.rows === null ? ensureStore() : null],
     ['printer allocation', PAL.printers === null ? palLoad() : null],
     ['vendor orders', typeof ensureVo === 'function' ? ensureVo() : null],
@@ -41,14 +45,19 @@ async function flowEnsureData() {
     /* the Custom SKUs list: a Shopify / B2B SKU that is only there has its BOM written there from PPC (flowMasterBox) */
     ['custom SKUs', typeof ptEnsureCustom === 'function' ? ptEnsureCustom() : null],
     /* The Greige Desk's RFD counts in Demand → RFD on the test link. */
-    ['the Greige Desk', FLOW_ON && typeof GD !== 'undefined' && flowGdReads() ? GD.ensure() : null]]));
+    ['the Greige Desk', FLOW_ON && typeof GD !== 'undefined' && flowGdReads() ? GD.ensure() : null],
+    /* THE COMPANY ON THE RFD CHALLAN (Vishesh, 23 Nov: "add GST number of the company"): the challan prints the company's name,
+     * address and GSTIN from the PO settings, which only the Greige POs screen read — so a challan made from Demand or the
+     * Inventory card printed without them. The small settings record alone is read here, once. */
+    ['company details', typeof GPO !== 'undefined' && !GPO.settings ? ptGet('pt_poSettings').then(v => { if (!GPO.settings) GPO.settings = v || {}; }) : null]]));
   FLOW.readErr = errs;
 }
 
 /* The Fabric register, for the RFD stock Demand shows — read here without drawing the Fabric screen. */
 async function flowFabLoad() {
   if (FAB.rows) return;
-  try { FAB.rows = ptList(await ptGet('pt_fabInvLedger')); await fabAutoLoad(); } catch (e) { FAB.rows = FAB.rows || []; }
+  /* The ledger and what is taken off it, read together. */
+  try { const [v] = await Promise.all([ptGet('pt_fabInvLedger'), fabAutoLoad()]); FAB.rows = ptList(v); } catch (e) { FAB.rows = FAB.rows || []; }
 }
 function flowCounts(rows) {
   const n = {}; FLOW_BUCKETS.forEach(b => { n[b[0]] = 0; });
@@ -96,7 +105,9 @@ function renderFlow() {
   $('flBuckets').innerHTML = bar.map(([k, l, , tip]) => `<button class="fl-b${k === FLOW_VIEW || (k === 'demand' && FLOW_DEMAND.includes(FLOW_VIEW)) ? ' on' : ''}" data-flb="${k}" title="${esc(tip)}">
       <span class="fl-n">${nf(n[k] || 0)}</span><span>${esc(l)}</span></button>`).join('<span class="fl-arrow">›</span>');
   const rows = FLOW_VIEW === 'new' ? shown.filter(x => x.recent) : shown.filter(x => flowInView(FLOW_VIEW, x.s));
-  rows.sort((a, b) => String(a.r.orderDate || '').localeCompare(String(b.r.orderDate || '')) || String(a.r.orderNo).localeCompare(String(b.r.orderNo)));
+  /* cloth is given out on Demand → RFD, so that list stands in the order the cloth goes (flowClothOrder) */
+  rows.sort((a, b) => (FLOW_VIEW === 'drfd' ? flowClothOrder(a.r, b.r)
+    : String(a.r.orderDate || '').localeCompare(String(b.r.orderDate || '')) || String(a.r.orderNo).localeCompare(String(b.r.orderNo))));
   FLOW.panel = ''; FLOW.stock = ''; FLOW.byprint = ''; FLOW.bysize = '';
   // The Accessories tab also lists what is reserved and not issued, so a reservation can be let go (flowTable, 'dacc').
   FLOW.held = FLOW_VIEW === 'dacc' ? shown.filter(x => x.s.res && !x.s.issued && x.s.bucket !== 'done') : [];
@@ -239,7 +250,7 @@ const flowSizeSort = (a, b) => { const n = s => (String(s).match(/\d+(\.\d+)?/g)
  * first, and opens the ordinary challan form with those lines and figures in it: the challan is saved the one way it always
  * is. Lines on the Cutting route (no printer) and lines with no printer chosen are listed apart, with no challan button. */
 let FLOW_SIZE_PIVOT = null;
-const flowFifoSort = (a, b) => String(a.x.r.orderDate || '').localeCompare(String(b.x.r.orderDate || '')) || String(a.x.r.orderNo).localeCompare(String(b.x.r.orderNo)) || String(a.x.s.key).localeCompare(String(b.x.s.key));
+const flowFifoSort = (a, b) => flowClothOrder(a.x.r, b.x.r) || String(a.x.s.key).localeCompare(String(b.x.s.key));
 /** What one line still owes, in pieces and metres, and metres per piece. */
 function flowSizeOwed(x) {
   const p = x.s.plan || {}, o = flowFabOwed(x.r, x.s);
@@ -334,7 +345,7 @@ function flowChGroups(keys, pre) {
     const pc = (to && String(to.code)) || flowPlanPrinter(x.s) || '?', g = out.get(pc) || { pcode: pc, rows: [] }; g.rows.push(x); out.set(pc, g);
   });
   const groups = [...out.values()].map(g => Object.assign(g, { pre: pre || null,
-    rows: g.rows.sort((a, b) => String(a.r.orderDate || '').localeCompare(String(b.r.orderDate || '')) || String(a.r.orderNo).localeCompare(String(b.r.orderNo))) }));
+    rows: g.rows.sort((a, b) => flowClothOrder(a.r, b.r)) }));
   return { groups, skipped };
 }
 /** Open the challan forms one after another. */
@@ -511,6 +522,12 @@ function flowByPrintTable(rows) {
 }
 /* WHAT THE CUTTING DEPARTMENT CUTS FROM, for a planned line: the printed fabric (from the store, or back from the
  * printer), how much, for how many pieces of the order. */
+/** Which lot the Greige Desk sent to cutting for this line, so the cutting master knows whose thans they are (Ravi, 21 Nov). */
+function flowCutFromLot(s) {
+  const fr = s.demand && s.demand.fabricReady;
+  if (!fr || !fr.cutEntry || !fr.lot) return '';
+  return `<div style="font-size:10.5px;color:#166534"><b>${esc(fr.lot)}</b> · ${nf(+fr.metres || 0)} m sent to cutting</div>`;
+}
 function flowCutFrom(x) {
   const p = x.s.plan;
   /* THE CUTTING ROUTE (16 Oct: the column said "—"). No printer: the line is cut from RFD — or, ticked "already printed / in
@@ -519,7 +536,8 @@ function flowCutFrom(x) {
     const colour = String(((cutSkuOf(x.r.sku) || {}).color) || x.r.color || '').trim();
     const m = flowR2((+p.fabric.metres || 0) || (+p.fabric.perPc || 0) * (+x.r.qty || 0));
     return `<b>${esc(p.fabric.name)}</b>${p.fabric.noRfd && colour ? ' · ' + esc(colour) : ''} <span class="pill ${p.fabric.noRfd ? 'ok' : 'mute'}" style="font-size:10.5px">${p.fabric.noRfd ? 'printed, in hand' : 'RFD'}</span>`
-      + `<div class="muted" style="font-size:10.5px">${nf(m)} m for ${nf(x.r.qty)} pcs</div>`;
+      + `<div class="muted" style="font-size:10.5px">${nf(m)} m for ${nf(x.r.qty)} pcs</div>`
+      + flowCutFromLot(x.s);
   }
   if (!p || !flowPrinted(x.s.route)) return '<span class="muted">—</span>';
   const w = flowPrintWhat(x.r, p), m = flowR2(+(p.fabric && p.fabric.metres) || 0), fp = +(p.fabric && p.fabric.fromPrinted) || 0;
@@ -740,7 +758,7 @@ function flowTable(view, rows) {
       const e = x.r.__t ? null : flowEarlierOf(x);
       return `<tr${c.short ? ' style="background:#fef2f2"' : ''}>
         <td class="frz" style="${T};white-space:nowrap;font-size:12px">${esc(dmy)}${age != null ? `<div style="${SB}">${nf(age)} days</div>` : ''}</td>
-        <td style="${T};min-width:100px">${x.r.__t ? `<b>${esc(x.r.orderNo)}</b> <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>` : `<a href="#" data-ordj="${esc(x.r.orderNo)}" title="${esc(flowDocsOf(x).map(d => d.kind + ' ' + d.no + (d.who ? ' → ' + d.who : '')).join(' · '))}" style="color:inherit;font-weight:700;text-decoration:underline dotted;font-size:13.5px">${esc(x.r.orderNo)}</a>`}${buyer ? `<div style="font-size:11.5px;font-weight:600">${esc(buyer)}</div>` : ''}</td>
+        <td style="${T};min-width:100px">${flowIsShpOrder(x.r.orderNo) ? '<span class="jw-st" style="background:#dbeafe;color:#1e40af;font-weight:700" title="Shopify board order: free cloth goes to it first">Priority</span><br>' : ''}${x.r.__t ? `<b>${esc(x.r.orderNo)}</b> <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>` : `<a href="#" data-ordj="${esc(x.r.orderNo)}" title="${esc(flowDocsOf(x).map(d => d.kind + ' ' + d.no + (d.who ? ' → ' + d.who : '')).join(' · '))}" style="color:inherit;font-weight:700;text-decoration:underline dotted;font-size:13.5px">${esc(x.r.orderNo)}</a>`}${buyer ? `<div style="font-size:11.5px;font-weight:600">${esc(buyer)}</div>` : ''}</td>
         <td style="${T};min-width:230px"><div style="display:flex;gap:8px;align-items:center">${pic(x.r.sku)}<div style="line-height:1.3"><div style="font-weight:600;font-size:12.5px">${esc(x.r.articleSubtype || x.r.articleType || x.r.itemName || '—')}</div>
           <div style="${SB}">${esc([x.r.color, x.r.size].filter(Boolean).join(' · '))} · <span style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</span></div></div></div></td>
         <td class="num" style="vertical-align:top"><b style="font-size:14px">${nf(x.r.qty)}</b></td>
@@ -799,18 +817,31 @@ function flowTable(view, rows) {
     const totP = rows.reduce((t, x) => t + pend(x), 0), totNow = rows.reduce((t, x) => t + Math.min(pend(x), +x.s.canCut || 0), 0);
     body = (rows.length ? `<tr style="background:var(--soft,#f4f6fb)"><td colspan="7" style="text-align:left;font-size:13px">Cutting pending: <b>${nf(totP)} pcs</b> on ${nf(rows.length)} line(s)${totNow < totP ? ` · <b>${nf(totNow)} pcs</b> can be cut now — the rest is still with the printer` : ''}</td></tr>` : '')
       + rows.map(x => { const pd = pend(x), now = Math.min(pd, +x.s.canCut || 0);
-        return `<tr>${base(x)}<td style="text-align:left;font-size:12px">${flowCutFrom(x)}</td><td class="num">${prog(x.s.cut, +x.r.qty)}${due(x.s.plan && x.s.plan.dates && x.s.plan.dates.cut, 'plan')}</td>`
+        return `<tr>${base(x)}<td style="text-align:left;font-size:12px">${flowCutFrom(x)}${typeof stIssuedHtml === 'function' ? stIssuedHtml(x.r.orderNo, x.r.sku) : ''}</td><td class="num">${prog(x.s.cut, +x.r.qty)}${due(x.s.plan && x.s.plan.dates && x.s.plan.dates.cut, 'plan')}</td>`
           + `<td class="num"><b style="font-size:15px">${nf(pd)}</b> pcs${now < pd ? `<div style="font-size:10.5px;color:#b45309">${nf(now)} can be cut now</div>` : ''}</td><td>${go(view, x)}</td></tr>`; }).join('');
   } else if (view === 'raw') {
     head = ['PO', 'SKU', 'Qty', 'In store, to issue', 'Issued', ''];
     const wr = flowWasteRows();
-    const wasteHtml = wr.length ? `<tr style="background:rgba(180,83,9,.06)"><td colspan="6" style="text-align:left;font-size:12px"><b>Waste back in the store from cutting</b> <span class="muted">— printed fabric left on the table; it is in the store and the next plan can use it</span>`
-      + `<table class="xl" style="margin-top:6px;width:auto"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Printed fabric</th><th>Waste</th><th>Width</th><th>In store now</th></tr></thead><tbody>`
+    const wasteHtml = wr.length ? `<tr style="background:rgba(180,83,9,.06)"><td colspan="6" style="text-align:left;font-size:12px"><div style="width:880px;max-width:calc(100vw - 110px);white-space:normal;overflow-x:auto"><b>Left over fabric back in the store from cutting</b> <span class="muted">— printed fabric left on the table; it is in the store and the next plan can use it</span>`
+      + `<table class="xl" style="margin-top:6px;width:auto"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">Order · SKU</th><th style="text-align:left">Printed fabric</th><th>Left over</th><th>Width</th><th>In store now</th></tr></thead><tbody>`
       + wr.map(w => `<tr><td style="text-align:left">${esc(w.date)}</td><td style="text-align:left">${esc(w.orderNo)} · ${esc(w.sku)}${w.test ? ' <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>' : ''}</td>`
         + `<td style="text-align:left"><b>${esc(w.code)}</b> <span class="muted">${esc(w.label)}</span></td><td class="num"><b>${nf(w.m)} m</b></td><td class="num">${w.width ? nf(w.width) + '"' : '—'}</td><td class="num">${w.store == null ? '…' : nf(w.store) + ' m'}</td></tr>`).join('')
-      + '</tbody></table></td></tr>' : '';
+      + '</tbody></table></div></td></tr>' : '';
+    /* COMPACT (Ravi, 29 Nov: "iska view sahi karo space bahut jyada h"): one line a row — order (small after its first line), then the SKU with its
+     * item, colour and size beside it — and the table is only as wide as its columns. */
+    const rawBase = x => {
+      const again = x.r.orderNo === prevNo; prevNo = x.r.orderNo;
+      const po = again ? `<span class="muted" style="font-size:11px">${esc(x.r.orderNo)}</span>`
+        : (x.r.__t ? `<b>${esc(x.r.orderNo)}</b> <span class="navbadge" style="background:#7c3aed;position:static">TEST</span>` : `<a href="#" data-ordj="${esc(x.r.orderNo)}" style="font-weight:600">${esc(x.r.orderNo)}</a>`)
+          + ` <span class="muted" style="font-size:11px">${esc(flowSrcOf(x))} · ${esc(ptIsoDate(x.r.orderDate) || '')} · ${nf(flowDays(x.r.orderDate) || 0)} d</span>`;
+      const what = (x.r.articleSubtype || x.r.articleType ? [x.r.articleSubtype || x.r.articleType, x.r.color, x.r.size] : [x.r.itemName, x.r.material, x.r.color, x.r.size]).filter(Boolean).join(' · ');
+      return `<td class="frz" style="text-align:left;white-space:nowrap;padding:5px 10px">${po}</td>`
+        /* one very long item name (388 characters on a custom line) used to set the width of the whole column: the cell is capped and wraps */
+        + `<td style="text-align:left;padding:5px 10px;white-space:normal;max-width:420px"><div style="display:flex;gap:8px;align-items:center;width:max-content;max-width:380px">${pic(x.r.sku)}<div style="line-height:1.35;min-width:0;white-space:normal;overflow-wrap:anywhere"><b style="font-family:ui-monospace,monospace">${esc(x.r.sku)}</b><div class="muted" style="font-size:12px">${esc(what)}</div></div></div></td>`
+        + `<td class="num" style="padding:5px 10px"><b>${nf(x.r.qty)}</b></td>`; };
+    prevNo = null;
     body = wasteHtml + rows.map(x => { const sp = flowStorePcs(x.r.sku);
-      return `<tr>${base(x)}<td class="num"><b>${nf(flowIssuable(x.r, x.s))}</b>${x.s.bucket !== 'raw' ? `<div style="font-size:10.5px;color:#b45309">${x.s.bucket === 'fabric' ? 'part back from the printer' : 'part cut'} — the rest still to come</div>` : ''}${x.s.qcRej ? `<div style="font-size:10.5px;color:#b45309">${nf(x.s.qcRej)} rejected at QC — back in store, issue again</div>` : ''}${sp == null ? '' : `<div class="muted" style="font-size:10.5px">store balance ${nf(sp)} pcs of this SKU</div>`}</td><td class="num">${prog(x.s.issued, +x.r.qty)}</td><td>${go(view, x)}</td></tr>`; }).join('');
+      return `<tr>${rawBase(x)}<td class="num"><b>${nf(flowIssuable(x.r, x.s))}</b>${x.s.bucket !== 'raw' ? `<div style="font-size:10.5px;color:#b45309">${x.s.bucket === 'fabric' ? 'part back from the printer' : 'part cut'} — the rest still to come</div>` : ''}${x.s.qcRej ? `<div style="font-size:10.5px;color:#b45309">${nf(x.s.qcRej)} rejected at QC — back in store, issue again</div>` : ''}${sp == null ? '' : `<div class="muted" style="font-size:10.5px">store balance ${nf(sp)} pcs of this SKU</div>`}</td><td class="num">${prog(x.s.issued, +x.r.qty)}</td><td>${go(view, x)}</td></tr>`; }).join('');
   } else if (view === 'wip') {
     head = ['PO', 'SKU', 'Qty', 'Issued', 'Received', 'QC passed', ''];
     body = rows.map(x => `<tr>${base(x)}<td class="num">${nf(x.s.issued)}</td><td class="num">${nf(x.s.received)}</td>
@@ -930,7 +961,7 @@ const flowPendingToWip = () => (flowEmbedViews('pbase').includes('wip') ? (FLOW_
  * Cutting Data gets "To cut · Production flow"; the Job Work Register gets "Raw cutting in store" and "WIP · with karigars".
  * The first tab is the screen as it is; a flow tab sets the screen's own content aside and shows that bucket, with the
  * same buttons as before. Only where the flow is switched on, and only the tabs this account may open. */
-const FLOW_EMBED = { pcut: { pane: 'panePcut', own: 'Cutting Data', views: ['cut'] }, pbase: { pane: 'panePbase', own: 'Job Work Register', views: ['raw', 'wip'] } };
+const FLOW_EMBED = { pcut: { pane: 'panePcut', own: 'Cutting Data', views: ['cut'] }, pbase: { pane: 'panePbase', own: 'Job Work Register', views: ['raw'] } };   /* WIP is gone (Ravi, 29 Nov): what is with karigars is tracked in the Job Work Register itself */
 const FLOW_EMB = { pcut: '', pbase: '' };
 const FLOW_EMB_SHOWN = {};
 /** The lines on screen in an embedded flow list (every one the filters let through, not only the 800 drawn), as a sheet. */
@@ -991,10 +1022,16 @@ async function flowEmbedRender(tab) {
   if (!pane || !seg || !box || !pane.children) return;
   const views = flowEmbedViews(tab), v = views.includes(FLOW_EMB[tab]) ? FLOW_EMB[tab] : '';
   FLOW_EMB[tab] = v;
-  const label = k => (FLOW_BUCKETS.find(b => b[0] === k) || [, k])[1];
-  const count = k => { try { if (!FLOW.ppc) return ''; const only = FLOW.testOnly != null ? FLOW.testOnly : flowTestOnly();
+  /* THE CUTTING DESK (Ravi, 25 Nov, flow-cutting-desk.js): where its switch is on, the To cut tab carries its name and its own list. */
+  const desk = k => k === 'cut' && typeof cdkSwitchOn === 'function' && cdkSwitchOn();
+  const label = k => (desk(k) ? CDK_NAME : (FLOW_BUCKETS.find(b => b[0] === k) || [, k])[1]);
+  const count = k => { try { if (k === 'cut' && typeof cdkStoreMode === 'function' && cdkStoreMode() && typeof stIssuedCount === 'function') return stIssuedCount(); if (!FLOW.ppc) return ''; const only = FLOW.testOnly != null ? FLOW.testOnly : flowTestOnly();
     return String(flowRows().filter(x => (!only || x.r.__t) && flowInView(k, x.s)).length); } catch (e) { return ''; } };
-  seg.innerHTML = [['', cfg.own]].concat(views.map(k => [k, label(k)])).map(([k, l]) => { const c = k ? count(k) : '';
+  /* ONE PAGE WITH A SWITCH (Ravi, 25 Nov: "I don't want the cutting data to be at separate page than the cutting desk" — one list
+   * with a switch, the lines waiting to be cut first): where the desk is on, Cutting's two buttons are "To cut" and "Cut entries". */
+  const onePage = tab === 'pcut' && desk('cut') && views.includes('cut');
+  const tabs = onePage ? [['cut', 'To cut'], ['', 'Cut entries']] : [['', cfg.own]].concat(views.map(k => [k, label(k)]));
+  seg.innerHTML = tabs.map(([k, l]) => { const c = k ? count(k) : '';
     return `<button type="button" data-flemb="${k}" class="${k === v ? '' : 'ghost'}" style="width:auto;padding:6px 16px;font-size:13.5px">${esc(l)}${c !== '' ? ` <b style="margin-left:4px">${c}</b>` : ''}</button>`; }).join('')
     + '';
   [...pane.children].forEach(ch => { if (ch !== seg && ch !== box && ch.classList) ch.classList.toggle('fl-embhide', !!v); });
@@ -1021,10 +1058,13 @@ async function flowEmbedRender(tab) {
   const rows = inView.filter(x => pass(x)
       && (!q || [x.r.orderNo, x.r.sku, x.r.color, x.r.size, x.r.articleSubtype, x.r.articleType, x.r.shopOrderNo].join(' ').toLowerCase().includes(q)))
     .sort((a, b) => String(a.r.orderDate || '').localeCompare(String(b.r.orderDate || '')) || String(a.r.orderNo).localeCompare(String(b.r.orderNo)));
-  tbl.innerHTML = flowTable(v, rows.slice(0, 800));
-  FLOW_EMB_SHOWN[tab] = { view: v, rows };
+  const shown = desk(v) ? cdkRender(tab, rows) : rows;   // the desk draws its own list and answers the lines its quick filter keeps
+  if (!desk(v)) tbl.innerHTML = flowTable(v, rows.slice(0, 800));
+  if (tbl.style) tbl.style.width = v === 'raw' ? 'auto' : '';
+  FLOW_EMB_SHOWN[tab] = { view: v, rows: shown };
   const b = FLOW_BUCKETS.find(x => x[0] === v) || [];
-  msg.textContent = `${b[1]}: ${rows.length < inView.length ? `${nf(rows.length)} of ${nf(inView.length)}` : nf(rows.length)} line(s)${src ? ' · ' + src : ''}${q ? ` · search “${q}”` : ''} — ${b[3]}${only ? ' · SHOWING TEST ORDERS ONLY (switch on the Production flow screen)' : ''} · ${flowPhaseTxt()}`;
+  const msgOver = desk(v) && typeof cdkMsgFor === 'function' ? cdkMsgFor() : '';
+  msg.textContent = msgOver || `${label(v)}: ${shown.length < inView.length ? `${nf(shown.length)} of ${nf(inView.length)}` : nf(shown.length)} line(s)${src ? ' · ' + src : ''}${q ? ` · search “${q}”` : ''} — ${b[3]}${only ? ' · SHOWING TEST ORDERS ONLY (switch on the Production flow screen)' : ''} · ${flowPhaseTxt()}`;
 }
 /** Finished Goods → From QC — to accept. */
 async function flowFgOpen() {

@@ -6,7 +6,7 @@
 #                 (the tag live-site marks what is live), so open ERP tabs reload at most twice a day.
 #                 URGENT FIX: Actions → "Replenish app — test, build, deploy" → Run workflow → branch main,
 #                 tick "Put it live now" → Run. GitHub's timer can start 5–30 minutes late.
-#   preview/<x>   a branch named preview/something gets its own test link (7 days), the live site untouched — the way
+#   preview/<x>   a branch named preview/something gets its own test link (30 days), the live site untouched — the way
 #                 a feature waits for Ravi's "live karo". Merging it into main puts it live.
 #
 # Nothing is deployed when a test fails. The key is the repository secret FIREBASE_SERVICE_ACCOUNT, or the
@@ -153,7 +153,7 @@ jobs:
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT || secrets.FIREBASE_SERVICE_ACCOUNT_PRICE_RESEARCH_48FF3 }}
           projectId: price-research-48ff3
           channelId: ${{ steps.ch.outputs.name }}
-          expires: 7d
+          expires: 30d
           entryPoint: Replenish-App
 
       - name: No deploy key yet

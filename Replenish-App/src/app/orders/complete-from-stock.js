@@ -19,7 +19,9 @@ async function ordStockSave(l, v) {
   if (!(pcs > 0)) return 'Type how many pieces come from stock.';
   const owed = ordStockOwed(l);
   if (pcs > owed) return `Only ${nf(owed)} piece(s) of this line are still owed.`;
+  const unread = await fgiStockReread(); if (unread) return unread;
   const short = fgiOutCheck(obUC(l.sku), pcs, 'ISSUE', 0); if (short) return short;
+  const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku: l.sku, qty: pcs, orders: [{ orderNo: l.orderNo, qty: pcs }] }]) : ''; if (kept) return kept;
   const rows = ordStockRows(l.orderNo, l.sku), row = rows[0], key = row && (row.id || row._key);
   if (!key) return 'Its order-book row is gone — press Refresh.';
   const now = new Date().toISOString(), d = new Date(), p2 = x => String(x).padStart(2, '0');
@@ -43,7 +45,7 @@ async function ordStockOpen(key) {
   const have = Math.max(0, Math.floor(fgiOf(l.sku).current)), owed = ordStockOwed(l), top = Math.min(have, owed), who = l.orderNo + ' · ' + l.sku;
   if (!(top > 0)) return ptOpenDialog({ title: 'From stock — ' + who, subtitle: have > 0 ? 'Nothing more of this line is owed.' : `${l.sku} has no pieces in the India store, so nothing can be completed from stock.` });
   ptOpenDialog({ title: 'Complete from ready stock — ' + who, subtitle: `${nf(have)} piece(s) of ${l.sku} in the India store · this line is still owed ${nf(owed)}. The store gives the pieces up and the line counts them as made.`,
-    fields: [{ key: 'pcs', label: 'Pieces from stock', type: 'number', min: 1, max: top, value: top }, { key: 'note', label: 'Note (optional)', value: '' }],
+    fields: [{ key: 'pcs', label: 'Pieces from stock', type: 'number', step: 1, min: 1, max: top, value: top }, { key: 'note', label: 'Note (optional)', value: '' }],
     saveLabel: 'Complete from stock', onSave: v => ordStockSave(l, v) });
 }
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {

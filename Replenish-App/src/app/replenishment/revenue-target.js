@@ -117,15 +117,16 @@ function tgPlan(brands, pick, mk) {
 }
 
 async function ensureTarget() {
-  $('tgMsg').textContent = 'Loading…';
-  await ensureReplData();
-  if (!PROD_LOADED) await loadProd();            // status overrides decide which SKUs are stopped
-  await loadRevTgt();
-  if (!FC_PLAN.length) FC_PLAN = buildFcPlan([...new Set(['SP', 'CPC'].flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
+  const read = await ptLoadingWhile('tgMsg', async () => {
+    await ensureReplData();
+    if (!PROD_LOADED) await loadProd();            // status overrides decide which SKUs are stopped
+    await loadRevTgt();
+    if (!FC_PLAN.length) FC_PLAN = buildFcPlan([...new Set(['SP', 'CPC'].flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
+  });
+  if (!read) return;
   const sel = $('tgMonth'), cur = sel.value;
   sel.innerHTML = FC_PLAN.map(p => `<option value="${p.key}">${esc(p.label)}</option>`).join('');
   if (cur && FC_PLAN.some(p => p.key === cur)) sel.value = cur;
-  $('tgMsg').textContent = '';
   renderTarget();
 }
 
@@ -178,7 +179,7 @@ function renderTarget() {
       + `<td class="num">${x.asp == null ? '<span class="muted">—</span>' : '$' + x.asp.toFixed(2)}</td>`
       + `<td class="num muted">${(x.share * 100).toFixed(1)}%</td>`
       + `<td class="num muted">${x.auto == null ? '—' : tgMoney(x.auto)}</td>`
-      + `<td class="num"><input class="tgIn" type="number" min="0" step="1" inputmode="numeric"`
+      + `<td class="num"><input class="tgIn" type="number" min="0" step="any" inputmode="numeric"`
         + ` data-key="${esc(key)}" placeholder="${x.auto == null ? '' : x.auto}"`
         + ` value="${x.ovr == null ? '' : x.ovr}"></td>`
       + `<td class="num" style="font-weight:700">${x.split.units ? nf(x.split.units)
@@ -241,7 +242,7 @@ $('tgTable').addEventListener('change', async e => {
   const n = raw === '' ? null : Math.max(0, Math.round(Number(raw)));
   if (n == null) delete REV_TGT[key]; else REV_TGT[key] = n;
   renderTarget();
-  try { await setDoc(doc(db, 'repl', 'revtarget'), { map: { [key]: n }, by: ME.email, at: serverTimestamp() }, { merge: true }); }
+  try { await fsSetDoc(doc(db, 'repl', 'revtarget'), { map: { [key]: n }, by: ME.email, at: serverTimestamp() }, { merge: true }); }
   catch (err) { $('tgMsg').textContent = 'Could not save the target: ' + (err.message || err); }
 });
 // The month target. Every article without an override moves when this changes, so the table is
@@ -257,7 +258,7 @@ $('tgTotal').addEventListener('change', async () => {
   const n = raw === '' ? null : Math.max(0, Math.round(Number(raw)));
   if (n == null) delete REV_TOT[key]; else REV_TOT[key] = n;
   renderTarget();
-  try { await setDoc(doc(db, 'repl', 'revtarget'), { total: { [key]: n }, by: ME.email, at: serverTimestamp() }, { merge: true }); }
+  try { await fsSetDoc(doc(db, 'repl', 'revtarget'), { total: { [key]: n }, by: ME.email, at: serverTimestamp() }, { merge: true }); }
   catch (err) { $('tgMsg').textContent = 'Could not save the month target: ' + (err.message || err); }
 });
 $('tgBrand').addEventListener('change', renderTarget);
@@ -343,7 +344,7 @@ $('tgClear').onclick = async () => {
   if (hasTot) delete REV_TOT[tk];
   renderTarget();
   try {
-    await setDoc(doc(db, 'repl', 'revtarget'),
+    await fsSetDoc(doc(db, 'repl', 'revtarget'),
       { map: patch, total: hasTot ? { [tk]: null } : {}, by: ME.email, at: serverTimestamp() }, { merge: true });
   } catch (err) { $('tgMsg').textContent = 'Could not clear: ' + (err.message || err); }
 };

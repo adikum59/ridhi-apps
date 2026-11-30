@@ -11,6 +11,7 @@
  *      (issued − received) PLUS everything already pressed. A received piece is not counted twice,
  *      because once it is processed it shows up as pressed stock instead. Issuable = ordered −
  *      pressed − open.
+ *   (A rejected piece frees its place, and a scrapped one has used up its cut piece: see obIssueOfOrder and obIssueOfCut.)
  *   2. A piece must be CUT before it can be issued. For a SKU that needs cutting, the issue is also
  *      capped at the net cut against that same order — with pressed used as a floor, because every
  *      pressed piece was cut once and old records are incomplete. The exception is deliberate: a
@@ -56,30 +57,48 @@ function obPressQty(orderNo, sku, exclId) {
     .reduce((a, r) => a + (parseInt(r.pieces, 10) || 0), 0);
 }
 
-/**
+/** Pieces issued against an order line, and what the karigar's receive rejected and scrapped of them. */
+function obIssueSums(orderNo, sku, exclId) {
+  /* The ordinary case comes off the index. The excluding case — one row being edited — keeps the
+   * walk, so that rule lives in exactly one place. */
+  if (!exclId) {
+    const b = obBaseIndex().get(obKeyOf(orderNo, sku));
+    return b ? { issued: b.issued, rejected: b.rejected, scrap: lineHoldOn() ? b.scrap : 0 } : { issued: 0, rejected: 0, scrap: 0 };
+  }
+  const o = obUC(orderNo), s = obUC(sku);
+  const sums = { issued: 0, rejected: 0, scrap: 0 };
+  (PT.base || []).forEach(r => {
+    if (!r || obUC(r.orderNo) !== o || obUC(r.sku) !== s) return;
+    if (r.id === exclId) return;      // the row being edited does not count against itself
+    sums.issued += parseInt(r.issuePieces, 10) || 0;
+    sums.rejected += parseInt(r.rejectionPieces, 10) || 0;
+    if (lineHoldOn()) sums.scrap += obRowScrap(r);
+  });
+  return sums;
+}
+
+/*
  * What an order line has already consumed of its issue allowance: EVERY piece ever issued against it, back or not.
  *
  * A PIECE IS NEVER ISSUED TWICE (Ravi, 2026-10-05: "nahi, ek piece dobara issue nahi hota"). This used to be
  * "out with karigars + made", so the moment pieces came back and before they were made (pressed, now QC passed) they
  * dropped out of it and the same room opened again — 70 order lines were issued 2,361 pieces past their cut that
  * way. Made is still counted where it is larger: an old order made with no Job Work issue on record keeps its cap.
+ *
+ * A rejected piece is asked about two ways (Ravi, 27 Nov), because a scrapped one frees its place on the order but has
+ * used up its cut piece.
  */
-function obIssueUsed(orderNo, sku, exclId) {
-  /* The ordinary case comes off the index. The excluding case — one row being edited — keeps the
-   * walk, so that rule lives in exactly one place. */
-  if (!exclId) {
-    const b = obBaseIndex().get(obKeyOf(orderNo, sku));
-    /* A piece the karigar's receive REJECTED frees its room: its replacement is a new piece, not the same one issued twice. */
-    return Math.max(b ? b.issued - (b.rejected || 0) : 0, obPressQty(orderNo, sku));
-  }
-  const o = obUC(orderNo), s = obUC(sku);
-  let iss = 0;
-  (PT.base || []).forEach(r => {
-    if (!r || obUC(r.orderNo) !== o || obUC(r.sku) !== s) return;
-    if (exclId && r.id === exclId) return;      // the row being edited does not count against itself
-    iss += (parseInt(r.issuePieces, 10) || 0) - (parseInt(r.rejectionPieces, 10) || 0);
-  });
-  return Math.max(iss, obPressQty(orderNo, sku));
+/** Used up of the ORDERED quantity. A piece the karigar's receive rejected frees its place, and so does one QC scrapped:
+ *  its replacement is a new piece, not the same one issued twice. */
+function obIssueOfOrder(orderNo, sku, exclId) {
+  const n = obIssueSums(orderNo, sku, exclId);
+  return Math.max(n.issued - n.rejected - obQcScrapQty(orderNo, sku, exclId), obPressQty(orderNo, sku));
+}
+/** Used up of the CUT pieces. A scrapped piece stays used, so a new one has to be cut; a karigar's rejection without a reason
+ *  comes back to be issued, as it always did. */
+function obIssueOfCut(orderNo, sku, exclId) {
+  const n = obIssueSums(orderNo, sku, exclId);
+  return Math.max(n.issued - (n.rejected - n.scrap), obPressQty(orderNo, sku));
 }
 
 /**
@@ -165,32 +184,53 @@ function bdGuard(orderNo, sku, qty, exclId, allowExtra) {
   if (typeof obIsLegacy === 'function' && obIsLegacy(orderNo) && !exclId) return OB_LEGACY_SHUT(orderNo);
   const ordered = obOrderedQty(orderNo, sku);
   if (!ordered) return `Order ${orderNo} has no line for SKU ${obUC(sku)} — pick the correct Order ID.`;
-  const used = obIssueUsed(orderNo, sku, exclId);
+  const used = obIssueOfOrder(orderNo, sku, exclId);
   const want = parseInt(qty, 10) || 0;
   /* EXTRA passes the ordered cap only. What has not been cut still cannot be issued. */
   if (!allowExtra && used + want > ordered)
     return `Order ${orderNo} · ${obUC(sku)}: ordered ${ordered} pcs, already issued ${used} pcs `
       + `(received or not) — at most ${ordered - used} more allowed. Entry blocked.`;
 
-  const m = cutSkuOf(sku);
-  /* PPC SENT IT STRAIGHT TO JOB WORK (Ravi, 15 Oct): the plan's route 'jobwork' skips the cutting table, so pieces are
-   * issued without a cutting entry. The ordered cap above still holds. */
-  const jw = typeof flowPlanRouteOf === 'function' && flowPlanRouteOf(orderNo, sku) === 'jobwork';
-  const cutReq = !jw && (!m || m.cuttingRequired !== false);
-  if (cutReq) {
+  const unprinted = bdPrintedBackErr(orderNo, sku, used, want, exclId);
+  if (unprinted) return unprinted;
+  if (bdCutReq(orderNo, sku)) {
     const cutNet = obCutQty(orderNo, sku);
     // A legacy order with no cutting recorded at all has unknown cut history — the ordered cap still
     // protects it, so do not freeze real work over missing paperwork.
     const legacyUnknownCut = /^LEG-/.test(obUC(orderNo)) && cutNet <= 0;
     if (!legacyUnknownCut) {
-      const effCut = Math.max(cutNet, obPressQty(orderNo, sku));
-      const avail = effCut - used;
+      /* THE STORE'S ACCEPTANCE (inventory/store.js): from the cutover day, cut pieces the store has not accepted are not issuable yet */
+      if (typeof stAccLoad === 'function' && ST_ACC === null) { stAccLoad(); return 'Reading what the store has accepted — try again in a moment.'; }
+      const effCut = Math.max(cutNet - (typeof stCutHeld === 'function' ? stCutHeld(orderNo, sku) : 0), obPressQty(orderNo, sku));
+      const cutUsed = obIssueOfCut(orderNo, sku, exclId);
+      const avail = effCut - cutUsed;
       if (want > avail)
         return `Order ${orderNo} · ${obUC(sku)}: only ${Math.max(0, avail)} cut piece(s) available to `
-          + `issue — ${effCut} cut so far, ${used} already issued/finished. Cut more pieces first.`;
+          + `issue — ${effCut} cut so far, ${cutUsed} already issued/finished. Cut more pieces first.`;
     }
   }
   return '';
+}
+
+/** Whether this order line must be cut before it is issued: the item says so, unless PPC SENT IT STRAIGHT TO JOB WORK (Ravi,
+ *  15 Oct: the plan's route 'jobwork' skips the cutting table). One rule for the Save check and for what the issue form says
+ *  (28 Nov: the form said "held down by cutting" on a line that Save did not hold). The ordered cap holds either way. */
+function bdCutReq(orderNo, sku) {
+  if (typeof flowPlanRouteOf === 'function' && flowPlanRouteOf(orderNo, sku) === 'jobwork') return false;
+  const m = cutSkuOf(sku);
+  return !m || m.cuttingRequired !== false;
+}
+
+/** A printed line that skips cutting can go to a karigar only as far as it is back from the printer (28 Nov: 5 were issued
+ *  with 2 printed). Pieces QC rejected may go again. '' when within it, or when the line is not such a line. Where PPC's flow
+ *  is not read on this screen, nothing can be judged: said in the console, and the older limits still apply. */
+function bdPrintedBackErr(orderNo, sku, used, want, exclId) {
+  if (typeof flowRows !== 'function' || typeof FLOW === 'undefined' || !FLOW || !FLOW.ppc) { console.warn('[printed first] the PPC flow is not read: ' + obUC(sku) + ' on ' + orderNo + ' was not checked against the printer'); return ''; }
+  const key = flowKey(orderNo, sku), x = flowRows().find(y => y.s.key === key), s = x && x.s;
+  if (!s || !s.plan || !s.printed || s.cutReq) return '';
+  /* a scrapped reject is already off "used" (obIssueOfOrder): only the other rejects open a place again */
+  const most = Math.max(0, (+s.back || 0) + Math.max(0, (+s.qcRej || 0) - obQcScrapQty(orderNo, sku, exclId)) - used);
+  return want > most ? `Order ${orderNo} · ${obUC(sku)}: ${+s.back || 0} pcs are back from the printer and ${used} already issued — at most ${most} more.` : '';
 }
 
 /** Orders carrying this SKU, with what may still be issued on each. */
@@ -200,15 +240,14 @@ function bdOrdersFor(sku) {
   return obLines().filter(l => l.sku === obUC(sku) && !(typeof obIsLegacy === 'function' && obIsLegacy(l.orderNo))).filter(l => {
     if (seen.has(l.orderNo)) return false; seen.add(l.orderNo); return true;
   }).map(l => {
-    const ordered = obOrderedQty(l.orderNo, sku), used = obIssueUsed(l.orderNo, sku);
+    const ordered = obOrderedQty(l.orderNo, sku), used = obIssueOfOrder(l.orderNo, sku), cutUsed = obIssueOfCut(l.orderNo, sku);
     const cutNet = obCutQty(l.orderNo, sku);
-    const effCut = Math.max(cutNet, obPressQty(l.orderNo, sku));
-    const m = cutSkuOf(sku);
-    const cutReq = !m || m.cuttingRequired !== false;
+    const effCut = Math.max(cutNet - (typeof stCutHeld === 'function' ? stCutHeld(l.orderNo, sku) : 0), obPressQty(l.orderNo, sku));
+    const cutReq = bdCutReq(l.orderNo, sku);
     const legacy = /^LEG-/.test(l.orderNo) && cutNet <= 0;
     const byOrder = Math.max(0, ordered - used);
-    const byCut = (cutReq && !legacy) ? Math.max(0, effCut - used) : byOrder;
-    return { orderNo: l.orderNo, ordered, used, cut: effCut, left: Math.min(byOrder, byCut), byOrder, byCut };
+    const byCut = (cutReq && !legacy) ? Math.max(0, effCut - cutUsed) : byOrder;
+    return { orderNo: l.orderNo, ordered, used, cutUsed, cut: effCut, left: Math.min(byOrder, byCut), byOrder, byCut };
   }).sort((a, b) => (b.left - a.left) || a.orderNo.localeCompare(b.orderNo));
 }
 
@@ -271,7 +310,7 @@ function bdOpenOrders() {
   obLines().forEach(l => { if (typeof obIsLegacy === 'function' && obIsLegacy(l.orderNo)) return; (m[l.orderNo] = m[l.orderNo] || { skus: new Set(), date: l.date }).skus.add(l.sku); });
   return Object.keys(m).map(no => {
     const skus = [...m[no].skus];
-    const bal = skus.reduce((a, s) => a + Math.max(0, obOrderedQty(no, s) - obIssueUsed(no, s)), 0);
+    const bal = skus.reduce((a, s) => a + Math.max(0, obOrderedQty(no, s) - obIssueOfOrder(no, s)), 0);
     return { orderNo: no, skus, bal, date: m[no].date };
   }).filter(o => o.bal > 0).sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.orderNo.localeCompare(b.orderNo));
 }
@@ -350,6 +389,7 @@ function bdFormMsg(t, bad) { const m = $('bwMsg'); m.textContent = t || ''; m.cl
 
 /** The whole form redrawn from its own state — order → article → subtype → colour → size → SKU. */
 function renderBdForm() {
+  frmWire('jobWorkIssue', $('bwBox'));   // my previous issue in grey, Tab fills (core/form-memory.js)
   const custom = bdIsCustom();
   $('bwOrdWrap').classList.toggle('hide', custom);
   // In Custom mode colour and size are typed, not chosen — that is the point of the mode.
@@ -420,7 +460,7 @@ function renderBdForm() {
   const m = cutSkuOf(sku);
   $('bwWho').textContent = m
     ? `${m.articleType || '—'} · ${m.subtype || '—'} · ${m.color || '—'} · ${m.size || '—'}`
-      + (m.cuttingRequired === false ? '  ·  no cutting needed' : '  ·  cutting required')
+      + (bdCutReq(custom ? '' : obUC($('bwOrd').value), sku) ? '  ·  cutting required' : '  ·  no cutting needed')
     : (sku && !custom ? 'Not in the master database.' : '');
   $('bwWho').className = (m || custom || !sku) ? 'muted' : 'err';
 
@@ -430,7 +470,7 @@ function renderBdForm() {
   const bdNone = !!(bdOrds && !bdOrds.length);
   $('bwLeft').textContent = custom ? 'Custom order — saves without an Order ID.'
     : o ? (o.byCut < o.byOrder
-      ? `${nf(o.left)} issuable — held down by cutting: ${nf(o.cut)} cut so far, ${nf(o.used)} already issued or finished.`
+      ? `${nf(o.left)} issuable — held down by cutting: ${nf(o.cut)} cut so far, ${nf(o.cutUsed)} already issued or finished.`
       : `${nf(o.left)} issuable — ${nf(o.ordered)} ordered, ${nf(o.used)} already issued or finished.`)
     : bdNone ? `No open order is waiting for ${obUC(bdTypedSku)} — tick Custom Order for a one-off.` : '';
   $('bwLeft').className = ((o && o.left <= 0) || bdNone) ? 'err' : 'muted';
@@ -649,6 +689,38 @@ function bdTwinOf(entry) {
     && now - (Date.parse(r.addedAt || '') || 0) < 120000) || null;
 }
 
+const BD_DRAFTS = new Map();   // unsaved karigar issues from the issue form, Order Console and SHP board → the id each is written under (lineHoldDraftId)
+
+/** The karigar issue, saved while this screen holds the order line: the issues on this SKU are read from the database and the
+ *  order's limits checked on them, so two screens cannot issue the same cut pieces. '' when saved, else the sentence to show. */
+function bdSaveHeld(entry) {
+  return lineHoldRun({ register: 'issue', orderNo: entry.orderNo, sku: entry.sku, form: entry.id }, async () => {
+    /* Open issues live in pt_baseData; a completed one never gains pieces, so the screen's copy of those is enough. */
+    try {
+      const fresh = ptList(await ptGetFreshWhere('pt_baseData', 'sku', entry.sku)), ids = new Set(fresh.map(r => r.id));
+      PT.base = (PT.base || []).filter(r => !(r && ids.has(r.id))).concat(fresh);
+    } catch (e) {
+      console.warn('[line hold] could not read the issues of ' + entry.sku + ' before saving:', e);
+      return 'Nothing was saved — the pieces already issued on this order could not be checked (' + (e.message || e) + '). Check the connection and press Save again.';
+    }
+    if (PT.base.some(r => r && r.id === entry.id)) return '';   // an earlier press of Save reached the database
+    const full = bdGuard(entry.orderNo, entry.sku, entry.issuePieces, undefined, !!entry.extraReason);
+    if (full) { renderPbase(); return 'Not saved — ' + full; }
+    await ptPut('pt_baseData/' + entry.id, entry);
+    return '';
+  });
+}
+
+/** Writes one new karigar issue, for the issue form and the order screens alike: '' when saved, else the sentence to show.
+ *  A database write that fails throws. A custom issue has no order line to hold; its id alone keeps a repeated Save to one. */
+async function bdWrite(entry) {
+  const why = entry.orderNo && lineHoldOn() ? await bdSaveHeld(entry) : await ptPut('pt_baseData/' + entry.id, entry).then(() => '');
+  if (why) return why;
+  lineHoldDraftDone(BD_DRAFTS, entry.id);
+  PT.base = (PT.base || []).filter(r => !(r && r.id === entry.id)).concat(Object.assign({ _key: entry.id }, entry));
+  return '';
+}
+
 $('bwSave').onclick = async () => {
   const custom = bdIsCustom();
   const type = $('bwType').value.trim();
@@ -670,13 +742,27 @@ $('bwSave').onclick = async () => {
   if (!name) return bdFormMsg('Enter the employee.', true);
   const emp = ptEmpsOfType(type).find(e => String(e[1]).trim().toLowerCase() === name.toLowerCase());
   if (!emp) return bdFormMsg(`"${name}" is not on the ${type} list.`, true);
+  /* A custom item not filled in on its list leaves these boxes with nothing to pick (28 Nov: B2B-CUST-261128-01 was only told
+   * "Select the article type."). Say what is missing and where it is filled. */
+  const blank = cm ? [['article type', at], ['article subtype', sub], ['colour', col], ['size', sz]].filter(x => !x[1]).map(x => x[0]) : [];
+  if (blank.length) return bdFormMsg(`Not saved — ${obUC(sku)} has no ${blank.join(', ')} on the Custom SKUs list. Fill it in under Master Database → Custom SKUs, then issue.`, true);
   if (!at) return bdFormMsg('Select the article type.', true);
   if (!sub) return bdFormMsg('Select the article subtype.', true);
   if (!col) return bdFormMsg(custom ? 'Type the colour.' : 'Select the colour.', true);
   if (!sz) return bdFormMsg(custom ? 'Type the size.' : 'Select the size.', true);
   if (!sku) return bdFormMsg('No SKU — pick the item, or type the SKU directly.', true);
   if (!pcs || pcs < 1) return bdFormMsg('Enter how many pieces are being issued.', true);
+  /* ONE NUMBER RULE (fix 6, 26 Nov; switch lineHold): 2.5 pieces was issued as 2. A Custom order issue has no order to cap it,
+   * so a big count is asked about (above 1,500 pcs). */
+  if (lineHoldOn()) {
+    const numErr = ptNumErr($('bwPcs').value, 'Pieces issued', 'pcs');
+    if (numErr) return bdFormMsg(numErr, true);
+    const big = custom ? ptNumBig(pcs, 'Pieces issued', 'pcs') : '';
+    if (big && !confirm(big)) return bdFormMsg('Not saved — change the pieces, then issue.', true);
+  }
   if (!date) return bdFormMsg('Enter the issue date.', true);
+  /* ONE DATE RULE (fix 7, 26 Nov; switch lineHold): today or up to 60 days back, never ahead. */
+  if (lineHoldOn()) { const dateErr = ptDateErr(date, 'Issue date', 'done'); if (dateErr) return bdFormMsg(dateErr, true); }
   /* A PRINTER'S PIECES ARE ALWAYS ISSUED AGAINST AN ORDER (2026-10-03, Ravi: "order number base banao") — even on a path
    * that otherwise lets an order be left out — so the store by order number can account for every one of them. */
   if (!orderNo && stPrinterSku(sku)) return bdFormMsg(`${obUC(sku)} comes from a printer — pick the Order ID it is for.`, true);
@@ -696,8 +782,7 @@ $('bwSave').onclick = async () => {
     if (zErr) return bdFormMsg(zErr, true);
   }
 
-  const entry = {
-    id: 'bd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+  const fields = {
     empType: type, empName: emp[1], sku: obUC(sku),
     articleType: at, articleSubtype: sub, color: col, size: sz,
     orderNo,
@@ -712,6 +797,7 @@ $('bwSave').onclick = async () => {
     ...(custom ? { custOrder, custChannel: bdCustChannel(custOrder) } : {}),
     addedBy: ME.email, addedAt: new Date().toISOString(),
   };
+  const entry = Object.assign({ id: lineHoldDraftId(BD_DRAFTS, 'bd_', fields) }, fields);
 
   /* THE SAME ISSUE, AGAIN, INSIDE TWO MINUTES. Eleven pairs like this are in the live register — same karigar,
    * SKU, order and pieces, 0 to 47 seconds apart, ten of them already paid in a frozen fortnight. A second
@@ -728,8 +814,9 @@ This would be a SECOND, identical issue — and a second payment. OK saves it an
   /* WhatsApp is opened now, while this is still the click — see waPreOpen. */
   const waWin = waPreOpen(entry);
   try {
-    await ptPut('pt_baseData/' + entry.id, entry);
-    PT.base = (PT.base || []).concat(Object.assign({ _key: entry.id }, entry));
+    const why = await bdWrite(entry);
+    if (why) { waPreClose(waWin); bdFormMsg(why, true); $('bwSave').disabled = false; return; }
+    frmRemember('jobWorkIssue', $('bwBox'));
     const waNote = await waAfterIssue(waWin, entry);
     // A zip SKU spends zippers. Posting it here keeps the accessory ledger honest without a second step.
     let zipNote = '', rufNote = '';

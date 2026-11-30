@@ -312,7 +312,10 @@ const vpLineOn = f => !!(f.at || f.sub || f.col || f.sz || f.pri);
 /* A SEARCH NARROWS THE LINES TOO (Ravi, 22 Oct: "mene particular sku search kiya but result me bahut kuch dikha rha h" —
  * CPC007-5454 found 2 orders and showed all 65 of their products). When the words are found in some lines of an order, only
  * those lines are shown and counted; an order found by its own number or note shows all of its lines. */
-const vpLineHay = l => [l.sku, l.fabricType, l.color, l.printDirection, l.articleType, l.articleSubtype, l.size].filter(Boolean).join(' ').toLowerCase();
+const vpLineHay = l => [l.sku, l.fabricType, l.color, l.printDirection, l.articleType, l.articleSubtype, l.size, ...vpForOrders(l)].filter(Boolean).join(' ').toLowerCase();
+/* SEARCH BY OUR ORDER NUMBER (Vishesh, 23 Nov: "when I open the printer portal and search for that order I should be able to see that
+ * order under that printer"): a line placed from PPC names the sales orders it is for (forOrders), so AMZ-17102026-02-SEA finds it. */
+const vpForOrders = l => ((l && l.forOrders) || []).map(x => x && x.orderNo).filter(Boolean);
 let VP_QX = { q: null, map: new WeakMap() };
 function vpQOk(o, l, f, everyDue) {
   /* "Show late only" (3 Nov) narrows every view to lines past their due date with the cloth already given; the strip counts all. */
@@ -349,7 +352,7 @@ function vpOrderMatches(o, f) {
   if (f.type && (o.orderType || 'cut') !== f.type) return false;
   if (f.q) {
     const hay = [o.orderNo, o.id, o.status, o.notes,
-      ...voLines(o).flatMap(l => [l.sku, l.fabricType, l.color, l.printDirection, l.articleType, l.articleSubtype, l.size])]
+      ...voLines(o).flatMap(l => [l.sku, l.fabricType, l.color, l.printDirection, l.articleType, l.articleSubtype, l.size, ...vpForOrders(l)])]
       .filter(Boolean).join(' ').toLowerCase();
     if (hay.indexOf(f.q) < 0) return false;
   }
@@ -546,7 +549,9 @@ function renderVp() {
   if (office) vprEnsure();
   /* COMPLETED AS CARDS (Ravi, 21 Nov): finished bulk orders follow the View box like the Bulk tab (colour board, orders,
    * product or table), for the office and the printer alike; finished custom lines keep their own table below. */
-  body.innerHTML = nag + (rows.length
+  /* the cloth we sent, above the Bulk orders (printer-cloth.js) */
+  const cloth = VP.tab === 'bulk' && typeof pclSection === 'function' ? pclSection(f.q) : '';
+  body.innerHTML = nag + cloth + (rows.length
     ? office ? vprSheet(rows, f)
     : doneTab ? (rows.some(o => !vpIsShop(o)) ? vpViewOf(rows.filter(o => !vpIsShop(o)), f) : '') + (rows.some(vpIsShop) ? vpShopTable(rows.filter(vpIsShop), f) : '')
     : (VP.tab === 'shop' ? vpCustomSheet(rows, f)
@@ -772,7 +777,7 @@ function vpCustomSheet(rows, f) {
  * same eight columns for the office's Printer's view (vprSheet adds Receive) and the printer's own sign-in (vpOrderSheet adds Send now
  * and Your date), so both sides talk about the same figures. The oldest due date first; late lines red, due-soon yellow. */
 const VP_SHEET_COLS = ['Date', 'Image', 'Order Number', 'Item', 'Ordered', 'Sent by printer', 'To receive', 'Due Date'];
-const VP_SHEET_NUM = ['Ordered', 'Sent by printer', 'To receive'];
+const VP_SHEET_NUM = ['Ordered', 'Sent by printer', 'To receive', 'Pending with you'];
 const VP_SHEET_EMPTY = '<div class="card" style="padding:34px;text-align:center;color:var(--muted)">No line to show.</div>';
 /** Every line of these orders that belongs on the tab on screen, oldest due date first. */
 function vpSheetLines(rows, f) {
@@ -798,12 +803,26 @@ function vpSheetCells(o, l, note) {
   const extra = vpVsApproved(vpVsOf(o, l));
   return `<td style="font-size:12px;white-space:nowrap">${esc(o.orderDate || '') || '<span class="muted">—</span>'}</td>`
     + pic
-    + `<td style="text-align:left;font-weight:700;font-size:12.5px">${esc(vpIsShop(o) && (l.shopRef || l.shopOrderNo) ? (l.shopRef || l.shopOrderNo) : (o.orderNo || o.id))}${note || ''}</td>`
+    + `<td style="text-align:left;font-weight:700;font-size:12.5px">${vpOrderLabel(o, l)}${note || ''}${typeof pclLineHtml === 'function' ? pclLineHtml(o, l) : ''}</td>`
     + `<td style="text-align:left;font-size:12.5px;line-height:1.35">${esc(what) || '<span class="muted">—</span>'}${sub ? `<div class="muted" style="font-size:11px">${esc(sub)}</div>` : ''}</td>`
-    + `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}</td>`
-    + `<td class="num">${nf(vpOnTheWay(vpVsSum(vpVsOf(o, l)), rc.qty))}</td>`
+    + `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}</td>`
+    + (sent => `<td class="num">${nf(sent)}${sent > rc.qty + 0.01 && rc.qty > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">${nf(vpOnTheWay(sent, rc.qty))} on the way</div>` : ''}</td>`)(vpSentKept(o, l))
     + vpToReceiveCell(ord, rc, unit)
     + `<td style="text-align:left;font-size:12px;white-space:nowrap">${voDueHtml(due, voWant(l))}</td>`;
+}
+/** THE WHOLE ORDER UNDER WHAT IS ORDERED SO FAR (Ravi, 25 Nov: "ordered ke 10 ke neeche 100 show ho meaning total order"): a line shown only for the fabric given so far
+ * (rfdGate, flowVpGate) carries the full quantity as orderedTotal; the sheet says it under the figure, so 10 pcs reads "of 100 pcs total". */
+function vpTotalNote(l, ord, unit) {
+  const full = l && +l.orderedTotal;
+  return full > ord + 0.01 ? `<div title="The whole order is ${nf(Math.round(full * 100) / 100)} ${unit}; the fabric for ${nf(ord)} ${unit} has come so far" style="font-size:10.5px;font-weight:700;color:#B45309;margin-top:2px;white-space:nowrap">of ${nf(Math.round(full * 100) / 100)} ${unit} total</div>` : '';
+}
+/** THE REAL ORDER FIRST (Ravi, 25 Nov: "vendor portal par real order show hona chahiye like AMZ-24112026-AIR not VPO-261124-IB6"): a line placed from PPC names
+ * the sales orders it is for (forOrders); those are the order number on the sheet and the VPO is the small line under it. A Shopify line keeps its own reference. */
+function vpOrderLabel(o, l) {
+  if (vpIsShop(o) && (l.shopRef || l.shopOrderNo)) return esc(l.shopRef || l.shopOrderNo);
+  const so = [...new Set(vpForOrders(l))], vpo = o.orderNo || o.id;
+  if (!so.length) return esc(vpo);
+  return esc(so.slice(0, 2).join(', ') + (so.length > 2 ? ' +' + (so.length - 2) : '')) + `<div class="muted" style="font-size:10.5px;font-weight:400">${esc(vpo)}</div>`;
 }
 /* TO RECEIVE (Ravi, 21 Nov: "the amount which is actually pending with the printer and has to be received in the coming time"): what was
  * ordered (with approved extra) less what came in — rejected goods are still owed. What came in is the small line under it; "all in" once
@@ -814,8 +833,9 @@ function vpToReceiveCell(ord, rc, unit) {
   return `<td class="num" title="${esc(rc.how)}">${left > 0 ? `<b style="color:var(--bad)">${nf(left)}</b> <span class="muted" style="font-size:10px">${unit}</span>` : '<span class="pill pill-ok">all in</span>'}${got}</td>`;
 }
 const vpToReceive = (ordered, received) => Math.round(Math.max(0, ordered - received) * 100) / 100;
-/* SENT BY PRINTER = ON ITS WAY (21 Nov: "only show how many has he sent currently"): what the printer entered as sent less what has already
- * reached us — a plain number. The batches, approvals and strike-off stay on the other views. */
+/* SENT BY PRINTER (21 Nov: "only show how many has he sent currently"; 25 Nov, Ravi: "sent by printer me 0 aa rha h jabki printer mujhe 8 pcs bhej chuka h"):
+ * the column now shows all the printer sent (8), and "on the way" — what has not reached us yet — is the small line under it. vpOnTheWay is that figure:
+ * what the printer entered as sent less what has already reached us. The batches, approvals and strike-off stay on the other views. */
 const vpOnTheWay = (sent, received) => Math.round(Math.max(0, sent - received) * 100) / 100;
 function vpSheetTable(cols, body) {
   return `<div class="card xlwrap" style="padding:0"><table class="xl"><thead><tr>${cols.map(h => `<th${VP_SHEET_NUM.includes(h) ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -830,7 +850,10 @@ function vpOrderSheet(rows, f) {
     return `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, note)
       + (done ? '' : vpCustSendCell(o, l, i, unit) + vpYourDateCell(o, l, i)) + '</tr>';
   }).join('');
-  return vpSheetTable(VP_SHEET_COLS.concat(done ? [] : ['Send now', 'Your date']), body);
+  /* on the printer's own screen the "to receive" is what the printer still owes: Pending with you (Ravi, 25 Nov: "wo vendor ke liye pending order h") */
+  const cols = VP_SHEET_COLS.map(c => (c === 'To receive' ? 'Pending with you' : c));
+  vpPartPop(rows);
+  return vpPartBox(rows) + vpSheetTable(cols.concat(done ? [] : ['Send now', 'Your date']), body);
 }
 /** The date the printer promises: a box while there is something left to send and they may write, else the date as text. */
 function vpYourDateCell(o, l, i) {
@@ -956,6 +979,54 @@ const vpBuyerOf = l => (/^B2B-/.test(obUC(l && l.shopOrderNo)) && String((l && l
 
 /** What Ridhi Home & Living gave the printer for this order and what came back — the office's entries, written onto the
  * order as flowProg (flow-printorder.js). Nothing for an order the flow did not make. */
+/* THE WHOLE ORDER, WHILE PART OF THE CLOTH HAS COME (Ravi, 24 Nov: "printer ko ek notify ho jay ki total 400 pcs ka order h but abhi 100
+ * ka fabric mila h jisase printer 1 bar me color bana lega"). A line shown only for what the RFD challans gave so far (flow-vendor.js
+ * flowVpGate: rfdGate) is named here, on top of the order, in amber: the full quantity, what came so far, and to make the colour for
+ * all of it in one go. The office's "View as printer" sees the same box. */
+function vpPartItems(o) {
+  const ls = voLines(o).filter(l => l && l.rfdGate && !l.awaitRfd);
+  if (!ls.length) return [];
+  const ctx = vpRawCtx(o), out = [];
+  ls.forEach(l => {
+    const f = l.meters != null && l.qty == null ? 'meters' : 'qty', u = f === 'meters' ? 'm' : 'pcs';
+    const full = +(l.orderedTotal != null ? l.orderedTotal : l[f]) || 0, given = +((vpLineRaw(o, l, ctx) || {}).raw || 0);
+    if (!(full > 0) || given >= full - 0.01) return;
+    out.push({ o, l, u, full: Math.round(full * 100) / 100, given: Math.round(given * 100) / 100, so: [...new Set(vpForOrders(l))],
+      what: [l.sku, l.fabricType, l.color].filter(Boolean).join(' · ') || 'this line' });
+  });
+  return out;
+}
+const vpPartLi = (x, withOrder) => `<li>${withOrder ? `<b>${esc(x.so.length ? x.so.join(', ') : (x.o.orderNo || x.o.id))}</b> · ` : ''}<b>${esc(x.what)}</b>: full order <b>${nf(x.full)} ${x.u}</b> — ${x.u === 'm' ? 'fabric' : 'pieces'} for <b>${nf(x.given)} ${x.u}</b> given so far</li>`;
+const vpPartWrap = (inner, mt) => `<div style="margin-top:${mt}px;padding:9px 12px;border-radius:10px;background:#FFF4E0;border:1px solid #F5C77E;color:#7A3A0C;font-size:13px;white-space:normal">`
+  + `<b>Part of the fabric has come.</b> Make the colour for the FULL order in one go — the rest of the fabric comes with the next challan.`
+  + `<ul style="margin:6px 0 0 18px;padding:0">${inner}</ul></div>`;
+function vpPartNotice(o) {
+  const it = vpPartItems(o);
+  return it.length ? vpPartWrap(it.map(x => vpPartLi(x, false)).join(''), 8) : '';
+}
+/** The same amber box above the order sheet (the default view), for every order on screen, with the real order number. */
+function vpPartBox(rows) {
+  const it = (rows || []).reduce((a, o) => a.concat(vpPartItems(o)), []);
+  return it.length ? vpPartWrap(it.map(x => vpPartLi(x, true)).join(''), 0).replace('margin-top:0px;', 'margin:0 0 10px;') : '';
+}
+/* A POP-UP, ONCE (Ravi, 25 Nov: "vendor portal par ye pop pop aay ki isme total 100 pcs ka order h jisase wo printer color 1 bar me bana le"): the printer's own
+ * sign-in is told, when the portal opens, that the order is bigger than the fabric it has so far. Once for each (order, full, given) — a new challan changes
+ * "given", so it comes again; opening the portal twice does not. The office's "View as printer" is not interrupted: it has the box. */
+const VP_PART_SEEN = new Set();
+function vpPartPop(rows) {
+  if ((typeof vprOn === 'function' && vprOn()) || typeof ptOpenDialog !== 'function') return;
+  const it = (rows || []).reduce((a, o) => a.concat(vpPartItems(o)), []), key = x => [x.o.id, x.l.lineId || x.l.sku, x.full, x.given].join('|');
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem('vpPartSeen') || '{}') || {}; } catch (e) { seen = {}; }
+  const fresh = it.filter(x => !VP_PART_SEEN.has(key(x)) && !seen[key(x)]);
+  if (!fresh.length) return;
+  fresh.forEach(x => { VP_PART_SEEN.add(key(x)); seen[key(x)] = 1; });
+  try { localStorage.setItem('vpPartSeen', JSON.stringify(seen)); } catch (e) { /* the box above the sheet still says it */ }
+  setTimeout(() => ptOpenDialog({
+    title: 'The full order is bigger than the fabric you have',
+    subtitle: 'Make the colour for the FULL order in one go — the rest of the fabric comes with the next challan.',
+    html: `<ul style="margin:0 0 0 18px;padding:0;font-size:14px;line-height:1.6">${fresh.map(x => vpPartLi(x, true)).join('')}</ul>`,
+  }), 0);
+}
 function vpProgHtml(o) {
   const p = o && o.flowProg; if (!p) return '';
   const u = p.unit === 'pcs' ? 'pcs' : 'm', q = n => nf(Math.round((+n || 0) * 100) / 100) + ' ' + u;
@@ -1272,7 +1343,7 @@ function vpTable(rows, f) {
           <span class="pill ${cls}">${esc(st)}</span>
         </div>
         ${o.notes ? `<div class="ptnote" style="margin-top:7px">From the buyer: ${esc(o.notes)}</div>` : ''}
-        ${vpProgHtml(o)}
+        ${vpPartNotice(o)}${vpProgHtml(o)}
         ${flow ? `<div style="margin-top:7px">
           <button data-vpflow="${esc(o.id)}">${flow === 'Acknowledged' ? 'Acknowledge this order' : 'Start production'}</button>
         </div>` : ''}
@@ -1383,7 +1454,7 @@ function vpCard(o, f) {
       <span style="flex:1"></span><span class="pill ${cls}">${esc(st)}</span>
     </div>
     ${o.notes ? `<div class="ptnote" style="margin-top:8px">From the buyer: ${esc(o.notes)}</div>` : ''}
-    ${vpProgHtml(o)}
+    ${vpPartNotice(o)}${vpProgHtml(o)}
     <div class="xlwrap" style="border:1px solid var(--line);border-radius:10px;margin-top:8px">
       <table class="xl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>
     ${on && keep.length < all.length ? `<div class="muted" style="font-size:12px;margin-top:6px">${
@@ -1660,7 +1731,7 @@ if ($('vpTabVs')) $('vpTabVs').onclick = () => { VP.tab = 'vsent'; renderVp(); }
 ['vpFrom', 'vpTo'].forEach(id => { if ($(id)) $(id).onchange = renderVp; });
 $('vpTabHist').onclick = () => { VP.tab = 'hist'; renderVp(); };
 $('vpTabRfd').onclick = () => { VP.tab = 'rfd'; renderVp(); };
-$('vpGo').onclick = async () => { VP.rows = null; vprRefresh(); await ensureVp(); };
+$('vpGo').onclick = async () => { VP.rows = null; if (typeof PCL !== 'undefined') PCL.code = null; vprRefresh(); await ensureVp(); };
 // Only an account that signs in with a PIN has one to change.
 $('vpPinBtn').onclick = pinOpenChange;
 /**

@@ -77,7 +77,7 @@
   "off": false
  },
  "eval|shop|my colleague entered stock 2 min ago but its not on my screen": {
-  "text": "I'm not fully sure what you mean. Is it one of these? cant see what my colleague just entered my menu says shopify orders instead of order console no access yet",
+  "text": "I'm not fully sure what you mean. Is it one of these? cant see what my colleague just entered my menu says shopify orders instead of order console how fresh is the data on screen",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -172,7 +172,7 @@
   "off": false
  },
  "eval|shop|can i keep two screens open in different tabs": {
-  "text": "I'm not fully sure what you mean. Is it one of these? open screen in new tab how to go to another screen why sales orders made differs from order console",
+  "text": "I'm not fully sure what you mean. Is it one of these? open screen in new tab why sales orders made differs from order console how to go to another screen",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -298,7 +298,7 @@
   "off": false
  },
  "eval|shop|karigar se receive kiya, ab wo piece aage kis screen pe milenge": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? karigar se maal wapas kaise le karigar kaun hota hai karigar ko kaam kaise de",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? hara button kya karta hai karigar se maal wapas kaise le karigar kaun hota hai",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -314,7 +314,7 @@
   "off": false
  },
  "eval|shop|AB-TBL-RED-M ka stock kitna hai kaise dekhu": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? stock kitna hai low aur out ka matlab finished goods screen kya hai",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? stock kitna hai finished goods screen kya hai low aur out ka matlab",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -557,7 +557,7 @@
   "off": false
  },
  "eval|shop|date ke aage 8d laal kyu dikh rha": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? low aur out ka matlab rfd kam hai laal dikh raha cell me dash ka matlab",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? low aur out ka matlab rfd kam hai laal dikh raha days not shipped laal kyu hai",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -746,7 +746,7 @@
   "off": false
  },
  "eval|shop|customer order line - how do i choose to send it from india stock": {
-  "text": "Your question fits more than one answer. Which one do you mean? fulfil customer order from amazon what is customer orders screen how customer orders decides amazon or india",
+  "text": "Your question fits more than one answer. Which one do you mean? fulfil customer order from amazon what is customer orders screen amazon can cover meaning",
   "acts": [],
   "bank": null,
   "miss": null,
@@ -956,7 +956,7 @@
   "off": false
  },
  "eval|shop|सिकुड़न 5% से ज़्यादा है, अप्रूव कैसे करें": {
-  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? सब एक साथ अप्रूव कैसे करें करेक्शन रिक्वेस्ट कैसे अप्रूव करें My work today से अप्रूव कैसे करें",
+  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? सब एक साथ अप्रूव कैसे करें · My work today सब एक साथ अप्रूव कैसे करें · My work today करेक्शन रिक्वेस्ट कैसे अप्रूव करें",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -1275,7 +1275,7 @@
   "off": false
  },
  "eval|shop|goods came in, how to close the po as received": {
-  "text": "I'm not fully sure what you mean. Is it one of these? how to receive stock in store close greige po Close the PO",
+  "text": "I'm not fully sure what you mean. Is it one of these? close greige po Close the PO how to receive stock in store",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -1405,7 +1405,7 @@
   "off": false
  },
  "eval|shop|रनिंग और कट में से कौन सा चुनूं": {
-  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? रनिंग और कट में क्या फ़र्क है To cut टैब क्या है प्रिंटिंग रूल कैसे सेट करें",
+  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? रनिंग और कट में क्या फ़र्क है प्रिंटिंग रूल कैसे सेट करें To cut टैब क्या है",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -1466,11 +1466,9 @@
   "off": false
  },
  "eval|shop|वेंडर की रिक्वेस्ट अप्रूव करनी है, बटन कहाँ है": {
-  "text": "यह Vendor Order Requests पर है, इस स्क्रीन पर नहीं। आपके अकाउंट में \"Can approve vendor order requests\" नहीं है; मंज़ूरी देना आपका काम हो तो एडमिन से इसे चालू करवाएँ। यह किस लिए है सिर्फ़ चुने हुए लोग vendors को काम भेज सकते हैं, ताकि मंज़ूरी का अर्थ बना रहे। यह कैसे काम करता है अधिकार न हो तो आपकी rows पर Approve / reject बटन नहीं होता। फिर भी मंज़ूर करने की कोशिश हो तो संदेश आता है कि \"Approve vendor order requests\" चाहिए। Admin Access पेज पर आपके लॉगिन के लिए इसे चालू करता है। आप request बना सकते हैं, देख सकते हैं और अपनी withdraw कर सकते हैं। कब इस्तेमाल करें जब मंज़ूरी देना आपके काम में हो पर बटन न दिखे।",
-  "acts": [
-   "open:vreq"
-  ],
-  "bank": "vm-vreq-no-permission",
+  "text": "यह My work today पर है, इस स्क्रीन पर नहीं। वेंडर रिक्वेस्ट और RFD requirements न My work today पर हैं न किसी रोल में: उनकी स्क्रीनें 15 अक्टूबर से मेन्यू में नहीं हैं, और यह काम अब PPC में होता है।",
+  "acts": [],
+  "bank": "r1-no-vendor-rfd",
   "miss": null,
   "off": false
  },
@@ -1493,14 +1491,14 @@
   "off": false
  },
  "eval|shop|rfd requirements screen kha milegi": {
-  "text": "I'm not fully sure what you mean. Is it one of these? what is rfd where is rfd requirements how to update fnsku list",
+  "text": "Your question fits more than one answer. Which one do you mean? vendor requests not on my work today what is rfd where is rfd requirements",
   "acts": [],
   "bank": null,
-  "miss": "near",
+  "miss": null,
   "off": false
  },
  "eval|shop|mark rfd cloth as sent to the printer": {
-  "text": "Your question fits more than one answer. Which one do you mean? mark rfd sent answering an rfd requirement needs permission why some rfd requests approved automatically",
+  "text": "Your question fits more than one answer. Which one do you mean? mark rfd sent answering an rfd requirement needs permission vendor requests not on my work today",
   "acts": [],
   "bank": null,
   "miss": null,
@@ -1671,7 +1669,7 @@
   "off": false
  },
  "eval|shop|पुराना रंग अब नहीं बनता, मास्टर लिस्ट से निकालना है": {
-  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? नया रंग कैसे जोड़ें मास्टर से रंग कैसे हटाएँ नए ऑर्डर नहीं दिख रहे",
+  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? नया रंग कैसे जोड़ें मास्टर से रंग कैसे हटाएँ मास्टर लिस्ट सिर्फ़ एडमिन बदल सकते हैं",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -1729,7 +1727,7 @@
   "off": false
  },
  "eval|shop|महीने की तनख्वाह की पर्ची निकालनी है": {
-  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? सैलरी स्लिप कैसे प्रिंट करें महीने की हाज़िरी चालान क्या है",
+  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? सैलरी स्लिप कैसे प्रिंट करें महीने की हाज़िरी रेवेन्यू टारगेट कैसे डालें",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -1853,7 +1851,7 @@
   "off": false
  },
  "eval|shop|कल कौन सा ट्रक आएगा": {
-  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? Track क्या है Tracking क्या है To cut टैब क्या है",
+  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? चालान पर अब भी Ridhi Home &amp; Living क्यों लिखा है Track क्या है Tracking क्या है",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -2143,7 +2141,7 @@
   "off": false
  },
  "eval2|shop|ye chhota arrow wala dabba kaise kholte h": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? menu kaise band kare drop down kya hai phone par peeche kaise jaye",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? drop down kya hai menu kaise band kare phone par peeche kaise jaye",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -2281,7 +2279,7 @@
   "off": false
  },
  "eval2|shop|upar jo bade number wale dabbe h unpe click karne se kya hota h": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? upar ke number kya hain upar number wale dibbe kya h upar ke card kya hai",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? upar ke number kya hain upar number wale dibbe kya h upar ke 4 box kya hai",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -2316,14 +2314,14 @@
   "off": false
  },
  "eval2|shop|naam aur remark dono hindi me type kar du? chalega": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? kya hindi me likh sakte h karigar ka naam list mein nahi hai Name kya hai",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? kya hindi me likh sakte h karigar ka naam list mein nahi hai Remark kya hai",
   "acts": [],
   "bank": null,
   "miss": "near",
   "off": false
  },
  "eval2|shop|तारीख वाले खाने में पिछले महीने की तारीख कैसे डालूँ": {
-  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? पुराने शॉपिफाई ऑर्डर कैसे देखें महीना बंद है लिखा आ रहा है SEA by तारीख कैसे निकलती है",
+  "text": "मैं पक्का नहीं समझ पाई। क्या आप इनमें से कुछ पूछ रहे हैं? पुराने शॉपिफाई ऑर्डर कैसे देखें महीना बंद है लिखा आ रहा है एडजस्टमेंट सिर्फ़ पिछले महीने के क्यों दिखते हैं",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -2344,7 +2342,7 @@
   "off": false
  },
  "eval2|shop|pressed went up but To make didn't drop at all, why": {
-  "text": "I'm not fully sure what you mean. Is it one of these? why did stock change when i deleted an entry how is to make worked out what is a drop down",
+  "text": "I'm not fully sure what you mean. Is it one of these? why did stock change when i deleted an entry what is a drop down how is to make worked out",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -2834,7 +2832,7 @@
   "off": false
  },
  "eval2|shop|register me 240 piece hai par payout me 210 hi, baaki kaha gaye": {
-  "text": "Aapka sawaal ek se zyada jawaabon se milta hai. Aap kaunsa poochh rahe hain? payout kahan dekhe payout me pieces job work se kam kyu entry payout me kyu nahi gini gayi",
+  "text": "Aapka sawaal ek se zyada jawaabon se milta hai. Aap kaunsa poochh rahe hain? payout me pieces job work se kam kyu payout kahan dekhe entry payout me kyu nahi gini gayi",
   "acts": [],
   "bank": null,
   "miss": null,
@@ -2919,7 +2917,7 @@
   "off": false
  },
  "eval2|shop|amazon ka order shuru se FBA bhejne tak kaun kaun si screen se guzarta h": {
-  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? cutting entry save karne se aur kya badalta h report kaise dekhe fba kya hai",
+  "text": "Main pakka nahi samajh paayi. Kya aap inme se kuch poochh rahe hain? cutting entry save karne se aur kya badalta h report kaise dekhe production me order ka poora safar",
   "acts": [],
   "bank": null,
   "miss": "near",
@@ -2980,18 +2978,16 @@
   "off": false
  },
  "eval2|shop|printer typed 100 in his portal but we accepted 92, which one gets paid": {
-  "text": "I'm not fully sure what you mean. Is it one of these? print the print order vendor portal search sku printer says sent but we did not get",
+  "text": "I'm not fully sure what you mean. Is it one of these? print the print order printer says sent but we did not get vendor portal search sku",
   "acts": [],
   "bank": null,
   "miss": "near",
   "off": false
  },
  "eval2|shop|maine change maanga tha, ab khud approve kyu nahi kar pa raha": {
-  "text": "Ye Job Work Register par hai, is screen par nahi. Koi bhi apna correction khud approve nahi kar sakta — kisi aur ko karna hoga — aur jo request SKU ya date badalti hai us par \"needs an admin\" dikhta hai, use sirf admin approve kar sakta hai. Yeh kis liye hai Pay badalne wale har badlav ko doosra vyakti dekhe, warna mangna Edit ki seemaon se bachne ka rasta ban jata. Yeh kaise kaam karta hai Correction requests me apni hi arzi par Approve grey rehta hai, admin ko chhodkar. SKU ya date badalne wali arzi par bhi, jis par \"needs an admin\" dikhta hai, admin ke alawa sabke liye grey. Manzoori par entry abhi ki halat me Edit ke niyamon se phir jaanchi jati hai. Kab use karein Jab Approve grey ho aur karan pata na ho. Kyun Approval row ko abhi ki haalat me padhta hai aur Edit jaise hi niyamon se phir jaanchta hai (receive + reject, issue se zyada nahi; order ki limit), kyunki beech me badli ho sakti hai. Finished Goods me request ke baad entry badli ho to approver ko bataya jata hai aur wo Approve phir dabata hai.",
-  "acts": [
-   "open:pbase"
-  ],
-  "bank": "dx-no-self-approve",
+  "text": "Ye My work today par hai, is screen par nahi. Approve nahi aata jab request aapki apni ho, ya usme SKU, issue date ya receiving date badal raha ho aur aap admin na hon; kisi dusre production entry badalne wale vyakti ya admin se kahiye. Kyun Koi apni hi request approve nahi karta, warna request se Edit box ki limits paar ho jayengi. Card phir bhi Open → ke saath dikhta hai.",
+  "acts": [],
+  "bank": "r1-jw-correction-no-approve",
   "miss": null,
   "off": false
  },
@@ -3067,7 +3063,7 @@
   "off": false
  },
  "eval2|shop|how to change the selling price of a listing on amazon from the erp": {
-  "text": "I'm not fully sure what you mean. Is it one of these? amazon order full process from start to dispatch can i type in hindi how do i sign in",
+  "text": "I'm not fully sure what you mean. Is it one of these? what is problems on my work today amazon order full process from start to dispatch can i type in hindi",
   "acts": [],
   "bank": null,
   "miss": "near",

@@ -27,8 +27,9 @@ const jwCorrOfRow = rowId => jwCorrPending().find(q => q.rowId === rowId) || nul
  * change (a SKU, a date, a completed row). An admin just edits. */
 const jwCanAsk = () => (ME.tabs || []).includes('pbase') && !ME.admin;
 
-/** What a row would become with these changes, checked the way the Edit box checks it. { err } or { next }. */
-function jwCorrPlan(r, change) {
+/** What a row would become with these changes, checked the way the Edit box checks it. { err } or { next }.
+ *  `by`: who is rejecting any newly rejected pieces, when it is not the person saving. */
+function jwCorrPlan(r, change, by) {
   const c = change || {};
   const has = k => c[k] !== undefined && c[k] !== null && String(c[k]).trim() !== '';
   const name = has('empName') ? String(c.empName).trim() : (r.empName || '');
@@ -36,11 +37,27 @@ function jwCorrPlan(r, change) {
   const recv = has('receivedPieces') ? parseInt(c.receivedPieces, 10) : ptNum(r.receivedPieces);
   const rej = has('rejectionPieces') ? parseInt(c.rejectionPieces, 10) : ptNum(r.rejectionPieces);
   const sku = has('sku') ? obUC(c.sku) : obUC(r.sku || '');
+  /* ONE DATE RULE (fix 7, 26 Nov; switch lineHold): a corrected date is never ahead of today, and receiving never before issue. */
+  if (lineHoldOn()) {
+    const iss = has('issueDate') ? String(c.issueDate).trim() : ptIsoDate(r.issueDate), rcv = has('receivingDate') ? String(c.receivingDate).trim() : ptIsoDate(r.receivingDate);
+    const dateErr = (has('issueDate') ? ptDateErr(iss, 'Issue date', 'fixed') : '') || (has('receivingDate') ? ptDateErr(rcv, 'Receiving date', 'fixed') : '')
+      || ((has('issueDate') || has('receivingDate')) ? ptDateOrderErr([['Issue', iss], ['Receiving', rcv]]) : '');
+    if (dateErr) return { err: dateErr };
+  }
   if (!name) return { err: 'Enter the karigar\'s name.' };
+  /* ONE NUMBER RULE (fix 6, 26 Nov; switch lineHold): a changed figure is whole pieces, never cut down to a whole number. */
+  if (lineHoldOn()) {
+    const numErr = [['issuePieces', 'Issued pieces', false], ['receivedPieces', 'Received pieces', true], ['rejectionPieces', 'Rejected pieces', true]]
+      .map(([k, label, zeroOk]) => has(k) ? ptNumErr(c[k], label, 'pcs', zeroOk) : '').find(Boolean);
+    if (numErr) return { err: numErr };
+  }
   if (!isFinite(issued) || issued < 1) return { err: 'Issued pieces must be at least 1.' };
   if (!isFinite(recv) || recv < 0) return { err: 'Received pieces cannot be negative.' };
   if (!isFinite(rej) || rej < 0) return { err: 'Rejected pieces cannot be negative.' };
   if (recv + rej > issued) return { err: `Received ${recv} plus rejected ${rej} is more than the ${issued} issued.` };
+  const reason = Object.assign(rejWhyOf(c), { by });
+  const whyErr = rejWhyErr(rej - ptNum(r.rejectionPieces), reason);
+  if (whyErr) return { err: whyErr };
   let at = r.articleType, sub = r.articleSubtype, col = r.color, sz = r.size;
   if (sku !== obUC(r.sku || '')) {
     const m = cutSkuOf(sku);
@@ -56,7 +73,7 @@ function jwCorrPlan(r, change) {
     empName: name, sku, articleType: at, articleSubtype: sub, color: col, size: sz,
     issuePieces: issued, receivedPieces: recv, rejectionPieces: rej, pendingPieces: pending, frozen: pending <= 0,
     remarks: c.remarks !== undefined ? String(c.remarks || '').trim() : (r.remarks || ''),
-  });
+  }, rejLogFor(r, rej, reason));
   if (has('issueDate')) next.issueDate = ptStampFrom(r.issueDate, c.issueDate);
   if (c.receivingDate !== undefined) next.receivingDate = String(c.receivingDate || '').trim() ? ptStampFrom(r.receivingDate, c.receivingDate) : '';
   if (next.frozen && !next.receivingDate) next.receivingDate = ptNow();
@@ -91,6 +108,8 @@ async function jwCorrAsk(rowId, change, why, kind) {
     const diff = jwCorrDiff(r, change);
     if (!diff.length) return 'Nothing is different from what the entry already says.';
     diff.forEach(([k, , to]) => { clean[k] = to; });
+    /* newly rejected pieces carry their reason to the approver */
+    Object.assign(clean, rejWhySaved(ptNum(clean.rejectionPieces) - ptNum(r.rejectionPieces), rejWhyOf(change)));
     const plan = jwCorrPlan(r, clean);
     if (plan.err) return plan.err;
   }
@@ -142,7 +161,9 @@ async function jwCorrApprove(id) {
     jwCorrBadge();
     return '';
   }
-  const plan = jwCorrPlan(r, q.change);
+  if (rejWhyNeeded(ptNum((q.change || {}).rejectionPieces) - ptNum(r.rejectionPieces)) && !rejWhyOf(q.change).why)
+    return `This request was sent before a reason was asked for rejected pieces — reject it and ask ${whoShort(q.by)} to send it again with the reason.`;
+  const plan = jwCorrPlan(r, q.change, q.by);
   if (plan.err) return 'Cannot be applied as it stands now: ' + plan.err;
   if (ptNum(plan.next.receivedPieces) < qcTookOf(r.id))
     return `Cannot be applied: QC has already taken ${nf(qcTookOf(r.id))} piece(s) of this entry — received cannot be less than that.`;
@@ -236,9 +257,10 @@ function jwCorrAskOpen(rowId) {
     fields: [
       { key: 'act', label: 'What to ask', type: 'select', span: true, value: 'change', options: [['change', 'Change the figures below'], ['delete', 'Delete this whole entry']] },
       { key: 'empName', label: 'Karigar', value: r.empName || '' },
-      { key: 'issuePieces', label: 'Issued', type: 'number', value: ptNum(r.issuePieces) },
-      { key: 'receivedPieces', label: 'Received', type: 'number', value: ptNum(r.receivedPieces) },
-      { key: 'rejectionPieces', label: 'Rejected', type: 'number', value: ptNum(r.rejectionPieces) },
+      { key: 'issuePieces', label: 'Issued', type: 'number', step: 1, value: ptNum(r.issuePieces) },
+      { key: 'receivedPieces', label: 'Received', type: 'number', step: 1, value: ptNum(r.receivedPieces) },
+      { key: 'rejectionPieces', label: 'Rejected', type: 'number', step: 1, value: ptNum(r.rejectionPieces) },
+      ...rejWhyFields(),
       { key: 'sku', label: 'SKU', value: r.sku || '' },
       { key: 'issueDate', label: 'Issue date', type: 'date', value: ptIsoDate(r.issueDate) },
       { key: 'receivingDate', label: 'Receiving date', type: 'date', value: ptIsoDate(r.receivingDate) },
@@ -247,7 +269,7 @@ function jwCorrAskOpen(rowId) {
     ],
     saveLabel: 'Send for approval',
     onSave: async v => {
-      const change = {}; JWC_FIELDS.forEach(([k]) => { if (v[k] !== undefined) change[k] = v[k]; });
+      const change = { rejWhy: v.rejWhy, rejNote: v.rejNote }; JWC_FIELDS.forEach(([k]) => { if (v[k] !== undefined) change[k] = v[k]; });
       const err = await jwCorrAsk(rowId, change, v.why, v.act === 'delete' ? 'delete' : '');
       if (!err) { renderPbase(); $('pbMsg').className = 'muted'; $('pbMsg').textContent = 'Sent for approval. The entry changes once it is approved.'; }
       return err;
@@ -330,6 +352,8 @@ $('bdmClose').onclick = bdModalClose;
 $('bdmCancel').onclick = bdModalClose;
 $('bdModal').addEventListener('click', e => { if (e.target === $('bdModal')) bdModalClose(); });
 
+$('bdmRej').addEventListener('input', () => rejWhyBoxes('bdm', ptNum($('bdmRej').value) - ptNum(BD_M && BD_M.rejectionPieces)));
+
 $('bdmSave').onclick = async () => {
   const r = BD_M; if (!r) return;
   /* A page left open while the right is withdrawn still has the dialog on it. The lock is here. */
@@ -344,11 +368,19 @@ $('bdmSave').onclick = async () => {
 
   if (!name) return bdModalMsg('Enter the employee name.', true);
   if (!type) return bdModalMsg('Select the employment type.', true);
+  /* ONE NUMBER RULE (fix 6, 26 Nov; switch lineHold): 2.5 pieces was saved as 2. Issued is above 0; received and rejected may be 0. */
+  if (lineHoldOn()) {
+    const numErr = ptNumErr($('bdmIssue').value, 'Issue pieces', 'pcs') || ptNumErr($('bdmRecv').value, 'Received pieces', 'pcs', true)
+      || ptNumErr($('bdmRej').value, 'Rejection pieces', 'pcs', true);
+    if (numErr) return bdModalMsg(numErr, true);
+  }
   if (!isFinite(issued) || issued < 1) return bdModalMsg('Issue pieces must be at least 1.', true);
   if (!isFinite(recv) || recv < 0) return bdModalMsg('Received pieces cannot be negative.', true);
   if (!isFinite(rej) || rej < 0) return bdModalMsg('Rejection pieces cannot be negative.', true);
   if (recv + rej > issued)
     return bdModalMsg(`Received ${recv} plus rejected ${rej} is more than the ${issued} issued.`, true);
+  const reason = rejWhyTyped('bdm'), whyErr = rejWhyErr(rej - ptNum(r.rejectionPieces), reason);
+  if (whyErr) return bdModalMsg(whyErr, true);
 
   /* A changed SKU re-derives the item from the master database, exactly as the dialog promises.
    * A custom SKU that is not in the master database is left alone — it never was in there. */
@@ -387,9 +419,17 @@ $('bdmSave').onclick = async () => {
     pendingPieces: pending, frozen: pending <= 0,
     remarks: $('bdmRemarks').value.trim(),
     editedBy: ME.email, editedAt: new Date().toISOString(),
-  });
+  }, rejLogFor(r, rej, reason));
   if (admin) {
     if ($('bdmIssueDate').value) next.issueDate = ptStampFrom(r.issueDate, $('bdmIssueDate').value);
+    /* ONE DATE RULE (fix 7, 26 Nov; switch lineHold): an admin's correction may go back any distance, never ahead, and the
+     * receiving date is never before the issue date. A date left as it was is not checked. */
+    if (lineHoldOn()) {
+      const iss = $('bdmIssueDate').value || ptIsoDate(r.issueDate), rcv = $('bdmRecvDate').value;
+      const dateErr = ptDateErr(iss, 'Issue date', 'fixed', ptIsoDate(r.issueDate)) || ptDateErr(rcv, 'Receiving date', 'fixed', ptIsoDate(r.receivingDate))
+        || ptDateOrderErr([['Issue', iss], ['Receiving', rcv]]);
+      if (dateErr) return bdModalMsg(dateErr, true);
+    }
     next.receivingDate = $('bdmRecvDate').value ? ptStampFrom(r.receivingDate, $('bdmRecvDate').value) : '';
   }
   // Completing the row here still has to stamp a receiving date, or a finished row has no date at all.

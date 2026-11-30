@@ -2,7 +2,7 @@
  *   node tests/flow-test.js      (FLOW_DIR=<dir> to test another copy — teeth/teeth-flow.js does) */
 const fs = require('fs'), path = require('path');
 const DIR = process.env.FLOW_DIR || path.join(__dirname, '..', 'src', 'app', 'flow');
-const SRC = ['flow-core.js', 'flow-ppc.js', 'flow-demand.js', 'flow-challan.js', 'flow-test-order.js', 'flow-receive.js', 'flow-printorder.js', 'flow-vendor.js', 'flow-edit.js', 'flow-back.js', 'flow-entries.js', 'flow-qcfg.js', 'flow-emb.js', 'flow-view.js', 'flow-report.js'].map(f => fs.readFileSync(path.join(DIR, f), 'utf8')).join('\n');
+const SRC = ['flow-core.js', 'flow-ppc.js', 'flow-demand.js', 'flow-challan.js', 'flow-test-order.js', 'flow-receive.js', 'flow-printorder.js', 'flow-vendor.js', 'flow-edit.js', 'flow-back.js', 'flow-entries.js', 'flow-qcfg.js', 'flow-emb.js', 'flow-view.js', 'flow-report.js', '../production/reject-reason.js'].map(f => fs.readFileSync(path.join(DIR, f), 'utf8')).join('\n');
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + (extra ? ' — ' + extra : '')); } };
 
@@ -24,9 +24,11 @@ function load(opts) {
   const el = id => els[id] || (els[id] = { id, value: '', textContent: '', innerHTML: '', className: '', style: {}, dataset: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, addEventListener() {}, onclick: null });
   const W = { lines: opts.lines || [], vendor: opts.vendor || {}, qc: opts.qc || {}, fg: opts.fg || {}, shelf: opts.shelf || [] };
   const ctx = {
+    lineHoldOn: () => false,   // switch lineHold off, as the app ships it
     $: el, Date: FlowDate, document: { querySelectorAll: () => [], querySelector: () => null }, localStorage: { getItem: k => Object.assign({ flowTests: '1', flowReal: '1', recvFree: '1' }, opts.ls || {})[k] ?? null },
     location: { hostname: opts.host || 'price-research-48ff3--flow-abc.web.app' },
     ME: Object.assign({ email: 'ppc@x', admin: false, tabs: [] }, opts.me || {}),
+    ptClothOver: () => '', wpRefuse: t => t,   // the cloth limit has its own tests (too-much-test)
     obUC, esc: s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])), nf: v => String(v),
     dToday: () => '2026-10-13', ptIsoDate: v => String(v || '').slice(0, 10),
     ordLines: () => W.lines, ordVendorOf: (o, s) => W.vendor[o + '|' + s] || null, ordQcOf: (o, s) => W.qc[o + '|' + s] || null,
@@ -41,7 +43,7 @@ function load(opts) {
     ptGet: async node => (opts.db || {})[node] || null,
     ptOpenDialog: cfg => { ctx.__dlg = cfg; }, ptFillSelect: (id, pairs) => { (ctx.__fills = ctx.__fills || {})[id] = pairs; }, ptImgOf: () => '', ptImgSrc: u => u, showTab: () => {},
     ptLoadGates: async () => {},
-    showTab: t => { (ctx.__tabs = ctx.__tabs || []).push(t); }, ensureCutForm: async () => {}, cutSkuTyped: () => {}, renderCutForm: () => {}, renderCutFab: () => {},
+    showTab: t => { (ctx.__tabs = ctx.__tabs || []).push(t); if (ctx.__onShowTab) ctx.__onShowTab(t); }, ensureCutForm: async () => {}, cutSkuTyped: () => {}, renderCutForm: () => {}, renderCutFab: () => {},
     ensureBdForm: async () => {}, bdSkuTyped: () => {}, renderBdForm: () => {}, bdMatFill: () => {}, qcSkuTyped: () => {}, renderQcCheckForm: () => {},
     jwRecvOpen: id => { ctx.__recv = id; },
     ptStampDate: d => String(d || ''), ptNow: () => '2026-10-13T10:00:00Z', qcParts: sku => ({ brand: 'Ridhi', at: 'Pillow Cover', sub: 'x', col: 'c', size: 's' }), QC: { checks: opts.qcChecks || [] }, voDayOf: d => String(d || ''), voDayKey: d => String(d || ''), ...(opts.cas ? { ptCas: async (path, expect, next) => { const db = ctx.__casDb || (ctx.__casDb = Object.assign({}, opts.casDb || {}));
@@ -65,8 +67,10 @@ function load(opts) {
       .concat((opts.fsCat || []).map(c => [c.sku, c]))), ordColCodeOf: sku => (String(sku || '').toUpperCase().match(/^[A-Z]+(\d{1,5})/) || ['', ''])[1],
     FAB: { rows: opts.fabRows || [] },
     STORE: { rows: opts.store ? [] : null }, stMoves: () => opts.store || [], stBalances: mv => mv, fabKey: v => String(v || '').trim().toUpperCase(), fabAll: () => opts.fabRows || [], ptList: x => x || [], fabAutoLoad: async () => {}, GD: opts.gd, mdbOf: opts.mdbOf, MDBX: opts.mdbx, fabState: r => String((r && r.state) || (/RFD/.test(String(r && r.txnType)) ? 'RFD' : 'PRINTED')).toUpperCase(), fabKnown: t => ['OPENING_RFD', 'RFD_TO_PRINTER', 'ISSUE_TO_CUTTING', 'RECEIVE_RFD', 'PURCHASE_RFD', 'ADJUST'].includes(t), fabMove: r => (+r.qty || 0) * (['RFD_TO_PRINTER', 'ISSUE_TO_CUTTING'].includes(r.txnType) ? -1 : 1), fabStockOf: (name, st) => (st === 'RFD' ? (opts.rfd || {})[String(name).toUpperCase()] || 0 : 0),
+    /* the Cutting Desk (flow-cutting-desk.js), stood in for: only where a test turns its switch on */
+    ...(opts.desk ? { cdkSwitchOn: () => true, CDK_NAME: 'Cutting Desk', cdkRender: (tab, rows) => { ctx.__desk = { tab, rows }; return rows.slice(0, opts.desk.keep); } } : {}),
   };
-  const api = new Function(...Object.keys(ctx), SRC + '\n;return { flowChFabricWrong, flowChHeldHtml, flowChFabricHtml, flowChStock, setChCover: v => { FLOW_CH_COVER = v; }, flowToPrintRem, flowDirOpts, flowDirAsked, flowBoardOwns, FLOW_BOARD_FROM, flowRepShpFill, flowRepOpen, flowRepSkus, flowRepSerial, flowRepLines, flowRepSheets, flowRepDelay, flowRepDue, flowRepAllowed, flowRepXlsx, flowRepChannel, flowRepDay, flowRepBtn, flowPoParts, flowDrfdLineRows, flowFabOwed, flowRfdStock, flowFabKnown, flowMatRow, flowGdNote, flowPpcDraftSave, flowPpcDraftApply, flowPpcDraftDrop, flowPpcHasDraft, flowBackOpen, flowAgainOpen, flowIsBack, flowBackLines, flowBackPill, FLOW_ON, FLOW_BUCKETS, FLOW_TABS, flowBucketsAllowed, flowKey, FLOW_ROUTES, flowPlanRouteOf, FLOW:()=>FLOW, setFLOW:v=>{FLOW=v}, flowLoad, flowState, flowRows, flowSuggest, flowHeld, flowAccFree, flowReserve, flowUnreserve, flowTable, renderFlow, flowPpcOpen, flowFabricOpen, flowInView, flowRfdCover, flowAccCover, flowChallanOpen, flowChTotals, flowChallanNo, flowChallanHtml, flowChallanPrint, flowTestOpen, flowTestDelete, flowSimulate, flowTestLines, flowTestCutOpen, flowTestIssueOpen, flowTestRecvOpen, flowTestVos, flowVoProgOf, flowVoProgSync, flowVlogRows, flowDocsOf, flowVoExtra, flowVpViewOnly, flowFgAcceptOpen, flowFgAccept, flowFgRejectOpen, flowFgReject, flowFgLines, flowFgRender, flowQcLine, flowTestOnly, flowTestOnlySet, flowReceiveOpen, flowRecvCross, flowCloseShortOpen, flowPrinterFor, flowChIndex, flowCommitted, flowCutEntry, flowIssueEntry, flowRecvEntry, flowQcEntry, flowIssuable, flowPrintWhat, flowChPrintGroups, flowMasterDiff, flowPrintExtras, flowToPrint, flowChallanForKeys, flowByPrintTable, flowPoSync, flowPoIndex, flowPoHtml, flowPoPrint, flowPoTable, flowFabOwed, flowVoLines, flowSwatchOf, flowSizeFifo, flowSizeChallanOpen, flowBySizeData, flowPpcXlRows, flowPpcXlRead, flowXlDate, FLOW_XL_COLS, VOrows:()=>VO.rows, setVOrows:v=>{VO.rows=v}, flowUnplan, flowPoResync, flowPlanQcDirect, flowChSizeLive, flowEmbedRows, FLOW_EMB_SHOWN:()=>FLOW_EMB_SHOWN, flowChLineWhat, flowRecvRows, flowRecvDayTable, FLOW_HD, flowDueRows, flowRemPrinters, flowRemText, flowRemPhone, flowRemTable, flowRemOpen, FLOW_REM:()=>FLOW_REM, flowReads, flowDueRecvOpen, flowDueRecvSave, flowRfdChallanOut, flowEarlierOf, flowRecordEarlier, flowChangePrinterSave, flowStanding, flowStandBack, flowStandUse, flowStandTargets, flowRfdChallanOut, flowHistTable, flowChGroups, flowChXlRead, flowChQueue, flowEmbIndex, flowEmbCells, flowEmbSendOpen, flowEmbRecvOpen, flowEmbWho, flowEmbCancel, flowChallanEditOpen, flowChallanCancelOpen, flowUndoReceipt, flowReopen, setAngle:(v,a)=>{FLOW_ANGLE[v]=a}, setView:v=>{FLOW_VIEW=v}, flowEmbedRender, FLOW_EMB:()=>FLOW_EMB, flowScreenAllowed, flowOwnsOrder, flowOwnedIn, flowVoIsFlow, flowFgOwns, flowDupViewsOff, renderView:()=>{ if (["cut","raw","wip","new","pord","vendor","fabric"].includes(FLOW_VIEW)) { const only = FLOW.testOnly != null ? FLOW.testOnly : flowTestOnly(); const rows = flowRows().filter(x => (!only || x.r.__t) && (FLOW_VIEW === "new" ? x.recent : flowInView(FLOW_VIEW, x.s))); $("flTable").innerHTML = flowTable(FLOW_VIEW, rows); } else renderFlow(); } };')(...Object.values(ctx));
+  const api = new Function(...Object.keys(ctx), SRC + '\n;return { flowRepDash, flowRepWhere, FLOW_REP_PLACES, flowPpcSteps, FLOW_STEP_CUT_FIRST, flowShPrn, flowShChanged, flowShSetPrn, flowShWhyNot, flowClothFor, flowClothInTransit, flowClothLoad, flowDateAsk, flowDateAsksWaiting, flowDateDecide, flowDateMay, flowPrinters, flowChVendors, flowShelfChallanOpen, flowShelfChallanShow, flowShShown, flowShDraw, flowShGoing, flowShSetPcs, flowShAs, flowShTickAll, flowShStuck, flowShReviewOpen, flowShCommit, flowPrnWaiting, flowPrnApprove, flowPrnRefuse, flowPrnMay, FLOW_SH:()=>FLOW_SH, flowChFabricWrong, flowChHeldHtml, flowChFabricHtml, flowChStock, setChCover: v => { FLOW_CH_COVER = v; }, flowToPrintRem, flowDirOpts, flowDirAsked, flowBoardOwns, FLOW_BOARD_FROM, flowRepShpFill, flowRepOpen, flowRepSkus, flowRepSerial, flowRepLines, flowRepSheets, flowRepDelay, flowRepDue, flowRepAllowed, flowRepXlsx, flowRepChannel, flowRepDay, flowRepBtn, flowPoParts, flowDrfdLineRows, flowFabOwed, flowRfdStock, flowFabKnown, flowMatRow, flowGdNote, flowPpcDraftSave, flowPpcDraftApply, flowPpcDraftDrop, flowPpcHasDraft, flowBackOpen, flowAgainOpen, flowIsBack, flowBackLines, flowBackPill, FLOW_ON, FLOW_BUCKETS, FLOW_TABS, flowBucketsAllowed, flowKey, FLOW_ROUTES, flowPlanRouteOf, FLOW:()=>FLOW, setFLOW:v=>{FLOW=v}, flowLoad, flowState, flowRows, flowSuggest, flowHeld, flowAccFree, flowReserve, flowUnreserve, flowTable, renderFlow, flowPpcOpen, flowFabricOpen, flowInView, flowRfdCover, flowAccCover, flowChallanOpen, flowChTotals, flowChallanNo, flowChallanHtml, flowChallanPrint, flowTestOpen, flowTestDelete, flowSimulate, flowTestLines, flowTestCutOpen, flowTestIssueOpen, flowTestRecvOpen, flowTestVos, flowVoProgOf, flowVoProgSync, flowVlogRows, flowDocsOf, flowVoExtra, flowVpViewOnly, flowFgAcceptOpen, flowFgAccept, flowFgRejectOpen, flowFgReject, flowFgLines, flowFgRender, flowQcLine, flowTestOnly, flowTestOnlySet, flowReceiveOpen, flowRecvCross, flowCloseShortOpen, flowPrinterFor, flowChIndex, flowCommitted, flowCutEntry, flowIssueEntry, flowRecvEntry, flowQcEntry, flowIssuable, flowPrintWhat, flowChPrintGroups, flowMasterDiff, flowPrintExtras, flowToPrint, flowChallanForKeys, flowByPrintTable, flowPoSync, flowPoIndex, flowPoHtml, flowPoPrint, flowPoTable, flowFabOwed, flowVoLines, flowSwatchOf, flowSizeFifo, flowSizeChallanOpen, flowBySizeData, flowPpcXlRows, flowPpcXlRead, flowXlDate, FLOW_XL_COLS, VOrows:()=>VO.rows, setVOrows:v=>{VO.rows=v}, flowUnplan, flowPoResync, flowPlanQcDirect, flowChSizeLive, flowEmbedRows, FLOW_EMB_SHOWN:()=>FLOW_EMB_SHOWN, flowChLineWhat, flowRecvRows, flowRecvDayTable, FLOW_HD, flowDueRows, flowRemPrinters, flowRemText, flowRemPhone, flowRemTable, flowRemOpen, FLOW_REM:()=>FLOW_REM, flowReads, flowDueRecvOpen, flowDueRecvSave, flowRfdChallanOut, flowEarlierOf, flowRecordEarlier, flowChangePrinterSave, flowStanding, flowStandBack, flowStandUse, flowStandTargets, flowRfdChallanOut, flowHistTable, flowChGroups, flowChXlRead, flowChQueue, flowEmbIndex, flowEmbCells, flowEmbSendOpen, flowEmbRecvOpen, flowEmbWho, flowEmbCancel, flowChallanEditOpen, flowChallanCancelOpen, flowUndoReceipt, flowReopen, setAngle:(v,a)=>{FLOW_ANGLE[v]=a}, setView:v=>{FLOW_VIEW=v}, flowEmbedRender, FLOW_EMB:()=>FLOW_EMB, flowScreenAllowed, flowOwnsOrder, flowOwnedIn, flowVoIsFlow, flowFgOwns, flowDupViewsOff, renderView:()=>{ if (["cut","raw","wip","new","pord","vendor","fabric"].includes(FLOW_VIEW)) { const only = FLOW.testOnly != null ? FLOW.testOnly : flowTestOnly(); const rows = flowRows().filter(x => (!only || x.r.__t) && (FLOW_VIEW === "new" ? x.recent : flowInView(FLOW_VIEW, x.s))); $("flTable").innerHTML = flowTable(FLOW_VIEW, rows); } else renderFlow(); } };')(...Object.values(ctx));
   api.setFLOW(Object.assign(api.FLOW(), { ppc: opts.ppc || {}, dem: opts.dem || {}, res: opts.res || {} }));
   return Object.assign(api, { els, writes, W, ctx });
 }
@@ -160,6 +164,19 @@ const K = 'AMZ-1__S1';
   const qc100 = [{ orderNo: 'AMZ-1', sku: 'S1', checked: 100, ok: 100 }];
   A = load(Object.assign({ vendor: { 'AMZ-1|S1': { given: 100, back: 100 } }, qc: { 'AMZ-1|S1': { ok: 100 } }, qcChecks: qc100 }, ready));
   ok('all QC passed, not in Finished Goods → Ready → India stock (the Finished Goods team accepts)', b(L({ issued: 100, received: 100 })) === 'fgin');
+  { /* ALL OF IT IN FINISHED GOODS, QC SHORT (Ravi, 24 Nov: "In QC 402 · 47 d" beside "✓ Into FG" on the PPC history) */
+    const fgFull = load(Object.assign({ vendor: { 'AMZ-1|S1': { given: 100, back: 100 } }, qc: { 'AMZ-1|S1': { ok: 19 } }, fg: { 'AMZ-1|S1': { in: 100 } },
+      qcChecks: [{ orderNo: 'AMZ-1', sku: 'S1', checked: 19, ok: 19 }] }, ready));
+    ok('all 100 received into Finished Goods, QC entered only 19 → done, not "In QC" with 81', fgFull.flowState(L({ issued: 100, received: 100 })).bucket === 'done');
+    const fgPart = load(Object.assign({ vendor: { 'AMZ-1|S1': { given: 100, back: 100 } }, qc: { 'AMZ-1|S1': { ok: 19 } }, fg: { 'AMZ-1|S1': { in: 60 } },
+      qcChecks: [{ orderNo: 'AMZ-1', sku: 'S1', checked: 19, ok: 19 }] }, ready));
+    ok('…only 60 of 100 in Finished Goods → still with QC', fgPart.flowState(L({ issued: 100, received: 100 })).bucket === 'qcb');
+    /* review, 24 Nov: the made-to-order exception and an unplanned line had no test */
+    const SK = 'SHP-1__S1', fgShp = load({ vendor: { 'SHP-1|S1': { given: 100, back: 100 } }, qc: { 'SHP-1|S1': { ok: 19 } }, fg: { 'SHP-1|S1': { in: 100 } },
+      qcChecks: [{ orderNo: 'SHP-1', sku: 'S1', checked: 19, ok: 19 }], ppc: { [SK]: plan({ orderNo: 'SHP-1' }) }, dem: { [SK]: { fabricReady: { at: 'x' } } } });
+    ok('…a Shopify line fully in Finished Goods, not handed over → not done (it waits for the shipping hand-over)', fgShp.flowState(L({ orderNo: 'SHP-1', src: 'SHP', issued: 100, received: 100 })).bucket !== 'done');
+    const fgNew = load({ fg: { 'AMZ-1|S1': { in: 100 } } });
+    ok('…a new line with no plan, fully in Finished Goods → stays in PPC until planned', fgNew.flowState(L()).bucket === 'ppc'); }
   { /* A SHOPIFY LINE IS MADE TO ORDER (Ravi, 14 Oct: "naye ppc flow me shopify ke order kese flow honge"): after QC it waits to be
      * handed to the shipping team, not on Finished Goods. */
     const SK = 'SHP-1__S1', shpReady = { ppc: { [SK]: plan({ orderNo: 'SHP-1' }) }, dem: { [SK]: { fabricReady: { at: 'x' } } } };
@@ -254,20 +271,20 @@ const K = 'AMZ-1__S1';
     const d = F.flowBySizeData(rows), pr = d.P.find(p => p.pk === 'P1'), g = pr && pr.list[0];
     ok('size challan: three colours, two spellings of 60x60, three orders → ONE line, 30 pcs, 45 m', !!g && pr.list.length === 1 && g.pcs === 30 && Math.abs(g.metres - 45) < 0.01, JSON.stringify({ rows: rows.length, all: F.flowRows().map(x => [x.s.key, x.s.bucket, x.s.needFab, x.s.route]), P: d.P.map(p => [p.pk, p.list.map(q => [q.gk, q.pcs, q.metres])]) }));
     if (!g) throw new Error('no size group');
-    ok('…its orders oldest first: AMZ-5 (11 Oct), SHP-9 (12 Oct), AMZ-7 (13 Oct)', g.lines.map(l => l.x.r.orderNo).join() === 'AMZ-5,SHP-9,AMZ-7', g.lines.map(l => l.x.r.orderNo).join());
+    ok('…Shopify board order first (28 Nov), then oldest: SHP-9 (12 Oct), AMZ-5 (11 Oct), AMZ-7 (13 Oct)', g.lines.map(l => l.x.r.orderNo).join() === 'SHP-9,AMZ-5,AMZ-7', g.lines.map(l => l.x.r.orderNo).join());
     const pre = F.flowSizeFifo(pr.list, { [g.gk]: 15 });
     /* RFD BY LINE IN EXCEL (21 Oct: "need export button here") */
     const sh = F.flowDrfdLineRows(rows), H = sh[0], col = n => H.indexOf(n), r1 = sh.find(r => r[0] === 'AMZ-5') || [];
     ok('RFD by line sheet: a row a line, with printer, fabric, metres to send and covered / short', sh.length === 4 && r1[col('SKU')] === 'T2' && r1[col('Printer')] === 'Sanganer Prints'
       && r1[col('Fabric')] === 'Sheeting 62' && r1[col('To send (m)')] === 15 && r1[col('RFD')] === 'Covered' && r1[col('Qty')] === 10 && r1[col('Route')] === 'Printing', JSON.stringify([H, r1]));
-    ok('FIFO: 15 pcs fill AMZ-5 (10, all), then SHP-9 (5 of 10); AMZ-7 waits', pre.get('AMZ-5__T2').pcs === 10 && pre.get('SHP-9__T1').pcs === 5 && !pre.has('AMZ-7__T3') && pre.get('SHP-9__T1').metres === 7.5, JSON.stringify([...pre]));
+    ok('15 pcs fill SHP-9 (10, all), then AMZ-5 (5 of 10); AMZ-7 waits', pre.get('SHP-9__T1').pcs === 10 && pre.get('AMZ-5__T2').pcs === 5 && !pre.has('AMZ-7__T3') && pre.get('AMZ-5__T2').metres === 7.5, JSON.stringify([...pre]));
     F.flowSizeChallanOpen('P1');
     ok('Make challan asks the pieces per size, with what each order would get', /Challan by size/.test(F.ctx.__dlg.title) && /data-szq=/.test(F.ctx.__dlg.html) && /AMZ-5/.test(F.ctx.__dlg.html), F.ctx.__dlg.title);
     const er = await F.ctx.__dlg.onSave(); await new Promise(r => setTimeout(r, 5));
     ok('…Review challan opens the ordinary challan form with the FIFO lines and figures in it', er === '' && /RFD challan/.test(F.ctx.__dlg.title) && /value="15"/.test(F.ctx.__dlg.html), (F.ctx.__dlg.title || '') + ' ' + (er || ''));
     /* MANY ORDERS, ONE CHALLAN (21 Oct: "bulk me challan bhi bana saku excel se and multiple order ko 1 hi challan me bhej saku") */
     const gr = F.flowChGroups(rows.map(x => x.s.key));
-    ok('lines of three orders, one printer → ONE challan form, oldest order first', gr.groups.length === 1 && gr.groups[0].pcode === 'P1' && gr.groups[0].rows.map(x => x.r.orderNo).join() === 'AMZ-5,SHP-9,AMZ-7', JSON.stringify(gr.groups.map(g => [g.pcode, g.rows.map(x => x.r.orderNo)])));
+    ok('lines of three orders, one printer → ONE challan form, Shopify board order first, then oldest', gr.groups.length === 1 && gr.groups[0].pcode === 'P1' && gr.groups[0].rows.map(x => x.r.orderNo).join() === 'SHP-9,AMZ-5,AMZ-7', JSON.stringify(gr.groups.map(g => [g.pcode, g.rows.map(x => x.r.orderNo)])));
     const shY = F.flowDrfdLineRows(rows), HY = shY[0], cY = n => HY.indexOf(n);
     ok('the sheet has the columns to fill: Send now (pcs), Send now (m), Make challan (yes/no), Line ID', ['Send now (pcs)', 'Send now (m)', 'Make challan (yes/no)', 'Line ID'].every(n => cY(n) >= 0) && shY[1][cY('Line ID')] && shY[1][cY('Send now (m)')] > 0);
     shY.slice(1).forEach(r => { if (r[0] !== 'AMZ-7') r[cY('Make challan (yes/no)')] = 'yes'; if (r[0] === 'SHP-9') r[cY('Send now (m)')] = 9; });
@@ -289,7 +306,7 @@ const K = 'AMZ-1__S1';
     F.ctx.document.querySelector = q => /data-chk/.test(q) ? { checked: true } : /data-chm="(\d+)"/.test(q) ? { value: '15' } : null;
     F.els.flcVen = Object.assign(F.els.flcVen || {}, { value: 'P1' });
     let opened = 0; F.flowChQueue(F.flowChGroups(rdY.keys, rdY.pre).groups, () => { opened++; });
-    ok('…the form opens with the two orders on it', /RFD challan — AMZ-5, SHP-9/.test(F.ctx.__dlg.title), F.ctx.__dlg.title);
+    ok('…the form opens with the two orders on it', /RFD challan — SHP-9, AMZ-5/.test(F.ctx.__dlg.title), F.ctx.__dlg.title);
     /* 22 Oct ("challan ka review kare tab size combine hokar dikhe") */
     const szH = F.flowChSizeLive(2);
     /* 21 Nov: the review is one block per fabric — its total on top, its sizes under it */
@@ -298,7 +315,7 @@ const K = 'AMZ-1__S1';
       && /padding-left:22px" class="muted">60x60<\/td><td class="num">20<\/td><td class="num">2<\/td><td class="num">30 m<\/td>/i.test(szH), szH);
     const erY = await F.ctx.__dlg.onSave(); await new Promise(r => setTimeout(r, 5));
     const chY = Object.values(F.FLOW().ch).find(c => (c.orders || []).length === 2) || {};
-    ok('…saved as ONE challan for both orders, to the one printer', erY === '' && chY.vendor && chY.vendor.code === 'P1' && chY.orders.join() === 'AMZ-5,SHP-9' && chY.lines.length === 2 && opened === 1, (erY || '') + JSON.stringify(Object.values(F.FLOW().ch).map(c => [c.no, c.orders])));
+    ok('…saved as ONE challan for both orders, to the one printer', erY === '' && chY.vendor && chY.vendor.code === 'P1' && chY.orders.join() === 'SHP-9,AMZ-5' && chY.lines.length === 2 && opened === 1, (erY || '') + JSON.stringify(Object.values(F.FLOW().ch).map(c => [c.no, c.orders])));
     { /* 22 Oct, "it's looking very odd": a challan of 20 orders and 20 lines folds them in the history */
       const H = load({ me: { admin: true } }), os = Array.from({ length: 20 }, (_, k) => 'SHP-' + (7000 + k));
       H.setFLOW(Object.assign(H.FLOW(), { ch: { 'RFD-202610-038': { no: 'RFD-202610-038', date: '2026-10-22', orderNo: os.join(', '), orders: os, vendor: { code: 'P1', name: 'RBP-Bagru' },
@@ -372,15 +389,15 @@ const K = 'AMZ-1__S1';
     ok('…the Receive dialog has a search box, each line findable by order, SKU and colour', /id="fldrQ"/.test(DU.ctx.__dlg.html) && /data-hay="amz-7 t3[^"]*"/i.test(DU.ctx.__dlg.html) && /data-fldq="1"/.test(DU.ctx.__dlg.html), (DU.ctx.__dlg.html.match(/data-hay="[^"]*"/g) || []).join(' '));
     ok('…more than is still to come is refused', /more than/.test(await DU.flowDueRecvSave('P1', { 'AMZ-5__T2': a5.left + 50 }, {})));
     const out0 = DU.flowRfdChallanOut('Sheeting 62');
-    const erR = await DU.flowDueRecvSave('P1', { 'AMZ-5__T2': 2, 'AMZ-7__T3': 3 }, { date: '2026-10-23', note: 'lot 4' });
+    const erR = await DU.flowDueRecvSave('P1', { 'AMZ-5__T2': 2, 'AMZ-7__T3': 3 }, { date: '2026-10-12', note: 'lot 4' });
     const chs = Object.values(DU.FLOW().ch), rec = chs.find(c => c.noChallan) || {};
-    const r9 = Object.values(DU.FLOW().ch['RFD-9'].receipts || {}).find(x => x.date === '2026-10-23') || {};
-    ok('…what came for a line on a challan is received on that challan', erR === '' && r9.items && r9.items['AMZ-5__T2'] === 2, (erR || '') + JSON.stringify(DU.FLOW().ch['RFD-9'].receipts));
-    ok('…what came with no RFD challan goes on one record challan to that printer: given and received, closed, off RFD stock', rec.recordOnly && rec.deduct && rec.closed && rec.vendor.code === 'P1'
+    const r9 = Object.values(DU.FLOW().ch['RFD-9'].receipts || {}).find(x => x.dateAsk && x.dateAsk.date === '2026-10-12') || {};   // typed for the 12th: saved today with a waiting ask (23 Nov)
+    ok('…what came for a line on a challan is received on that challan (typed for the 12th: saved today, the 12th waits for accounts)', erR === '' && r9.items && r9.items['AMZ-5__T2'] === 2 && r9.date === '2026-10-13' && r9.dateAsk.status === 'waiting' && r9.dateAsk.by === 'ppc@x', (erR || '') + JSON.stringify(DU.FLOW().ch['RFD-9'].receipts));
+    ok('…what came with no RFD challan goes on one record challan to that printer: given and received, closed, off RFD stock; dated today, the typed day waiting', rec.recordOnly && rec.deduct && rec.closed && rec.vendor.code === 'P1' && rec.date === '2026-10-13' && rec.receipts.r0.date === '2026-10-13' && rec.receipts.r0.dateAsk.date === '2026-10-12'
       && rec.lines.length === 1 && rec.lines[0].key === 'AMZ-7__T3' && rec.receipts.r0.items['AMZ-7__T3'] === 3 && DU.flowRfdChallanOut('Sheeting 62') > out0, JSON.stringify(rec).slice(0, 400));
     const a7b = DU.flowDueRows('', false).find(x => x.orderNo === 'AMZ-7') || {};
     ok('…and the line owes 3 less', Math.abs(a7b.left - (a7.left - 3)) < 0.01 && a7b.back === 3, JSON.stringify([a7.left, a7b.left, a7b.back]));
-    ok('…it shows in Received by date on its day', DU.flowRecvRows('', false).filter(x => x.day === '2026-10-23').length === 2);
+    ok('…it shows in Received by date on today (the asked 12th waits for accounts), with the small note', DU.flowRecvRows('', false).filter(x => x.day === '2026-10-13').length === 2 && DU.flowRecvRows('', false).some(x => /asked: 2026-10-12 — waiting for accounts/.test(x.note)), JSON.stringify(DU.flowRecvRows('', false).map(x => x.day)));
     { /* 26 Oct: the up-to-10% over on cloth that went on a challan is that challan's — it left RFD stock once already */
       const DV = load({ me: { admin: true }, rfd: { 'SHEETING 62': 500 }, lines: [L({ orderNo: 'AMZ-5', sku: 'T2', qty: 10 })],
         ppc: { 'AMZ-5__T2': Object.assign(plS('T2'), { orderNo: 'AMZ-5' }) } });
@@ -388,8 +405,8 @@ const K = 'AMZ-1__S1';
         lines: [{ key: 'AMZ-5__T2', sku: 'T2', pcs: 10, metres: 15, print: DV.flowPrintWhat(DV.flowRows()[0].r, DV.FLOW().ppc['AMZ-5__T2']), fabric: 'Sheeting 62' }],
         receipts: { r1: { date: '2026-10-22', items: { 'AMZ-5__T2': 5 } } } } } }));
       const v5 = DV.flowDueRows('', false)[0] || {}, outV = DV.flowRfdChallanOut('Sheeting 62'), q = Math.round(v5.left * 1.05 * 100) / 100;
-      const erV = await DV.flowDueRecvSave('P1', { 'AMZ-5__T2': q }, { date: '2026-10-26' });
-      const rV = Object.values(DV.FLOW().ch['RFD-9'].receipts || {}).find(x => x.date === '2026-10-26') || {};
+      const erV = await DV.flowDueRecvSave('P1', { 'AMZ-5__T2': q }, { date: '2026-10-12' });
+      const rV = Object.values(DV.FLOW().ch['RFD-9'].receipts || {}).find(x => x.dateAsk && x.dateAsk.date === '2026-10-12') || {};
       ok('…a little over on a line on a challan is received on that challan, not a no-RFD record, and RFD stock is not taken twice',
         erV === '' && !Object.values(DV.FLOW().ch).some(c => c.noChallan) && rV.items && Math.abs(rV.items['AMZ-5__T2'] - q) < 0.01 && DV.flowRfdChallanOut('Sheeting 62') === outV,
         (erV || '') + JSON.stringify([v5.left, v5.notSent, q, rV.items, outV, DV.flowRfdChallanOut('Sheeting 62')])); }
@@ -482,7 +499,7 @@ const K = 'AMZ-1__S1';
     ok('its tab in Demand counts open challans', /Printed fabric in <b>1<\/b>/.test(A.els.flPanel.innerHTML) && /data-flb="demand"/.test(A.els.flBuckets.innerHTML), A.els.flPanel.innerHTML);
     let QS = { '[data-flrm="0"]': { value: '' }, '[data-flrm="1"]': { value: '' } };
     A.ctx.document.querySelector = sel => QS[sel] || null;
-    A.flowReceiveOpen('RFD-202610-001'); A.els.flrDate = { value: '2026-10-12' }; A.els.flrNote = { value: 'lot 7' };
+    A.flowReceiveOpen('RFD-202610-001'); A.els.flrDate = { value: '2026-10-13' }; A.els.flrNote = { value: 'lot 7' };
     ok('nothing typed → refused', /at least one line/.test(await A.ctx.__dlg.onSave()) && !A.writes.length);
     QS['[data-flrm="0"]'].value = '130';
     ok('far more than was sent → refused', /More came back than was given/.test(await A.ctx.__dlg.onSave()) && !A.writes.length);
@@ -509,7 +526,7 @@ const K = 'AMZ-1__S1';
     A = load(base); A.setFLOW(Object.assign(A.FLOW(), { ch: JSON.parse(JSON.stringify(chs)) }));
     QS = { '[data-flrm="0"]': { value: '100' }, '[data-flrm="1"]': { value: '50' } };
     A.ctx.document.querySelector = sel => QS[sel] || null;
-    A.flowReceiveOpen('RFD-202610-001'); A.els.flrDate = { value: '2026-10-20' }; A.els.flrNote = { value: '' };
+    A.flowReceiveOpen('RFD-202610-001'); A.els.flrDate = { value: '2026-10-13' }; A.els.flrNote = { value: '' };
     ok('the receive window shows a picture column and a cross on each line still owed', /<th[^>]*>Photo<\/th>/.test(A.ctx.__dlg.html) && /data-flrx="0"/.test(A.ctx.__dlg.html) && /data-flrx="1"/.test(A.ctx.__dlg.html), A.ctx.__dlg.html.slice(0, 600));
     A.flowRecvCross(1);
     { const er = await A.ctx.__dlg.onSave(), w = A.writes[0] || {}, rk = Object.keys(w).find(k => /receipts\//.test(k)), rc = rk && w[rk];
@@ -539,7 +556,7 @@ const K = 'AMZ-1__S1';
     ok('…and the box starts at 0 (22 Oct: "auto 0 aana chahiye"), what is still out said beside it: 45 pcs, 5.3 m', /data-flrm="0" type="number" step="1" min="0" value="0" title="still to come: 45 pcs"/.test(h) && /data-flrm="1" type="number" step="0.01" min="0" value="0" title="still to come: 5.3 m"/.test(h), h.slice(h.indexOf('data-flrm="0"') - 10, h.indexOf('data-flrm="0"') + 200));
     ok('…left at 0 everywhere, nothing is received', /Type what came back/.test(await (async () => { const was = A.ctx.document.querySelector; A.ctx.document.querySelector = s => /data-flrm/.test(s) ? { value: '0' } : null; const r = await A.ctx.__dlg.onSave(); A.ctx.document.querySelector = was; return r; })()));
     let q = { '[data-flrm="0"]': { value: '10.5' }, '[data-flrm="1"]': { value: '' } };
-    A.ctx.document.querySelector = s => q[s] || null; A.els.flrDate = { value: '2026-10-12' }; A.els.flrNote = { value: '' };
+    A.ctx.document.querySelector = s => q[s] || null; A.els.flrDate = { value: '2026-10-13' }; A.els.flrNote = { value: '' };
     ok('pieces are whole', /Pieces are whole: CPC-02/.test(await A.ctx.__dlg.onSave()) && !A.writes.length);
     q['[data-flrm="0"]'].value = '46';
     ok('more pieces back than given → refused (no 10% for pieces)', /More came back than was given for CPC-02/.test(await A.ctx.__dlg.onSave()) && !A.writes.length);
@@ -794,7 +811,7 @@ const K = 'AMZ-1__S1';
       { sku: 'LSB', fabric: 'Cambric', colour: 'Light Steel Blue', dir: 'Vertical', code: '327', manual: true }];
     const mk = store => { const B = load({ me: { admin: true }, mdb, fsCat, rfd: { 'SHEETING 92': 2461, CAMBRIC: 0 }, fabRows: [{ fabricType: 'Sheeting 92' }, { fabricType: 'Cambric' }], store,
       lines: [L({ sku: 'RTC327-6060', qty: 10 })], ppc: { [ 'AMZ-1__RTC327-6060']: plan({ sku: 'RTC327-6060', qty: 10, route: 'inhouse', fabric: { name: 'Sheeting 92', perPc: 0.6, metres: 6 }, print: { need: true, dir: 'Vertical' }, extra: [{ what: 'Ruffle — Cambric', qty: 23.5, unit: 'm' }] }) } });
-      Object.keys(spans).forEach(k => delete spans[k]); B.ctx.document.querySelector = q => (/data-mat=|data-fm=|data-pget=|data-chips=/.test(q) ? span(q) : null); return B; };
+      Object.keys(spans).forEach(k => delete spans[k]); B.ctx.document.querySelector = q => (/data-mat=|data-fm=|data-pget=|data-chips=|data-steps=|data-cutlbl=/.test(q) ? span(q) : null); return B; };
     /* Ravi's screen: 100 m printed RBPSF327-V-92 and 1,500 m printed LSB in the store; Cambric RFD 0. */
     A = mk([{ key: 'M|SHEETING 92|LIGHT STEEL BLUE', qty: 100 }, { key: 'M|CAMBRIC|LIGHT STEEL BLUE', qty: 1500 }]);
     A.flowPpcOpen('AMZ-1', 'RTC327-6060');
@@ -804,6 +821,18 @@ const K = 'AMZ-1__S1';
     ok('…RFD needs 0 m of either — "not needed", never "short 0"', /not needed/.test(mt) && !/short/.test(mt));
     ok('the printer box: all already printed — nothing goes to the printer, straight to Cutting', /All already printed, in the store — nothing goes to the printer/.test(spans['[data-pget="0"]'].innerHTML));
     ok('the chip says all in stock', /✓ all in stock/.test(spans['[data-chips="0"]'].innerHTML));
+    /* 24 Nov: the page's own "span.ok" took the chip's padding and round corners — it has a class of its own now */
+    ok('…on its own class, not the page-wide "ok"', /class="fpc-chip yes"/.test(spans['[data-chips="0"]'].innerHTML));
+    ok('the way it goes: RFD → printer prints the cloth → cutting → karigar → QC → Finished Goods (cutting required)',
+      /RFD Sheeting 92 · 6 m<\/span>.*prints the cloth.*cutting.*karigar stitches.*QC.*Finished Goods/.test(spans['[data-steps="0"]'].innerHTML), spans['[data-steps="0"]'].innerHTML);
+    ok('…its Cut date is the plain "Cut"', spans['[data-cutlbl="0"]'].textContent === 'Cut');
+    { /* review, 24 Nov: the SKU itself printed (cutting not required) — the cloth is cut to size first */
+      const sp = {}, B = load({ me: { admin: true }, mdb: { 'CPC-DG-01': { color: 'Paisley', fabric: 'Sheeting 58', consumption: 1.42, cuttingRequired: false, subtype: 'Square Tablecloth' } },
+        rfd: { 'SHEETING 58': 500 }, fabRows: [{ fabricType: 'Sheeting 58' }], lines: [L({ sku: 'CPC-DG-01', qty: 50 })] });
+      B.ctx.document.querySelector = q => (/data-mat=|data-fm=|data-pget=|data-chips=|data-steps=|data-cutlbl=/.test(q) ? (sp[q] || (sp[q] = { innerHTML: '', textContent: '' })) : null);
+      B.flowPpcOpen('AMZ-1', 'CPC-DG-01');
+      ok('printed on the SKU itself: the way it goes starts "RFD → cut to size here → … prints the pieces"', /cut to size here<\/span>.*prints the pieces/.test((sp['[data-steps="0"]'] || {}).innerHTML || ''), (sp['[data-steps="0"]'] || {}).innerHTML);
+      ok('…and its Cut date reads "Cut (before printing)"', (sp['[data-cutlbl="0"]'] || {}).textContent === 'Cut (before printing)'); }
     A.ctx.document.querySelectorAll = () => []; A.els.flpUndo = { checked: false };
     let er = await A.ctx.__dlg.onSave(); let w0 = A.writes[0] || {}, pw = w0['pt_ppc/AMZ-1__RTC327-6060'] || {};
     ok('it saves with no printer picked — no printer is needed', !er && pw.fabric, er);
@@ -833,7 +862,7 @@ const K = 'AMZ-1__S1';
     const T1 = 'TEST-AMZ-11102026-01';
     const mk = (earlier, store, sku) => { const B = load({ me: { admin: true }, mdb, fsCat, rfd: { 'SHEETING 62': 5000, 'SHEETING 92': 5000 }, fabRows: [{ fabricType: 'Sheeting 62' }, { fabricType: 'Sheeting 92' }], store,
         lines: [L({ orderNo: T1, sku, qty: 20, __t: {}, cutReq: sku !== 'CPC-01' }), ...earlier] });
-      B.ctx.document.querySelector = q => (/data-mat=|data-fm=|data-pget=|data-chips=/.test(q) ? span(q) : null); return B; };
+      B.ctx.document.querySelector = q => (/data-mat=|data-fm=|data-pget=|data-chips=|data-steps=|data-cutlbl=/.test(q) ? span(q) : null); return B; };
     const old = (sku, qty, o) => L(Object.assign({ orderNo: 'AMZ-OLD', sku, qty, orderDate: '2026-09-20', cutReq: sku !== 'CPC-01' }, o || {}));
     /* 465 in store, an earlier order still to issue 470 → nothing free: the new order goes to the printer */
     let B = mk([old('CPC-01', 470)], [{ key: 'P|CPC-01', qty: 465 }], 'CPC-01');
@@ -891,7 +920,7 @@ const K = 'AMZ-1__S1';
     const er = await W7.ctx.__dlg.onSave(); const reg = Object.values(W7.writes[0] || {}).find(v => v && v.pieces);
     ok('…saved: Cutting Data says printed fabric RBPSF327-V-92, Sheeting 92, 6 m used, 0.5 m waste at 18"', !er && reg && reg.printedFabric === 'RBPSF327-V-92' && reg.fabricWidth === 'Sheeting 92' && reg.fabricWaste === 0.5 && /Printed fabric RBPSF327-V-92/.test(reg.remarks), er || JSON.stringify(reg));
     W7.setView('raw'); W7.renderView();
-    ok('Raw cutting in store shows the waste: RBPSF327-V-92, 0.5 m, 18" wide — and what the store holds of that cloth', /Waste back in the store from cutting/.test(W7.els.flTable.innerHTML) && /<b>RBPSF327-V-92<\/b>/.test(W7.els.flTable.innerHTML)
+    ok('Raw cutting in store shows the waste: RBPSF327-V-92, 0.5 m, 18" wide — and what the store holds of that cloth', /Left over fabric back in the store from cutting/.test(W7.els.flTable.innerHTML) && /<b>RBPSF327-V-92<\/b>/.test(W7.els.flTable.innerHTML)
       && /<b>0\.5 m<\/b>/.test(W7.els.flTable.innerHTML) && /18"/.test(W7.els.flTable.innerHTML) && /40 m/.test(W7.els.flTable.innerHTML), W7.els.flTable.innerHTML.slice(0, 600));
   }
 
@@ -1513,7 +1542,7 @@ const K = 'AMZ-1__S1';
     A = mk();
     let rq = { '[data-flrm="0"]': { value: '100' }, '[data-flrm="1"]': { value: '50' } };
     A.ctx.document.querySelector = sel => rq[sel] || null;
-    A.flowReceiveOpen('RFD-202610-001'); A.els.flrDate = { value: '2026-10-12' }; A.els.flrNote = { value: '' };
+    A.flowReceiveOpen('RFD-202610-001'); A.els.flrDate = { value: '2026-10-13' }; A.els.flrNote = { value: '' };
     await A.ctx.__dlg.onSave();
     ok('(all received → closed, lines in the store)', A.FLOW().ch['RFD-202610-001'].closed && A.flowState(L()).bucket === 'raw');
     A.setAngle('dhist', 'challan'); A.setView('dhist'); A.renderFlow();
@@ -1809,7 +1838,7 @@ const K = 'AMZ-1__S1';
     ok('its challan is numbered apart (TRFD-…), never using a real number', A.FLOW().ch['TRFD-202610-001'] && A.flowChallanNo('2026-10-13') === 'RFD-202610-001');
     ok('→ Printed fabric in (the challan gave it to the printer)', T().s.bucket === 'fabric');
     A.ctx.document.querySelector = sel => ({ '[data-flrm="0"]': { value: '5' } })[sel] || null;
-    A.flowReceiveOpen('TRFD-202610-001'); A.els.flrDate = { value: '2026-10-14' }; A.els.flrNote = { value: '' };
+    A.flowReceiveOpen('TRFD-202610-001'); A.els.flrDate = { value: '2026-10-13' }; A.els.flrNote = { value: '' };
     await A.ctx.__dlg.onSave();
     ok('received in full → the challan closes → the line is in the store (Cutting)', A.FLOW().ch['TRFD-202610-001'].closed && T().s.bucket === 'cut');
     { const hr = A.flowVlogRows();
@@ -1954,12 +1983,12 @@ const K = 'AMZ-1__S1';
     const ch = { 'RFD-202610-009': { no: 'RFD-202610-009', date: '2026-10-10', orderNo: 'AMZ-1', vendor: { code: 'P1', name: 'Sanganer Prints' }, lines: [{ key: K, sku: 'S1', metres: 66, print: { kind: 'fabric', code: 'X' } }] } };
     B = mk({ casDb: { 'pt_flowRev/ch_RFD-202610-009': 1 } }); B.setFLOW(Object.assign(B.FLOW(), { ch, at: Date.now() }));
     B.flowReceiveOpen('RFD-202610-009'); B.ctx.document.querySelector = sel => (sel === '[data-flrm="0"]' ? { value: '66' } : null);
-    B.els.flrDate = { value: '2026-10-11' }; B.els.flrNote = { value: '' };
+    B.els.flrDate = { value: '2026-10-13' }; B.els.flrNote = { value: '' };
     er = await B.ctx.__dlg.onSave();
     ok('two receipts on one challan at once: the second is refused, nothing written, the screen read again', /Somebody else saved here just now/.test(er) && !B.writes.length, er);
     B = mk({ casDb: {} }); B.setFLOW(Object.assign(B.FLOW(), { ch, at: Date.now() }));
     B.flowReceiveOpen('RFD-202610-009'); B.ctx.document.querySelector = sel => (sel === '[data-flrm="0"]' ? { value: '66' } : null);
-    B.els.flrDate = { value: '2026-10-11' }; B.els.flrNote = { value: '' };
+    B.els.flrDate = { value: '2026-10-13' }; B.els.flrNote = { value: '' };
     er = await B.ctx.__dlg.onSave();
     ok('…alone, it saves and moves the challan’s revision to 1', !er && B.ctx.__casDb['pt_flowRev/ch_RFD-202610-009'] === 1 && B.writes.length === 1, er);
     /* editing a challan writes its own fields, never the whole record (a receipt saved meanwhile would be lost) */
@@ -1990,12 +2019,28 @@ const K = 'AMZ-1__S1';
     const R = load({ me: { admin: true }, ppc: { [K]: plan({ print: { need: false } }) }, dem: { [K]: { fabricReady: { at: 'x' } } }, lines: [L()] });
     R.ctx.$('panePbase').children = []; R.ctx.$('flSeg_pbase'); R.ctx.$('flEmb_pbase'); R.FLOW_EMB().pbase = 'raw';
     await R.flowEmbedRender('pbase');
-    ok('the Job Work Register gets tabs: Job Work Register · Raw cutting in store (1) · WIP — and Raw cutting shows the line to issue', /data-flemb=""[^>]*>Job Work Register/.test(R.els.flSeg_pbase.innerHTML)
-      && /data-flemb="raw" class=""[^>]*>Raw cutting in store <b[^>]*>1<\/b>/.test(R.els.flSeg_pbase.innerHTML) && /data-flemb="wip"/.test(R.els.flSeg_pbase.innerHTML)
+    ok('the Job Work Register gets tabs: Job Work Register · Raw cutting in store (1) — no WIP tab (Ravi, 29 Nov) — and Raw cutting shows the line to issue', /data-flemb=""[^>]*>Job Work Register/.test(R.els.flSeg_pbase.innerHTML)
+      && /data-flemb="raw" class=""[^>]*>Raw cutting in store <b[^>]*>1<\/b>/.test(R.els.flSeg_pbase.innerHTML) && !/data-flemb="wip"/.test(R.els.flSeg_pbase.innerHTML)
       && /AMZ-1/.test(R.els.flEmbT_pbase.innerHTML) && /Raw cutting in store: 1 line/.test(R.els.flEmbMsg_pbase.textContent), R.els.flSeg_pbase.innerHTML.slice(0, 400));
     const C = load({ me: { tabs: ['flcut'] }, lines: [L()] }); C.ctx.$('panePbase').children = []; C.ctx.$('flSeg_pbase'); C.ctx.$('flEmb_pbase'); C.FLOW_EMB().pbase = 'raw';
     await C.flowEmbedRender('pbase');
     ok('…a tab the account does not hold is not there, and nothing is shown for it', !/data-flemb="raw"/.test(C.els.flSeg_pbase.innerHTML) && C.FLOW_EMB().pbase === '');
+    /* THE CUTTING DESK (Ravi, 25 Nov): where its switch is on, Cutting Data's flow tab carries its name and its own list; off, nothing changes. */
+    const deskOpts = { me: { admin: true }, ppc: { [K]: plan({ print: { need: false } }) }, dem: { [K]: { fabricReady: { at: 'x' } } }, lines: [L({ cutReq: true })] };
+    const DK = load(Object.assign({ desk: { keep: 0 } }, deskOpts)); DK.ctx.$('panePcut').children = []; DK.ctx.$('flSeg_pcut'); DK.ctx.$('flEmb_pcut'); DK.FLOW_EMB().pcut = 'cut';
+    await DK.flowEmbedRender('pcut');
+    ok('Cutting Desk on: one page with a switch — "To cut" first, then "Cut entries" — the line count carries the desk\'s name, and the desk draws the list', /^<button[^>]*data-flemb="cut" class=""[^>]*>To cut <b[^]*data-flemb="" class="ghost"[^>]*>Cut entries<\/button>$/.test(DK.els.flSeg_pcut.innerHTML) && /^Cutting Desk: 0 of 1 line/.test(DK.els.flEmbMsg_pcut.textContent)
+      && DK.ctx.__desk && DK.ctx.__desk.tab === 'pcut' && DK.ctx.__desk.rows.length === 1 && DK.els.flEmbT_pcut.innerHTML === '', DK.els.flSeg_pcut.innerHTML.slice(0, 300) + ' | ' + DK.els.flEmbMsg_pcut.textContent.slice(0, 80));
+    ok('…and Excel takes the lines the desk keeps', DK.FLOW_EMB_SHOWN().pcut.rows.length === 0);
+    /* The Cut button of the Production flow opens Cutting Data's own form. Opening the Cutting page can land on To cut (the desk's
+     * "opens on the lines waiting to be cut"), which sets that form aside — so the form is brought forward after the page is opened. */
+    const DF = load(Object.assign({ desk: { keep: 0 } }, deskOpts)); DF.ctx.$('panePcut').children = []; DF.ctx.$('flSeg_pcut'); DF.ctx.$('flEmb_pcut');
+    DF.ctx.__onShowTab = t => { if (t === 'pcut') DF.FLOW_EMB().pcut = 'cut'; };
+    const dfx = DF.flowRows()[0]; await DF.flowCutEntry(dfx.r, dfx.s);
+    ok('the Cut button of the Production flow ends on the cutting form, not under the desk', (DF.ctx.__tabs || []).includes('pcut') && DF.FLOW_EMB().pcut === '');
+    const DO = load(deskOpts); DO.ctx.$('panePcut').children = []; DO.ctx.$('flSeg_pcut'); DO.ctx.$('flEmb_pcut'); DO.FLOW_EMB().pcut = 'cut';
+    await DO.flowEmbedRender('pcut');
+    ok('Cutting Desk off: the tab is "To cut · Production flow" with the old list', /data-flemb="cut" class=""[^>]*>To cut · Production flow <b/.test(DO.els.flSeg_pcut.innerHTML) && /Pending to cut/.test(DO.els.flEmbT_pcut.innerHTML) && DO.FLOW_EMB_SHOWN().pcut.rows.length === 1);
     /* PLATFORM IN THE EMBEDDED LISTS (Ravi, 16 Oct: "to cut wale me filter laga kar check kar saku ki kis platform ka h"). */
     const K2 = 'SHP-9__S1';
     const E = load({ me: { admin: true }, ppc: { [K]: plan({ print: { need: false } }), [K2]: plan({ orderNo: 'SHP-9', print: { need: false } }) },
@@ -2165,12 +2210,12 @@ const K = 'AMZ-1__S1';
     A.els.pcView = pc.sel; A.els.pbStatus = pb.sel;
     A.flowDupViewsOff();
     ok('"Cut, not yet issued" goes where Raw cutting in store is, and a screen standing on it is moved off', pc.o.removed && pc.sel.value === '' && pc.sel.changed === 1);
-    ok('"Has pending" goes where WIP is', pb.o.removed && pb.sel.changed === 0);
+    ok('"Has pending" stays: WIP is no longer a tab, the Job Work Register is where it is tracked (Ravi, 29 Nov)', !pb.o.removed && pb.sel.changed === 0);
     A = load({ me: { tabs: ['flwip'] } });
     const pc2 = mk('wait', 'wait'), pb2 = mk('', 'pending');
     A.els.pcView = pc2.sel; A.els.pbStatus = pb2.sel;
     A.flowDupViewsOff();
-    ok('…but stays for an account without the Raw cutting tab, so nobody loses the list', !pc2.o.removed && pc2.sel.value === 'wait' && pb2.o.removed);
+    ok('…but stays for an account without the Raw cutting tab, so nobody loses the list', !pc2.o.removed && pc2.sel.value === 'wait' && !pb2.o.removed);
   }
 
   console.log('\n== back to the sales team (Ravi, 15 Oct: "back to sale team function bhi add karo yadi order me koi problem h to") ==');
@@ -2435,6 +2480,9 @@ const K = 'AMZ-1__S1';
     s = F.flowRows()[0].s;
     ok('6 of 10 embroidered pieces back → 6 ready to cut, the line still in Embroidery for the rest', er === '' && s.embBack === 6 && s.canCut === 6 && s.bucket === 'emb' && F.flowInView('cut', s) && F.flowInView('demb', s), er || JSON.stringify([s.embBack, s.canCut, s.bucket]));
     ok('…the challan stays open', !F.FLOW().emb['EMB-202610-001'].closed);
+    { /* the PPC report (25 Nov): 6 back embroidered wait to be cut, the other 4 are at embroidery — and the line still adds up to 10 */
+      const x6 = F.flowRows()[0], w6 = F.flowRepWhere(x6.r, x6.s, x6.s.plan);
+      ok('…in the PPC report: 4 at embroidery, 6 to cut, adding up to the 10', w6.emb === 4 && w6.toCut === 6 && Object.values(w6).reduce((t, n) => t + n, 0) === 10, JSON.stringify(w6)); }
     F.ctx.document.querySelector = q => /data-emr/.test(q) ? { value: '4' } : null;
     F.flowEmbRecvOpen('EMB-202610-001'); er = await F.ctx.__dlg.onSave();
     s = F.flowRows()[0].s;
@@ -2478,7 +2526,7 @@ const K = 'AMZ-1__S1';
     ok('who embroiders: our department, or a vendor whose category says Embroidery', S.flowEmbWho('').code === 'EMBDEPT' && S.flowEmbWho('P1').name === 'Sanganer Prints');
   }
 
-  console.log('== PPC report (28 Oct) ==');
+  console.log('== PPC report (28 Oct; every piece placed, 25 Nov) ==');
   {
     const KA = 'AMZ-1__S1', KB = 'SHP-2__S2', KC = 'B2B-3__S3';
     const mdbR = { S1: { articleType: 'Cushion Cover', subtype: 'Cushion Cover 16x16', parentAsin: 'B0PARENT01', color: 'Rust', size: '16x16', fabric: 'Cotton' } };
@@ -2490,15 +2538,17 @@ const K = 'AMZ-1__S1';
         [KC]: plan({ orderNo: 'B2B-3', sku: 'S3', qty: 60, at: '2026-10-13T05:00:00Z', firstAt: '2026-10-13T05:00:00Z', dates: { ready: '2026-10-30' } }) } });
     const wk = R.flowRepLines({ from: '2026-10-07', to: '2026-10-13', on: 'planned', today: '2026-10-13' });
     const a = wk.find(x => x.sku === 'S1') || {}, b = wk.find(x => x.sku === 'S2') || {}, c = wk.find(x => x.sku === 'S3') || {};
+    const placed = x => Object.values(x.at || {}).reduce((t, n) => t + n, 0);
     ok('planned on these days: the three planned lines, never the unplanned one', wk.length === 3 && !wk.some(x => x.sku === 'S9'), wk.map(x => x.sku).join());
     ok('planned on = the FIRST save, not the last edit', a.planned === '2026-10-08' && a.plannedKnown === true);
     ok('a plan from before 28 Oct (no first save kept) is dated by its last save — the sheet shows the date alone', b.planned === '2026-10-09' && b.plannedKnown === false
       && R.flowRepSheets([b])[0].rows[3][0].v === R.flowRepSerial('2026-10-09'));
     ok('a first save outside the days leaves the line out, though it was edited inside them', R.flowRepLines({ from: '2026-10-11', to: '2026-10-13', on: 'planned', today: '2026-10-13' }).every(x => x.sku !== 'S1'));
     ok('category, sub-category and parent ASIN from the master', a.category === 'Cushion Cover' && a.subCategory === 'Cushion Cover 16x16' && a.parent === 'B0PARENT01');
-    ok('the printer on the plan is not shown while no cloth has gone to them', a.print.printer === '', JSON.stringify(a.print));
+    ok('a printed line, no cloth sent yet: all 100 at RFD, none with the printer', a.at.rfd === 100 && a.at.prn === 0, JSON.stringify(a.at));
     ok('Amazon has no due date of its own → its due is the PPC Ready date, and 3 days past it is LATE', a.due === '2026-10-10' && a.dueFrom === 'PPC ready date' && a.delay === 'LATE · 3 days' && a.late === 3, JSON.stringify([a.due, a.dueFrom, a.delay]));
     ok('Shopify: due 5 working days from opening (the made-to-order date), not the Ready date', b.due === '2026-10-11' && /Shopify/.test(b.dueFrom) && b.late === 2 && b.completion === '2026-10-20');
+    ok('…planned to finish 9 days after it is due — said (25 Nov: 218 such lines went unremarked)', b.plannedLate === 9 && a.plannedLate === 0, JSON.stringify([b.plannedLate, a.plannedLate]));
     ok('a sales order\'s own delivery date comes first', R.flowRepDue({ orderNo: 'B2B-3', sku: 'S3' }, { dates: { ready: '2026-10-30' } }, new Map([['B2B-3|S3', '2026-11-05']])).due === '2026-11-05');
     ok('not due yet → days left', c.delay === '17 days left' && c.late === 0, c.delay);
     ok('delay words: due today, Completed, no date set', R.flowRepDelay('2026-10-13', false, '2026-10-13').txt === 'due today' && R.flowRepDelay('2026-10-01', true, '2026-10-13').txt === 'Completed'
@@ -2514,50 +2564,51 @@ const K = 'AMZ-1__S1';
     const sh = R.flowRepSheets(wk), cv = c0 => (c0 && typeof c0 === 'object' ? c0.v : c0);
     const tot = sh[0].rows[0], grp = sh[0].rows[1].map(cv), hd = sh[0].rows[2].map(cv);
     ok('two sheets: Lines and Summary — no late-lines sheet', sh.map(x => x.name).join() === 'Lines,Summary', sh.map(x => x.name).join());
-    /* 29 Oct (Ravi): one column a stage — Printing (with Printing in store beside it), Cutting, Karigar (was Stitching), QC, Press; no Rejected. */
-    ok('Lines: the headings, in order', hd.join('|') === 'Plan date|Order no|Order date|Channel|SKU|Category|Sub-category|Parent ASIN|Colour|Size|Fabric|Process|Printed by|Ordered|RFD|Printing in store|Cutting|Cut, in store|Karigar|Received|QC|Press|Due|Exp. completion|Days late|Last moved|Last step', hd.join('|'));
+    /* 25 Nov: a stage column for every place a piece can be, Completed beside Ordered — so a row adds up to its order */
+    ok('Lines: the headings, in order', hd.join('|') === 'Plan date|Order no|Order date|Channel|SKU|Category|Sub-category|Parent ASIN|Colour|Size|Fabric|Process|Printed by|Ordered|Completed|RFD|At RFD|At printer|Embroidery|Printing in store|Cutting|Cut, in store|Karigar|Received|QC|Press|Due|Exp. completion|Days late|Last moved|Last step', hd.join('|'));
     ok('…the groups over them, each name merged over its columns — Stitching is now Karigar', ['Order', 'Product', 'Qty', 'RFD', 'Printing', 'Cutting', 'Karigar', 'QC', 'Press', 'Dates'].join() === grp.filter(Boolean).join()
-      && ['A2:D2', 'E2:M2', 'N2', 'O2', 'P2', 'Q2:R2', 'S2:T2', 'U2', 'V2', 'W2:AA2'].every(m => sh[0].merges.includes(m)), sh[0].merges.join());
-    ok('…row 1 adds the counts with SUBTOTAL (a filter re-adds them) — the pieces of a stage under way too, never the printer column',
-      cv(tot[0]) === 'Total (shown lines)' && tot[13].f === 'SUBTOTAL(109,N4:N6)' && tot[15].f === 'SUBTOTAL(109,P4:P6)' && tot[18].f === 'SUBTOTAL(109,S4:S6)' && !tot[14].f && !tot[12].f && !tot[22].f,
-      JSON.stringify([tot[13], tot[14], tot[19]]));
-    ok('…filters on the headings; frozen through SKU and the three heading rows', sh[0].filter === 'A3:AA6' && sh[0].freeze.x === 5 && sh[0].freeze.y === 3, sh[0].filter);
+      && ['A2:D2', 'E2:M2', 'N2:O2', 'P2:Q2', 'R2:T2', 'U2:V2', 'W2:X2', 'Y2', 'Z2', 'AA2:AE2'].every(m => sh[0].merges.includes(m)), sh[0].merges.join());
+    ok('…row 1 adds the counts with SUBTOTAL (a filter re-adds them) — never the RFD words, the printer or the dates',
+      cv(tot[0]) === 'Total (shown lines)' && tot[13].f === 'SUBTOTAL(109,N4:N6)' && tot[14].f === 'SUBTOTAL(109,O4:O6)' && tot[16].f === 'SUBTOTAL(109,Q4:Q6)' && tot[22].f === 'SUBTOTAL(109,W4:W6)' && !tot[15].f && !tot[12].f && !tot[26].f,
+      JSON.stringify([tot[13], tot[15], tot[16]]));
+    ok('…filters on the headings; frozen through SKU and the three heading rows', sh[0].filter === 'A3:AE6' && sh[0].freeze.x === 5 && sh[0].freeze.y === 3, sh[0].filter);
     const r4 = sh[0].rows[3];
-    ok('…dates as real Excel dates (dd-mmm-yy), counts blank when nothing', r4[0].v === R.flowRepSerial('2026-10-08') && r4[0].st.fmt === 165 && r4[17].v === '', JSON.stringify([r4[0], r4[17]]));
-    ok('…a late line tinted, its days late in red', r4[1].st.fill === 'FCEBEB' && r4[24].v === 3 && r4[24].st.color === 'A32D2D', JSON.stringify([r4[1].st, r4[24]]));
-    ok('…no status words or stage colours: blank where nothing is through yet (Ravi, 29 Oct)', cv(r4[15]) === '' && cv(r4[16]) === '' && cv(r4[18]) === '' && r4[15].st.fill === 'FCEBEB' && r4[16].st.fill === 'FCEBEB', JSON.stringify([r4[15], r4[16]]));
+    ok('…dates as real Excel dates (dd-mmm-yy), counts blank when nothing', r4[0].v === R.flowRepSerial('2026-10-08') && r4[0].st.fmt === 165 && r4[20].v === '', JSON.stringify([r4[0], r4[20]]));
+    ok('…a late line tinted, its days late in red', r4[1].st.fill === 'FCEBEB' && r4[28].v === 3 && r4[28].st.color === 'A32D2D', JSON.stringify([r4[1].st, r4[28]]));
+    ok('…only where the pieces are: At RFD 100, the other stages blank, still tinted', cv(r4[16]) === 100 && [14, 17, 18, 19, 20, 21, 22, 23, 24, 25].every(i => cv(r4[i]) === '') && r4[20].st.fill === 'FCEBEB', JSON.stringify(r4.slice(14, 26).map(cv)));
     const files = R.flowRepXlsx(sh), x1 = files.find(f => f[0] === 'xl/worksheets/sheet1.xml')[1], wb = files.find(f => f[0] === 'xl/workbook.xml')[1];
-    ok('written as Excel: SUBTOTAL formulas, filter, frozen panes, the date format, two sheets', /<f>SUBTOTAL\(109,N4:N6\)<\/f>/.test(x1) && /<autoFilter ref="A3:AA6"\/>/.test(x1)
+    ok('written as Excel: SUBTOTAL formulas, filter, frozen panes, the date format, two sheets', /<f>SUBTOTAL\(109,N4:N6\)<\/f>/.test(x1) && /<autoFilter ref="A3:AE6"\/>/.test(x1)
       && /xSplit="5" ySplit="3"/.test(x1) && /formatCode="dd-mmm-yy"/.test(files.find(f => f[0] === 'xl/styles.xml')[1]) && !/<sheet name="Late lines"/.test(wb) && /_xlnm._FilterDatabase/.test(wb) && /fullCalcOnLoad="1"/.test(wb));
-    /* The stages (Ravi, 29 Oct): the pieces through each — the printer's name for Printing — blank where there are none. */
-    /* WHERE THE PIECES ARE NOW (Ravi, 29 Oct): each stage holds only what sits at it today — blank once it has moved on. */
-    ok('a printed line, no cloth sent yet: nothing anywhere yet — no printer, nothing to cut, with karigars, at QC or press', a.print.printer === '' && a.cut.toCut === 0
-      && a.stitch.withKarigar === 0 && a.qc.toPress === 0 && a.press.toFinish === 0, JSON.stringify([a.print, a.cut, a.stitch, a.qc, a.press]));
+    /* WHERE THE PIECES ARE NOW: each place holds only what sits at it today, and the places of a line add up to its order. */
     const D = load({ lines: [L({ issued: 100, received: 60, cutReq: true, cut: 100 })], ppc: { [KA]: plan({ route: 'stitch', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });
-    const d0 = D.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    ok('cut in full, 60 back from the karigars → 40 with the karigars, 60 received (waiting for QC); cutting blank (all moved on)', d0.print.printer === '' && d0.cut.toCut === 0
-      && d0.cut.store === 0 && d0.stitch.withKarigar === 40 && d0.stitch.toQc === 60 && d0.qc.toPress === 0, JSON.stringify([d0.print, d0.cut, d0.stitch, d0.qc]));
+    const d0 = D.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('cut in full, 60 back from the karigars → 40 with the karigars, 60 received (waiting for QC); cutting blank (all moved on)', d0.at.toCut === 0 && d0.at.cutStore === 0 && d0.at.kar === 40 && d0.at.recv === 60 && d0.at.qc === 0, JSON.stringify(d0.at));
     const C30 = load({ lines: [L({ cutReq: true, cut: 30, issued: 20, received: 12 })], ppc: { [KA]: plan({ at: '2026-10-12T05:00:00Z' }) } });
-    const c30 = C30.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    ok('30 of 100 cut, 20 given, 12 back → 10 cut in store, 8 with the karigars, 12 waiting for QC', c30.cut.store === 10 && c30.stitch.withKarigar === 8 && c30.stitch.toQc === 12, JSON.stringify([c30.cut, c30.stitch]));
+    const c30 = C30.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('30 of 100 cut, 20 given, 12 back → 70 still at RFD, 10 cut in store, 8 with the karigars, 12 waiting for QC', c30.at.rfd === 70 && c30.at.cutStore === 10 && c30.at.kar === 8 && c30.at.recv === 12, JSON.stringify(c30.at));
     const CR = load({ lines: [L({ cutReq: true, cut: 30 })], dem: { [KA]: { fabricReady: { at: 'x', metres: 50 } } }, ppc: { [KA]: plan({ route: 'stitch', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });
-    const cr0 = CR.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { cut: {} };
-    ok('a cutting line, cloth ready, 30 of 100 cut → 70 at Cutting, 30 cut in store', cr0.cut.toCut === 70 && cr0.cut.store === 30, JSON.stringify(cr0.cut));
+    const cr0 = CR.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('a cutting line, cloth ready, 30 of 100 cut → 70 at Cutting, 30 cut in store', cr0.at.toCut === 70 && cr0.at.cutStore === 30, JSON.stringify(cr0.at));
+    const CN = load({ lines: [L({ cutReq: true })], ppc: { [KA]: plan({ route: 'stitch', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });
+    const cn0 = CN.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('…its cloth not ready yet → the 100 are at RFD, not at Cutting', cn0.at.rfd === 100 && cn0.at.toCut === 0 && cn0.process === 'RFD', JSON.stringify(cn0.at));
     const Q = load({ lines: [L({ issued: 100, received: 100, pressed: 100 })], qc: { 'AMZ-1|S1': { ok: 100 } }, ppc: { [KA]: plan({ route: 'jobwork', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });
-    const q0 = Q.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    ok('all passed QC and pressed, not in India stock yet → QC blank, 100 at Press (waiting for Finished Goods), 100 completed', q0.qc.toPress === 0 && q0.press.toFinish === 100
-      && q0.stitch.withKarigar === 0 && q0.stitch.toQc === 0 && q0.completed === 100 && !(q0.late > 0), JSON.stringify([q0.qc, q0.press, q0.completed, q0.late]));
+    const q0 = Q.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    /* 25 Nov (Ravi): Completed is in Finished Goods or handed over — no longer "pressed"; 35 lines of his file said Completed with pieces at Press */
+    ok('all passed QC and pressed, not in India stock yet → 100 at Press, NOT completed, Process "To Finished Goods"', q0.at.press === 100 && q0.at.qc === 0 && q0.completed === 0 && q0.made === false && q0.process === 'To Finished Goods',
+      JSON.stringify([q0.at, q0.completed, q0.process]));
+    const FG = load({ lines: [L({ issued: 100, received: 100, pressed: 100 })], qc: { 'AMZ-1|S1': { ok: 100 } }, fg: { 'AMZ-1|S1': { in: 100 } }, ppc: { [KA]: plan({ route: 'jobwork', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });
+    const fg0 = FG.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('…counted into Finished Goods → Completed 100, Press blank', fg0.completed === 100 && fg0.at.press === 0 && fg0.process === 'Completed', JSON.stringify([fg0.at, fg0.process]));
     const FIN = load({ lines: [L({ issued: 100, received: 100, pressed: 100, handedAt: '2026-10-13' })], qc: { 'AMZ-1|S1': { ok: 100 } }, ppc: { [KA]: plan({ route: 'jobwork', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });
-    const fin0 = FIN.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    const rF = R.flowRepSheets([fin0])[0].rows[3];
-    const rowOf = x => R.flowRepSheets([x])[0].rows[3], rD = rowOf(d0), rQ = rowOf(q0);
-    ok('the sheet: only where the pieces are — Karigar 40, Received 60, the rest blank; plain cells', JSON.stringify(rD.slice(15, 22).map(cv)) === JSON.stringify(['', '', '', 40, 60, '', ''])
-      && !rD[18].st.fill, JSON.stringify(rD.slice(15, 22).map(cv)));
-    ok('…pressed, waiting for Finished Goods: only Press 100', JSON.stringify(rQ.slice(15, 22).map(cv)) === JSON.stringify(['', '', '', '', '', '', 100]), JSON.stringify(rQ.slice(15, 22).map(cv)));
-    ok('…a finished, handed-over line: blank across every stage', JSON.stringify(rF.slice(15, 22).map(cv)) === JSON.stringify(['', '', '', '', '', '', '']), JSON.stringify(rF.slice(15, 22).map(cv)));
-    ok('…and "Completed" in Days late and Last step (Ravi, 29 Oct), never "Made"', cv(rF[24]) === 'Completed' && cv(rF[26]) === 'Completed', JSON.stringify([cv(rF[24]), cv(rF[26])]));
-    ok('no printer column under Printing — Printed by carries the printer (Ravi, 29 Oct)', R.flowRepSheets([fin0])[0].rows[2].filter(c => cv(c) === 'Printing').length === 0);
-    /* Printed by (Ravi, 29 Oct): the printer PPC planned, only on a line whose process is Printing. */
+    const fin0 = FIN.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    const rowOf = x => R.flowRepSheets([x])[0].rows[3], rD = rowOf(d0), rQ = rowOf(q0), rF = rowOf(fin0);
+    ok('the sheet: only where the pieces are — Karigar 40, Received 60, the rest blank; plain cells', JSON.stringify(rD.slice(16, 26).map(cv)) === JSON.stringify(['', '', '', '', '', '', 40, 60, '', ''])
+      && !rD[22].st.fill, JSON.stringify(rD.slice(16, 26).map(cv)));
+    ok('…pressed, waiting for Finished Goods: only Press 100', JSON.stringify(rQ.slice(16, 26).map(cv)) === JSON.stringify(['', '', '', '', '', '', '', '', '', 100]), JSON.stringify(rQ.slice(16, 26).map(cv)));
+    ok('…a finished, handed-over line: Completed 100, blank across every stage', cv(rF[14]) === 100 && rF.slice(16, 26).every(c0 => cv(c0) === ''), JSON.stringify(rF.slice(14, 26).map(cv)));
+    ok('…and "Completed" in Days late and Last step (Ravi, 29 Oct), never "Made"', cv(rF[28]) === 'Completed' && cv(rF[30]) === 'Completed', JSON.stringify([cv(rF[28]), cv(rF[30])]));
+    ok('every line\'s places add up to its order (25 Nov)', [a, b, c, d0, c30, cr0, cn0, q0, fg0, fin0].every(x => placed(x) === x.pcs), JSON.stringify([a, b, c, d0, c30, cr0, q0, fg0, fin0].map(x => [x.sku, placed(x), x.pcs])));
     ok('Printed by: the assigned printer, even while the line is still at RFD (Ravi, 30 Oct)', a.process === 'RFD' && a.printedBy === 'Sanganer Prints', JSON.stringify([a.process, a.printedBy]));
     ok('…blank on a line that is not Printing (Cutting / Job work), and on a line not planned yet', d0.printedBy === '' && q0.printedBy === '' && wait[0].printedBy === '', JSON.stringify([d0.printedBy, q0.printedBy]));
     /* RFD (Ravi, 29 Oct): Send to printer once its RFD challan is made, else On RFD — a drop-down column. */
@@ -2565,81 +2616,94 @@ const K = 'AMZ-1__S1';
     const RC = load({ lines: [L()], ppc: { [KA]: plan({ printer: { code: 'P1', name: 'Sanganer Prints' }, at: '2026-10-12T05:00:00Z' }) } });
     RC.setFLOW(Object.assign(RC.FLOW(), { ch: { 'RFD-202610-071': { no: 'RFD-202610-071', date: '2026-10-12', orderNo: 'AMZ-1', vendor: { code: 'P1', name: 'Sanganer Prints' },
       lines: [{ key: KA, sku: 'S1', fabric: 'Cotton', metres: 20 }] } } }));
-    const rc0 = RC.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    ok('…an RFD challan made (20 of 50 m sent) → "Send to printer" by itself', rc0.rfd === 'Send to printer', rc0.rfd);
+    const rc0 = RC.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('…an RFD challan made (20 of 50 m sent) → "Send to printer"; 40 pieces\' cloth with the printer, 60 still at RFD', rc0.rfd === 'Send to printer' && rc0.at.prn === 40 && rc0.at.rfd === 60, JSON.stringify([rc0.rfd, rc0.at]));
     const RA = load({ lines: [L()], ppc: { [KA]: plan({ printer: { code: 'P1', name: 'Sanganer Prints' }, at: '2026-10-12T05:00:00Z' }) } });
     RA.setFLOW(Object.assign(RA.FLOW(), { ch: { 'RFD-202610-072': { no: 'RFD-202610-072', date: '2026-10-12', orderNo: 'AMZ-1', vendor: { code: 'P1', name: 'Sanganer Prints' },
       lines: [{ key: KA, sku: 'S1', fabric: 'Cotton', metres: 50 }] } } }));
-    const ra0 = RA.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    ok('…all the cloth sent → no longer at RFD: blank, and the printer shows in Printing', ra0.rfd === '' && ra0.print.printer === 'Sanganer Prints', JSON.stringify([ra0.rfd, ra0.print]));
+    const ra0 = RA.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('…all the cloth sent → no longer at RFD: blank, all 100 at the printer', ra0.rfd === '' && ra0.at.rfd === 0 && ra0.at.prn === 100, JSON.stringify([ra0.rfd, ra0.at]));
     ok('…blank where no RFD goes out: Cutting, Job work', d0.rfd === '' && q0.rfd === '', JSON.stringify([d0.rfd, q0.rfd]));
     const xr = R.flowRepXlsx(R.flowRepSheets(wk)).find(f => f[0] === 'xl/worksheets/sheet1.xml')[1];
-    ok('…in Excel a drop-down of the two, on the RFD column below the headings', /<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="O4:O6"><formula1>"Send to printer,On RFD"<\/formula1>/.test(xr)
+    ok('…in Excel a drop-down of the two, on the RFD column below the headings', /<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="P4:P6"><formula1>"Send to printer,On RFD"<\/formula1>/.test(xr)
       && xr.indexOf('<dataValidations') > xr.indexOf('<mergeCells') && xr.indexOf('<dataValidations') < xr.indexOf('<pageMargins'));
     const P = load({ lines: [L({ cutReq: true, cut: 20 })], vendor: { 'AMZ-1|S1': { given: 100, back: 60 } }, ppc: { [K]: plan({ printer: { code: 'P1', name: 'Sanganer Prints' }, at: '2026-10-12T05:00:00Z' }) } });
-    const p0 = P.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { print: {} };
-    ok('60 printed back, 20 of them cut → Printing in store 40', p0.print.store === 40, JSON.stringify(p0.print));
-    ok('…40 still with the printer → the printer\'s name shows', p0.print.printer === 'Sanganer Prints', JSON.stringify(p0.print));
+    const p0 = P.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('60 printed back, 20 of them cut → Printing in store 40, 40 still with the printer', p0.at.prnStore === 40 && p0.at.prn === 40 && p0.at.cutStore === 20, JSON.stringify(p0.at));
     const PB = load({ lines: [L({ cutReq: true, cut: 20 })], vendor: { 'AMZ-1|S1': { given: 100, back: 100 } }, ppc: { [K]: plan({ printer: { code: 'P1', name: 'Sanganer Prints' }, at: '2026-10-12T05:00:00Z' }) } });
-    const pb0 = PB.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { print: {} };
-    ok('…all printed and back → no printer name (nothing is with them), 80 printed in store', pb0.print.printer === '' && pb0.print.store === 80, JSON.stringify(pb0.print));
+    const pb0 = PB.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('…all printed and back → nothing with the printer, 80 printed in store', pb0.at.prn === 0 && pb0.at.prnStore === 80, JSON.stringify(pb0.at));
     const O = load({ lines: [L()], ppc: { [KA]: plan({ route: 'outsource', outVendor: 'Kalu', at: '2026-10-12T05:00:00Z' }) } });
-    const o0 = O.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
-    ok('outsourced: nothing at any of our stages', o0.print.printer === '' && o0.cut.toCut === 0 && o0.stitch.withKarigar === 0 && o0.qc.toPress === 0 && o0.press.toFinish === 0, JSON.stringify(o0));
-    ok('a line not planned yet: no printer', wait[0] && wait[0].print.printer === '');
-    /* Summary: a row a SKU — how many ordered, how many completed, how many still pending (Ravi, 28 Oct), each stage. */
-    const sk = R.flowRepSkus([q0, Object.assign({}, a, { orderNo: 'AMZ-7' }), a]), e1 = sk.find(e => e.sku === 'S1') || {};
+    const o0 = O.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || { at: {} };
+    ok('outsourced: all 100 with the outside maker, nothing at our stages', o0.at.out === 100 && o0.at.rfd === 0 && o0.at.kar === 0 && o0.process === 'Outside maker', JSON.stringify(o0.at));
+    ok('a line not planned yet: all of it "To plan", Process "PPC"', wait[0] && wait[0].at.plan === 10 && wait[0].process === 'PPC');
+    /* Summary: a row a SKU — how many ordered, how many completed, how many still pending (Ravi, 28 Oct). */
+    const sk = R.flowRepSkus([fg0, Object.assign({}, a, { orderNo: 'AMZ-7' }), a]), e1 = sk.find(e => e.sku === 'S1') || {};
     ok('summary: S1 on 3 lines — 300 ordered, 100 completed, 200 pending; 2 late', e1.lines === 3 && e1.pcs === 300 && e1.completed === 100 && e1.pending === 200 && e1.late === 2, JSON.stringify(e1));
-    const pv = R.flowRepSheets([q0, a, c])[1], pr = pv.rows.map(r => r.map(cv));
+    const pv = R.flowRepSheets([fg0, a, c])[1], pr = pv.rows.map(r => r.map(cv));
     ok('…laid out as the first report\'s pivot: Row Labels, Ordered, Completed, Pending, Lines, Late lines', pr[0].join('|') === 'Row Labels (SKU)|Ordered|Completed|Pending|Lines|Late lines', pr[0].join('|'));
-    const xs = R.flowRepXlsx(R.flowRepSheets([q0, a]));
+    const xs = R.flowRepXlsx(R.flowRepSheets([fg0, a]));
     ok('…no empty merged-cells list in any sheet (Excel will not open a file with one)', xs.filter(f => /worksheets/.test(f[0])).every(f => !/<mergeCells count="0"/.test(f[1])));
     ok('…a row a SKU, then Grand Total', pr.length === 4 && pr[1].join('|') === 'S1|200|100|100|2|1' && pr[2].join('|') === 'S3|60|0|60|1|0'
       && pr[3].join('|') === 'Grand Total|260|100|160|3|1', JSON.stringify(pr));
-    /* Last moved: the newest of the plan, its papers, cutting, the karigars, QC, the hand-over — with the step's name. */
+    /* Last moved: the newest of the plan's FIRST save, its papers, cutting, the karigars, QC, pressing, Finished Goods, the hand-over. */
     const M = load({ lines: [L({ issued: 20, received: 10 })], base: [{ orderNo: 'AMZ-1', sku: 'S1', issuePieces: 20, receivedPieces: 10, empName: 'Ramesh', issueDate: '2026-10-11', receivingDate: '2026-10-13' }],
       ppc: { [KA]: plan({ at: '2026-10-12T05:00:00Z' }) } });
     const m0 = M.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'planned', today: '2026-10-13' })[0] || {};
     ok('last moved: 13 Oct, "Received from karigar" — after the plan (12 Oct) and the issue (11 Oct)', m0.moved && m0.moved.day === '2026-10-13' && m0.moved.step === 'Received from karigar', JSON.stringify(m0.moved));
-    /* Process (Ravi, 29 Oct): the stage the line is at now; Completed once every piece is pressed. */
+    const MP = load({ lines: [L({ issued: 20, received: 20 })], base: [{ orderNo: 'AMZ-1', sku: 'S1', issuePieces: 20, receivedPieces: 20, issueDate: '2026-10-06', receivingDate: '2026-10-07' }],
+      ppc: { [KA]: plan({ firstAt: '2026-10-05T05:00:00Z', at: '2026-10-12T05:00:00Z' }) } });
+    MP.ctx.PTG.press = [{ orderNo: 'AMZ-1', sku: 'S1', pieces: 20, entryDate: '2026-10-09' }];
+    const mp0 = MP.flowRepLines({ from: '2026-10-05', to: '2026-10-05', on: 'planned', today: '2026-10-13' })[0] || {};
+    ok('…a plan saved again later (12 Oct) is not a move; pressing is: "Pressed" on 9 Oct (25 Nov: 35 lines said "Planned")', mp0.moved && mp0.moved.day === '2026-10-09' && mp0.moved.step === 'Pressed', JSON.stringify(mp0.moved));
+    /* Process (Ravi, 29 Oct): the stage the line is at now — the earliest still holding pieces; Completed once every piece is. */
     ok('Process: a printing line whose cloth is still at RFD → "RFD"', a.process === 'RFD', a.process);
     ok('…40 with the karigars, 60 back → "Karigar" (the first stage still holding pieces)', d0.process === 'Karigar', d0.process);
     ok('…a printing line with cloth for 70 pieces still to go to the printer → "RFD" (the earliest stage still holding work)', c30.process === 'RFD', c30.process);
     ok('…a cutting line, cloth ready, 70 still to cut → "Cutting"', cr0.process === 'Cutting', cr0.process);
-    ok('…every piece pressed → "Completed"; handed over → "Completed"', q0.process === 'Completed' && fin0.process === 'Completed', JSON.stringify([q0.process, fin0.process]));
+    ok('…in Finished Goods → "Completed"; handed over → "Completed"', fg0.process === 'Completed' && fin0.process === 'Completed', JSON.stringify([fg0.process, fin0.process]));
     ok('…cloth with the printer → "Printing"; not planned yet → "PPC"', ra0.process === 'Printing' && wait[0].process === 'PPC', JSON.stringify([ra0.process, wait[0].process]));
-    ok('RFD fills only when the Process is RFD — a completed line, a line at the karigars or with the printer: blank', [q0, fin0, d0, ra0, wait[0]].every(l => l.process === 'RFD' || l.rfd === '') && a.process === 'RFD' && a.rfd === 'On RFD', JSON.stringify([a.process, a.rfd, ra0.process, ra0.rfd]));
+    ok('…the Process always names a column that holds pieces (25 Nov: 15 lines named a blank one)', [a, c30, d0, cr0, cn0, q0, ra0, p0].every(x => { const pl = R.FLOW_REP_PLACES.find(e => e[2] === x.process); return pl && x.at[pl[0]] > 0; }),
+      JSON.stringify([a, c30, d0, cr0, q0, ra0, p0].map(x => [x.process, x.at])));
+    ok('RFD words only while cloth is at RFD — a completed line, a line at the karigars or with the printer: blank', [fg0, fin0, d0, ra0, wait[0]].every(l => l.rfd === '') && a.rfd === 'On RFD', JSON.stringify([a.rfd, ra0.rfd]));
     ok('Printed by: the assigned printer at any stage; blank where no printer is assigned (cutting / job work lines, a line not planned)', ra0.printedBy === 'Sanganer Prints' && [q0, fin0, d0, wait[0]].every(l => l.printedBy === ''), JSON.stringify([ra0.printedBy, d0.printedBy]));
-    ok('a completed line (all pressed) says Completed in Last step too', q0.process === 'Completed' && (!q0.moved.day || q0.moved.step === 'Completed'), JSON.stringify(q0.moved));
+    ok('a completed line says Completed in Last step too', fin0.process === 'Completed' && (!fin0.moved.day || fin0.moved.step === 'Completed'), JSON.stringify(fin0.moved));
+    /* THE REPORT PAGE (25 Nov): its figures from the same lines */
+    const dash = R.flowRepDash([a, b, c, fg0, q0], '2026-10-13');
+    ok('page: lines, orders, ordered, completed, late, planned to finish after due', dash.lines === 5 && dash.ordered === 400 && dash.completed === 100 && dash.late === 2 && dash.latePcs === 140 && dash.plannedLate === 1,
+      JSON.stringify([dash.lines, dash.ordered, dash.completed, dash.late, dash.latePcs, dash.plannedLate]));
+    ok('…where all the pieces are adds up to what was ordered', dash.places.reduce((t, e) => t + e.pcs, 0) === dash.ordered && dash.places.find(e => e.k === 'done').pcs === 100, JSON.stringify(dash.places));
+    ok('…open lines by the week they fall due — past weeks late (week of 5 Oct: 2 lines, 140 pcs)', dash.weeks[0].week === '2026-10-05' && dash.weeks[0].late && dash.weeks[0].lines === 2 && dash.weeks[0].pcs === 140, JSON.stringify(dash.weeks));
+    ok('…by channel, biggest first', dash.channels[0].name === 'Amazon' && dash.channels[0].ordered === 300 && dash.channels[0].completed === 100, JSON.stringify(dash.channels));
     /* THE SHP REPORT (Ravi, 30 Oct): the SHP board's Shopify orders (dated from 28 Oct), in the same sheet, read from the board. */
     const SH = load({ lines: [L({ orderNo: 'SHP-RBP7376', sku: 'CPC-01', qty: 4, orderDate: '2026-10-29', src: 'SHP' }), L({ orderNo: 'SHP-RBP600', sku: 'CPC-02', qty: 2, orderDate: '2026-10-20', src: 'SHP' }),
       L({ orderNo: 'AMZ-9', sku: 'S9', qty: 10, orderDate: '2026-10-29' })], ppc: { 'SHP-RBP600__CPC-02': plan({ orderNo: 'SHP-RBP600', sku: 'CPC-02', qty: 2, at: '2026-10-21T05:00:00Z' }) } });
     const zero = { planA: 0, planW: 0, planD: 0, prcA: 0, prcW: 0, prcD: 0, cutA: 0, cutW: 0, cutD: 0, issA: 0, issW: 0, issD: 0, recA: 0, recW: 0, recD: 0, qcA: 0, qcW: 0, qcD: 0, prsA: 0, prsW: 0, prsD: 0, handA: 0, handW: 0, handD: 0, stk: 0 };
     const stg = o => Object.assign({}, zero, o);
-    const shpL = SH.flowRepLines({ from: '2026-10-28', to: '2026-10-31', on: 'came', kind: 'shp', today: '2026-10-30', shpStages: () => stg({ issA: 4, issD: 4, recA: 4, recD: 1, recW: 3 }) });
+    const shpL = SH.flowRepLines({ from: '2026-10-28', to: '2026-10-31', on: 'came', kind: 'shp', today: '2026-10-30', shpStages: () => stg({ issA: 4, issD: 4, recA: 4, recD: 1, recW: 3, qcA: 1, qcW: 1 }) });
     ok('SHP report: the board\'s Shopify order SHP-RBP7376 (dated 29 Oct, no PPC plan) is in it — by order date', shpL.length === 1 && shpL[0].orderNo === 'SHP-RBP7376' && shpL[0].planned === '', JSON.stringify(shpL.map(x => x.orderNo)));
-    ok('…from the board\'s stages: 3 with the karigars, 1 back → Process "Karigar"', shpL[0].stitch.withKarigar === 3 && shpL[0].process === 'Karigar', JSON.stringify([shpL[0].stitch, shpL[0].process]));
+    ok('…from the board\'s stages: 3 with the karigars, 1 back → Process "Karigar"', shpL[0].at.kar === 3 && shpL[0].at.recv === 1 && shpL[0].process === 'Karigar', JSON.stringify([shpL[0].at, shpL[0].process]));
     const ppcL = SH.flowRepLines({ from: '2026-10-01', to: '2026-10-31', on: 'came', today: '2026-10-30' });
     ok('…and never in the PPC report; a Shopify order from before 28 Oct and other channels stay in PPC\'s', !ppcL.some(x => x.orderNo === 'SHP-RBP7376') && ppcL.some(x => x.orderNo === 'SHP-RBP600') && ppcL.some(x => x.orderNo === 'AMZ-9'),
       JSON.stringify(ppcL.map(x => x.orderNo)));
     const base = () => ({ pcs: 4, rfd: '', printedBy: '' });
     const f1 = R.flowRepShpFill(base(), stg({ prcA: 4, prcW: 4 }), { printer: 'Bagru' });
-    ok('SHP: cloth with the printer → Printing, the printer in Printed by and Printing', f1.process === 'Printing' && f1.print.printer === 'Bagru' && f1.printedBy === 'Bagru', JSON.stringify(f1));
+    ok('SHP: cloth with the printer → Printing, the printer in Printed by, 4 at the printer', f1.process === 'Printing' && f1.at.prn === 4 && f1.printedBy === 'Bagru', JSON.stringify(f1));
     const f2 = R.flowRepShpFill(base(), stg({ prcA: 4, prcD: 4, cutA: 4, cutW: 4 }), { printer: 'Bagru' });
-    ok('…printed and back, not cut → "Printed, in store" 4', f2.process === 'Printed, in store' && f2.print.store === 4 && f2.cut.toCut === 0, JSON.stringify([f2.process, f2.print, f2.cut]));
+    ok('…printed and back, not cut → "Printed, in store" 4', f2.process === 'Printed, in store' && f2.at.prnStore === 4 && f2.at.toCut === 0, JSON.stringify([f2.process, f2.at]));
     const f3 = R.flowRepShpFill(base(), stg({ cutA: 4, cutD: 4, issA: 4, issW: 4 }));
-    ok('…cut, not given → "Cut, in store" 4', f3.process === 'Cut, in store' && f3.cut.store === 4, JSON.stringify([f3.process, f3.cut]));
+    ok('…cut, not given → "Cut, in store" 4', f3.process === 'Cut, in store' && f3.at.cutStore === 4, JSON.stringify([f3.process, f3.at]));
     const f4 = R.flowRepShpFill(base(), stg({ qcA: 4, qcD: 4, prsA: 4, prsW: 4 }));
-    ok('…passed QC, not pressed → "Press" 4', f4.process === 'Press' && f4.qc.toPress === 4, JSON.stringify([f4.process, f4.qc]));
+    ok('…passed QC, not pressed → "Press" 4', f4.process === 'Press' && f4.at.qc === 4, JSON.stringify([f4.process, f4.at]));
     const f5 = R.flowRepShpFill(base(), stg({ prsA: 4, prsD: 4, handA: 4, handW: 4 }));
-    ok('…all pressed → "Completed", 4 completed (shipping still to accept them)', f5.process === 'Completed' && f5.completed === 4 && f5.made === true, JSON.stringify([f5.process, f5.completed]));
-    const f6 = R.flowRepShpFill(base(), stg({ stk: 4, handA: 4, handW: 4 }));
-    ok('…all taken from ready stock → "Completed"', f6.process === 'Completed' && f6.completed === 4, JSON.stringify([f6.process, f6.completed]));
+    ok('…all pressed, shipping still to accept them → 4 at Press, "To shipping", not completed (25 Nov)', f5.process === 'To shipping' && f5.at.press === 4 && f5.completed === 0 && f5.made === false, JSON.stringify([f5.process, f5.completed]));
+    const f6 = R.flowRepShpFill(base(), stg({ stk: 4, handA: 4, handD: 4 }));
+    ok('…all from ready stock and accepted by shipping → "Completed"', f6.process === 'Completed' && f6.completed === 4, JSON.stringify([f6.process, f6.completed]));
     const f7 = R.flowRepShpFill(base(), stg({ planA: 4, planW: 4 }), { status: 'Need from printer' });
     ok('…waiting for a plan → "To plan"; nothing moving → the board\'s status (OOS / In production)', f7.process === 'To plan'
       && R.flowRepShpFill(base(), stg({}), { status: 'OOS' }).process === 'OOS' && R.flowRepShpFill(base(), stg({})).process === 'In production', f7.process);
     ok('…the board\'s ready date is the Exp. completion', R.flowRepShpFill(Object.assign(base(), { completion: '' }), stg({}), { ready: '2026-11-03' }).completion === '2026-11-03');
-    const shpOpen = SH.flowRepLines({ from: '2026-10-28', to: '2026-10-28', on: 'waiting', kind: 'shp', today: '2026-10-30', shpStages: () => stg({ prsA: 4, prsD: 4 }) });
+    const shpOpen = SH.flowRepLines({ from: '2026-10-28', to: '2026-10-28', on: 'waiting', kind: 'shp', today: '2026-10-30', shpStages: () => stg({ prsA: 4, prsD: 4, handA: 4, handD: 4 }) });
     ok('…"Still open" leaves out the completed ones', shpOpen.length === 0, JSON.stringify(shpOpen.map(x => x.process)));
     const MO = load({ me: { admin: true }, lines: [L()] });
     await MO.flowRepOpen('shp'); const t1 = MO.ctx.__dlg && MO.ctx.__dlg.title, h1 = MO.ctx.__dlg && MO.ctx.__dlg.html;
@@ -2696,6 +2760,273 @@ const K = 'AMZ-1__S1';
     ok('the save refuses a wrong-fabric line even if it got ticked', /if \(badF\.length\) return [^\n]*fix the fabric in PPC first/.test(SRCC));
     ok('the summary is drawn again when the vendor changes (its name is in the heading)', /\[data-chk\],\[data-chp\],\[data-chm\],#flcVen/.test(SRCC));
   }
+
+  console.log('== Send to printer from the Greige Desk Inventory: the RFD challan card (Vishesh, 23 Nov) ==');
+  {
+    /* A fabric on the shelf and the lines waiting for it: two planned for printers, one with no printer yet, one whose master
+     * row has no cloth per piece, and one of another fabric that must stay off the card. */
+    const cam = (sku, qty, printer) => plan({ sku, qty, route: 'inhouse', fabric: { name: 'Cambric', perPc: 0.4, metres: qty * 0.4 }, print: { need: true }, ...(printer ? { printer } : {}) });
+    const P1 = { code: 'P1', name: 'Sanganer Prints' }, P2 = { code: 'P2', name: 'Choudhary Hand Block' };
+    const makeCard = o => load(Object.assign({ me: { admin: true }, rfd: { CAMBRIC: 1149 },
+      /* S1 and S2 are printed on the SKU itself (as the lampshades are), so each is its own print */
+      mdb: { S1: { consumption: 0.35, cuttingRequired: false }, S2: { consumption: 0.5, cuttingRequired: false }, S3: { consumption: 0.35 }, S4: { consumption: 1 }, S5: {} },
+      lines: [L({ sku: 'S1', qty: 100 }), L({ sku: 'S2', qty: 40 }), L({ orderNo: 'SHP-9', sku: 'S3', qty: 60, src: 'SHP', orderDate: '2026-10-12' }), L({ sku: 'S4', qty: 10 }), L({ sku: 'S5', qty: 30 })],
+      ppc: { 'AMZ-1__S1': cam('S1', 100, P1), 'AMZ-1__S2': cam('S2', 40), 'SHP-9__S3': Object.assign(cam('S3', 60, P2), { orderNo: 'SHP-9' }),
+        'AMZ-1__S4': plan({ sku: 'S4', qty: 10, route: 'inhouse', fabric: { name: 'Sheeting 62', perPc: 1, metres: 10 }, printer: P1 }), 'AMZ-1__S5': cam('S5', 30, P1) } }, o || {}));
+    const tick = () => new Promise(r => setTimeout(r, 5)), K1 = 'AMZ-1__S1', K2 = 'AMZ-1__S2', KS3 = 'SHP-9__S3', K5 = 'AMZ-1__S5', REQ = 'pt_flowDemand/SHP-9__S3/printerMove';
+    const C = makeCard();
+    ok('the printer list is the vendor master\'s printers only — no mill', C.flowPrinters().map(v => v.code).join() === 'P1,P2');
+    ok('…while the Demand window keeps every vendor, printers first', C.flowChVendors().map(v => v.code).join() === 'P1,P2,V9');
+    const why = C.flowShelfChallanShow('Cambric', (no, err) => { C.ctx.__made = [no, err]; });
+    const S = C.FLOW_SH(), byKey = k => S.lines.find(l => l.key === k) || {}, body = () => C.els.flshBody.innerHTML;
+    /* CUT PIECES AND RUNNING CLOTH APART (Ravi, 24 Nov): S1, S2 are printed on the SKU itself (the printer gets pieces), S3, S5 running cloth */
+    ok('the card opens on Cut pieces: S1, S2 only; the tabs count each kind', S.kind === 'cut' && C.flowShShown(S).map(l => l.x.r.sku).join() === 'S1,S2'
+      && /data-shkind="cut"[^>]*>Cut pieces · 2/.test(C.els.flshKinds.innerHTML) && /data-shkind="run"[^>]*>Running cloth · 2/.test(C.els.flshKinds.innerHTML), (C.els.flshKinds || {}).innerHTML);
+    S.kind = 'run'; ok('…Running cloth: S3, S5', C.flowShShown(S).map(l => l.x.r.sku).sort().join() === 'S3,S5');
+    ok('…the printer list counts only the kind shown (Sanganer 1, Choudhary 1 on running cloth)', (C.flowShDraw(), /Sanganer Prints \(1\)/.test(C.els.flshShow.innerHTML) && /Choudhary Hand Block \(1\)/.test(C.els.flshShow.innerHTML)));
+    S.kind = ''; C.flowShDraw();   // the checks below see both kinds
+    ok('the card opens over the page, titled for the fabric, dated today', why === '' && /Send Cambric to printers/.test(C.ctx.__dlg.title) && /2026-10-13/.test(C.ctx.__dlg.subtitle), why);
+    ok('…it says nothing is saved until confirmed, and Cancel throws the changes away', /nothing is saved until you confirm/i.test(C.ctx.__dlg.subtitle) && /Cancel throws the changes away/.test(C.ctx.__dlg.subtitle));
+    ok('…a search box, the kind tabs, Select all, Deselect all and the Printer pick — no Set printer for ticked (24 Nov), no Choose by', /id="flshQ"/.test(C.ctx.__dlg.html) && /id="flshShow"/.test(C.ctx.__dlg.html) && /id="flshKinds"/.test(C.ctx.__dlg.html)
+      && /data-shall="1"/.test(C.ctx.__dlg.html) && /data-shall="0"/.test(C.ctx.__dlg.html) && !/id="flshSetPrn"/.test(C.ctx.__dlg.html) && !/data-shsetprn/.test(C.ctx.__dlg.html) && !/flshBy|Choose by/.test(C.ctx.__dlg.html));
+    ok('only this fabric\'s lines: S1, S2, S3, S5 — not S4 (Sheeting 62)', S.lines.map(l => l.x.r.sku).sort().join() === 'S1,S2,S3,S5', S.lines.map(l => l.x.r.sku).join());
+    ok('pieces are all still owed; metres = pieces × the master\'s cloth per piece (100 × 0.35 = 35, 40 × 0.5 = 20)',
+      byKey(K1).pcs === 100 && byKey(K1).metres === 35 && byKey(K2).pcs === 40 && byKey(K2).metres === 20 && byKey(K1).perPc === 0.35);
+    ok('nothing is ticked when the card opens', S.tick.size === 0);
+    ok('each line shows PPC\'s printer as text — the RFD store cannot change it (24 Nov)', !/data-shprn=/.test(body()) && /Sanganer Prints<\/div><div class="sub"[^>]*>set by PPC/.test(body()) && /Choudhary Hand Block<\/div><div class="sub"[^>]*>set by PPC/.test(body()));
+    ok('…S2 (no printer from PPC) waits for PPC and cannot be ticked', /No printer yet<\/div><div class="sub"[^>]*>PPC sets it first/.test(body()) && /data-shk="AMZ-1__S2" disabled title="PPC has not given it a printer yet/.test(body()));
+    ok('S5 (no cloth per piece on its master row) cannot be ticked and says why; it has no pieces box', /data-shk="AMZ-1__S5" disabled/.test(body()) && /No cloth per piece on its master row/.test(body()) && !/data-shq="AMZ-1__S5"/.test(body()));
+    /* "also show product images" (Vishesh, 23 Nov): every line has its photo, which opens big when clicked; tags say what is special */
+    ok('each line has its product photo, opened big on a click', ['S1', 'S2', 'S3', 'S5'].every(s => new RegExp('class="shc-ph" data-shzoom="' + s + '"').test(body())));
+    ok('…and tags: S2 "No printer yet", S5 "No cloth / pc"', /S2<\/span><span class="shc-tags"><span class="shc-tag i">No printer yet/.test(body()) && /S5<\/span><span class="shc-tags"><span class="shc-tag b">No cloth \/ pc/.test(body()));
+    ok('…each order has a header with its own tick box', /data-shgrp="AMZ-1"/.test(body()) && /data-shgrp="SHP-9"/.test(body()));
+    ok('…S1 has a pieces box, nothing to type metres in', /data-shq="AMZ-1__S1"/.test(body()) && !/data-chp=|data-chm=/.test(body()));
+
+    /* SEARCH and SHOW (Vishesh, 23 Nov) */
+    S.q = 'SHP-9'; ok('search by order no.', C.flowShShown(S).map(l => l.x.r.sku).join() === 'S3');
+    S.q = 's1'; ok('…by SKU, in any case', C.flowShShown(S).map(l => l.x.r.sku).join() === 'S1');
+    S.q = 'choudhary'; ok('…by printer name', C.flowShShown(S).map(l => l.x.r.sku).join() === 'S3');
+    S.q = 'amz-1 nothing-like-this'; ok('…every word must match', C.flowShShown(S).length === 0);
+    S.q = '';
+    S.show = 'P1'; ok('Show one printer: its lines (S1, S5)', C.flowShShown(S).map(l => l.x.r.sku).join() === 'S1,S5');
+    S.show = '-'; ok('Show "No printer yet": S2', C.flowShShown(S).map(l => l.x.r.sku).join() === 'S2');
+    S.show = '';
+    C.flowShDraw();
+    ok('…the Show list counts each printer\'s lines and those with none', /Sanganer Prints \(2\)/.test(C.els.flshShow.innerHTML) && /Choudhary Hand Block \(1\)/.test(C.els.flshShow.innerHTML) && /No printer yet \(1\)/.test(C.els.flshShow.innerHTML));
+
+    /* SELECT ALL / DESELECT ALL */
+    C.flowShTickAll(S, true);
+    ok('Select all ticks every line shown that can go: S1, S3 (not S2 with no printer, not S5)', [...S.tick].sort().join() === [K1, KS3].sort().join());
+    C.flowShTickAll(S, false);
+    ok('Deselect all unticks them', S.tick.size === 0);
+
+    /* FEWER PIECES THAN PLANNED (Vishesh, 23 Nov: "if ppc has planned for 45 and I write 30 … rest 15 will still be seen in the ppc page") */
+    ok('typing more than PPC planned is refused, in words, and nothing changes', /planned 100 pcs — you can send fewer, not more/.test(C.flowShSetPcs(S, K1, 120)) && !S.qty[K1]);
+    ok('…less than 1 is refused too', /at least 1 piece/.test(C.flowShSetPcs(S, K1, 0)));
+    ok('…30 of 100 is kept: 30 pcs × 0.35 = 10.5 m, the 100 remembered as planned', C.flowShSetPcs(S, K1, 30) === '' && C.flowShAs(S, byKey(K1)).pcs === 30 && C.flowShAs(S, byKey(K1)).metres === 10.5 && C.flowShAs(S, byKey(K1)).planned === 100);
+    ok('…typing the full 100 again forgets it', C.flowShSetPcs(S, K1, 100) === '' && !(K1 in S.qty) && !C.flowShAs(S, byKey(K1)).planned);
+
+    /* THE PRINTER COLUMN IS A DRAFT (Vishesh, 23 Nov, later: "as I am changing the printer it is not changing properly … cancel is not reverting") */
+    C.flowShSetPrn(S, [K2], 'P1');
+    ok('S2 given Sanganer on the card: it now goes there and is ticked; not a change of printer (PPC set none)', C.flowShPrn(S, byKey(K2)) === 'P1' && S.tick.has(K2) && !C.flowShChanged(S, byKey(K2)));
+    C.flowShSetPrn(S, [KS3], 'P1');
+    ok('S3 (Choudhary\'s) moved to Sanganer by the draft code: a change of printer, ticked (the card itself offers no way to do it since 24 Nov)', C.flowShChanged(S, byKey(KS3)) && S.tick.has(KS3));
+    ok('…Show Sanganer now lists S1, S2, S3, S5 — the card as it now stands', (S.show = 'P1', C.flowShShown(S).map(l => l.x.r.sku).sort().join() === 'S1,S2,S3,S5') && ((S.show = ''), true));
+    ok('…nothing at all is saved while the card is changed', !C.writes.length && !Object.keys(C.FLOW().ch || {}).length && (C.FLOW().ppc[KS3].printer || {}).code === 'P2');
+    C.flowShSetPrn(S, [KS3], 'P2');
+    ok('choosing PPC\'s own printer again forgets the change', !(KS3 in S.prn) && !C.flowShChanged(S, byKey(KS3)));
+    ok('Cancel: opening the card again starts from PPC — no printer changes, no ticks, no pieces typed', (C.flowShelfChallanShow('Cambric'), C.FLOW_SH().tick.size === 0 && !Object.keys(C.FLOW_SH().prn).length && !Object.keys(C.FLOW_SH().qty).length));
+
+    /* opens the card, lets `setup` change the draft, presses Make the challans; returns the Review dialog (Yes is its onSave) */
+    const toReview = async (X, setup, after) => { X.flowShelfChallanShow('Cambric', after); X.els.flshNote = { value: 'Tempo RJ14' };
+      setup(X.FLOW_SH()); const er = await X.ctx.__dlg.onSave(); await tick(); return er ? { er } : X.ctx.__dlg; };
+    const D = makeCard();
+    ok('nothing ticked: refused', /Tick at least one line/.test((await toReview(D, () => {})).er));
+    ok('a fabric with no line waiting says so, and opens nothing', /No line is waiting for Voil 92/.test(D.flowShelfChallanShow('Voil 92')));
+    const N = makeCard({ me: { admin: false, tabs: ['flcut'] } });
+    ok('without Demand → RFD access the card does not open, and says why', /needs Demand → RFD access/.test(await N.flowShelfChallanOpen('Cambric')));
+
+    /* ONE CHALLAN PER PRINTER: S1 (Sanganer), S2 given Sanganer, S3 stays with Choudhary → two challans */
+    const M = makeCard(); let mf = null;
+    const rvM = await toReview(M, X => { M.flowShSetPrn(X, [K2], 'P1'); X.tick.add(K1); X.tick.add(KS3); }, (no, said) => { mf = [no, said]; });
+    ok('Make the challans writes nothing yet: the Review "Make 2 challans?", printer by printer', !M.writes.length && /^Make 2 challans\?/.test(rvM.title) && rvM.saveLabel === 'Yes, make 2 challans'
+      && rvM.html.indexOf('→ Choudhary Hand Block') >= 0 && rvM.html.indexOf('→ Sanganer Prints') > rvM.html.indexOf('→ Choudhary Hand Block') && rvM.alt.label === 'Go back', rvM.title);
+    await rvM.alt.run(); await tick();
+    ok('Go back: the card again with the same draft (ticks, S2\'s printer, note)', /Send Cambric to printers/.test(M.ctx.__dlg.title) && M.FLOW_SH().tick.has(K1) && M.FLOW_SH().prn[K2] === 'P1' && /Tempo RJ14/.test(M.ctx.__dlg.html));
+    await M.ctx.__dlg.onSave(); await tick(); await M.ctx.__dlg.onSave(); await tick();
+    const chs = Object.values(M.FLOW().ch), w = Object.assign({}, ...M.writes), chP1 = chs.find(c => c.vendor.code === 'P1') || {}, chP2 = chs.find(c => c.vendor.code === 'P2') || {};
+    ok('Yes: two challans — Sanganer with S1 and S2, Choudhary with S3 — dated today, with the note', chs.length === 2 && chP1.lines.map(l => l.sku + ' ' + l.pcs + ' ' + l.metres).join() === 'S1 100 35,S2 40 20'
+      && chP2.lines.map(l => l.sku).join() === 'S3' && chP1.date === '2026-10-13' && chP1.note === 'Tempo RJ14', JSON.stringify(chs.map(c => [c.vendor.code, c.lines.map(l => l.sku)])));
+    ok('…S2 (no printer from PPC) now has Sanganer as its printer; S1 and S3 keep theirs', w['pt_ppc/AMZ-1__S2/printer'].code === 'P1' && !w['pt_ppc/AMZ-1__S1/printer'] && !w['pt_ppc/SHP-9__S3/printer']);
+    ok('…each printer gets its own copy (in transit): 55 m to Sanganer, 21 m to Choudhary', (w['pt_vendorChallans/P1/' + chP1.no] || {}).metres === 55 && (w['pt_vendorChallans/P2/' + chP2.no] || {}).metres === 21
+      && M.flowClothInTransit('Cambric', '2026-10-01').reduce((a, x) => a + x.metres, 0) === 76);
+    ok('…each line of the copy says its unit: S1, S2 printed on the SKU itself go as pcs, S3 as running cloth (24 Nov)', (w['pt_vendorChallans/P1/' + chP1.no] || { lines: [] }).lines.map(l => l.sku + ':' + l.unit).join() === 'S1:pcs,S2:pcs'
+      && (w['pt_vendorChallans/P2/' + chP2.no] || { lines: [] }).lines.map(l => l.sku + ':' + l.unit).join() === 'S3:m');
+    ok('…and the Greige Desk is told both numbers', mf && mf[0].split(', ').sort().join() === [chP1.no, chP2.no].sort().join() && M.FLOW_SH() === null, JSON.stringify(mf));
+
+    /* FEWER PIECES, SAVED: 30 of S1's 100 go; the other 70 stay waiting on Demand → RFD (the PPC page) */
+    const PQ = makeCard();
+    const rvQ = await toReview(PQ, X => { X.tick.add(K1); PQ.flowShSetPcs(X, K1, 30); });
+    ok('the Review says 30 of 100, and that 70 stay on PPC', /of 100 — 70 stay on PPC/.test(rvQ.html) && rvQ.saveLabel === 'Yes, make the challan');
+    await rvQ.onSave(); await tick();
+    const chQ = Object.values(PQ.FLOW().ch || {})[0] || {};
+    ok('…the challan carries 30 pcs and 10.5 m of S1, not 100', (chQ.lines || []).map(l => l.sku + ' ' + l.pcs + ' ' + l.metres).join() === 'S1 30 10.5', JSON.stringify(chQ.lines));
+    const again = (PQ.flowShelfChallanShow('Cambric'), PQ.FLOW_SH().lines.find(l => l.key === K1));
+    ok('…and S1 is still waiting for the other 70 pcs', !!again && again.pcs === 70, again && again.pcs);
+
+    /* AN APPROVER CHANGES THE PRINTER: the plan moves on Yes, then the line goes on the new printer's challan */
+    const AC = makeCard({ cas: true });
+    const rvA = await toReview(AC, X => { AC.flowShSetPrn(X, [KS3], 'P1'); });
+    ok('the Review says S3 comes from Choudhary and the plan moves first', /from Choudhary Hand Block — the plan moves first/.test(rvA.html) && /^Make this challan\?/.test(rvA.title));
+    ok('…still nothing saved', (AC.FLOW().ppc[KS3].printer || {}).code === 'P2' && !AC.writes.length);
+    await rvA.onSave(); await tick();
+    const chA = Object.values(AC.FLOW().ch)[0] || {};
+    ok('Yes: S3\'s plan now says Sanganer, and S3 is on the challan to Sanganer (60 pcs, 21 m)', AC.FLOW().ppc[KS3].printer.code === 'P1' && chA.vendor && chA.vendor.code === 'P1'
+      && chA.lines.map(l => l.sku + ' ' + l.pcs + ' ' + l.metres).join() === 'S3 60 21', JSON.stringify(chA));
+
+    /* ANYONE ELSE CHANGES THE PRINTER: on Yes a request waits for approval; the line is on no challan */
+    const R1 = makeCard({ cas: true, me: { admin: false, tabs: [] } }); let af = null;
+    const rv1 = await toReview(R1, X => { X.tick.add(K1); R1.flowShSetPrn(X, [KS3], 'P1'); }, (no, msg) => { af = [no, msg]; });
+    ok('without the right: the Review says S3 waits for approval, not on this challan, and who approves', /waits for approval, not on this challan/.test(rv1.html) && /approved by Ravi or anyone with 'Approve a change of printer'/.test(rv1.html));
+    await rv1.onSave(); await tick();
+    const c1 = Object.values(R1.FLOW().ch), wr = (R1.ctx.__casDb || {})[REQ];
+    ok('Yes: a challan only for S1; S3 is on no challan', c1.length === 1 && c1[0].lines.map(l => l.sku).join() === 'S1');
+    ok('…and ONE waiting request for S3: to Sanganer, from Choudhary, 60 pcs, 21 m, who asked and when', !!wr && wr.status === 'waiting' && wr.to.code === 'P1' && wr.from.name === 'Choudhary Hand Block' && wr.pcs === 60 && wr.metres === 21
+      && wr.orderNo === 'SHP-9' && wr.sku === 'S3' && !!wr.at && R1.FLOW().dem[KS3].printerMove.status === 'waiting');
+    ok('…the plan still says Choudhary until it is approved', (R1.FLOW().ppc[KS3].printer || {}).code === 'P2' && !R1.writes.some(x => x['pt_ppc/' + KS3 + '/printer']));
+    ok('…the Greige Desk is told the challan number and what waits', af && /^RFD-/.test(af[0]) && /S3 waits for approval to Sanganer Prints/.test(af[1]), JSON.stringify(af));
+    R1.flowShelfChallanShow('Cambric'); R1.FLOW_SH().kind = ''; R1.FLOW_SH().tick.add(KS3); R1.flowShDraw();
+    ok('a line with a waiting request is not offered again; its row says it waits and its box is disabled', R1.flowShGoing(R1.FLOW_SH()).every(l => l.key !== KS3)
+      && /waits for approval to Sanganer Prints/.test(R1.els.flshBody.innerHTML) && /data-shk="SHP-9__S3" disabled/.test(R1.els.flshBody.innerHTML));
+    ok('The "Waiting for approval" block lists it, without buttons for someone who may not decide', R1.flowPrnWaiting('Cambric').length === 1 && R1.flowPrnWaiting('Voil 92').length === 0
+      && /Waiting for approval/.test(R1.els.flshWait.innerHTML) && !/data-prnok/.test(R1.els.flshWait.innerHTML));
+    const waitReq = { status: 'waiting', to: { code: 'P1', name: 'Sanganer Prints' }, from: { code: 'P2', name: 'Choudhary Hand Block' }, fabric: 'Cambric', pcs: 60, metres: 21, orderNo: 'SHP-9', sku: 'S3', by: 'ppc@x', at: '2026-10-13T09:00:00Z' };
+    const RC = makeCard({ cas: true, me: { admin: false, tabs: [] }, casDb: { [REQ]: Object.assign({}, waitReq, { by: 'other@x' }) } }); let afC = null;
+    const rvC = await toReview(RC, X => { RC.flowShSetPrn(X, [KS3], 'P1'); }, (no, msg) => { afC = [no, msg]; });
+    await rvC.onSave(); await tick();
+    ok('a second request for the same line is refused: "S3 already waits for approval", the first stays', /S3 already waits for approval/.test((afC || [])[1] || '') && RC.ctx.__casDb[REQ].by === 'other@x');
+
+    /* deciding a request (from the card's "Waiting for approval" block) */
+    const seeded = (me, stored) => makeCard({ cas: true, me, casDb: { [REQ]: stored || waitReq }, dem: { [KS3]: { printerMove: waitReq } } });
+    const casOf = X => (X.ctx.__casDb || { [REQ]: waitReq })[REQ];   // the request as the database holds it (untouched = as seeded)
+    const NA = seeded({ admin: false, tabs: [] });
+    ok('a person without "Approve a change of printer" (and not an admin) cannot approve', NA.flowPrnMay() === false && /Only Ravi/.test(await NA.flowPrnApprove(KS3)) && !NA.writes.length && casOf(NA).status === 'waiting');
+    ok('…nor refuse', /Only Ravi/.test(await NA.flowPrnRefuse(KS3, 'no')) && casOf(NA).status === 'waiting');
+    ok('the right is the flprn key: a non-admin who holds it may', seeded({ admin: false, tabs: ['flprn'] }).flowPrnMay() === true && seeded({ admin: true }).flowPrnMay() === true);
+    const AP = seeded({ admin: true }), erA = await AP.flowPrnApprove(KS3), pw = Object.assign({}, ...AP.writes), c3 = Object.values(AP.FLOW().ch).find(c => (c.lines || []).some(l => l.key === KS3)) || {};
+    ok('approve: the plan\'s printer moves to Sanganer Prints', erA === '' && (pw['pt_ppc/' + KS3 + '/printer'] || {}).code === 'P1' && AP.FLOW().ppc[KS3].printer.code === 'P1', erA + JSON.stringify(Object.keys(pw)));
+    ok('…a challan to Sanganer Prints is made for S3: 60 pcs, 21 m', c3.vendor && c3.vendor.code === 'P1' && c3.lines.length === 1 && c3.lines[0].pcs === 60 && c3.lines[0].metres === 21, JSON.stringify(c3));
+    const done = AP.ctx.__casDb[REQ];
+    ok('…the request is marked done with who decided, and the challan number', done.status === 'done' && done.decidedBy === 'ppc@x' && !!done.decidedAt && done.challan === c3.no && AP.FLOW().dem[KS3].printerMove.status === 'done');
+    ok('…approving the same request again does nothing more', /not waiting any more/.test(await AP.flowPrnApprove(KS3)) && Object.values(AP.FLOW().ch).length === 1);
+    const LOST = seeded({ admin: true }, Object.assign({}, waitReq, { status: 'refused' }));
+    ok('somebody else decided first: "Somebody else has just decided this", nothing moved', /Somebody else has just decided/.test(await LOST.flowPrnApprove(KS3)) && !LOST.writes.length);
+    const BAD = makeCard({ cas: true, writeFails: true, casDb: { [REQ]: waitReq }, dem: { [KS3]: { printerMove: waitReq } } });
+    const erB = await BAD.flowPrnApprove(KS3);
+    ok('the printer change fails (nothing could be saved) → the error is returned, the request is waiting again, no challan', /denied/.test(erB) && casOf(BAD).status === 'waiting' && BAD.FLOW().ppc[KS3].printer.code === 'P2' && !Object.keys(BAD.FLOW().ch || {}).length, erB);
+    const RF = seeded({ admin: true }), erR = await RF.flowPrnRefuse(KS3, 'Choudhary has the blocks ready');
+    ok('refuse: the request is refused with the reason, and the line stays with Choudhary', erR === '' && RF.ctx.__casDb[REQ].status === 'refused' && RF.ctx.__casDb[REQ].why === 'Choudhary has the blocks ready'
+      && RF.FLOW().ppc[KS3].printer.code === 'P2' && !RF.writes.length && !Object.keys(RF.FLOW().ch || {}).length && RF.flowPrnWaiting().length === 0);
+    const stale = Object.assign({}, waitReq, { status: 'approving', claimBy: 'gone@x', claimAt: '2020-01-01T00:00:00Z' });
+    const ST = seeded({ admin: true }, stale); ST.setFLOW(Object.assign(ST.FLOW(), { dem: { [KS3]: { printerMove: stale } } }));
+    ok('a request left half-approved over 10 minutes ago is waiting again, and can be approved', ST.flowPrnWaiting('Cambric').length === 1 && await ST.flowPrnApprove(KS3) === '' && ST.ctx.__casDb[REQ].status === 'done');
+    const fresh = Object.assign({}, waitReq, { status: 'approving', claimBy: 'busy@x', claimAt: new Date().toISOString() });
+    const FR2 = seeded({ admin: true }, fresh); FR2.setFLOW(Object.assign(FR2.FLOW(), { dem: { [KS3]: { printerMove: fresh } } }));
+    ok('…one being approved right now is not offered twice', FR2.flowPrnWaiting('Cambric').length === 0 && /not waiting any more/.test(await FR2.flowPrnApprove(KS3)));
+
+    /* the printer's hold: the challan shows the line to the printer, in the same write */
+    const VC = makeCard({ vo: [{ id: 'VO-1', vendorCode: 'P1', lines: [{ flowPart: 'AMZ-1__S1|print', awaitRfd: true, sku: 'S1' }, { flowPart: 'SHP-9__S3|print', awaitRfd: true, sku: 'S3' }] }] });
+    const rvV = await toReview(VC, X => { X.tick.add(K1); }); await rvV.onSave(); await tick();
+    const wV = Object.assign({}, ...VC.writes);
+    ok('the challan lifts the printer\'s hold on S1 in the same write (S3, not on it, stays held)', 'pt_vendorOrders/P1/VO-1/lines/0/awaitRfd' in wV && wV['pt_vendorOrders/P1/VO-1/lines/0/awaitRfd'] === null
+      && !('pt_vendorOrders/P1/VO-1/lines/1/awaitRfd' in wV) && !!wV['pt_flowDemand/AMZ-1__S1/fabricReady'], JSON.stringify(Object.keys(wV)));
+
+    /* cloth already partly given: cannot be moved from here */
+    const PS = makeCard({ cas: true });
+    PS.setFLOW(Object.assign(PS.FLOW(), { ch: { 'RFD-T-1': { no: 'RFD-T-1', date: '2026-10-12', orderNo: 'SHP-9', vendor: P2, lines: [{ key: KS3, sku: 'S3', fabric: 'Cambric', pcs: 20, metres: 7, print: { kind: 'sku' } }], receipts: {} } } }));
+    PS.flowShelfChallanShow('Cambric'); const SP = PS.FLOW_SH(), l3 = SP.lines.find(l => l.key === KS3);
+    ok('part of its cloth already given → free with its own printer', !!l3 && l3.x.s.fabSent > 0 && PS.flowShStuck(SP, l3) === '' && PS.flowShWhyNot(SP, l3) === '');
+    SP.kind = ''; PS.flowShSetPrn(SP, [KS3], 'P1'); PS.flowShDraw();
+    ok('…moved to Sanganer on the card it cannot go, is unticked, and says to change it from PPC', /already went to Choudhary Hand Block — change the printer from PPC/.test(PS.flowShStuck(SP, l3)) && !SP.tick.has(KS3)
+      && PS.flowShGoing(SP).every(l => l.key !== KS3) && /data-shk="SHP-9__S3" disabled/.test(PS.els.flshBody.innerHTML));
+
+    /* a test line and a real one never share */
+    const MX = makeCard({ cas: true });
+    const rvX = await toReview(MX, X => { X.lines.find(l => l.key === K1).x.r.__t = { given: 0 }; X.tick.add(K1); MX.flowShSetPrn(X, [K2], 'P1'); });
+    ok('a test order and a real one cannot share a challan', /cannot share/.test(rvX.er || ''));
+  }
+  console.log('== issued today, received on the day it came (Vishesh, 23 Nov) ==');
+  {
+    const pl = sku => plan({ sku, printer: { code: 'P1', name: 'Sanganer Prints' }, fabric: { name: 'Sheeting 62', perPc: 0.5, metres: 50 } });
+    const D = load({ me: { admin: true }, rfd: { 'SHEETING 62': 500 }, lines: [L({ sku: 'S1' })], ppc: { [K]: pl('S1') } });
+    D.flowChallanOpen('AMZ-1', 'P1');
+    ok('the Demand challan\'s date is today and read-only', /id="flcDate" value="2026-10-13" readonly/.test(D.ctx.__dlg.html));
+    D.ctx.document.querySelector = s => ({ '[data-chk="0"]': { checked: true }, '[data-chm="0"]': { value: '50' } })[s] || null;
+    D.els.flcVen = { value: 'P1' }; D.els.flcDate = { value: '2020-01-01' }; D.els.flcNote = { value: '' }; D.ctx.__win = [];
+    const er = await D.ctx.__dlg.onSave(), ch = Object.values(D.FLOW().ch)[0] || {};
+    ok('…the challan is dated today even if the box was changed (2020-01-01 typed)', er === '' && ch.date === '2026-10-13', er + JSON.stringify(ch.date));
+    D.ctx.document.querySelector = s => ({ '[data-flrm="0"]': { value: '10' } })[s] || null;
+    const recvOn = async day => { D.flowReceiveOpen(ch.no); D.els.flrDate = { value: day }; D.els.flrNote = { value: '' }; return D.ctx.__dlg.onSave(); };
+    ok('the receive box lets the day be changed, today at most and not before the challan', /id="flrDate" type="date" value="2026-10-13" max="2026-10-13" min="2026-10-13"/.test((D.flowReceiveOpen(ch.no), D.ctx.__dlg.html)));
+    ok('receiving on a day after today is refused', /cannot have come after today/.test(await recvOn('2026-10-14')));
+    ok('receiving before the day the cloth was given is refused', /cannot have come before 2026-10-13/.test(await recvOn('2026-10-12')));
+    ok('received today it goes', await recvOn('2026-10-13') === '' && Object.values(D.FLOW().ch[ch.no].receipts || {}).some(r => r.date === '2026-10-13'));
+    ok('a receipt with no challan in front of it (from the printer\'s list): a day after today is refused', /cannot have come after today/.test(await D.flowDueRecvSave('P1', { [K]: 1 }, { date: '2026-10-20' })));
+  }
+  console.log('== a changed receive date waits for accounts: printed goods back from printers (Vishesh, 23 Nov) ==');
+  {
+    const chs = () => ({ 'RFD-1': { no: 'RFD-1', date: '2026-10-10', orderNo: 'AMZ-1', vendor: { code: 'P1', name: 'Sanganer Prints' }, lines: [{ key: K, sku: 'S1', metres: 66, print: { kind: 'fabric', code: 'X' } }] } });
+    const mkA = (me, o) => { const A = load(Object.assign({ me }, o || {})); A.setFLOW(Object.assign(A.FLOW(), { ch: chs(), at: Date.now() })); return A; };
+    const recv = async (A, day, m) => { A.flowReceiveOpen('RFD-1'); A.ctx.document.querySelector = sel => (sel === '[data-flrm="0"]' ? { value: String(m) } : null); A.els.flrDate = { value: day }; A.els.flrNote = { value: '' }; return A.ctx.__dlg.onSave(); };
+    const rcs = A => Object.entries(A.FLOW().ch['RFD-1'].receipts || {});
+    const stored = A => Object.assign({}, ...A.writes);
+    /* the receipt as another browser would find it: the approver loads the challan with the waiting ask in it */
+    const askedFor = async day => { const S = mkA({}); await recv(S, day, 10); return S; };
+    const withAsk = (S, me, o) => { const A = mkA(me, o); A.setFLOW(Object.assign(A.FLOW(), { ch: JSON.parse(JSON.stringify(S.FLOW().ch)) })); return A; };
+
+    const S = await askedFor('2026-10-11'), [rid, rc] = rcs(S)[0];
+    ok('printed goods received on another day (the 11th) are saved with TODAY\'s date', S.FLOW().ch['RFD-1'].receipts[rid].date === '2026-10-13' && rc.items[K] === 10, JSON.stringify(rc));
+    ok('…with the typed day as a waiting ask: date, status, who, when', rc.dateAsk && rc.dateAsk.date === '2026-10-11' && rc.dateAsk.status === 'waiting' && rc.dateAsk.by === 'ppc@x' && /^\d{4}-\d\d-\d\dT/.test(rc.dateAsk.at), JSON.stringify(rc.dateAsk));
+    ok('…the ask is written with the receipt', JSON.stringify(stored(S)).includes('"dateAsk"') && Object.keys(stored(S)).some(k => /receipts\//.test(k)));
+    ok('…it is listed as waiting, once', S.flowDateAsksWaiting().length === 1 && S.flowDateAsksWaiting()[0].no === 'RFD-1' && S.flowDateAsksWaiting()[0].id === rid);
+    ok('…it counts in Received by date on today, with the small note', S.flowRecvRows('', false).every(x => x.day === '2026-10-13') && S.flowRecvRows('', false).some(x => /asked: 2026-10-11 — waiting for accounts/.test(x.note)), JSON.stringify(S.flowRecvRows('', false).map(x => [x.day, x.note])));
+    const T = await askedFor('2026-10-13');
+    ok('received today: no ask, nothing waits', Object.values(T.FLOW().ch['RFD-1'].receipts)[0].dateAsk === undefined && T.flowDateAsksWaiting().length === 0);
+    ok('a day nobody can ask for (after today, or before the challan) is still refused', /cannot have come after today/.test(await recv(mkA({}), '2026-10-14', 10)) && /cannot have come before 2026-10-10/.test(await recv(mkA({}), '2026-10-09', 10)));
+
+    const N = withAsk(S, { tabs: ['flprn'] });
+    ok('a person without the accounts right cannot decide: refused in words, nothing written, still waiting', /Only Ravi, or the accounts head/.test(await N.flowDateDecide('RFD-1', rid, true)) && !N.writes.length && N.flowDateAsksWaiting().length === 1);
+    const H = withAsk(S, { email: 'neha@x', tabs: ['gdpoappr'] });
+    ok('…the accounts head may (right gdpoappr), Ravi (admin) too', H.flowDateMay() === true && withAsk(S, { admin: true }).flowDateMay() === true && N.flowDateMay() === false);
+    ok('a refusal without a reason is turned back', /Type why/.test(await H.flowDateDecide('RFD-1', rid, false, ' ')) && !H.writes.length);
+    ok('approve: the receipt moves to the day asked, the ask is marked approved by whom and when', await H.flowDateDecide('RFD-1', rid, true) === '' && H.FLOW().ch['RFD-1'].receipts[rid].date === '2026-10-11'
+      && H.FLOW().ch['RFD-1'].receipts[rid].dateAsk.status === 'approved' && H.FLOW().ch['RFD-1'].receipts[rid].dateAsk.decidedBy === 'neha@x' && !!H.FLOW().ch['RFD-1'].receipts[rid].dateAsk.decidedAt);
+    ok('…only that receipt\'s own date and ask are written', Object.keys(stored(H)).sort().join() === ['pt_flowChallans/RFD-1/receipts/' + rid + '/date', 'pt_flowChallans/RFD-1/receipts/' + rid + '/dateAsk'].sort().join() && stored(H)['pt_flowChallans/RFD-1/receipts/' + rid + '/date'] === '2026-10-11', JSON.stringify(stored(H)));
+    ok('…its items and challan stay; it no longer waits; a second decision says "already decided"', H.FLOW().ch['RFD-1'].receipts[rid].items[K] === 10 && H.flowDateAsksWaiting().length === 0 && /Already decided/.test(await H.flowDateDecide('RFD-1', rid, true)) && /Already decided/.test(await H.flowDateDecide('RFD-1', rid, false, 'late')));
+    ok('…and it counts on the 11th in Received by date now, without the note', H.flowRecvRows('', false).every(x => x.day === '2026-10-11' && !/waiting/.test(x.note)));
+    const R = withAsk(S, { admin: true, email: 'ravi@x' });
+    ok('refuse with a reason: the receipt stays on today, the reason and who are kept, the date is not written', await R.flowDateDecide('RFD-1', rid, false, 'Not the day on the challan') === ''
+      && R.FLOW().ch['RFD-1'].receipts[rid].date === '2026-10-13' && R.FLOW().ch['RFD-1'].receipts[rid].dateAsk.status === 'refused' && R.FLOW().ch['RFD-1'].receipts[rid].dateAsk.why === 'Not the day on the challan'
+      && Object.keys(stored(R)).every(k => /\/dateAsk$/.test(k)), JSON.stringify(stored(R)));
+    ok('…a refused ask is not waiting any more, and a later approve says "already decided"', R.flowDateAsksWaiting().length === 0 && /Already decided/.test(await R.flowDateDecide('RFD-1', rid, true)));
+
+    /* two approvers at once: the write is a compare-and-set on the ask, so only one wins */
+    const askPath = 'pt_flowChallans/RFD-1/receipts/' + rid + '/dateAsk';
+    const W = withAsk(S, { admin: true }, { cas: true }); W.ctx.__casDb = { [askPath]: rc.dateAsk };
+    ok('compare-and-set: the first approver writes the decision on the ask, then the date', await W.flowDateDecide('RFD-1', rid, true) === '' && W.ctx.__casDb[askPath].status === 'approved' && stored(W)['pt_flowChallans/RFD-1/receipts/' + rid + '/date'] === '2026-10-11');
+    const L = withAsk(S, { admin: true }, { cas: true }); L.ctx.__casDb = { [askPath]: Object.assign({}, rc.dateAsk, { status: 'refused', decidedBy: 'other@x' }) };
+    ok('compare-and-set: somebody decided it a moment ago — "already decided", the date is not moved', /Already decided by someone else/.test(await L.flowDateDecide('RFD-1', rid, true)) && !L.writes.length && L.ctx.__casDb[askPath].status === 'refused');
+  }
+  console.log('== the plan window says the way a line goes (Ravi, 24 Nov: "correct the flow") ==');
+  { const S = load({}), st = o => S.flowPpcSteps(Object.assign({ fabric: 'Sheeting 58', metres: 71, printer: 'Bhavya Ethnic' }, o)).join(' → ');
+    ok('cutting not required (the SKU itself is printed): RFD → cut to size here → printer prints the pieces → karigar → QC → FG',
+      st({ route: 'inhouse', w: { kind: 'sku' } }) === 'RFD Sheeting 58 · 71 m → cut to size here → Bhavya Ethnic prints the pieces → karigar finishes → QC → Finished Goods', st({ route: 'inhouse', w: { kind: 'sku' } }));
+    ok('cutting required: the printer prints the cloth, cutting comes after', st({ route: 'inhouse', w: { kind: 'fabric' } }) === 'RFD Sheeting 58 · 71 m → Bhavya Ethnic prints the cloth → cutting → karigar stitches → QC → Finished Goods');
+    ok('Printing + Embroidery at a vendor: printed, embroidered, cut, QC', st({ route: 'emb', w: { kind: 'fabric' }, embTo: 'Zari House' }) === 'RFD Sheeting 58 · 71 m → Bhavya Ethnic prints the cloth → embroidery · Zari House → cutting → QC → Finished Goods');
+    ok('Cutting with the printed cloth in hand: no RFD, no printer', st({ route: 'stitch', noRfd: true }) === 'printed cloth in hand → cutting → karigar stitches → QC → Finished Goods');
+    ok('Job Work and Outsourced', st({ route: 'jobwork' }) === 'raw cutting in store → karigar makes it → QC → Finished Goods' && st({ route: 'outsource', vendor: 'Jaipur Quilts' }) === 'Jaipur Quilts makes it → received into Finished Goods');
+    ok('no printer picked yet → "the printer"', /the printer prints the pieces/.test(st({ route: 'inhouse', w: { kind: 'sku' }, printer: '' })));
+    ok('the route list no longer says "cut & stitched here" for every printed line', !S.FLOW_ROUTES.some(r => /cut & stitched here/.test(r[1]))); }
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

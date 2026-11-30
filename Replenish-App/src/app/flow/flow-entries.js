@@ -16,15 +16,19 @@ async function flowOpenBox(boxId, toggleId) {
 }
 const flowSay = (t, bad) => { if ($('flMsg')) { $('flMsg').className = bad ? 'err' : 'muted'; $('flMsg').textContent = t; } };
 
+/** The pieces of a line that can be cut today: what is back from the printer (or the embroidery vendor), less what is cut.
+ *  A line with scrapped pieces is already counted by flowState (flowCountScrap): its replacements are in s.canCut. */
+const flowCutNow = (r, s) => (s.recounted || (s.route === 'emb' && !s.embDept) ? (s.canCut || 0)   // emb: only what came back from the embroidery vendor
+  : Math.max(0, Math.min(+r.qty || 0, s.printed ? (s.back || 0) : (+r.qty || 0)) - (s.cut || 0)));   // only what is back to cut
 /** Cutting Data → a new cutting entry for the line: SKU, order, the pieces still to cut, the plan's fabric. */
 async function flowCutEntry(r, s) {
   if (!flowMay('pcut')) return flowSay('Cutting Data is not open to this account — ask for the Cutting right.', true);
   try {
-    flowEmbedOff('pcut'); showTab('pcut'); await flowOpenBox('cwBox', 'cwToggle'); if (typeof ensureCutForm === 'function') await ensureCutForm();
+    /* The page first, then its own form: opening Cutting can land on To cut (the Cutting Desk, 25 Nov), which sets the form aside. */
+    showTab('pcut'); flowEmbedOff('pcut'); await flowOpenBox('cwBox', 'cwToggle'); if (typeof ensureCutForm === 'function') await ensureCutForm();
     $('cwSku').value = obUC(r.sku); cutSkuTyped(); renderCutForm();
     $('cwOrd').value = r.orderNo; renderCutForm();
-    $('cwPcs').value = s.route === 'emb' && !s.embDept ? (s.canCut || 0)   // only what came back from the embroidery vendor
-      : Math.max(0, Math.min(+r.qty || 0, s.printed ? (s.back || 0) : (+r.qty || 0)) - (s.cut || 0));   // only what is back to cut
+    $('cwPcs').value = flowCutNow(r, s);
     const fab = s.plan && s.plan.fabric && s.plan.fabric.name, sel = $('cwFabric');
     if (fab && sel && [...sel.options].some(o => o.value === fab)) sel.value = fab;
     if (typeof renderCutFab === 'function') renderCutFab();
@@ -45,8 +49,11 @@ async function flowIssueEntry(r, s) {
     if ($('bwBox').scrollIntoView) $('bwBox').scrollIntoView({ block: 'start', behavior: 'smooth' });
   } catch (e) { flowSay('The Job Work Register is open — the issue could not be filled in by itself (' + (e.message || e) + '); type it in.', true); }
 }
-/** What can go to a karigar now: what is cut (or back from the printer as pieces) less what is issued. */
-const flowIssuable = (r, s) => Math.max(0, (r.cutReq ? s.cut : (s.printed ? s.back : +r.qty || 0)) - (s.issuedNet != null ? s.issuedNet : (s.issued || 0)));
+/** What can go to a karigar now: what is cut (or back from the printer as pieces) less what is issued. A line with scrapped
+ *  pieces is already counted by flowState (flowCountScrap), so both give the same figure. */
+/*  Whether cutting comes first is the line's state to say (s.cutReq): PPC's "Job Work" route skips it even for an item whose
+ *  master says cut (28 Nov: such a custom item showed 0 to issue while PPC showed it in store). */
+const flowIssuable = (r, s) => s.recounted ? s.canIssue : Math.max(0, ((s.cutReq != null ? s.cutReq : r.cutReq) ? s.cut : (s.printed ? s.back : +r.qty || 0)) - (s.issuedNet != null ? s.issuedNet : (s.issued || 0)));
 /** The Job Work rows of this line still out with a karigar. */
 const flowOpenIssues = r => (PT.base || []).filter(b => b && obUC(b.sku) === obUC(r.sku) && obUC(b.orderNo) === obUC(r.orderNo) && !b.frozen
   && (+b.issuePieces || 0) - (+b.receivedPieces || 0) - (+b.rejectionPieces || 0) > 0);

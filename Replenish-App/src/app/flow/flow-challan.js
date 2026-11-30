@@ -176,11 +176,15 @@ function flowChallanNo(date, test, taken) {
   const used = Object.keys(FLOW.ch || {}).concat(taken || [], FLOW_CH_SEEN).filter(k => k.startsWith(pre)).map(k => +k.slice(-3) || 0);
   return pre + String((used.length ? Math.max(...used) : 0) + 1).padStart(3, '0');
 }
+const flowIsPrinter = v => String((v && v.category) || '').trim().toLowerCase() === 'printer';
+/** The vendor master's vendors, printers first (the Demand window lets any vendor take the cloth). */
 const flowChVendors = () => {
   let all = []; try { all = voAllVendors(); } catch (e) { all = []; }
-  const pr = all.filter(v => String(v.category || '').trim().toLowerCase() === 'printer');
+  const pr = all.filter(flowIsPrinter);
   return pr.concat(all.filter(v => !pr.includes(v)));
 };
+/** The vendor master's printers only. */
+const flowPrinters = () => { let all = []; try { all = voAllVendors(); } catch (e) { all = []; } return all.filter(flowIsPrinter); };
 
 /** The challan for one PO: its lines still waiting for fabric. */
 /* ONE CHALLAN, ONE PRINTER, THE PRINTER PPC PLANNED (Ravi, 10 Oct: "the challan and the PO's made-as do not match").
@@ -228,6 +232,8 @@ function flowEarlierOf(x) {
   return { qty, pcs, metres: flowR2(pcsWise ? pcs * per : qty) };
 }
 async function flowRecordEarlier(key, o) {
+  const inCut = typeof flowCpActive === 'function' ? flowCpActive(key) : null;
+  if (inCut) return 'This line is in Cut to size — send it from there or take it back first.';
   const x = flowRows().find(y => y.s.key === key); if (!x) return 'That line is not here any more — press Refresh.';
   const e = flowEarlierOf(x), pcsWise = x.s.fabUnit === 'pcs', p = x.s.plan || {}, per = +(p.fabric && p.fabric.perPc) || 0;
   const pcs = Math.round(+o.pcs || 0);
@@ -347,6 +353,11 @@ function flowChByFabric(n) {
   const bySize = (a, b) => (typeof flowSizeSort === 'function' ? flowSizeSort(a.size, b.size) : String(a.size).localeCompare(String(b.size)));
   return [...fabs.values()].sort((a, b) => a.fabric.localeCompare(b.fabric)).map(f => Object.assign({}, f, { sizes: [...f.sizes.values()].sort(bySize) }));
 }
+/** A line's shortage in words. "after orders ahead of it" only when something on this shelf was really taken before it. */
+function flowChShortTxt(c, cv) {
+  const shelf = ((cv.fab || {})[flowFabKey(c.name)] || {}).stock || 0;
+  return `short ${nf(c.short)} m${c.avail < shelf ? ' after orders ahead of it' : ''}`;
+}
 /** Whether the RFD on the shelf covers what this challan sends of a fabric: { free, short } (free null when unknown). */
 function flowChStock(fabric, metres) {
   const c = FLOW_CH_COVER.fab[flowFabKey(fabric)]; if (!c) return { free: null, short: 0 };
@@ -426,14 +437,14 @@ function flowChallanDialog(rows, pcode, rufRows, pre, after) {
         ? `<input data-chp="${i}" type="number" min="1" step="1" max="${flowFabOwed(x.r, x.s).left}" value="${pr ? pr.pcs : flowFabOwed(x.r, x.s).left}" title="Send fewer pieces for now — the rest stays in Demand" style="width:60px;padding:3px 6px;font-size:12px">${flowDoneTxt(x)}`
         : (pr ? `${nf(pr.pcs)} <span class="muted" style="font-size:10px">of ${nf(x.r.qty)}</span>` : nf(x.r.qty))}</td>
       <td class="num" style="white-space:normal"><input data-chm="${i}" type="number" step="0.01" value="${esc((pr ? pr.metres : flowFabOwed(x.r, x.s).metres) || '')}" style="width:72px;padding:3px 6px;font-size:12px">${x.s.fabSent > 0 ? `<div class="muted" style="font-size:10px">${nf(x.s.fabSent)} ${x.s.fabUnit} sent already</div>` : ''}${+(p.fabric && p.fabric.fromPrinted) ? `<div class="muted" style="font-size:10px">${nf(p.fabric.fromPrinted)} ${p.fabric.printedUnit === 'pcs' ? 'pcs' : 'm'} from printed stock</div>` : ''}</td>
-      <td style="font-size:11px;white-space:normal">${held(i) ? flowChPill(false, 'fix fabric first') : c.short ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;background:#fde8e8;color:#b42318;font-weight:700">short ${nf(c.short)} m</span>` : '<span style="display:inline-block;padding:2px 9px;border-radius:999px;background:#e7f5ec;color:#166534;font-weight:700">covered</span>'}</td></tr>`; }).join('') + rufHtml;
+      <td style="font-size:11px;white-space:normal">${held(i) ? flowChPill(false, 'fix fabric first') : c.short ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;background:#fde8e8;color:#b42318;font-weight:700" title="Shopify board lines, then older lines waiting for this fabric, and cloth already set aside for other lines, come first">${flowChShortTxt(c, cv)}</span>` : '<span style="display:inline-block;padding:2px 9px;border-radius:999px;background:#e7f5ec;color:#166534;font-weight:700">covered</span>'}</td></tr>`; }).join('') + rufHtml;
   ptOpenDialog({
     title: `RFD challan — ${orderNo}${pcode && pcode !== '?' ? ' → ' + ((vens.find(v => String(v.code) === String(pcode)) || {}).desc || ((rows[0].s.plan.printer || {}).name) || pcode) : ''}`,
     subtitle: (orders.length > 1 ? `${orders.length} orders, one printed fabric, one vendor. ` : 'The fabric of this order, to one vendor. ') + 'Saving numbers the challan, opens it to print, and marks these lines\' fabric as given — they leave Demand by themselves.',
     wide: true,
     html: `<div class="ptgrid" style="grid-template-columns:2fr 1fr">
         <label>Vendor<select id="flcVen"><option value="">— pick the vendor —</option>${vens.map(v => `<option value="${esc(v.code)}"${String(v.code) === String(planned) ? ' selected' : ''}>${esc((v.desc || v.name || v.code) + (v.category ? ' · ' + v.category : ''))}</option>`).join('')}</select></label>
-        <label>Date<input id="flcDate" type="date" value="${esc(dToday())}"></label></div>
+        <label>Date<input id="flcDate" value="${esc(dToday())}" readonly title="Cloth is given to a printer today — the date cannot be changed"></label></div>
       <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;align-items:flex-start">
         <div style="flex:1.4 1 560px;min-width:0;border:1px solid var(--line,#e3e7ef);border-radius:10px;max-height:62vh;overflow:auto">
           <div style="position:sticky;top:0;z-index:1;background:var(--card,#fff);padding:8px 12px;font-weight:700;font-size:13px;border-bottom:1px solid var(--line,#e3e7ef)">Lines on this challan — untick any that should not go</div>
@@ -443,11 +454,12 @@ function flowChallanDialog(rows, pcode, rufRows, pre, after) {
           <div id="flcTot" style="margin-bottom:8px;font-size:12.5px;font-weight:600"></div>
           <div id="flcSize"></div>
           <label style="display:block;margin-top:10px">Note (vehicle, who carried it…)<input id="flcNote"></label></div></div>`,
+    memory: 'karigarChallan',  // my previous entry in grey (core/form-memory.js)
     saveLabel: 'Make the challan',
     onSave: async () => {
       const code = $('flcVen').value, v = vens.find(x => String(x.code) === String(code));
       if (!v) return 'Which vendor is the fabric going to? Pick one.';
-      const date = $('flcDate').value || dToday();
+      const date = dToday();   // issued today, whatever the box says (Vishesh, 23 Nov: "any date of issue is to be fixed")
       const picked = rows.map((x, i) => ({ x, ruf: isRuf(i), on: (document.querySelector(`[data-chk="${i}"]`) || {}).checked, m: +((document.querySelector(`[data-chm="${i}"]`) || {}).value || 0),
         pc: !isRuf(i) && x.s.fabUnit === 'pcs' ? +((document.querySelector(`[data-chp="${i}"]`) || {}).value || flowFabOwed(x.r, x.s).left) : null }))
         .filter(y => y.on);
@@ -463,33 +475,17 @@ function flowChallanDialog(rows, pcode, rufRows, pre, after) {
       /* A line whose body is all from printed stock may go for its ruffle cloth alone. */
       const noM = picked.filter(y => !(y.m > 0) && (y.ruf || flowRufflePrinter(y.x.s.plan) || !(!y.x.s.fabSent && flowPrintExtras(y.x.r, y.x.s.plan).length))).map(y => obUC(y.x.r.sku) + (y.ruf ? ' (ruffle)' : ''));
       if (noM.length) return `How many metres? Type them for ${noM.join(', ')}.`;
-      let no = await flowServerNo(flowChallanNo(date, isTest)); const now = new Date().toISOString(), vname = v.desc || v.name || v.code;
-      const ch = { no, date, orderNo, orders, vendor: { code: v.code, name: vname }, note: $('flcNote').value.trim(), at: now, by: ME.email || '',
+      const now = new Date().toISOString(), vname = v.desc || v.name || v.code;
+      const ch = { no: '', date, orderNo, orders, vendor: { code: v.code, name: vname }, note: $('flcNote').value.trim(), at: now, by: ME.email || '',
         lines: picked.map(({ x, m, ruf, pc }) => ruf
           /* the ruffle cloth alone, to its own printer: its key is the line's, marked ruffleOnly (indexed as <key>~ruffle) */
           ? { key: x.s.key, ruffleOnly: true, sku: obUC(x.r.sku), item: flowChItem(x.r), print: null, extras: flowPrintExtras(x.r, x.s.plan, flowPoRemOf(x.r, x.s)), fabric: (flowRuffleOwed(x) || {}).fabric || '', pcs: 0, metres: flowR2(m) }
           : { key: x.s.key, sku: obUC(x.r.sku), item: flowChItem(x.r), print: flowPrintWhat(x.r, x.s.plan), extras: flowPrintExtras(x.r, x.s.plan, flowPoRemOf(x.r, x.s)), fabric: (x.s.plan && x.s.plan.fabric && x.s.plan.fabric.name) || '', pcs: x.s.fabUnit === 'pcs' ? (pc != null ? pc : flowFabOwed(x.r, x.s).left) : (preOf(x) ? preOf(x).pcs : flowToPrint(x.r, x.s.plan).pcs), metres: flowR2(m),
           /* the ruffle cloth goes once, on the first challan for the line — never when it has a printer of its own */ ...(x.s.fabSent > 0 || flowRufflePrinter(x.s.plan) ? { extras: [] } : {}) }) };
-      /* THE NUMBER IS CLAIMED: the challan is written only where no challan of that number is yet — two people making one at
-       * the same moment get two numbers, never one challan written over the other. */
-      for (let k = 0, taken = []; ; k++) {
-        let er = ''; try { er = await flowClaim('pt_flowChallans/' + no, ch); } catch (e) { return 'Could not save: ' + (e.message || e); }
-        if (!er) break;
-        if (k === 0) await flowChSeenFresh();   // the number was taken: read the numbers the server holds (18 Nov)
-        if (k >= 15) return 'Could not get a free challan number — press Refresh and try again.';
-        taken.push(no); no = flowChallanNo(date, isTest, taken); ch.no = no;
-      }
-      const patch = typeof ptCas === 'function' ? {} : { ['pt_flowChallans/' + no]: ch };
-      /* A line PPC left without a printer: the one it went to is now its printer. */
-      const setP = picked.filter(y => !y.ruf && !flowPlanPrinter(y.x.s)).map(y => y.x.s.key);
-      setP.forEach(k => { patch[`pt_ppc/${k}/printer`] = { code: v.code, name: vname, why: 'set by challan ' + no }; });
-      ch.lines.filter(l => !l.ruffleOnly).forEach(l => { patch[`pt_flowDemand/${l.key}/fabricReady`] = { at: now, by: ME.email || '', what: l.fabric, metres: l.metres, note: `Challan ${no} to ${vname}`, challan: no, vendor: vname }; });
-      try { if (Object.keys(patch).length) await ptPatch(patch); } catch (e) { return `Challan ${no} is saved, but the lines could not be marked (${e.message || e}) — press Refresh.`; }
-      FLOW.ch = Object.assign({}, FLOW.ch, { [no]: ch });
-      if (setP.length) { FLOW.ppc = Object.assign({}, FLOW.ppc); setP.forEach(k => { FLOW.ppc[k] = Object.assign({}, FLOW.ppc[k], { printer: patch[`pt_ppc/${k}/printer`] }); }); }
-      const dem = Object.assign({}, FLOW.dem);
-      ch.lines.filter(l => !l.ruffleOnly).forEach(l => { dem[l.key] = Object.assign({}, dem[l.key] || {}, { fabricReady: patch[`pt_flowDemand/${l.key}/fabricReady`] }); });
-      FLOW.dem = dem;
+      const unplanned = picked.filter(y => !y.ruf && !flowPlanPrinter(y.x.s)).map(y => y.x.s.key);
+      const wrote = await flowChallanWrite(ch, v, { isTest, unplanned });
+      if (wrote) return wrote;
+      const no = ch.no;
       renderFlow();
       const err = flowChallanPrint(no);
       if (err) { $('flMsg').className = 'err'; $('flMsg').textContent = `Challan ${no} saved. ${err}`; }
@@ -509,6 +505,705 @@ function flowChallanDialog(rows, pcode, rufRows, pre, after) {
   const szb = document.getElementById && document.getElementById('flcSize'); if (szb) szb.innerHTML = flowChSizeLive(rows.length);
   if (typeof ptImgFill === 'function') ptImgFill(rows.map(x => obUC(x.r.sku)), false, typeof ptImgPatch === 'function' ? ptImgPatch : null);
 }
+
+/** The challan lines taking more cloth than they may (ptClothOver), in words, or ''. The need is the larger of the plan's and
+ *  the master's cloth for those pieces, as the challan windows offer either. Not judged: a ruffle on its own, and cut-to-size
+ *  pieces, whose metres are worked out from the pieces' size. */
+function flowClothOver(lines) {
+  const rows = flowRows();
+  return lines.filter(l => !l.ruffleOnly && !l.cutSize).map(l => {
+    const x = rows.find(y => y.s.key === l.key); if (!x) return '';
+    const o = flowFabOwed(x.r, x.s), planned = o.unit === 'pcs' && l.pcs > 0 && o.left > 0 ? o.metres * l.pcs / o.left : o.metres;
+    let master = 0; try { master = flowShLine(x).perPc * (+l.pcs || 0); } catch (e) { console.warn('[cloth limit] no master figure for ' + l.sku + ':', e.message || e); }
+    return ptClothOver(l.metres, Math.max(planned, master), l.sku);
+  }).filter(Boolean).join(' · ');
+}
+
+/* ONE WAY TO SAVE A CHALLAN (23 Nov): the Demand window and the Inventory's Send to printer card both come here.
+ * THE NUMBER IS CLAIMED: the challan is written only where no challan of that number is yet — two people making one at the
+ * same moment get two numbers, never one challan written over the other. A line PPC left without a printer gets the one its
+ * cloth went to. Each line's fabric is marked as given, so it leaves Demand by itself.
+ * Returns '' when saved (ch.no is then its number), else what went wrong in words, for the window to show. */
+async function flowChallanWrite(ch, v, how) {
+  const vname = ch.vendor.name, now = ch.at;
+  /* A line in Cut to size has its cloth off the shelf already: only its own Send to printer (flow-cutpiece.js) may send it. */
+  const inCut = !how.fromCut && typeof flowCpActive === 'function' && (ch.lines || []).find(l => !l.ruffleOnly && flowCpActive(l.key));
+  if (inCut) return `${inCut.sku} is in Cut to size — send it from the Greige Desk's Cut to size.`;
+  if (how.fromCut) ch.fromCut = how.fromCut;
+  const tooMuch = flowClothOver(ch.lines || []);
+  if (tooMuch) return wpRefuse(tooMuch);
+  let no = await flowServerNo(flowChallanNo(ch.date, how.isTest)); ch.no = no;   // the number comes from the server counter (27 Nov), the same format; the local number if the server does not answer
+  for (let k = 0, taken = []; ; k++) {
+    let er = ''; try { er = await flowClaim('pt_flowChallans/' + no, ch); } catch (e) { return 'Could not save: ' + (e.message || e); }
+    if (!er) break;
+    if (k === 0) await flowChSeenFresh();   // the number was taken: read the numbers the server holds (18 Nov)
+    if (k >= 15) return 'Could not get a free challan number — press Refresh and try again.';
+    taken.push(no); no = flowChallanNo(ch.date, how.isTest, taken); ch.no = no;
+  }
+  how.claimedNo = no;   // from here the challan exists, whatever else fails
+  const patch = typeof ptCas === 'function' ? {} : { ['pt_flowChallans/' + no]: ch };
+  const setP = how.unplanned || [];
+  setP.forEach(k => { patch[`pt_ppc/${k}/printer`] = { code: v.code, name: vname, why: 'set by challan ' + no }; });
+  ch.lines.filter(l => !l.ruffleOnly).forEach(l => { patch[`pt_flowDemand/${l.key}/fabricReady`] = { at: now, by: ME.email || '', what: l.fabric, metres: l.metres, note: `Challan ${no} to ${vname}`, challan: no, vendor: vname }; });
+  /* THE PRINTER SEES IT NOW (Vishesh, 23 Nov): a line held from the printer's own login until its RFD challan is shown to them
+   * from this challan on — in the same write. If the printer's orders cannot be read, the challan still saves and the console says
+   * so; those lines stay held until the next challan or a release by hand. */
+  if (typeof flowVoRelease === 'function') {
+    try {
+      if (typeof ensureVo === 'function' && typeof VO !== 'undefined' && !Array.isArray(VO.rows)) await ensureVo();
+      flowVoRelease(ch.lines.map(l => (l.ruffleOnly ? l.key + FLOW_RUF : l.key)), patch);
+    } catch (e) { console.warn(`Challan ${no}: could not lift the printer's hold (${e.message || e}); the lines stay held from the printer.`); }
+  }
+  /* the printer's own copy of the challan, in the same save (CLOTH ON ITS WAY TO THE PRINTER, below) */
+  const cloth = flowClothFor(ch, how);
+  if (cloth) patch[`pt_vendorChallans/${v.code}/${no}`] = cloth;
+  try { if (Object.keys(patch).length) await ptPatch(patch); } catch (e) { return `Challan ${no} is saved, but the lines could not be marked (${e.message || e}) — press Refresh.`; }
+  FLOW.ch = Object.assign({}, FLOW.ch, { [no]: ch });
+  /* WHAT THE PRINTER WAS GIVEN, AT ONCE (Ravi, 24 Nov: 20 pcs went from the Greige Desk card and the printer still saw nothing): the
+   * printer's portal shows a gated line at what its challans gave (flowProg on the Vendor Order), which was written only when the
+   * office's flow screen was next drawn. It is written now, right after the challan. */
+  try { if (typeof flowVoProgSync === 'function') flowVoProgSync(); } catch (e) { console.warn(`Challan ${no}: what the printer was given is written on the next flow screen (${e.message || e}).`); }
+  if (cloth) FLOW.cloth = Object.assign({}, FLOW.cloth, { [v.code]: Object.assign({}, (FLOW.cloth || {})[v.code], { [no]: cloth }) });
+  if (setP.length) { FLOW.ppc = Object.assign({}, FLOW.ppc); setP.forEach(k => { FLOW.ppc[k] = Object.assign({}, FLOW.ppc[k], { printer: patch[`pt_ppc/${k}/printer`] }); }); }
+  const dem = Object.assign({}, FLOW.dem);
+  ch.lines.filter(l => !l.ruffleOnly).forEach(l => { dem[l.key] = Object.assign({}, dem[l.key] || {}, { fabricReady: patch[`pt_flowDemand/${l.key}/fabricReady`] }); });
+  FLOW.dem = dem;
+  return '';
+}
+
+/* ---- CLOTH ON ITS WAY TO THE PRINTER (Vishesh, 23 Nov: "in fabric inventory it should be minus from the inventory and show as
+ * transit to vendor, and when vendor receives the fabric it must minus"; "when I open the printer portal and search for that order
+ * I should be able to see that order under that printer") ----
+ * Every RFD challan to a printer leaves a copy in that printer's own branch, pt_vendorChallans/<code>/<no> -- the one place a
+ * printer's sign-in may both read and write:
+ *   { kind: 'cloth', no, date, vendor: { code, name }, lines: [{ orderNo, sku, fabric, pcs, metres }], metres, at, by }
+ * The printer presses "Cloth received" in the portal (printer-cloth.js), which adds received = { at, by }. Until then the
+ * challan's metres show "in transit" under RFD on shelf on the Greige Desk's Inventory; after it they are gone from our count.
+ * A test order, a challan of cloth already standing with the printer and a record of cloth given earlier get no copy -- no cloth
+ * travels on them. Challans made before this have no copy and are not shown as in transit: nobody could ever mark them received.
+ * Errors: the copy goes in the same save as the challan's marks. A failed read of the copies shows nothing in transit and says so
+ * on the console (it is a count to look at, not stock that is moved). */
+const FLOW_CLOTH = 'cloth';
+/** The printer's copy of a challan, or null when no cloth travels on it. */
+function flowClothFor(ch, how) {
+  if ((how && how.isTest) || ch.standing || ch.recordOnly) return null;
+  const orders = ch.orders || [];
+  const orderOf = l => orders.find(o => flowKey(o, l.sku) === l.key) || orders[0] || ch.orderNo || '';
+  const lines = (ch.lines || []).filter(l => +l.metres > 0 || +l.pcs > 0)
+    .map(l => ({ orderNo: orderOf(l), sku: l.sku || '', fabric: l.fabric || '', pcs: +l.pcs || 0, metres: flowR2(+l.metres || 0),
+      /* cut pieces (printed on the SKU itself) or running cloth: the printer is told in the unit it gets (24 Nov) */
+      unit: typeof flowChUnit === 'function' ? flowChUnit(l) : 'm' }));
+  if (!lines.length) return null;
+  return { kind: FLOW_CLOTH, no: ch.no, date: ch.date, vendor: ch.vendor, lines, metres: flowR2(lines.reduce((a, l) => a + l.metres, 0)), at: ch.at, by: ch.by || '' };
+}
+/** Reads every printer's copies once (FLOW.cloth = { <code>: { <no>: copy } }). Never throws. */
+async function flowClothLoad() {
+  try { FLOW.cloth = (await ptGet('pt_vendorChallans')) || {}; }
+  catch (e) { FLOW.cloth = {}; console.warn(`Cloth on its way to printers: the printers' copies could not be read (${e.message || e}) — nothing shows as in transit.`); }
+}
+/** The challan lines of one fabric not yet received by the printer, from fromDay on: [{ no, date, vendor, orderNo, sku, metres }]. */
+function flowClothInTransit(fabric, fromDay) {
+  const k = flowFabKey(fabric), out = [];
+  Object.values(FLOW.cloth || {}).forEach(byNo => Object.values(byNo || {}).forEach(c => {
+    if (!c || c.kind !== FLOW_CLOTH || c.received) return;
+    if ((FLOW.ch && FLOW.ch[c.no] && FLOW.ch[c.no].cancelled) || (fromDay && String(c.date || '') < fromDay)) return;
+    (c.lines || []).forEach(l => { if (l && +l.metres > 0 && flowFabKey(l.fabric) === k) out.push({ no: c.no, date: c.date, vendor: (c.vendor || {}).name || '', orderNo: l.orderNo, sku: l.sku, metres: +l.metres }); });
+  }));
+  return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.no).localeCompare(String(b.no)));
+}
+
+/* ---- SEND TO PRINTER FROM THE GREIGE DESK'S INVENTORY (Vishesh, 23 Nov) ---------------------------------------------- *
+ *
+ * "Send to printer" on a fabric's RFD on the shelf opens this card over the Inventory page: every line still waiting for
+ * that fabric on Demand → RFD, each with its printer, the pieces it still needs and the metres they make (pieces × the cloth
+ * per piece on the SKU's master row). The date is today.
+ *
+ * THE CARD IS A DRAFT UNTIL CONFIRM (Vishesh, 23 Nov, later: "as I am changing the printer it is not changing properly … when I
+ * click cancel it is not reverting back"). Nothing on the card is saved as it is changed: the ticks, the pieces typed and the
+ * printers chosen are held on the card. Cancel (or ×) throws them all away. Make the challans opens the Review — what goes to
+ * which printer, which printers change — and only "Yes" there writes anything.
+ *
+ *  - PRINTER COLUMN: each line has its printer, as PPC set it (or none yet). It can be changed on the line, or for every ticked
+ *    line at once ("Set printer for ticked"). A changed line shows what it was, and Undo. The printer filter above the list
+ *    shows one printer's lines (as they now stand), or those with no printer yet.
+ *  - PIECES only DOWN: PPC planned 45, 30 typed → 30 go on the challan and the other 15 stay on Demand → RFD (the line is owed
+ *    what its challans have not yet given -- flowFabOwed). More than planned, or less than 1, is refused in words.
+ *  - SELECT ALL / DESELECT ALL act on the lines shown. A tick stays when the search or filter hides the line; the summary always
+ *    says everything that will go.
+ *  - SEARCH: order no., SKU, item, print or printer; every word must match.
+ *  - ONE CHALLAN PER PRINTER: the ticked lines go to their printers, one challan each.
+ *
+ * A CHANGE OF PRINTER NEEDS APPROVAL (Vishesh, 23 Nov: "PPC ne jis printer ko diya, usse doosre ko dena ho to approval"). A line
+ * PPC gave to one printer and the card sends to another is a change of printer. Ravi, or anyone with the right "Approve a change
+ * of printer" (flprn): on Yes the plan and its print order move first (flowChangePrinterSave, the same code as PPC's Change
+ * printer), then the line goes on that printer's challan. Anyone else: on Yes the line gets a request waiting for approval
+ * (pt_flowDemand/<line>/printerMove) and does not go yet; when approved from this card its challan is made. A line PPC left
+ * with no printer simply takes the one chosen (the challan sets it). A line whose cloth is already partly given, or whose printer
+ * cannot be changed (flowChangePrinterPlan refuses), cannot be moved from here — PPC changes it.
+ * Errors: the card only reads until Yes. A printer change that fails leaves that line out and says why; a refused challan is
+ * said and the other printers' challans still go. Approving is claimed first (ptCas waiting → approving), so two approvers
+ * cannot both do it; if the printer change fails the request goes back to waiting, and if only the challan fails it is marked
+ * moved and says so. A line whose master row has no cloth per piece is shown but cannot go. */
+function flowShLine(x) {
+  const o = flowFabOwed(x.r, x.s), qty = +x.r.qty || 0;
+  const pcs = o.unit === 'pcs' ? Math.round(o.left) : (o.need > 0 ? Math.round(qty * o.left / o.need) : 0);
+  let m = null; try { m = cutSkuOf(x.r.sku); } catch (e) { m = null; }
+  const perPc = flowR2(+((m || {}).consumption) || 0);
+  let print = null; try { print = flowPrintWhat(x.r, x.s.plan); } catch (e) { print = null; }
+  const pl = (x.s.plan && x.s.plan.printer) || {};
+  return { x, key: x.s.key, pcs, perPc, metres: flowR2(pcs * perPc), printer: flowPlanPrinter(x.s), printerName: pl.name || '',
+    priority: typeof flowPri === 'function' ? flowPri(x.r.orderNo, x.r.sku) : '',
+    print, printKey: print ? String(print.code || print.label || '') : '' };
+}
+/** The lines of one fabric still waiting on Demand → RFD for cloth, oldest order first. */
+function flowShLines(fabric) {
+  const F = flowFabKey(fabric);
+  const oldest = flowRows().filter(x => flowInView('drfd', x.s) && x.s.route !== 'stitch' && flowFabKey(((x.s.plan || {}).fabric || {}).name) === F)
+    .map(flowShLine).filter(l => l.pcs > 0)
+    /* and the lines with no printing: cutting is allotted from this card (flow-cutpiece.js) */
+    .concat(typeof flowCpCardSave === 'function' ? flowCpNoPrintLines(fabric) : [])
+    .sort((a, b) => flowClothOrder(a.x.r, b.x.r));
+  if (typeof flowPriSort !== 'function') return oldest;
+  /* most urgent first: P1 → P4 → no priority (Vishesh, 27 Nov) */
+  return flowShpFirst(flowPriSort(oldest, l => ({ orderNo: l.x.r.orderNo, orderDate: l.x.r.orderDate, priority: l.priority })), l => l.x.r.orderNo);
+}
+
+/** The open card: { fabric, lines, tick: Set of line keys, qty: { key: pcs typed }, prn: { key: printer code chosen }, q: search,
+ *  show: printer filter ('' all, '-' none yet, else a code), after, review: { note } }. Only ever a draft (see above). */
+let FLOW_SH = null;
+const flowShVen = code => flowPrinters().find(p => String(p.code) === String(code)) || null;
+const flowShVname = code => { const v = flowShVen(code); return v ? v.desc || v.name || v.code : String(code || ''); };
+/** The printer a line goes to on this card: the one chosen here, else PPC's ('' = none yet). */
+const flowShPrn = (S, l) => String(S.prn && S.prn[l.key] !== undefined ? S.prn[l.key] : (l.printer || ''));
+/** True when the card sends a line PPC gave to one printer to another: a change of printer (needs approval or an approver). */
+const flowShChanged = (S, l) => !!(l.printer && flowShPrn(S, l) && flowShPrn(S, l) !== String(l.printer));
+/** The request waiting for approval on a line, or null. */
+const flowShWaits = l => flowPrnReq(l.key, 'waiting');
+/** Why a changed line cannot be moved from this card ('' when it can): cloth already given, or the printer change refuses it. */
+function flowShStuck(S, l) {
+  if (!flowShChanged(S, l)) return '';
+  if (l.x.s.fabSent > 0) return 'Part of its cloth already went to ' + (l.printerName || l.printer) + ' — change the printer from PPC';
+  return flowChangePrinterPlan(l.key, flowShPrn(S, l)).err || '';
+}
+/** Why a line cannot be ticked ('' when it can go). */
+function flowShWhyNot(S, l) {
+  const cp = typeof flowCpActive === 'function' ? flowCpActive(l.key) : null;
+  if (cp) return `In Cut to size · ${FLOW_CP_LABEL[cp.status] || cp.status}`;
+  if (l.noPrint) return l.metres > 0 ? '' : 'No cloth worked out for it — add it on its plan first';
+  if (!(l.perPc > 0)) return 'No cloth per piece on its master row — add it there first';
+  if (flowShWaits(l)) return 'Waiting for approval of a change of printer';
+  if (!flowShPrn(S, l)) return 'PPC has not given it a printer yet — PPC sets it first';
+  return flowShStuck(S, l);
+}
+/* THE RFD STORE SENDS, PPC DECIDES (Ravi, 24 Nov: "yaha rfd wala printer change na kar sake and pick a printer par jonsa printer select
+ * kare only usi ka data show ho and yaha 2 tarah se demand show ho cut pcs and running"): on this card the printer is PPC's and cannot
+ * be changed (a line PPC left without one waits for PPC); the printer picked shows that printer's lines only; and the lines are in two
+ * kinds — CUT PIECES (the printer gets pieces: the SKU is printed on itself) and RUNNING CLOTH (the printer gets metres) — one at a time. */
+const FLOW_SH_KINDS = [['cut', 'Cut pieces'], ['run', 'Running cloth']];
+const flowShKind = l => (l.noPrint || l.x.s.fabUnit === 'pcs' || (l.print && l.print.kind === 'sku') ? 'cut' : 'run');
+/** What the card shows: the kind, the search and the printer filter. */
+function flowShShown(S) {
+  const words = String(S.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = l => [l.x.r.orderNo, obUC(l.x.r.sku), flowChItem(l.x.r), l.print && l.print.code, l.print && l.print.label, l.printerName, flowShVname(flowShPrn(S, l))]
+    .filter(Boolean).join(' ').toLowerCase();
+  return S.lines.filter(l => (!S.kind || flowShKind(l) === S.kind) && (!words.length || words.every(w => hay(l).includes(w)))
+    && (!S.show || (S.show === '-' ? !flowShPrn(S, l) : flowShPrn(S, l) === String(S.show))) && flowShOfPri(S, l));
+}
+/** The priority filter: '' every line, '-' the lines with no priority, else P1 … P4. */
+const flowShOfPri = (S, l) => !S.pri || (S.pri === '-' ? !l.priority : l.priority === S.pri);
+/** The filter's choices, each with how many lines of the tab on screen it holds. */
+function flowShPriOptions(S, lines) {
+  const opt = (v, words, n) => `<option value="${v}"${(S.pri || '') === v ? ' selected' : ''}>${words} (${nf(n)})</option>`;
+  return opt('', 'All priorities', lines.length)
+    + ['P1', 'P2', 'P3', 'P4'].map(p => opt(p, p, lines.filter(l => l.priority === p).length)).join('')
+    + opt('-', 'No priority', lines.filter(l => !l.priority).length);
+}
+/** The pieces that go on a line: what was typed (never more than it still needs), else all it still needs. */
+function flowShPcs(S, l) {
+  if (l.noPrint) return l.pcs;   // cut for the whole line, as planned
+  const t = S && S.qty ? S.qty[l.key] : undefined;
+  return t > 0 && t < l.pcs ? Math.round(t) : l.pcs;
+}
+/** The line as it goes: the pieces typed, the metres they make, the printer it goes to. */
+function flowShAs(S, l) {
+  if (l.noPrint) return Object.assign({}, l, { to: '' });
+  const pcs = flowShPcs(S, l);
+  return Object.assign({}, l, { pcs, metres: flowR2(pcs * l.perPc), to: flowShPrn(S, l) }, pcs < l.pcs ? { planned: l.pcs } : {});
+}
+/** Typing pieces on a line: '' when kept, else why it was refused (the box goes back to what it was). */
+function flowShSetPcs(S, key, value) {
+  const l = S.lines.find(y => y.key === key); if (!l) return 'That line is not on the card any more.';
+  const n = Math.round(+value);
+  if (!(n >= 1)) return `${obUC(l.x.r.sku)}: type at least 1 piece (untick the line to leave it out).`;
+  if (n > l.pcs) return `${obUC(l.x.r.sku)}: PPC planned ${nf(l.pcs)} pcs — you can send fewer, not more.`;
+  if (n === l.pcs) delete S.qty[key]; else S.qty[key] = n;
+  return '';
+}
+/** Choosing a printer for lines on the card (nothing is saved). Back to PPC's printer forgets the choice. A line that cannot
+ *  go stays unticked; one that now can is ticked. Returns what to say ('' when nothing to say). */
+function flowShSetPrn(S, keys, code) {
+  const said = [];
+  keys.forEach(key => {
+    const l = S.lines.find(y => y.key === key); if (!l) return;
+    if (!code || String(code) === String(l.printer || '')) delete S.prn[key]; else S.prn[key] = String(code);
+    const why = flowShWhyNot(S, l);
+    if (why) { S.tick.delete(key); if (code) said.push(`${obUC(l.x.r.sku)}: ${why}`); } else if (code) S.tick.add(key);
+  });
+  return said.join(' · ');
+}
+/** Every ticked line that can go, as it goes (all ticked, also those the search hides). */
+const flowShGoing = S => S.lines.filter(l => S.tick.has(l.key) && !flowShWhyNot(S, l)).map(l => flowShAs(S, l));
+/** The lines going, by printer: [{ code, name, lines, pcs, metres }]. */
+function flowShByPrinter(go) {
+  const by = new Map();
+  go.forEach(l => { const g = by.get(l.to) || { code: l.to, name: flowShVname(l.to), lines: [], pcs: 0, metres: 0 };
+    g.lines.push(l); g.pcs += l.pcs; g.metres = flowR2(g.metres + l.metres); by.set(l.to, g); });
+  return [...by.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+/** Select all / Deselect all: every line shown that can go is ticked, or every line shown is unticked. */
+function flowShTickAll(S, on) {
+  flowShShown(S).forEach(l => { if (on && !flowShWhyNot(S, l)) S.tick.add(l.key); else if (!on) S.tick.delete(l.key); });
+}
+
+/** Reads what the card needs, then opens it. Returns why it could not open, or '' (after(no, said) runs once something is made). */
+async function flowShelfChallanOpen(fabric, after) {
+  if (!flowScreenAllowed().some(b => b[0] === 'drfd')) return 'Making an RFD challan needs Demand → RFD access.';
+  await flowEnsureData();
+  if (typeof flowPriLoad === 'function') await flowPriLoad();
+  return flowShelfChallanShow(fabric, after);
+}
+/* THE CARD'S LOOK (Vishesh, 23 Nov: "not good make better also show product images"): one line is one row-card -- a large
+ * product photo (click it to see it big), the SKU with small tags for what is special about it, the printer, the pieces and
+ * the metres. Lines sit under their order, whose header ticks all of its lines. The totals are a bar under the list that is
+ * always in view, with the note, so the list keeps the whole width. Its styles are its own (.shc-), in the app's colours. */
+const FLOW_SH_CSS = `<style>
+  .shc-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .shc-search{flex:2 1 280px;position:relative}
+  .shc-search input{padding-left:36px;height:40px}
+  .shc-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;color:var(--faint,#98A1AE)}
+  .shc-top select{height:40px}
+  .shc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 10px;padding:8px 10px;border-radius:12px;background:var(--hover,#EFF2F6)}
+  .shc-bar button,.shc-bar select{width:auto;font-size:12.5px;height:34px;padding:0 12px;border-radius:9px}
+  .shc-bar .shc-n{font-size:12.5px;font-weight:700;color:var(--brand,#4A6A92);margin:0 4px}
+  .shc-list{border:1px solid var(--line,#E8EDF3);border-radius:14px;max-height:56vh;overflow:auto;background:var(--card,#fff)}
+  .shc-grp{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:9px 14px;background:var(--bg,#F3F5F8);border-bottom:1px solid var(--line,#E8EDF3);font-size:12.5px}
+  .shc-grp b{font-size:13.5px;letter-spacing:.2px}
+  .shc-row{display:grid;grid-template-columns:28px 72px minmax(180px,1fr) 210px 112px 84px;gap:12px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line,#E8EDF3);border-left:3px solid transparent;transition:background .12s}
+  .shc-row:last-child{border-bottom:0}
+  .shc-row.on{background:#F4F7FC;border-left-color:var(--brand,#4A6A92)}
+  .shc-row.off{opacity:.62}
+  .shc-row input[type=checkbox]{width:18px;height:18px;margin:0;cursor:pointer}
+  .shc-ph{width:72px;height:72px;border-radius:12px;overflow:hidden;background:var(--hover,#EFF2F6);display:flex;align-items:center;justify-content:center;cursor:zoom-in;border:1px solid var(--line,#E8EDF3)}
+  .shc-ph img{width:72px!important;height:72px!important;border:0!important;border-radius:0!important;object-fit:cover}
+  .shc-sku{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;font-size:13.5px}
+  .shc-what{font-size:12px;color:var(--muted,#5A6472);margin-top:2px}
+  .shc-print{font-size:11.5px;color:#4338ca;margin-top:3px}
+  .shc-tags{display:inline-flex;flex-wrap:wrap;gap:4px;margin-left:6px;vertical-align:middle}
+  .shc-tag{font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:999px;white-space:nowrap}
+  .shc-tag.w{background:var(--warn-bg,#FFF3D6);color:var(--warn-ink,#8A5A12)}
+  .shc-tag.b{background:var(--bad-bg,#FBE9E9);color:var(--bad,#850000)}
+  .shc-tag.i{background:var(--brand-bg,#E9EFF6);color:var(--brand-ink,#3A5573)}
+  .shc-why{font-size:11.5px;color:var(--bad,#850000);font-weight:600;margin-top:4px}
+  .shc-prn select{width:100%;font-size:12.5px;height:36px;padding:0 8px;border-radius:9px}
+  .shc-prn select.chg{border-color:#C8861A;background:#FFFBF0;font-weight:700}
+  .shc-prn .sub{font-size:11px;margin-top:4px;color:var(--warn-ink,#8A5A12)}
+  .shc-prn .sub a{color:inherit;font-weight:700}
+  .shc-qty{display:flex;align-items:center;border:1px solid var(--line,#E8EDF3);border-radius:9px;overflow:hidden;height:36px;background:var(--input,#fff)}
+  .shc-qty button{width:28px;height:36px;padding:0;border:0;border-radius:0;background:var(--hover,#EFF2F6);color:var(--ink,#14181F);font-size:16px;line-height:1;box-shadow:none}
+  .shc-qty input{width:52px;height:36px;border:0;border-radius:0;text-align:center;padding:0;font-weight:700;-moz-appearance:textfield}
+  .shc-qty input::-webkit-inner-spin-button{display:none}
+  .shc-qty.less{border-color:#C8861A}
+  .shc-of{font-size:11px;color:var(--warn-ink,#8A5A12);margin-top:3px;text-align:center}
+  .shc-m{text-align:right}
+  .shc-m b{font-size:15px}
+  .shc-m div{font-size:11px;color:var(--muted,#5A6472)}
+  .shc-foot{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;margin-top:12px;padding:12px 16px;border-radius:14px;background:var(--brand-bg,#E9EFF6)}
+  .shc-tot{font-size:15px;font-weight:800;color:var(--brand-ink,#3A5573)}
+  .shc-chips{display:flex;flex-wrap:wrap;gap:6px}
+  .shc-chip{font-size:12px;background:var(--card,#fff);border-radius:999px;padding:4px 10px;border:1px solid var(--line,#E8EDF3)}
+  .shc-foot label{flex:1 1 220px;margin:0;font-size:11.5px}
+  .shc-foot input{height:36px}
+  .shc-zoom{position:fixed;inset:0;z-index:9999;background:rgba(10,14,20,.72);display:flex;align-items:center;justify-content:center;cursor:zoom-out}
+  .shc-zoom img{max-width:min(90vw,720px);max-height:86vh;border-radius:14px;background:#fff;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+  .shc-zoom div{position:absolute;bottom:24px;left:0;right:0;text-align:center;color:#fff;font-weight:700;font-family:ui-monospace,monospace}
+  /* a phone: tick, photo and what it is on top; the printer under it; the pieces and metres on the last line */
+  @media (max-width:820px){
+    .shc-list{overflow-x:hidden}
+    .shc-row{grid-template-columns:24px 64px minmax(0,1fr) auto;grid-template-areas:"c p i i" "c r r r" "c q q m";gap:8px 10px;padding:12px}
+    .shc-row>:nth-child(1){grid-area:c;align-self:start;margin-top:4px}.shc-row>:nth-child(2){grid-area:p}.shc-row>:nth-child(3){grid-area:i}
+    .shc-row>:nth-child(4){grid-area:r}.shc-row>:nth-child(5){grid-area:q;justify-self:start}.shc-row>:nth-child(6){grid-area:m;align-self:center}
+    .shc-ph,.shc-ph img{width:64px!important;height:64px!important}
+    .shc-qty input{width:60px}
+    .shc-bar>span[style*="flex:1"]{display:none}
+    .shc-bar select{flex:1 1 160px}
+  }
+</style>`;
+
+/** Opens the card. `keep` is the draft as it was (Go back on the Review): the same ticks, pieces, printers, search and note. */
+function flowShelfChallanShow(fabric, after, keep) {
+  const lines = flowShLines(fabric);
+  if (!lines.length) return `No line is waiting for ${fabric} on Demand → RFD.`;
+  FLOW_CH_COVER = flowRfdCover();
+  FLOW_SH = keep ? Object.assign({}, keep, { lines, review: null })
+    : { fabric, lines, tick: new Set(), qty: {}, prn: {}, q: '', show: '', after, note: '', kind: lines.some(l => flowShKind(l) === 'cut') ? 'cut' : 'run' };
+  const pr = flowPrinters(), S = FLOW_SH;
+  ptOpenDialog({
+    title: `Send ${fabric} to printers`,
+    subtitle: `RFD on the shelf · challan dated ${dToday()} · nothing is saved until you confirm; Cancel throws the changes away.`,
+    wide: true,
+    html: FLOW_SH_CSS + `<div class="shc-top">
+        <div class="shc-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="flshQ" type="search" value="${esc(S.q || '')}" placeholder="Search order no., SKU, item, print or printer" autocomplete="off" aria-label="Search"></div>
+        <span id="flshKinds" style="display:inline-flex;gap:6px"></span></div>
+      <div class="shc-bar">
+        ${typeof flowCpCardSave === 'function' ? '<button type="button" class="ghost" id="flshDl">Download List</button>' : ''}
+        <button type="button" class="ghost" data-shall="1">Select all</button>
+        <button type="button" class="ghost" data-shall="0">Deselect all</button>
+        <span id="flshTickN" class="shc-n"></span>
+        <span style="flex:1 1 12px"></span>
+        <span style="font-size:12.5px;font-weight:600">Priority</span>
+        <select id="flshPri" style="min-width:170px" aria-label="Priority — only its lines are shown"></select>
+        <span style="font-size:12.5px;font-weight:600">Printer</span>
+        <select id="flshShow" style="min-width:220px" aria-label="Printer — only its lines are shown"></select></div>
+      <div id="flshBody" class="shc-list"></div>
+      <div class="shc-foot"><div id="flshSum" style="flex:3 1 380px;min-width:0"></div>
+        <label>Note (vehicle, who carried it…)<input id="flshNote" value="${esc(S.note || '')}"></label></div>
+      <div id="flshWait"></div>`,
+    saveLabel: 'Make the challans',
+    onSave: flowShSave,
+  });
+  flowShDraw();
+  const dl = $('flshDl');
+  if (dl) dl.onclick = () => { const er = flowCpXlsx(`send-to-printer-${fabric}-${dToday()}`, flowCpCardRows(FLOW_SH)); if (er) window.alert(er); };
+  return '';
+}
+/** Draws the filter, the lines and the totals from the draft. */
+function flowShDraw() {
+  const S = FLOW_SH; if (!S) return;
+  const inKind = S.lines.filter(l => !S.kind || flowShKind(l) === S.kind);
+  if ($('flshKinds')) $('flshKinds').innerHTML = FLOW_SH_KINDS.map(([k, t]) => { const n = S.lines.filter(l => flowShKind(l) === k).length, u = k === 'cut' ? 'pcs' : 'm';
+    return `<button type="button" data-shkind="${k}" class="${S.kind === k ? '' : 'ghost'}" style="width:auto;height:40px;padding:0 14px;border-radius:10px;font-weight:700" title="${k === 'cut' ? 'The printer gets cut pieces (printed on the SKU itself)' : 'The printer gets running cloth, in metres'}">${t} · ${nf(n)}</button>`; }).join('');
+  const count = code => inKind.filter(l => (code === '-' ? !flowShPrn(S, l) : flowShPrn(S, l) === String(code))).length;
+  const none = count('-');
+  if ($('flshPri')) $('flshPri').innerHTML = flowShPriOptions(S, inKind);
+  if ($('flshShow')) $('flshShow').innerHTML = `<option value="">— pick a printer — all (${nf(inKind.length)} lines)</option>`
+    + flowPrinters().map(v => ({ v, n: count(v.code) })).filter(o => o.n || String(o.v.code) === String(S.show))
+      .map(o => `<option value="${esc(o.v.code)}"${String(o.v.code) === String(S.show) ? ' selected' : ''}>${esc(o.v.desc || o.v.name || o.v.code)} (${nf(o.n)})</option>`).join('')
+    + (none || S.show === '-' ? `<option value="-"${S.show === '-' ? ' selected' : ''}>No printer yet (${nf(none)})</option>` : '');
+  $('flshBody').innerHTML = flowShTableHtml(S);
+  const save = $('ptDlgSave');
+  if (save && typeof flowCpCardSave === 'function') save.textContent = S.kind === 'cut' ? 'Make cutting list' : 'Make the challans';
+  $('flshSum').innerHTML = flowShSumHtml(S);
+  $('flshWait').innerHTML = flowShWaitHtml(S);
+  if ($('flshTickN')) $('flshTickN').textContent = S.tick.size ? `${nf(S.tick.size)} ticked` : '';
+  if (typeof ptImgFill === 'function') ptImgFill(flowShShown(S).map(l => obUC(l.x.r.sku)), false, typeof ptImgPatch === 'function' ? ptImgPatch : null);
+}
+/** The list: each order's header (its own tick box), then its lines as row-cards. */
+function flowShTableHtml(S) {
+  const shown = flowShShown(S);
+  if (!shown.length) return `<div class="muted" style="padding:28px;text-align:center">${S.q || S.show || S.pri ? 'No line matches — clear the search, or show all printers and priorities.' : 'No line is waiting.'}</div>`;
+  const pr = flowPrinters(), groups = [];
+  shown.forEach(l => { const k = String(l.x.r.orderNo); const g = groups[groups.length - 1]; if (g && g.k === k) g.ls.push(l); else groups.push({ k, ls: [l] }); });
+  return groups.map(g => {
+    const can = g.ls.filter(l => !flowShWhyNot(S, l)), all = can.length && can.every(l => S.tick.has(l.key));
+    const r = g.ls[0].x.r, pcs = g.ls.reduce((a, l) => a + l.pcs, 0);
+    return `<div class="shc-grp"><input type="checkbox" data-shgrp="${esc(g.k)}"${all ? ' checked' : ''}${can.length ? '' : ' disabled'} title="Tick every line of this order" style="width:18px;height:18px;margin:0">
+        <b>${esc(g.k)}</b><span class="muted">${r.orderDate ? esc(String(r.orderDate).slice(0, 10)) + ' · ' : ''}${nf(g.ls.length)} line${g.ls.length === 1 ? '' : 's'} · ${nf(pcs)} pcs</span></div>`
+      + g.ls.map(l => flowShRowHtml(S, l, pr)).join('');
+  }).join('');
+}
+/** One line: tick, photo, what it is (with tags), printer, pieces, metres. */
+function flowShRowHtml(S, l, pr) {
+  const why = flowShWhyNot(S, l), on = S.tick.has(l.key) && !why, noCloth = !(l.noPrint ? l.metres > 0 : l.perPc > 0), wait = flowShWaits(l), as = flowShAs(S, l), sku = obUC(l.x.r.sku);
+  const tags = [];
+  if (typeof flowPriText === 'function') tags.push([l.priority === 'P1' ? 'b' : l.priority ? 'w' : 'i', flowPriText(l.priority)]);
+  if (noCloth) tags.push(['b', 'No cloth / pc']);
+  if (wait) tags.push(['w', 'Waiting approval']);
+  else if (flowShChanged(S, l)) tags.push(['w', 'Printer changed']);
+  else if (!l.printer && flowShPrn(S, l)) tags.push(['w', 'Printer set here']);
+  else if (!flowShPrn(S, l)) tags.push(['i', l.noPrint ? 'No printing' : 'No printer yet']);
+  if (as.planned) tags.push(['i', `Part: ${nf(as.pcs)} of ${nf(as.planned)}`]);
+  const photo = typeof ptImgSpan === 'function' ? ptImgSpan(sku, 72) : '<span class="muted" style="font-size:11px">—</span>';
+  return `<div class="shc-row${on ? ' on' : ''}${why && why !== 'Pick its printer' ? ' off' : ''}">
+    <input type="checkbox" data-shk="${esc(l.key)}"${on ? ' checked' : ''}${why ? ` disabled title="${esc(why)}"` : ''} aria-label="Send ${esc(sku)}">
+    <div class="shc-ph" data-shzoom="${esc(sku)}" title="Click to see it big">${photo}</div>
+    <div style="min-width:0"><div><span class="shc-sku">${esc(sku)}</span><span class="shc-tags">${tags.map(t => `<span class="shc-tag ${t[0]}">${esc(t[1])}</span>`).join('')}</span></div>
+      <div class="shc-what">${esc(flowChItem(l.x.r))}</div>
+      ${l.print ? `<div class="shc-print">Print: ${flowPrintTxt(l.print)}</div>` : ''}
+      ${why && why !== 'Pick its printer' && !wait ? `<div class="shc-why">${esc(why)}</div>` : ''}</div>
+    <div class="shc-prn">${flowShPrnCell(S, l, pr)}</div>
+    <div>${flowShPcsCell(S, l, noCloth || !!wait || !!l.noPrint)}</div>
+    <div class="shc-m">${noCloth ? '<b>—</b>' : `<b>${nf(as.metres)} m</b><div>${nf(l.perPc)} m / pc</div>`}</div></div>`;
+}
+/** The Printer cell: a drop-down (PPC's printer marked); a change says what it was, and Undo. */
+function flowShPrnCell(S, l, pr) {
+  if (l.noPrint) return '<div style="font-size:12.5px;font-weight:700">No printing</div><div class="sub" style="color:var(--muted)">finished at Cut done</div>';
+  const wait0 = flowShWaits(l);
+  if (!wait0) return l.printer ? `<div style="font-size:12.5px;font-weight:700">${esc(l.printerName || flowShVname(l.printer))}</div><div class="sub" style="color:var(--muted)">set by PPC</div>`
+    : '<div style="font-size:12.5px;font-weight:600;color:var(--bad,#850000)">No printer yet</div><div class="sub" style="color:var(--muted)">PPC sets it first</div>';
+  const wait = wait0;
+  if (wait) return `<div style="font-size:12.5px;font-weight:600">${esc(l.printerName || l.printer || '—')}</div><div class="sub" style="font-weight:600">waits for approval to ${esc(wait.to.name)}</div>`;
+  const cur = flowShPrn(S, l), changed = flowShChanged(S, l), fresh = !l.printer && !!cur;
+  const sel = `<select data-shprn="${esc(l.key)}"${changed || fresh ? ' class="chg"' : ''} aria-label="Printer">`
+    + (l.printer ? '' : `<option value=""${cur ? '' : ' selected'}>— pick the printer —</option>`)
+    + pr.map(v => `<option value="${esc(v.code)}"${String(v.code) === cur ? ' selected' : ''}>${esc(v.desc || v.name || v.code)}${String(v.code) === String(l.printer || '') ? ' (PPC)' : ''}</option>`).join('') + '</select>';
+  const note = changed ? `<div class="sub">was ${esc(l.printerName || l.printer)} · ${flowPrnMay() ? 'changes on confirm' : 'needs approval'} · <a href="#" data-shundo="${esc(l.key)}">Undo</a></div>`
+    : fresh ? `<div class="sub">no printer from PPC · <a href="#" data-shundo="${esc(l.key)}">Undo</a></div>`
+    : !l.printer ? '<div class="sub" style="color:var(--muted)">PPC set no printer</div>' : '';
+  return sel + note;
+}
+/** The pieces: − box + (only down from what PPC planned), "of 45 · 15 stay" once lowered; plain when the line cannot go. */
+function flowShPcsCell(S, l, blocked) {
+  if (blocked) return `<div style="text-align:center;font-weight:700">${nf(l.pcs)} pcs</div>`;
+  const n = flowShPcs(S, l), less = n < l.pcs;
+  return `<div class="shc-qty${less ? ' less' : ''}"><button type="button" data-shstep="${esc(l.key)}|-1" aria-label="One less"${n <= 1 ? ' disabled' : ''}>−</button>`
+    + `<input type="number" data-shq="${esc(l.key)}" value="${n}" min="1" max="${l.pcs}" step="1" title="Send fewer than the ${nf(l.pcs)} planned; the rest stays on PPC" aria-label="Pieces">`
+    + `<button type="button" data-shstep="${esc(l.key)}|1" aria-label="One more"${less ? '' : ' disabled'}>+</button></div>`
+    + (less ? `<div class="shc-of">of ${nf(l.pcs)} · ${nf(l.pcs - n)} stay</div>` : `<div class="shc-of" style="color:var(--muted)">pcs</div>`);
+}
+/** The totals bar: what goes, a chip per printer, the cloth on the shelf, the printer changes and the pieces left for later. */
+function flowShSumHtml(S) {
+  const go = flowShGoing(S), m = flowR2(go.reduce((a, l) => a + l.metres, 0));
+  /* cut pieces go to Cut to size first, so no printer challan is promised for them */
+  const groups = typeof flowCpCardSave === 'function' && go.every(l => flowShKind(l) === 'cut') ? [] : flowShByPrinter(go.filter(l => !l.noPrint));
+  /* cloth already held for a no-printing line is off the free figure, so it is not asked of the shelf twice */
+  const st = flowChStock(S.fabric, flowR2(go.reduce((a, l) => a + (l.noPrint && l.ready ? 0 : l.metres), 0)));
+  const stock = st.free == null ? '<span class="muted" style="font-size:11.5px">RFD on the shelf not known</span>'
+    : st.short > 0.05 ? flowChPill(false, `${nf(st.free)} m on the shelf · ${nf(st.short)} m short`) : flowChPill(true, `${nf(st.free)} m on the shelf · enough`);
+  const changes = S.lines.filter(l => flowShChanged(S, l)).length, stay = go.reduce((a, l) => a + (l.planned ? l.planned - l.pcs : 0), 0);
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center">
+      <span class="shc-tot">${go.length ? `${nf(go.length)} line${go.length === 1 ? '' : 's'} · ${nf(go.reduce((a, l) => a + l.pcs, 0))} pcs · ${nf(m)} m` : 'Nothing ticked yet'}</span>${stock}</div>`
+    + (groups.length ? `<div class="shc-chips" style="margin-top:8px">${groups.map(g => `<span class="shc-chip">→ <b>${esc(g.name)}</b> · ${nf(g.lines.length)} line${g.lines.length === 1 ? '' : 's'} · ${nf(g.pcs)} pcs · ${nf(g.metres)} m</span>`).join('')}</div>`
+      + `<div class="muted" style="font-size:11.5px;margin-top:6px">${groups.length === 1 ? 'One challan' : nf(groups.length) + ' challans, one per printer'} · ${esc(dToday())}</div>` : '')
+    + (changes || stay > 0 ? `<div style="font-size:12px;color:var(--warn-ink,#8A5A12);margin-top:6px">${[changes ? `${nf(changes)} line${changes === 1 ? '' : 's'} change printer — ${flowPrnMay() ? 'the plan moves when you confirm' : 'sent for approval when you confirm'}` : '', stay > 0 ? `${nf(stay)} pcs fewer than planned stay on PPC, to send later` : ''].filter(Boolean).join(' · ')}</div>` : '');
+}
+/** A product photo, big, over everything; a click anywhere closes it. */
+function flowShZoom(sku) {
+  if (typeof document === 'undefined' || typeof ptImgOf !== 'function') return;
+  const u = ptImgOf(sku); if (!u) return;
+  const d = document.createElement('div'); d.className = 'shc-zoom';
+  d.innerHTML = `<img src="${esc(typeof ptImgSrc === 'function' ? ptImgSrc(u, 800) : u)}" alt="${esc(sku)}"><div>${esc(sku)}</div>`;
+  d.addEventListener('click', () => d.remove()); document.body.appendChild(d);
+}
+/* ---- ASKING FOR, AND DECIDING, A CHANGE OF PRINTER (Vishesh, 23 Nov) ---- */
+const flowPrnMay = () => flowMay('flprn');
+/** The request on a line (pt_flowDemand/<line>/printerMove); with a status given, only if it is in that status. */
+function flowPrnReq(key, status) {
+  const r = ((FLOW.dem || {})[key] || {}).printerMove;
+  return r && (!status || r.status === status) ? r : null;
+}
+/** The requests waiting for approval, each with its line; only those of one fabric when a fabric is given. */
+/* A request left "approving" (the approver's browser closed half-way) comes back as waiting after 10 minutes, so it is never lost. */
+const FLOW_PRN_STALE_MS = 10 * 60 * 1000;
+function flowPrnOpen(key) {
+  const r = flowPrnReq(key); if (!r) return null;
+  if (r.status === 'waiting') return r;
+  return r.status === 'approving' && Date.now() - Date.parse(r.claimAt || 0) > FLOW_PRN_STALE_MS ? r : null;
+}
+function flowPrnWaiting(fabric) {
+  const F = fabric == null ? null : flowFabKey(fabric);
+  return flowRows().map(x => ({ key: x.s.key, x, req: flowPrnOpen(x.s.key) }))
+    .filter(w => w.req && (F === null || flowFabKey(((w.x.s.plan || {}).fabric || {}).name) === F));
+}
+/** Writes the request on a line only where it is still `expect` (null = none), so two people cannot decide one request twice.
+ * Returns '' written, 'changed' somebody else got there first, or what went wrong in words. */
+async function flowPrnSet(key, expect, next) {
+  const path = `pt_flowDemand/${key}/printerMove`;
+  try { if (typeof ptCas === 'function') { if (await ptCas(path, expect, next)) return 'changed'; } else await ptPatch({ [path]: next }); } catch (e) { return 'Could not save: ' + (e.message || e); }
+  FLOW.dem = Object.assign({}, FLOW.dem, { [key]: Object.assign({}, (FLOW.dem || {})[key], { printerMove: next }) });
+  return '';
+}
+/** Approve: the plan and its print order move to the asked printer, then the challan to it is made. '' = done (words in .said). */
+async function flowPrnApprove(key) {
+  if (!flowPrnMay()) return 'Only Ravi, or someone with the right "Approve a change of printer", can approve this.';
+  const req = flowPrnOpen(key); if (!req) return 'That request is not waiting any more — press Refresh.';
+  const claim = Object.assign({}, req, { status: 'approving', claimBy: ME.email || '', claimAt: new Date().toISOString() });
+  const lost = await flowPrnSet(key, req, claim);
+  if (lost) return lost === 'changed' ? 'Somebody else has just decided this — press Refresh.' : lost;
+  const er = await flowPrnMove(key, req);
+  if (er) { await flowPrnSet(key, claim, req); return er; }   // nothing moved: it waits again
+  /* asked from "Change printer of ticked": only the printer moves; the cloth goes later, on its own challan */
+  if (req.printerOnly) {
+    const left0 = await flowPrnSet(key, claim, Object.assign({}, claim, { decidedBy: ME.email || '', decidedAt: new Date().toISOString(), status: 'done' }));
+    flowPrnApprove.no = '';
+    flowPrnApprove.said = `${req.sku} moved to ${req.to.name}.${left0 ? ' The request could not be marked done — press Refresh.' : ''}`;
+    return '';
+  }
+  const made = await flowPrnChallan(key, req), decided = { decidedBy: ME.email || '', decidedAt: new Date().toISOString() };
+  if (made.err) { await flowPrnSet(key, claim, Object.assign({}, claim, decided, { status: 'moved' })); return `Printer changed; make the challan from Send to printer. (${made.err})`; }
+  const left = await flowPrnSet(key, claim, Object.assign({}, claim, decided, { status: 'done', challan: made.no }));
+  flowPrnApprove.no = made.no;
+  flowPrnApprove.said = `${req.sku} moved to ${req.to.name}; challan ${made.no} made.${left ? ' The request could not be marked done — press Refresh.' : ''}`;
+  return '';
+}
+/** The printer change itself, through Demand's Change printer; its own questions (the Vendor Order) are still asked. */
+async function flowPrnMove(key, req) {
+  const x = flowRows().find(y => y.s.key === key); if (!x) return 'That line is not here any more — press Refresh.';
+  if (x.s.fabSent > 0) return `${req.sku}: part of its cloth is already given — change the printer from PPC.`;
+  const stuck = flowChangePrinterPlan(key, req.to.code).err; if (stuck) return stuck;
+  return flowChangePrinterSave(key, req.to.code, `approved on the Send to printer card — asked by ${req.by || 'someone'}`);
+}
+/** The challan for one approved line, to its new printer: the pieces and metres asked for, made as the card makes them. */
+async function flowPrnChallan(key, req) {
+  const x = flowRows().find(y => y.s.key === key), v = flowPrinters().find(p => String(p.code) === String(req.to.code));
+  if (!x || !v) return { err: 'the line or the printer is not here' };
+  return flowShMake(v, [Object.assign({}, flowShLine(x), { pcs: req.pcs, metres: req.metres })], '', req.fabric);
+}
+/** Refuse: the line stays with PPC's printer. */
+async function flowPrnRefuse(key, why) {
+  if (!flowPrnMay()) return 'Only Ravi, or someone with the right "Approve a change of printer", can refuse this.';
+  const req = flowPrnOpen(key); if (!req) return 'That request is not waiting any more — press Refresh.';
+  const er = await flowPrnSet(key, req, Object.assign({}, req, { status: 'refused', decidedBy: ME.email || '', decidedAt: new Date().toISOString(), why: why || '' }));
+  return er === 'changed' ? 'Somebody else has just decided this — press Refresh.' : er;
+}
+/** The "Waiting for approval" block under the card: who asked what, with Approve / Refuse for those who may decide. */
+function flowShWaitHtml(S) {
+  const list = flowPrnWaiting(S.fabric), may = flowPrnMay();
+  if (!list.length) return '';
+  return `<div style="margin-top:12px;border:1px solid #f5c26b;background:#fffaeb;border-radius:10px;padding:10px 14px"><div style="font-weight:700;font-size:12.5px;margin-bottom:6px">Waiting for approval — change of printer</div>`
+    + list.map(w => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px;padding:4px 0"><span style="flex:1 1 320px"><b>${esc(w.req.sku)}</b> · ${esc(w.req.orderNo)} · ${esc(w.req.from.name || 'no printer')} → <b>${esc(w.req.to.name)}</b> · ${w.req.printerOnly ? 'printer only, no challan' : `${nf(w.req.pcs)} pcs · ${nf(w.req.metres)} m`} <span class="muted">· asked by ${esc(String(w.req.by || '').split('@')[0] || '—')} ${esc(String(w.req.at || '').slice(0, 10))}</span></span>`
+      + (may ? `<button type="button" class="btn" data-prnok="${esc(w.key)}">Approve</button><button type="button" class="btn ghost" data-prnno="${esc(w.key)}">Refuse</button>` : '') + '</div>').join('') + '</div>';
+}
+
+/** One challan for the lines given, to one printer. Returns { err } when refused, else { no }. */
+async function flowShMake(v, go, note, fabric, extra) {
+  const orders = [...new Set(go.map(l => l.x.r.orderNo))];
+  const ch = { no: '', date: dToday(), orderNo: orders.join(', '), orders, vendor: { code: v.code, name: v.desc || v.name || v.code },
+    note, at: new Date().toISOString(), by: ME.email || '', from: 'Greige Desk inventory',
+    lines: go.map(l => ({ key: l.key, sku: obUC(l.x.r.sku), item: flowChItem(l.x.r), print: l.print,
+      /* the ruffle cloth goes once, on the first challan for the line — never when it has a printer of its own */
+      extras: l.x.s.fabSent > 0 || flowRufflePrinter(l.x.s.plan) ? [] : flowPrintExtras(l.x.r, l.x.s.plan, flowPoRemOf(l.x.r, l.x.s)),
+      fabric: ((l.x.s.plan || {}).fabric || {}).name || fabric, pcs: l.pcs, metres: l.metres })) };
+  const how = Object.assign({ isTest: go.every(l => !!l.x.r.__t), unplanned: go.filter(l => !l.printer).map(l => l.key) }, extra);
+  const err = await flowChallanWrite(ch, v, how);
+  return err ? { err, claimed: how.claimedNo || '' } : { no: ch.no };
+}
+/** Make the challans: checks what is ticked, then always asks first (the Review). Nothing is written until "Yes". */
+async function flowShSave() {
+  const S = FLOW_SH; if (!S) return 'The card was closed — open it again.';
+  const go = flowShGoing(S);
+  if (!go.length) return S.lines.some(l => S.tick.has(l.key)) ? 'The ticked lines cannot go yet — see the note on each.' : 'Tick at least one line.';
+  if (go.some(l => !!l.x.r.__t) && go.some(l => !l.x.r.__t)) return 'A test order and a real one cannot share a challan.';
+  S.note = $('flshNote').value.trim(); S.review = { note: S.note };
+  /* cut pieces are cut first: they go to Cut to size, not to the printer (flow-cutpiece.js) */
+  if (typeof flowCpCardSave === 'function' && go.some(l => flowShKind(l) === 'cut')) return flowCpCardSave(S);
+  /* ASK BEFORE IT GOES (Vishesh, 23 Nov: "when I click on make challan it should give a notification that this order will be sent
+   * to this vendor"): the Review always opens -- what goes to which printer, and which printers change. */
+  setTimeout(flowShReviewOpen, 0);   // the card closes when this returns; the Review opens on the next tick
+  return '';
+}
+/** "Show this change at last": printer by printer, what goes now and what changes printer, before anything is saved. */
+function flowShReviewOpen() {
+  const S = FLOW_SH; if (!S || !S.review) return;
+  const may = flowPrnMay(), go = flowShGoing(S), groups = flowShByPrinter(go);
+  const cell = 'padding:5px 8px;text-align:left', th = h => `<th style="${cell}">${h}</th>`;
+  const pcs = l => `${nf(l.pcs)}${l.planned ? `<div style="font-size:10.5px;color:#b54708">of ${nf(l.planned)} — ${nf(l.planned - l.pcs)} stay on PPC</div>` : ''}`;
+  const tag = l => !flowShChanged(S, l) ? '' : `<div style="font-size:10.5px;color:#b54708;font-weight:600">from ${esc(l.printerName || l.printer)} — ${may ? 'the plan moves first' : 'waits for approval, not on this challan'}</div>`;
+  let sends = 0;
+  const blocks = groups.map(g => {
+    const now = g.lines.filter(l => may || !flowShChanged(S, l)); if (now.length) sends++;
+    return `<div style="margin:6px 0 14px"><div style="font-weight:700;margin-bottom:4px">→ ${esc(g.name)}${now.length ? '' : ' <span class="muted" style="font-weight:400">(no challan — only approvals asked)</span>'}</div>`
+      + `<table class="xl" style="width:100%"><thead><tr>${th('SKU')}${th('Order')}<th>Pcs</th><th>Metres</th></tr></thead><tbody>`
+      + g.lines.map(l => `<tr><td style="${cell}"><b>${esc(obUC(l.x.r.sku))}</b>${tag(l)}</td><td style="${cell}">${esc(l.x.r.orderNo)}</td><td class="num">${pcs(l)}</td><td class="num">${nf(l.metres)}</td></tr>`).join('')
+      + (g.lines.length > 1 ? `<tr><td colspan="2" style="${cell}"><b>Total</b></td><td class="num"><b>${nf(g.pcs)}</b></td><td class="num"><b>${nf(g.metres)}</b></td></tr>` : '') + '</tbody></table></div>';
+  }).join('');
+  const leaves = flowR2(go.filter(l => may || !flowShChanged(S, l)).reduce((a, l) => a + l.metres, 0));
+  ptOpenDialog({
+    title: sends ? `Make ${sends === 1 ? 'this challan' : sends + ' challans'}?` : 'Ask for approval?',
+    subtitle: `${S.fabric} · dated ${dToday()}. Nothing is saved until you press Yes.`, wide: true,
+    html: blocks + (leaves > 0 ? `<div class="muted" style="font-size:12px">${nf(leaves)} m leaves RFD on shelf and shows as in transit until each printer presses "Cloth received" in their portal.</div>` : '')
+      + (!may && go.some(l => flowShChanged(S, l)) ? '<div class="muted" style="font-size:12px;margin-top:6px">A change of printer is approved by Ravi or anyone with \'Approve a change of printer\'. Once approved, the plan and its print order move and its challan is made.</div>' : ''),
+    saveLabel: sends ? (sends === 1 ? 'Yes, make the challan' : `Yes, make ${sends} challans`) : 'Yes, ask for approval', onSave: flowShCommit,
+    alt: { label: 'Go back', run: async () => { setTimeout(() => flowShelfChallanShow(S.fabric, S.after, S), 0); return ''; } },
+  });
+}
+/** Yes: printer by printer -- the changes first (an approver moves the plan; anyone else asks), then one challan for what goes.
+ *  One printer failing does not stop the others; everything done and not done is said (flowShCommit.said). */
+async function flowShCommit() {
+  const S = FLOW_SH; if (!S || !S.review) return 'The card was closed — open it again.';
+  const may = flowPrnMay(), groups = flowShByPrinter(flowShGoing(S)), made = [], asked = [], errs = [];
+  for (const g of groups) {
+    const v = flowShVen(g.code); if (!v) { errs.push(`${g.name}: not a printer in the vendor master any more.`); continue; }
+    const now = [];
+    for (const l of g.lines) {
+      if (!flowShChanged(S, l)) { now.push(l); continue; }
+      if (!may) { asked.push(await flowShAsk(l, v)); continue; }
+      const er = await flowChangePrinterSave(l.key, v.code, 'changed on the Send to printer card');
+      if (er) errs.push(`${obUC(l.x.r.sku)} stays with ${l.printerName || l.printer}: ${er}`); else now.push(l);
+    }
+    if (!now.length) continue;
+    const r = await flowShMake(v, now, S.review.note, S.fabric);
+    if (r.err) { errs.push(`${g.name}: ${r.err}`); continue; }
+    made.push({ no: r.no, to: g.name });
+    const pe = flowChallanPrint(r.no); if (pe) errs.push(pe);
+  }
+  if (!made.length && !asked.length) return errs.join(' ') || 'Nothing was saved.';
+  FLOW_SH = null;
+  const rest = asked.concat(errs).join(' ');
+  flowShCommit.said = made.map(m => `Challan ${m.no} to ${m.to}.`).concat(rest ? [rest] : []).join(' ');
+  if (typeof S.after === 'function') setTimeout(() => S.after(made.map(m => m.no).join(', '), rest), 0);
+  return '';
+}
+/** One waiting request for a line that changes printer; a line that already waits is left as it is. Returns what to say. */
+async function flowShAsk(l, v, printerOnly) {
+  const sku = obUC(l.x.r.sku), open = flowPrnReq(l.key);
+  if (open && open.status === 'waiting') return `${sku} already waits for approval.`;
+  const pl = (l.x.s.plan && l.x.s.plan.printer) || {};
+  const req = { status: 'waiting', to: { code: String(v.code), name: v.desc || v.name || v.code }, from: { code: String(pl.code || ''), name: pl.name || '' }, fabric: ((l.x.s.plan || {}).fabric || {}).name || '',
+    pcs: l.pcs, metres: l.metres, orderNo: l.x.r.orderNo, sku, by: ME.email || '', at: new Date().toISOString() };
+  if (printerOnly) req.printerOnly = true;
+  const er = await flowPrnSet(l.key, open, req);
+  return er === 'changed' ? `${sku} already waits for approval.` : er ? `${sku}: ${er}` : `${sku} waits for approval to ${req.to.name}.`;
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
+  const t = e.target && e.target.closest && e.target.closest('[data-prnok],[data-prnno]'); if (!FLOW_SH || !t) return;
+  const approve = !!t.dataset.prnok, key = t.dataset.prnok || t.dataset.prnno;
+  let why = '';
+  if (!approve) { why = typeof prompt === 'function' ? prompt('Why is this change of printer refused? (the person who asked will see it)', '') : ''; if (why === null) return; }
+  const er = approve ? await flowPrnApprove(key) : await flowPrnRefuse(key, String(why).trim());
+  const S = FLOW_SH; if (!S) return;
+  S.lines = flowShLines(S.fabric);
+  flowShDraw();
+  ptDlgMsg(er || (approve ? flowPrnApprove.said : 'Refused — the line stays with the printer PPC gave it.'), !!er);
+  if (approve && !er && typeof S.after === 'function') setTimeout(() => S.after(flowPrnApprove.no, ''), 0);
+});
+/* the card's own boxes: a tick, a printer on a line, the pieces, the filter -- each only changes the draft */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
+  const t = e.target, S = FLOW_SH; if (!S || !t || !t.closest || !t.closest('#flshShow,#flshPri,[data-shk],[data-shq],[data-shprn],[data-shgrp]')) return;
+  let said = '';
+  if (t.id === 'flshPri') S.pri = t.value;
+  if (t.id === 'flshShow') S.show = t.value;
+  if (t.dataset && t.dataset.shk) { if (t.checked) S.tick.add(t.dataset.shk); else S.tick.delete(t.dataset.shk); }
+  /* an order's header ticks (or unticks) every line of it that can go */
+  if (t.dataset && t.dataset.shgrp) S.lines.filter(l => String(l.x.r.orderNo) === t.dataset.shgrp && !flowShWhyNot(S, l)).forEach(l => { if (t.checked) S.tick.add(l.key); else S.tick.delete(l.key); });
+  if (t.dataset && t.dataset.shq) said = flowShSetPcs(S, t.dataset.shq, t.value);
+  if (t.dataset && t.dataset.shprn) said = flowShSetPrn(S, [t.dataset.shprn], t.value);
+  flowShDraw();
+  if (typeof ptDlgMsg === 'function') ptDlgMsg(said, !!said);
+});
+/* the search narrows the list as it is typed; the box itself is not redrawn, so it keeps the cursor */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('input', e => {
+  const t = e.target; if (!FLOW_SH || !t || t.id !== 'flshQ') return;
+  FLOW_SH.q = t.value; flowShDraw();
+});
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
+  const t = e.target && e.target.closest && e.target.closest('[data-shall],[data-shsetprn],[data-shundo],[data-shstep],[data-shzoom],[data-shkind]'), S = FLOW_SH; if (!S || !t) return;
+  if (t.dataset.shzoom) { flowShZoom(t.dataset.shzoom); return; }
+  /* cut pieces or running cloth: one kind at a time — its lines only, its printers in the list, the other kind's ticks dropped */
+  if (t.dataset.shkind) { S.kind = t.dataset.shkind; S.show = ''; S.lines.forEach(l => { if (flowShKind(l) !== S.kind) S.tick.delete(l.key); }); flowShDraw(); return; }
+  let said = '', bad = false;
+  if (t.dataset.shstep) { const [k, d] = t.dataset.shstep.split('|'), l = S.lines.find(y => y.key === k); if (l) { said = flowShSetPcs(S, k, flowShPcs(S, l) + (+d)); bad = !!said; } }
+  if (t.dataset.shall) flowShTickAll(S, t.dataset.shall === '1');
+  if (t.dataset.shundo) { e.preventDefault(); flowShSetPrn(S, [t.dataset.shundo], ''); }
+  if (t.dataset.shsetprn) {
+    const code = ($('flshSetPrn') || {}).value || '', keys = S.lines.filter(l => S.tick.has(l.key)).map(l => l.key);
+    if (!code) { said = 'Pick the printer beside Apply first.'; bad = true; }
+    else if (!keys.length) { said = 'Tick the lines whose printer should change.'; bad = true; }
+    else { const w = flowShSetPrn(S, keys, code); said = `${nf(keys.length)} line${keys.length === 1 ? '' : 's'} set to ${flowShVname(code)} — saved only when you confirm.` + (w ? ' Left out: ' + w : ''); }
+  }
+  flowShDraw();
+  if (typeof ptDlgMsg === 'function') ptDlgMsg(said, bad);
+});
 
 function flowChallanHtml(ch) {
   let s = {}; try { s = (GPO && GPO.settings) || {}; } catch (e) { s = {}; }

@@ -6,6 +6,9 @@ core/auth.js
 core/nav.js
 core/backend.js
 core/helpers.js
+core/whole-pieces.js
+core/form-memory.js
+core/page-parts.js
 replenishment/replenishment.js
 core/multi-select-filter.js
 replenishment/minutes-of-meeting.js
@@ -34,15 +37,20 @@ masters/master-database.js
 production/job-work.js
 production/attendance.js
 vendors/printing/fabric-catalogue.js
+vendors/printing/cutting-data-look.js
 core/database-auth.js
 core/history.js
+core/line-hold.js
 core/mirror.js
+core/monitor.js
+core/stuck-screen.js
 core/gates.js
 core/delta-sync.js
 core/data-meter.js
 core/pending-badges.js
 core/lookups.js
 core/look-alike-skus.js
+production/reject-reason.js
 production/job-work-entry.js
 production/whatsapp.js
 production/job-work-corrections.js
@@ -72,6 +80,7 @@ flow/flow-core.js
 flow/flow-ppc.js
 flow/flow-demand.js
 flow/flow-challan.js
+flow/flow-cutpiece.js
 flow/flow-test-order.js
 flow/flow-receive.js
 flow/flow-printorder.js
@@ -82,6 +91,7 @@ flow/flow-entries.js
 flow/flow-qcfg.js
 flow/flow-emb.js
 flow/flow-view.js
+flow/flow-cutting-desk.js
 flow/flow-report.js
 flow/greige-desk.js
 dashboard/management-dashboard.js
@@ -108,6 +118,7 @@ orders/reserve.js
 vendors/portal/vendor-portal.js
 vendors/portal/printer-receive.js
 vendors/portal/daily-challan.js
+vendors/portal/printer-cloth.js
 vendors/portal/vendor-sent-excel.js
 vendors/portal/vendor-master.js
 vendors/portal/phone-pin.js
@@ -125,6 +136,7 @@ inventory/fg-receive-excel.js
 inventory/fg-change-remove.js
 inventory/fba-dispatch.js
 inventory/fba-ship-excel.js
+inventory/fba-dispatch-view.js
 orders/delete-requests.js
 inventory/amazon-listing-status.js
 inventory/fg-entry-access.js
@@ -132,6 +144,14 @@ inventory/fg-corrections.js
 inventory/fg-over-order.js
 inventory/fg-external-orders.js
 inventory/fg-scanning.js
+inventory/fg-shop-hold.js
+inventory/fg-store-alloc.js
+inventory/fg-store-newdev.js
+inventory/fg-fba-repeat.js
+inventory/fba-lists.js
+inventory/fba-lists-view.js
+inventory/fba-dispatch-redesign.js
+inventory/fg-tabs.js
 inventory/pack-verify.js
 vendors/printing/printer-allocation.js
 vendors/printing/printer-capacity.js
@@ -148,6 +168,7 @@ vendors/printing/printed-on-what.js
 masters/recipe-bucket.js
 masters/sku-codes.js
 inventory/store.js
+inventory/store-ops.js
 masters/cloth-per-piece.js
 masters/fabric-master.js
 reports/day-by-day-target.js
@@ -159,7 +180,10 @@ shopify/bucket-excel.js
 shopify/returns.js
 shopify/delivery-days.js
 shopify/returns-team.js
+shopify/bucket-team.js
+shopify/shopify-hub-local.js
 shopify/creator-orders.js
+core/access-shadow.js
 replenishment/india-usa-express.js
 @shared/adjustments.js
 @shared/courier-templates.js
@@ -174,7 +198,9 @@ core/mobile.js
 core/meera-bridge.js
 core/access-host.js
 core/access-design.js
+core/access-parts.js
 @meera/config.ts
+@meera/intent.ts
 @meera/legacy/guide-art.ts
 @meera/legacy/guide-tours.ts
 @meera/legacy/guide.ts
@@ -183,4 +209,6 @@ core/access-design.js
 @meera/legacy/guide-fill.ts
 @meera/legacy/guide-walks.ts
 @meera/legacy/guide-ai.ts
+core/r1-roles.js
 core/friendly.js
+core/ppc-one.js

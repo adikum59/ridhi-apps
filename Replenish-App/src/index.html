@@ -1,5 +1,5 @@
 <meta charset="utf-8">
-<title>Ridhi Home &amp; Living</title>
+<title>R-one</title>
 <!-- The Ridhi Home & Living wordmark on a white square, so the tab is recognisable in a strip of
      twenty. White rather than transparent on purpose: dark lettering cut out of nothing disappears
      on a dark tab strip. Served from this site; nothing is fetched from outside. -->
@@ -44,7 +44,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Ridhi">
+<meta name="apple-mobile-web-app-title" content="R-one">
 <style>
 <!--@include styles.css-->
 </style>
@@ -53,7 +53,7 @@
 <div id="loginView" class="login">
   <div class="card">
     <div class="signin">
-      <img src="/wordmark.png" alt="Ridhi Home &amp; Living" width="230" height="94"
+      <img src="/r-one-wordmark.png" alt="R-one" width="230" height="76"
         style="width:230px;height:auto;margin:0 auto 4px">
     </div>
     <div id="loginErr" class="err hide"></div>
@@ -91,10 +91,14 @@
 <div id="appView" class="shell hide">
   <!-- Shown only while the perms read is in flight. Every account sees this, briefly; nobody sees a
        sidebar full of sections they do not have. -->
-  <div id="gateWait">Checking your access…</div>
+  <div id="gateWait"><div class="ptLoading"><img src="/loading-print.svg" alt="" width="132" height="134"><span>Checking your access…</span></div></div>
+  <!-- Over the screen while a Refresh button works (ptBusy, 26 Nov 2026). -->
+  <div id="ptBusyCover" aria-live="polite"><div class="ptLoading"><img src="/loading-print.svg" alt="" width="108" height="110"><span>Refreshing…</span></div></div>
+  <!-- When a read or save has waited 1.5 seconds (core/stuck-screen.js, 26 Nov 2026). -->
+  <div id="ptStuckCover" aria-live="polite"><div class="ptLoading"><img src="/loading-print.svg" alt="" width="108" height="110"><span id="ptStuckWords">Still working…</span></div></div>
   <aside class="side">
     <div class="brand">
-      <span class="brandname">Ridhi<span class="brandsub">Home &amp; Living</span></span>
+      <span class="brandname r1-brand"><img src="/r-one-wordmark.png" alt="R-one"></span>
       <button id="navClose" class="navclose" type="button" aria-label="Hide menu">&#8249;</button>
     </div>
 
@@ -108,7 +112,7 @@
       <a id="tabDash" class="nav" href="#dash">Management dashboard</a>
     </div></div>
 
-    <div class="navwrap"><button class="navgrp" id="grpShopify" type="button" data-grp="shopify" data-tabs="shop,adj,shopify,shopret">
+    <div class="navwrap"><button class="navgrp" id="grpShopify" type="button" data-grp="shopify" data-tabs="shop,adj,shopify,shopret,shopbkt">
       <span class="caret">&#9656;</span> Shopify</button>
     <div class="navsec" id="secShopify">
       <a id="tabShop" class="nav" href="#shop">Shopify Orders</a>
@@ -158,7 +162,7 @@
       </div>
       <div class="mg-col">
         <div class="mg-h">Materials</div>
-        <a id="tabFab" class="nav" href="#fab"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/><path d="M4 6c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span><span class="nav-t">Fabric Inventory</span></a>
+        <a id="tabFab" class="nav" href="#fab"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/><path d="M4 6c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span><span class="nav-t">Store Desk</span></a>
         <a id="tabAcc" class="nav" href="#acc"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7L10.2 17a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/></svg></span><span class="nav-t">Accessories</span></a>
         <a id="tabGdesk" class="nav" href="#gdesk" style="display:none"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/><path d="M7 4v16"/></svg></span><span class="nav-t">Greige Desk</span></a>
       </div>
@@ -418,7 +422,7 @@
         </div>
         <div class="toolbar" style="margin-top:10px;align-items:center">
           <span class="muted" style="font-size:12.5px;flex:0 0 auto">Month target&nbsp;$</span>
-          <input id="tgTotal" type="number" min="0" step="1" inputmode="numeric" style="flex:0 0 150px"
+          <input id="tgTotal" type="number" min="0" step="any" inputmode="numeric" style="flex:0 0 150px"
                  placeholder="whole month">
           <span id="tgTotSum" class="muted" style="font-size:12.5px"></span>
         </div>
@@ -539,7 +543,7 @@
           <input id="shMult" type="number" min="0.5" max="20" step="0.5" value="1"
                  style="flex:0 0 80px" title="Plan for this many times the sales rate — 3 means: sold 100 in 90 days, plan for 300.">
           <input id="shFilter" style="flex:1 1 150px;min-width:0" placeholder="Filter SKU / article">
-          <button id="shOpen" class="hide" title="Open a sales order for the ticked SKUs, each for its Send quantity">Open sales order</button>
+          <button id="shOpen" class="hide" data-part="so.dlg.form" title="Open a sales order for the ticked SKUs, each for its Send quantity">Open sales order</button>
           <button id="shCsv" class="ghost">Export</button>
           <button id="shGo">Refresh</button>
         </div>
@@ -670,28 +674,28 @@
     <div id="paneSo" class="hide">
       <div class="card" style="padding:12px 14px">
         <div class="toolbar">
-          <select id="sxStatus" style="flex:0 0 175px">
+          <select id="sxStatus" data-part="so.flt.status" style="flex:0 0 175px">
             <option value="">Any status</option>
             <option value="draft">Draft</option>
             <option value="submitted">Awaiting approval</option>
             <option value="returned">Returned to buyer</option>
             <option value="approved">Approved</option>
           </select>
-          <select id="sxChan" style="flex:0 0 175px" title="Which sales channel the order came from"><option value="">All channels</option></select>
-          <select id="sxMode" style="flex:0 0 140px" title="How an Amazon order ships — AIR or SEA (the end of its number)"><option value="">AIR or SEA</option><option value="AIR">AIR</option><option value="SEA">SEA</option></select>
-          <input id="sxSMonth" type="month" style="flex:0 0 160px" title="Sale month — the month the order is meant to sell in">
-          <input id="sxQ" placeholder="Search order / buyer / channel / SKU" style="flex:1 1 220px;min-width:0">
-          <span class="muted" style="font-size:12.5px;flex:0 0 auto">Ordered</span>
-          <input id="sxD1" type="date" style="flex:0 0 150px" title="Order date from">
-          <input id="sxD2" type="date" style="flex:0 0 150px" title="Order date to">
-          <button id="sxClear" class="ghost">Clear</button>
-          <button id="sxNew">+ New sales order</button>
-          <button id="sxDelReqs" class="ghost hide">Deletion requests</button>
-          <button id="sxExport" class="ghost">Export</button>
-          <button id="sxQtyTpl" class="ghost hide" title="Every approved line on the screen, with what has been made against it, ready to edit.">Qty sheet</button>
-          <button id="sxQtyImp" class="ghost hide" title="Read a filled quantity sheet back. You are shown what it would do before anything is written.">Qty import</button>
+          <select id="sxChan" data-part="so.flt.channel" style="flex:0 0 175px" title="Which sales channel the order came from"><option value="">All channels</option></select>
+          <select id="sxMode" data-part="so.flt.shipMode" style="flex:0 0 140px" title="How an Amazon order ships — AIR or SEA (the end of its number)"><option value="">AIR or SEA</option><option value="AIR">AIR</option><option value="SEA">SEA</option></select>
+          <input id="sxSMonth" data-part="so.flt.saleMonth" type="month" style="flex:0 0 160px" title="Sale month — the month the order is meant to sell in">
+          <input id="sxQ" data-part="so.flt.search" placeholder="Search order / buyer / channel / SKU" style="flex:1 1 220px;min-width:0">
+          <span class="muted" data-part="so.flt.dates" style="font-size:12.5px;flex:0 0 auto">Ordered</span>
+          <input id="sxD1" data-part="so.flt.dates" type="date" style="flex:0 0 150px" title="Order date from">
+          <input id="sxD2" data-part="so.flt.dates" type="date" style="flex:0 0 150px" title="Order date to">
+          <button id="sxClear" data-part="so.btn.clear" class="ghost">Clear</button>
+          <button id="sxNew" data-part="so.btn.new">+ New sales order</button>
+          <button id="sxDelReqs" data-part="so.btn.delReqs" class="ghost hide">Deletion requests</button>
+          <button id="sxExport" data-part="so.btn.export" class="ghost">Export</button>
+          <button id="sxQtyTpl" data-part="so.btn.qtySheet" class="ghost hide" title="Every approved line on the screen, with what has been made against it, ready to edit.">Qty sheet</button>
+          <button id="sxQtyImp" data-part="so.btn.qtyImport" class="ghost hide" title="Read a filled quantity sheet back. You are shown what it would do before anything is written.">Qty import</button>
           <input id="sxQtyFile" type="file" accept=".xlsx,.csv,text/csv" style="display:none">
-          <button id="sxGo">Refresh</button>
+          <button id="sxGo" data-part="so.btn.refresh">Refresh</button>
         </div>
         <div id="sxMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
         <div id="sxBack"></div>
@@ -940,11 +944,19 @@
 
     <!-- ============ FINISHED GOODS ============ -->
     <div id="paneFgi" class="hide">
+      <!-- The new page (switch fgTabs, inventory/fg-tabs.js). All of these stay hidden on the old page. -->
+      <div id="fgtSwitch" class="fgt-switch hide" role="group" aria-label="Which Finished Goods page">
+        <button type="button" class="ghost" data-fgtpage="0">Old page</button>
+        <button type="button" class="ghost" data-fgtpage="1">New page</button>
+      </div>
+      <div id="fgtBar" class="fgt-tabs hide" role="tablist" aria-label="Finished Goods jobs"></div>
       <div class="card" style="padding:12px 14px">
+        <div id="fgtViews" class="fgt-views hide"></div>
         <div class="toolbar">
           <select id="fgView" style="flex:0 0 210px">
             <option value="stock">India Store</option>
-            <option value="pending">Waiting to be counted in</option>
+            <option value="fbarep" id="fapOpt" hidden disabled>Repeat FBA requests</option>
+            <option value="pending" id="fgPendOpt">Waiting to be counted in</option>
             <option value="alerts">Needs listing on Amazon</option>
             <option value="corr">Correction requests</option>
             <option value="over">Received more than ordered</option>
@@ -972,6 +984,11 @@
             <option value="inactive">Listed · inactive</option>
             <option value="not">Not listed</option>
           </select>
+          <select id="fgaView" class="hide" style="flex:0 0 150px" aria-label="FBA need shown" title="Which account's FBA need the list shows. A save is always checked against both.">
+            <option value="">FBA: SP + CPC</option>
+            <option value="SP">FBA: SP</option>
+            <option value="CPC">FBA: CPC</option>
+          </select>
           <input id="fgQ" placeholder="Search SKU / colour / size / tag" style="flex:1 1 160px;min-width:0">
           <input id="fgD1" type="date" class="hide" style="flex:0 0 140px" title="Movements from">
           <input id="fgD2" type="date" class="hide" style="flex:0 0 140px" title="Movements to">
@@ -981,6 +998,7 @@
           <button id="fgDelPicked" class="ghost hide" style="color:var(--bad)">Delete ticked</button>
           <button id="fgScan">Scan in / out</button>
           <button id="fgPack" class="hide" title="Scan pieces against Order Console orders or an Amazon shipment plan; a wrong article is blocked; Finish writes the Send to FBA rows and the packing list from the same scans">Pack &amp; verify</button>
+          <button id="fgFbaList" class="hide" title="Make a list of the ticked SKUs for one FBA account and lane — packed and shipped on FBA Dispatch">Make FBA list</button>
           <button id="fgEntry">+ Stock entry</button>
           <!-- Receive / Issue from Excel taken off (Ravi, 2026-09-29: "excel se remove kro bas excel me export kar pay"). -->
           <button id="fgOpening" class="ghost">Opening stock</button>
@@ -993,12 +1011,17 @@
         <div id="fgAlerts" class="fg-alerts">
           <button type="button" id="fgiLstBadge" class="navbadge hide" data-fgview="alerts" data-what="not on Amazon" title="SKUs received into Finished Goods that Amazon does not list — open the list"></button>
           <button type="button" id="fgiCorrBadge" class="navbadge hide" data-fgview="corr" data-what="to approve" title="Correction requests waiting for approval — open them" style="background:#b45309"></button>
+          <button type="button" id="fapBadge" class="navbadge hide" data-fgview="fbarep" data-what="repeat FBA" title="Repeat FBA requests — open them" style="background:#0369a1"></button>
           <button type="button" id="fgiOverBadge" class="navbadge hide" data-fgview="over" data-what="over order" title="Receipts with more pieces than the order, not yet reviewed — open them" style="background:#7c3aed"></button>
         </div>
         <div id="fgMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
         <div id="fgKpis" class="kpis" style="margin-top:10px"></div>
+        <div id="fgtTiles" class="fgt-tiles hide"></div>
       </div>
-      <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fgTable"></table></div>
+      <div class="fgt-split">
+        <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fgTable"></table></div>
+        <aside id="fgtPanel" class="card fgt-panel hide" aria-label="Article"></aside>
+      </div>
     </div>
 
     <!-- ============ PRINTER ALLOCATION ============ -->
@@ -1044,6 +1067,10 @@
     <div id="paneFba" class="hide">
       <div class="card" style="padding:12px 14px">
         <div class="toolbar">
+          <select id="fbvView" class="hide" style="flex:0 0 180px" aria-label="View">
+            <option value="article">By article</option>
+            <option value="dispatch">Every dispatch</option>
+          </select>
           <select id="fbaStatus" style="flex:0 0 230px">
             <option value="todo">To do — waiting or accepted</option>
             <option value="waiting">Waiting to be accepted</option>
@@ -1053,9 +1080,20 @@
             <option value="sheet">From the Ready Goods sheet</option>
             <option value="">Everything sent to FBA</option>
           </select>
+          <select id="fbvBrand" class="hide" style="flex:0 0 130px" aria-label="Brand"><option value="">All brands</option></select>
+          <select id="fbvAccount" class="hide" style="flex:0 0 150px" aria-label="FBA account">
+            <option value="">FBA: SP + CPC</option>
+            <option value="SP">FBA: SP</option>
+            <option value="CPC">FBA: CPC</option>
+            <option value="none">FBA: not named</option>
+          </select>
           <input id="fbaQ" placeholder="Search SKU / shipment / colour / size" style="flex:1 1 180px;min-width:0">
           <input id="fbaD1" type="date" style="flex:0 0 140px" title="Sent from">
           <input id="fbaD2" type="date" style="flex:0 0 140px" title="Sent to">
+          <span id="fbaBreak" class="fbr-break hide"></span>
+          <button id="fbaAcceptAll" class="hide" title="Accept every waiting dispatch the filters above leave, not only the lines drawn">Accept all waiting</button>
+          <details id="fbrMore" class="fbr-more hide"><summary><span id="fbrMoreLabel">More</span></summary><div id="fbrMoreBody" class="fbr-more-body"></div></details>
+          <button id="fbaPackBtn" class="hide" title="Pack an FBA list">Pack a list</button>
           <button id="fbaAccept" disabled>Accept ticked</button>
           <button id="fbaShip" class="ghost" disabled>Ship ticked</button>
           <button id="fbaShipXl" class="ghost hide" title="Upload the shipment's contents from Seller Central (or our template) — each SKU is matched to its open dispatches and marked shipped with the shipment id">Ship from Excel</button>
@@ -1064,9 +1102,11 @@
           <button id="fbaExport" class="ghost">Export</button>
           <button id="fbaGo" class="ghost">Refresh</button>
         </div>
+        <div id="fbvAges" class="hide" style="margin-top:10px;font-size:12.5px"></div>
         <div id="fbaMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
         <div id="fbaKpis" class="kpis" style="margin-top:10px"></div>
       </div>
+      <div id="fbaLists" class="card hide" style="margin-top:12px;padding:12px 14px"></div>
       <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbaTable"></table></div>
     </div>
 
@@ -1248,7 +1288,8 @@
 
     <!-- ============ FABRIC INVENTORY ============ -->
     <div id="paneFab" class="hide">
-      <div class="card" style="padding:12px 14px">
+      <div id="stTabs" class="st-tabs" role="group" aria-label="Store"></div>
+      <div class="card" id="stToolCard" style="padding:12px 14px">
         <div class="toolbar">
           <select id="fbView" style="flex:0 0 200px">
             <option value="flow">Fabric flow</option>
@@ -1290,7 +1331,9 @@
         <div id="fbMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
         <div id="fbKpis" class="kpis" style="margin-top:10px"></div>
       </div>
-      <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbTable"></table></div>
+      <div class="card xlwrap" id="stTableCard" style="margin-top:12px"><table class="xl" id="fbTable"></table></div>
+      <div id="soWrap" class="hide" style="margin-top:12px"></div>
+      <div id="stJwHost" class="hide" style="margin-top:12px"></div>
     </div>
 
     <!-- ============ FINANCE & HR ============ -->
@@ -1483,9 +1526,9 @@
           <div class="seg">
             <select id="qcView" style="flex:0 0 190px">
               <option value="inbox">Waiting for QC</option>
+              <option value="passed">QC passed</option>
               <option value="dept">Spotting &amp; touching</option>
               <option value="ledger">QC ledger (day-wise)</option>
-              <option value="checks">Checks</option>
               <option value="issue">Issued for alteration</option>
               <option value="ret">Received back from alteration</option>
             </select>
@@ -1527,6 +1570,8 @@
               <input id="qcwChecked" type="number" min="1" step="1" placeholder="Checked" style="flex:0 0 110px">
               <input id="qcwAlt" type="number" min="0" step="1" placeholder="For alteration" style="flex:0 0 135px">
               <input id="qcwRej" type="number" min="0" step="1" placeholder="Rejected" style="flex:0 0 110px">
+              <select id="qcwWhy" class="hide" aria-label="Why rejected" style="flex:0 0 200px"></select>
+              <input id="qcwNote" class="hide" aria-label="Reason note" placeholder="Reason note (for Other)" style="flex:0 0 200px">
               <input id="qcwOk" placeholder="OK" readonly title="Checked minus alteration and rejected"
                      style="flex:0 0 90px;background:var(--hover,#f1f5f9);color:var(--muted)">
               <input id="qcwRemarks" placeholder="Remarks (optional)" style="flex:1 1 140px;min-width:0">
@@ -1566,6 +1611,8 @@
               <input id="qcrPcs" type="number" min="1" step="1" placeholder="Received" style="flex:0 0 110px">
               <input id="qcrOk" type="number" min="0" step="1" placeholder="Mended" title="Pieces that pass now" style="flex:0 0 110px">
               <input id="qcrRej" type="number" min="0" step="1" placeholder="Still wrong" style="flex:0 0 120px">
+              <select id="qcrWhy" class="hide" aria-label="Why still wrong" style="flex:0 0 200px"></select>
+              <input id="qcrNote" class="hide" aria-label="Reason note" placeholder="Reason note (for Other)" style="flex:0 0 200px">
               <input id="qcrRemarks" placeholder="Remarks (optional)" style="flex:1 1 140px;min-width:0">
               <button id="qcrSave" style="flex:0 0 130px">Receive</button>
             </div>
@@ -1907,6 +1954,9 @@
             <input id="cwWasteW" type="number" min="0" step="0.25" placeholder="Waste width (in)" style="flex:0 0 150px"
                    title="How wide the leftover piece is, in inches. Leave it blank if nobody measured.">
             <input id="cwDate" type="date" style="flex:0 0 160px" title="Cutting date">
+            <!-- CUT BY (Ravi, 25 Nov): the person signed in, filled in by itself and not to be changed. -->
+            <input id="cwBy" readonly placeholder="Cut by" style="flex:0 0 150px;background:var(--hover,#f1f5f9);color:var(--muted)"
+                   title="Cut by — the person signed in. It is saved with the entry and cannot be changed here.">
             <input id="cwRemarks" placeholder="Remarks (optional)" style="flex:1 1 160px;min-width:0">
             <button id="cwSave" style="flex:0 0 120px">Save entry</button>
           </div>
@@ -1942,6 +1992,7 @@
       </div>
       <!-- THE RETURNS TEAM (15 Oct, shopify/returns-team.js): returns & replacements, delivery days, FBA stock by SKU — nothing else. -->
       <div id="soRetPanel" class="hide"></div>
+      <div id="soBktPanel" class="hide"></div>
       <div class="toolbar so-find">
         <input id="soFrom" type="date" style="flex:0 0 150px">
         <span class="muted" style="font-size:13px">to</span>
@@ -2021,6 +2072,8 @@
       </div>
       <div id="soLanes" class="so-lanes"></div>
       <div id="soMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
+      <!-- Test website only: from which copy the pieces held for website orders were counted, or why they were not. -->
+      <div id="soHoldMsg" class="muted" style="margin-top:4px;font-size:12.5px"></div>
       <div id="soPickMsg" class="muted" style="margin-top:4px;font-size:12px"></div>
       <!-- Today and yesterday, in the STORE's day. Cancelled orders are left out of all of it. -->
       <div id="soToday" style="margin-top:10px;display:flex;gap:22px;flex-wrap:wrap;font-size:13px"></div>
@@ -2329,6 +2382,8 @@
         <label>Issue pieces<input id="bdmIssue" type="number" min="1" step="1"></label>
         <label>Received pieces (total so far)<input id="bdmRecv" type="number" min="0" step="1"></label>
         <label>Rejection pieces<input id="bdmRej" type="number" min="0" step="1"></label>
+        <label class="hide">Why rejected<select id="bdmWhy"></select></label>
+        <label class="hide">Reason note (needed for "Other")<input id="bdmNote"></label>
         <label style="grid-column:1/-1">Remarks<input id="bdmRemarks"></label>
       </div>
 
@@ -2553,8 +2608,8 @@
       <tbody id="pmLines"></tbody></table>
     <div class="row" style="gap:8px;margin-top:6px">
       <input id="pmAddSku" placeholder="Add SKU" style="flex:2">
-      <input id="pmAddAir" type="number" placeholder="Air qty" style="flex:0 0 90px">
-      <input id="pmAddSea" type="number" placeholder="Sea qty" style="flex:0 0 90px">
+      <input id="pmAddAir" type="number" step="1" placeholder="Air qty" style="flex:0 0 90px">
+      <input id="pmAddSea" type="number" step="1" placeholder="Sea qty" style="flex:0 0 90px">
       <button id="pmAddLine" class="ghost" style="flex:0 0 80px">Add</button>
     </div>
     <label style="margin-top:12px">Note</label>

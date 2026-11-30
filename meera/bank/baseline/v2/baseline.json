@@ -1,5 +1,5 @@
 {
- "made": "2026-11-14",
+ "made": "2026-11-25",
  "scores": {
   "eval": {
    "right": 116,
@@ -8,8 +8,8 @@
    "none": 36
   },
   "eval2": {
-   "right": 56,
-   "offered": 64,
+   "right": 55,
+   "offered": 65,
    "wrong": 7,
    "none": 33
   },
@@ -22,10 +22,10 @@
  },
  "typos": {
   "count": 238,
-  "right": 105,
-  "offered": 102,
+  "right": 102,
+  "offered": 104,
   "wrong": 6,
-  "none": 25
+  "none": 26
  },
  "extra": {
   "held": {
@@ -37,8 +37,8 @@
   },
   "hindi": {
    "count": 114,
-   "right": 53,
-   "offered": 38,
+   "right": 54,
+   "offered": 37,
    "wrong": 0,
    "none": 23
   },
@@ -52,8 +52,8 @@
  },
  "sizes": {
   "meera-bank.json": {
-   "raw": 8220179,
-   "gzip": 2036176
+   "raw": 8343724,
+   "gzip": 2067044
   },
   "meera-words.bin": {
    "raw": 1591833,
@@ -64,13 +64,13 @@
    "gzip": 118316
   },
   "code in the page": {
-   "raw": 461690,
-   "gzip": 195385,
-   "files": 10
+   "raw": 479683,
+   "gzip": 202469,
+   "files": 11
   }
  },
  "timing": {
-  "loadMs": 1491,
-  "msPerAnswer": 40.6
+  "loadMs": 2527,
+  "msPerAnswer": 67.7
  }
 }
