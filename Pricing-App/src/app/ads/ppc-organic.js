@@ -30,8 +30,7 @@ const W_POLL_MS = 15000;
 const W_POLL_MAX = 40;
 const W_ADS_LOOKBACK = 95;   // Amazon keeps Sponsored Products data about this long. Not a choice.
 
-// rows[asin] = { brand, weeks: { '2026-05-10': { u, rev, spend, adSales, clicks, adOrders, sessions, pv, bbv } } }
-// (bbv: page views that had the Buy Box — from 12 Nov, see wNightly)
+// rows[asin] = { brand, weeks: { '2026-05-10': { u, rev, spend, adSales, clicks, adOrders, sessions, pv } } }
 // `nAt` records which nightly cache each shape was last merged from, by that cache's own stamp.
 // See wNightly: a cache is folded in ONCE, so a manual Refresh is not undone by re-merging the same
 // night's figures over the top of it the next time somebody opens the tab.
@@ -324,11 +323,6 @@ async function wNightly() {
           const c = row.weeks[wk] || (row.weeks[wk] = {});
           c.sessions = v[0] || 0;
           c.pv = v[1] || 0;
-          /* BUY BOX (12 Nov): v[2] = page views that had the Buy Box (Amazon's buyBoxPercentage × page views), kept by
-           * the nightly from the same traffic report. Stored as a COUNT, not a %, so sizes and weeks simply add up;
-           * the % is worked out from the totals. Absent on weeks collected before the change = not known, never 0. */
-          if (v[2] != null) c.bbv = v[2];
-          else delete c.bbv;
           WEEKLY.doneWeeks[b + '|' + wk] = 1;
           changed = true;
         });
@@ -606,8 +600,6 @@ async function weeklyRefresh() {
               const cell = row.weeks[wk] || (row.weeks[wk] = {});
               cell.sessions = (cell.sessions || 0) + (v[0] || 0);
               cell.pv = (cell.pv || 0) + (v[1] || 0);
-              // [4] = page views with the Buy Box (trafficFetch_), when the backend sends it
-              if (v[4] != null) cell.bbv = (cell.bbv || 0) + v[4];
             });
           }
           // Marked done even when Amazon had nothing: an empty week is an answer, and re-asking it
@@ -761,13 +753,8 @@ const W_METRIC = {
 // into a linear search inside a nested loop.
 let W_TITLES = null, W_PARENT = null;
 // Build asin → title and asin → parent from both brands' Listing Health rows, once.
-// Rebuilt whenever Listing Health's rows are replaced (13 Nov): built once for good, a lookup made before the
-// snapshot had loaded left every ASIN as its own parent for the rest of the session.
-let W_LOOK_SRC = null;
 function wBuildLookups() {
-  const src = [HEALTH.SP?.rows, HEALTH.CPC?.rows];
-  if (W_TITLES && W_LOOK_SRC && W_LOOK_SRC[0] === src[0] && W_LOOK_SRC[1] === src[1]) return;
-  W_LOOK_SRC = src;
+  if (W_TITLES) return;
   W_TITLES = {};
   W_PARENT = {};
   ['SP', 'CPC'].forEach(b => (HEALTH[b]?.rows || []).forEach(r => {
@@ -775,9 +762,7 @@ function wBuildLookups() {
     if (!a) return;
     if (!W_TITLES[a] && r.title) W_TITLES[a] = r.title;
     const p = String(r.parent || '').trim().toUpperCase();
-    // An ASIN can have several SKU rows; a row that names a parent wins over one that does not.
-    if (p && (!W_PARENT[a] || W_PARENT[a] === a)) W_PARENT[a] = p;
-    else if (!W_PARENT[a]) W_PARENT[a] = a;      // no parent recorded → it IS its own parent
+    if (!W_PARENT[a]) W_PARENT[a] = p || a;      // no parent recorded → it IS its own parent
   }));
 }
 // An ASIN's title from Listing Health, or ''.
@@ -821,36 +806,10 @@ function wRenderCheck() {
   });
 }
 
-/* UNASSIGNED ROWS (22 Nov 2026). A row whose brand was never recorded (saved before every write set one) is counted in "All" and in
- * neither Ridhi nor CPC. Listed here with its ad spend over the weeks on show, so a brand total that looks short can be explained —
- * nothing is moved and no number changes. Numbers Check (sales/sales-check.js) uses the same rows. */
-// The rows with no brand and their totals over some weeks: { rows: [{ asin, spend, rev }], spend, rev }.
-function wUnassigned(weeks) {
-  const rows = Object.entries(WEEKLY.rows).filter(([, r]) => !r.brand).map(([asin, r]) => ({
-    asin,
-    spend: Math.round(weeks.reduce((s, w) => s + (((r.weeks || {})[w] || {}).spend || 0), 0) * 100) / 100,
-    rev: Math.round(weeks.reduce((s, w) => s + (((r.weeks || {})[w] || {}).rev || 0), 0) * 100) / 100,
-  })).sort((a, b) => b.spend - a.spend || b.rev - a.rev);
-  return { rows, spend: Math.round(rows.reduce((s, r) => s + r.spend, 0) * 100) / 100, rev: Math.round(rows.reduce((s, r) => s + r.rev, 0) * 100) / 100 };
-}
-// Fill (or hide) the note above the grid: how many rows have no brand, their ad spend and sales in the weeks shown, and their ASINs.
-function wRenderUnassigned(weeks) {
-  const el = $('wUnassigned');
-  if (!el) return;
-  const u = wUnassigned(weeks);
-  el.classList.toggle('hide', !u.rows.length);
-  if (!u.rows.length) { el.innerHTML = ''; return; }
-  const esc = s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-  const money = v => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  el.innerHTML = `<b>${u.rows.length} ASIN${u.rows.length === 1 ? '' : 's'} with no brand (Unassigned)</b> — ${money(u.spend)} ad spend and ${money(u.rev)} sales in the weeks shown.`
-    + ' They are in "All" but in neither Ridhi nor CPC. '
-    + `<span class="muted">${u.rows.map(r => esc(r.asin) + (r.spend ? ' (' + money(r.spend) + ')' : '')).join(', ')}</span>`;
-}
-
 // Cells add up field by field. Only the four STORED figures are summed here — every ratio is worked
 // out afterwards from the parent's totals, because averaging children's percentages would weight a
 // child that sold twice the same as one that sold two thousand.
-const W_SUM_FIELDS = ['u', 'rev', 'spend', 'adSales', 'clicks', 'adOrders', 'sessions', 'pv', 'bbv'];
+const W_SUM_FIELDS = ['u', 'rev', 'spend', 'adSales', 'clicks', 'adOrders', 'sessions', 'pv'];
 // Add one cell's stored figures into another (money rounded to cents); a missing field stays missing.
 function wAddCell(into, from) {
   W_SUM_FIELDS.forEach(f => {
@@ -994,9 +953,7 @@ function renderWeekly() {
       ? (tot == null ? '<span class="muted">—</span>' : `${Math.round(tot)}% / ${Math.round(100 - tot)}%`)
       : fmt(tot);
 
-    // A row with no brand (an old saved row: nothing writes one any more) — tagged, so it is not taken for Ridhi or CPC.
-    const unas = !r.brand ? ' <span class="w-unas" title="No brand: counted in All, in neither Ridhi nor CPC">Unassigned</span>' : '';
-    return `<tr><td class="frz" style="font-family:ui-monospace,monospace">${esc(r.asin)}${unas}</td>`
+    return `<tr><td class="frz" style="font-family:ui-monospace,monospace">${esc(r.asin)}</td>`
       + `<td class="frz2" title="${esc(r.title)}">${esc(r.title.slice(0, 34)) || '<span class="muted">—</span>'}</td>`
       + (byParent ? `<td class="num"><span class="muted">${r.kids}</span></td>` : '')
       + `<td class="num" style="font-weight:700">${totTxt}</td>${cells}</tr>`;
@@ -1007,7 +964,6 @@ function renderWeekly() {
     + '</tbody>';
 
   // --- the rest of the tab ---
-  wRenderUnassigned(weeks);
   renderWeeklyKpis(rows, weeks);
   renderWeeklyRange();
   renderWeeklyAlerts(rows, weeks);

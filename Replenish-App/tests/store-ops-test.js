@@ -154,11 +154,11 @@ const mkG = (win, ls, cut) => {
   vm.createContext(g); vm.runInContext(gsrc + ';this.G = { ST_CUTOVER_DAY, stCutHeld, stCutHeldMap, stAccQty, stAccKey };', g); return g;
 };
 t(!/stGateOn|stGateFrom|storeAcceptGate|storeAcceptFrom|ST_GATE_FROM_DEFAULT/.test(st + src), 'no ON/OFF switch, no browser override, no live-OFF default: one method');
-t(mkG({}).G.ST_CUTOVER_DAY === '2026-11-29' && /BEFORE THIS GOES TO main/.test(st), 'one cutover day constant, with the warning to set the live go-live day');
+t(mkG({}).G.ST_CUTOVER_DAY === '2026-12-01' && /BEFORE THIS GOES TO main/.test(st), 'one cutover day constant, with the warning to set the live go-live day');
 t(['flow/RFD-1/r.1/k#2', 'cut/c1', 'a b'].every(k => mkG({}).G.stAccKey(k) === A.soKey(k)), 'the store and the window build the same record key');
 t(mkG({}).G.stAccQty({ accepted: 40, counted: 99 }) === 40 && mkG({}).G.stAccQty({ counted: 99 }) === 99 && mkG({}).G.stAccQty(null) === 0, 'accepted quantity of a record (old records have counted)');
-const cuts = [{ id: 'c1', orderNo: 'AMZ-1', sku: 'rpc1', pieces: 100, addedAt: '2026-11-30T09:00:00Z' }, { id: 'c2', orderNo: 'AMZ-1', sku: 'RPC1', pieces: 50, addedAt: '2026-11-20T09:00:00Z' },
-  { id: 'c3', orderNo: 'TEST-1', sku: 'RPC1', pieces: 9, addedAt: '2026-11-30T09:00:00Z' }];
+const cuts = [{ id: 'c1', orderNo: 'AMZ-1', sku: 'rpc1', pieces: 100, addedAt: '2026-12-02T09:00:00Z' }, { id: 'c2', orderNo: 'AMZ-1', sku: 'RPC1', pieces: 50, addedAt: '2026-11-20T09:00:00Z' },
+  { id: 'c3', orderNo: 'TEST-1', sku: 'RPC1', pieces: 9, addedAt: '2026-12-02T09:00:00Z' }];
 const G1 = mkG({}, null, cuts);
 t(Object.keys(G1.G.stCutHeldMap()).length === 0, 'held cutting is empty until the acceptances are read');
 vm.runInContext('ST_ACC = {}', G1);
@@ -256,8 +256,8 @@ t(['Accept', 'Part', 'Return'].every(w => src.includes("'" + w + "'")) && !src.i
   const cutS = (x, from, to) => { const a = x.indexOf(from), b = x.indexOf(to, a); assert(a >= 0 && b > a, 'missing ' + from); return x.slice(a, b); };
   const jw = fs.readFileSync(__dirname + '/../src/app/production/job-work-entry.js', 'utf8').replace(/\r\n/g, '\n');
   const PT2 = { cut: [
-    { id: '-NrufA1', orderNo: 'AMZ-1', sku: 'RPCRU327-1818', pieces: 248, addedAt: '2026-11-30T09:00:00Z', articleSubtype: 'Ruffle Pillow Cover' },
-    { id: '-NpipB2', orderNo: 'AMZ-2', sku: 'PPCZ-1818-24', pieces: 100, addedAt: '2026-11-30T09:10:00Z', articleSubtype: 'Piping Pillow Cover' }] };
+    { id: '-NrufA1', orderNo: 'AMZ-1', sku: 'RPCRU327-1818', pieces: 248, addedAt: '2026-12-02T09:00:00Z', articleSubtype: 'Ruffle Pillow Cover' },
+    { id: '-NpipB2', orderNo: 'AMZ-2', sku: 'PPCZ-1818-24', pieces: 100, addedAt: '2026-12-02T09:10:00Z', articleSubtype: 'Piping Pillow Cover' }] };
   let disk = {}, reads = 0;
   const g = { PT: PT2, console, obUC: x => String(x || '').trim().toUpperCase(), ptIsoDate: a => (String(a || '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0],
     ptGet: async () => { reads++; return disk; }, obLines: () => PT2.cut.map(c => ({ orderNo: c.orderNo, sku: c.sku })), obIsLegacy: () => false, obOrderedQty: () => 300, obIssueOfOrder: () => 0, obIssueOfCut: () => 0,

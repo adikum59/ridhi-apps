@@ -21,21 +21,11 @@
 /* ================= PLACEMENT =================
  * Where the ad was shown — top of search, rest of search, product page, off Amazon — day by day.
  *
- * SPEND WITH NO ORDERS (one name on every part of the page, 22 Nov review — it was "spend misallocation", "bought nothing",
- * "spend, nothing back" and "wasted spend") is ours, not Amazon's: money spent on clicks that produced no order at all.
+ * SPEND MISALLOCATION is ours, not Amazon's: money spent on clicks that produced no order at all.
  * It is counted per CAMPAIGN × PLACEMENT over the whole window, never per day, because ad sales are
  * attributed to the CLICK date and keep collecting orders for about a month. Counted daily, most
- * recent spend would look like it had no orders and the figure would improve on its own as the data matured.
- *
- * TWO WINDOWS, ON PURPOSE (22 Nov review). The top cards and the decisions (placement-decide.js) read the Ads backend's
- * settled 7-day report (days 8–37, 7-day sales); the chart and the two tables under it read the nightly placement report
- * (the last 30 days, 30-day sales). Each part says its window (PLC_WIN, plxWinTxt) and the line between the halves says the
- * totals differ; the two are never merged.
+ * recent spend would look wasted and the figure would improve on its own as the data matured.
  */
-// The lower half's window, in its headings and column tips.
-const PLC_WIN = 'Last 30 days · 30-day sales';
-// The one name for spend on clicks that produced no order at all.
-const PLC_NOORD = 'Spend with no orders';
 // The nightly placement cache: at = when built, d = per brand { byPlace, mis, byDate, worst }.
 let PLC = { at: '', d: {}, loaded: false };
 // The chart's bucket: day / week / month.
@@ -71,22 +61,21 @@ function plcMsg(t, bad) {
   m.className = bad ? 'err' : 'muted';
 }
 
-// Called when the tab opens: the nightly placement cache (chart, totals, spend with no orders) and everything the decisions read
-// (Search Term Analysis's load: the Ads backend's 7-day placement reports, Amazon's record, unit costs, the review list),
-// together, once; then draw both halves.
+// Called when the tab opens: fetch the placement cache once, then draw.
 async function ensurePlc() {
-  if (!PLC.loaded || !(ST.loaded && ST.extra)) {
-    plcMsg('Loading the placements, Amazon\'s record of your campaigns, unit costs and the review list…');
-    const one = PLC.loaded ? Promise.resolve() : baCall({ cache: 'placement' }).then(r => {
-      PLC = { at: (r.data && r.data.at) || '', d: (r.data && r.data.d) || {}, loaded: true, err: '' };
-    }).catch(e => {
+  if (!PLC.loaded) {
+    plcMsg('Loading…');
+    try {
+      const r = await baCall({ cache: 'placement' });
+      PLC = { at: (r.data && r.data.at) || '', d: (r.data && r.data.d) || {}, loaded: true };
+      plcMsg('');
+    } catch (e) {
       PLC.loaded = true;
-      PLC.err = 'The nightly run has not collected placement data yet — it asks Amazon overnight and picks the report up on a later wake-up.';
-    });
-    await Promise.all([one, staLoad().catch(() => { /* the decisions say what is missing */ })]);
+      plcMsg('The nightly run has not collected placement data yet — it asks Amazon overnight and '
+        + 'picks the report up on a later wake-up.', true);
+    }
   }
   renderPlc();
-  renderPlx();
 }
 
 // The brands chosen in the picker.
@@ -103,13 +92,12 @@ const plcBucket = iso => {
 };
 
 /** Totals per placement across the chosen brands, plus the buckets for the chart. */
-// { place, mis, names, buckets, worst, first, last }: per-placement totals [impr, clicks, spend, orders, sales], the
-// spend with no orders per placement, the placement names in display order, the chart buckets, and the worst
+// { place, mis, names, buckets, worst }: per-placement totals [impr, clicks, spend, orders, sales], the
+// misallocated spend per placement, the placement names in display order, the chart buckets, and the worst
 // campaign × placement rows by spend.
 function plcAgg() {
   const brands = plcBrands();
   const place = {}, mis = {}, buckets = new Map(), worst = [];
-  let first = '', last = '';
   const blank = () => [0, 0, 0, 0, 0];
   const addTo = (t, v) => { for (let i = 0; i < 5; i++) t[i] += v[i] || 0; };
   brands.forEach(b => {
@@ -124,8 +112,6 @@ function plcAgg() {
       mis[n] = (mis[n] || 0) + (v || 0);
     });
     Object.entries(pack.byDate || {}).forEach(([day, byP]) => {
-      if (!first || day < first) first = day;
-      if (!last || day > last) last = day;
       const k = plcBucket(day);
       const box = buckets.get(k) || (buckets.set(k, {}), buckets.get(k));
       Object.entries(byP).forEach(([p, v]) => {
@@ -133,16 +119,11 @@ function plcAgg() {
         addTo(box[n] || (box[n] = blank()), v);
       });
     });
-    // The product, campaign and stock filters (shared with the decisions): the table of spend with no orders is per
-    // campaign, so it follows them; the chart and the totals are not split by campaign (renderPlc says so).
-    (pack.worst || []).forEach(w => {
-      if (typeof plxCampPass === 'function' && staFOn() && !plxCampPass(b, w.cid || plxCidOf(b, w.cn))) return;
-      worst.push({ ...w, p: plcName(w.p), brand: b });
-    });
+    (pack.worst || []).forEach(w => worst.push({ ...w, p: plcName(w.p), brand: b }));
   });
   worst.sort((a, b) => b.sp - a.sp);
   const names = [...new Set([...PLC_ORDER.filter(p => place[p]), ...Object.keys(place)])];
-  return { place, mis, names, buckets, worst, first, last };
+  return { place, mis, names, buckets, worst };
 }
 
 // Draw the Placement screen: the spend strip, the chart, the table with its TOTAL row, the worst offenders, the message.
@@ -154,19 +135,22 @@ function renderPlc() {
   // --- nothing collected yet ---
   if (!Object.keys(PLC.d).length) {
     $('plcKpis').innerHTML = '';
-    $('plcChart').innerHTML = `<div class="muted" style="padding:14px 0">${esc(PLC.err || 'No placement data for these brands yet.')}</div>`;
+    $('plcChart').innerHTML = '';
     $('plcTable').innerHTML = '';
     $('plcWorst').innerHTML = '';
     return;
   }
 
-  // --- the spend strip: one legend chip per placement, with its spend ---
+  // --- the spend strip ---
   const A = plcAgg();
   const totSpend = A.names.reduce((s, p) => s + A.place[p][2], 0);
 
   $('plcKpis').innerHTML = A.names.map(p =>
-    `<div class="plx-lg"><small><i style="background:${plcColor(p)}"></i>${esc(p)}</small><b>${money(A.place[p][2])}</b></div>`).join('')
-    + `<div class="plx-lg tot"><small>Total</small><b>${money(totSpend)}</b></div>`;
+    `<div><div class="muted" style="font-size:11px"><span style="display:inline-block;width:9px;height:9px;`
+    + `border-radius:2px;background:${plcColor(p)};margin-right:5px"></span>${esc(p)}</div>`
+    + `<div style="font-weight:700;font-size:15px">${money(A.place[p][2])}</div></div>`).join('')
+    + `<div><div class="muted" style="font-size:11px">Total</div>`
+    + `<div style="font-weight:700;font-size:15px">${money(totSpend)}</div></div>`;
 
   // --- the chart ---
   plcChartSvg(A, esc, money);
@@ -175,8 +159,8 @@ function renderPlc() {
   const row = (label, t, misV, bold) => {
     const [i, c, sp, o, s] = t;
     const pctOf = totSpend > 0 ? Math.round(sp * 100 / totSpend) : 0;
-    return `<tr${bold ? ' class="tot"' : ''}>`
-      + `<td>${bold ? label : `<span class="plx-dot" style="background:${plcColor(label)}"></span>${label}`}</td>`
+    return `<tr${bold ? ' style="font-weight:700;border-top:2px solid var(--line)"' : ''}>`
+      + `<td class="frz">${label}</td>`
       + `<td class="num"${misV > 0 ? ' style="color:var(--bad-ink)"' : ''}>${money(misV)}`
         + `${sp > 0 && misV > 0 ? ` <span class="muted">(${Math.round(misV * 100 / sp)}%)</span>` : ''}</td>`
       + `<td class="num">${money(sp)}${bold ? '' : ` <span class="muted">(${pctOf}%)</span>`}</td>`
@@ -187,11 +171,11 @@ function renderPlc() {
       + `<td class="num">${c > 0 ? (o * 100 / c).toFixed(1) + '%' : '<span class="muted">—</span>'}</td>`
       + '</tr>';
   };
-  const tip = t => ' title="' + esc(PLC_WIN + (t ? ' · ' + t : '')) + '"';
-  const head = '<thead><tr><th>Placement</th>'
-    + `<th class="num"${tip('spend on clicks that produced no order at all, counted per campaign per placement across the whole window. Ours, not Amazon\'s')}>${PLC_NOORD}</th>`
-    + `<th class="num"${tip()}>Ad Spend</th><th class="num"${tip()}>Ad Sales</th><th class="num"${tip()}>ACOS</th>`
-    + `<th class="num"${tip()}>Clicks</th><th class="num"${tip()}>Orders</th><th class="num"${tip()}>CPC</th><th class="num"${tip()}>CVR</th>`
+  const head = '<thead><tr><th class="frz">Placement</th>'
+    + '<th class="num" title="Spend on clicks that produced no order at all, counted per campaign per placement across the whole window. '
+      + 'Ours, not Amazon\'s.">Spend Misallocation</th>'
+    + '<th class="num">Ad Spend</th><th class="num">Ad Sales</th><th class="num">ACOS</th>'
+    + '<th class="num">Clicks</th><th class="num">Orders</th><th class="num">CPC</th><th class="num">CVR</th>'
     + '</tr></thead>';
   const T = A.names.reduce((t, p) => {
     const v = A.place[p];
@@ -204,119 +188,74 @@ function renderPlc() {
 
   // --- worst offenders ---
   $('plcWorst').innerHTML = A.worst.length
-    ? '<thead><tr><th>Campaign</th><th>Placement</th><th>Brand</th>'
-      + `<th class="num"${tip()}>Clicks</th><th class="num"${tip('campaign × placement, the whole window')}>${PLC_NOORD}</th></tr></thead><tbody>`
-      + A.worst.slice(0, 200).map(w => `<tr><td><div class="sta-pl"><b>${esc(w.cn)}</b>${staCopy(w.cn, 'campaign')}</div></td>`
-        + `<td><span class="plx-dot" style="background:${plcColor(w.p)}"></span>${esc(w.p)}</td>`
-        + `<td>${staBadge(staBrandName(w.brand), 'brand-' + w.brand)}</td>`
+    ? '<thead><tr><th class="frz">Campaign</th><th>Placement</th><th>Brand</th>'
+      + '<th class="num">Clicks</th><th class="num">Spend, nothing back</th></tr></thead><tbody>'
+      + A.worst.slice(0, 200).map(w => `<tr><td class="frz">${esc(w.cn)}</td>`
+        + `<td><span style="display:inline-block;width:9px;height:9px;border-radius:2px;`
+        + `background:${plcColor(w.p)};margin-right:5px"></span>${esc(w.p)}</td>`
+        + `<td>${esc(w.brand === 'SP' ? 'Ridhi' : w.brand)}</td>`
         + `<td class="num">${nf(w.c)}</td>`
         + `<td class="num" style="color:var(--bad-ink);font-weight:600">${money(w.sp)}</td></tr>`).join('')
       + '</tbody>'
     : '<tbody><tr><td class="muted" style="padding:12px">Nothing — every campaign and placement that '
       + 'took a click also produced at least one order.</td></tr></tbody>';
 
-  // --- the chart's line ---
-  $('plcChSub').innerHTML = `${money(totSpend)} spent, ${money(T[4])} back · <span style="color:var(--bad-ink);font-weight:700">${money(totMis)}</span> ${PLC_NOORD.toLowerCase()}`
-    + (PLC.at ? ` · built ${esc(PLC.at)}` : '')
-    + (typeof staFOn === 'function' && staFOn() ? ' · every campaign: this report is not split by campaign, so the filters do not narrow the chart or the totals (the table of spend with no orders follows them)' : '');
+  // --- the message line ---
+  plcMsg(`${A.names.length} placement(s) · ${money(totSpend)} spent, ${money(T[4])} back`
+    + ` · <b style="color:var(--bad-ink)">${money(totMis)}</b> of it bought nothing`
+    + (PLC.at ? ` · built ${esc(PLC.at)}` : '') + ' · a 30-day window');
 }
 
 /* Hand-drawn stacked bars. This app deliberately loads no charting library — one <script> from a CDN
  * is a third party that can break every tab in it. */
-// A clean axis step for a tallest bar of max: 1, 2 or 5 × 10^n, with at most lines gridlines above 0 (22 Nov review: it drew
-// a line every $500 up to $9,500). 9,400 → 2,000 (0, 2k … 10k: six lines).
-function plcNiceStep(max, lines) {
-  const raw = Math.max(max, 1) / (lines || 5);
-  const p = Math.pow(10, Math.floor(Math.log10(raw)));
-  const m = raw / p;
-  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
-}
-// An axis figure: "$2k", "$500", "$1.5k".
-const plcAxis = v => (v >= 1000 ? '$' + (Math.round(v / 100) / 10).toLocaleString('en-US') + 'k' : '$' + Math.round(v));
-// Is a bucket not a whole day / week / month in the data? keys sorted; last = the report's last day. A day from today on
-// (Amazon's own Pacific date) is still filling up; a week or month cut by the window's first or last day is part of one.
-// Returns '' or the words for its label ("partial day", "partial week", "partial month").
-function plcPartial(k, i, keys, first, last) {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
-  if (PLC_GRAN === 'day') return k >= today ? 'partial day' : '';
-  if (i !== 0 && i !== keys.length - 1) return '';
-  const DAY = 86400000, t = iso => Date.parse(iso + 'T00:00:00Z');
-  const from = PLC_GRAN === 'week' ? k : k + '-01';
-  const to = PLC_GRAN === 'week' ? new Date(t(k) + 6 * DAY).toISOString().slice(0, 10)
-    : new Date(Date.UTC(Number(k.slice(0, 4)), Number(k.slice(5, 7)), 0)).toISOString().slice(0, 10);
-  return first > from || last < to || to >= today ? (PLC_GRAN === 'week' ? 'partial week' : 'partial month') : '';
-}
-// The chart's last draw (A, esc, money), so a new card width redraws it without the tables.
-let PLC_CH = null;
-// Draw the stacked bars into plcChart: one bar per bucket, one colour per placement, spend on the y axis. The SVG takes
-// the card's full width (22 Nov review: it stopped at 640 px), and is drawn again when that width changes.
+// Draw the stacked bars into plcChart: one bar per bucket, one colour per placement, spend on the y axis.
 function plcChartSvg(A, esc, money) {
-  PLC_CH = { A, esc, money };
   const keys = [...A.buckets.keys()].sort();
   if (!keys.length) {
     $('plcChart').innerHTML = '';
     return;
   }
   // --- the scale ---
-  const H = 240, PAD_L = 46, PAD_B = 26, PAD_T = 18, PAD_R = 8;
-  const W = Math.max(320, Math.floor(($('plcChart').clientWidth || 0)) || 640);
-  const bw = (W - PAD_L - PAD_R) / keys.length;
+  const H = 240, PAD_L = 54, PAD_B = 26, PAD_T = 10;
+  const bw = PLC_GRAN === 'day' ? 26 : PLC_GRAN === 'week' ? 54 : 76;
+  const W = Math.max(640, PAD_L + keys.length * bw + 16);
   const tot = k => A.names.reduce((s, p) => s + ((A.buckets.get(k)[p] || [])[2] || 0), 0);
   const max = Math.max(...keys.map(tot), 1);
-  // A clean step and a top that is a whole number of steps above the tallest bar.
-  const step = plcNiceStep(max, 5);
+  // A round number above the tallest bar, so the axis reads in figures somebody would say out loud.
+  const step = Math.pow(10, Math.floor(Math.log10(max))) / 2;
   const top = Math.ceil(max / step) * step;
   const y = v => PAD_T + (H - PAD_T - PAD_B) * (1 - v / top);
   // --- grid lines and the y axis ---
   let g = '';
-  for (let t = 0; t <= top + step / 2; t += step) {
-    g += `<line class="ad-ch-grid" x1="${PAD_L}" x2="${W - PAD_R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/>`
-      + `<text x="${PAD_L - 8}" y="${y(t) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${plcAxis(t)}</text>`;
+  for (let t = 0; t <= top; t += step) {
+    g += `<line class="ad-ch-grid" x1="${PAD_L}" x2="${W - 8}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/>`
+      + `<text x="${PAD_L - 8}" y="${y(t) + 4}" text-anchor="end" font-size="10" fill="var(--muted)">$${Math.round(t).toLocaleString('en-US')}</text>`;
   }
   // --- the bars and their labels ---
   const label = k => PLC_GRAN === 'month'
     ? k : (Number(k.slice(5, 7)) + '/' + Number(k.slice(8, 10)));
-  // Labels at least ~34 px apart, or they collide into a grey smear.
-  const every = Math.max(1, Math.ceil(34 / bw));
   let bars = '';
   keys.forEach((k, i) => {
-    const gap = Math.min(6, bw * 0.25), x = PAD_L + i * bw + gap / 2, w = Math.max(1, bw - gap);
+    const x = PAD_L + i * bw + 3, w = bw - 6;
     let acc = 0;
     const box = A.buckets.get(k);
-    const part = plcPartial(k, i, keys, A.first, A.last);
     const tip = A.names.filter(p => (box[p] || [])[2] > 0)
-      .map(p => `${p} ${money(box[p][2])}`).join('\n') + `\nTotal ${money(tot(k))}` + (part ? `\n(${part}: not all of it is in yet)` : '');
+      .map(p => `${p} ${money(box[p][2])}`).join('\n');
     A.names.forEach(p => {
       const v = (box[p] || [])[2] || 0;
       if (!v) return;
       const h = (H - PAD_T - PAD_B) * v / top;
       acc += h;
-      bars += `<rect x="${x}" y="${y(0) - acc}" width="${w}" height="${h}" fill="${plcColor(p)}"${part ? ' fill-opacity=".45"' : ''}>`
+      bars += `<rect x="${x}" y="${y(0) - acc}" width="${w}" height="${h}" fill="${plcColor(p)}">`
         + `<title>${esc(label(k) + '\n' + tip)}</title></rect>`;
     });
-    if (part) bars += `<text class="plc-part" x="${x + w / 2}" y="${Math.max(10, y(0) - acc - 4)}" text-anchor="middle" font-size="9.5" fill="var(--muted)">${part}</text>`;
-    if (i % every === 0) {
+    // Every other label when the bars are narrow, or they collide into a grey smear.
+    if (PLC_GRAN !== 'day' || i % 3 === 0) {
       bars += `<text x="${x + w / 2}" y="${H - 8}" text-anchor="middle" font-size="10" fill="var(--muted)">${esc(label(k))}</text>`;
     }
   });
-  $('plcChart').innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Spend by placement, ${esc(PLC_WIN)}">${g}${bars}</svg>`;
+  $('plcChart').innerHTML = `<svg width="${W}" height="${H}" role="img">${g}${bars}</svg>`;
 }
-// A new card width (window resized, the menu opened or closed): the chart drawn again at that width, once per frame.
-(function plcWatchWidth() {
-  let was = 0, raf = 0;
-  const again = () => {
-    raf = 0;
-    const el = $('plcChart');
-    if (!PLC_CH || !el || $('panePlc').classList.contains('hide')) return;
-    const w = Math.floor(el.clientWidth || 0);
-    if (!w || w === was) return;
-    was = w;
-    plcChartSvg(PLC_CH.A, PLC_CH.esc, PLC_CH.money);
-  };
-  const soon = () => { if (!raf) raf = (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : f => setTimeout(f, 16))(again); };
-  if (typeof ResizeObserver === 'function' && $('plcChart')) new ResizeObserver(soon).observe($('plcChart'));
-  else if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', soon);
-})();
 
 // The day / week / month control redraws with the new bucket; the brand picker redraws at once.
 $('plcGranSeg').addEventListener('click', e => {
@@ -328,11 +267,10 @@ $('plcGranSeg').addEventListener('click', e => {
 });
 $('plcBrand').addEventListener('change', renderPlc);
 
-// Export: the decisions (placement-decide.js), the placement table, then the worst offenders, as one CSV.
+// Export: the placement table, a blank line, then the worst offenders, as one CSV.
 $('plcCsv').onclick = () => {
   const A = plcAgg();
-  const dec = plxCsvLines();
-  if (!A.names.length && !dec.length) {
+  if (!A.names.length) {
     plcMsg('Nothing to export.', true);
     return;
   }
@@ -341,8 +279,8 @@ $('plcCsv').onclick = () => {
     return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   // --- the placement table ---
-  const lines = dec.concat(dec.length ? [''] : []).concat([['Placement', PLC_NOORD, 'Ad Spend', 'Ad Sales', 'ACOS %', 'Impressions',
-    'Clicks', 'Orders', 'CPC', 'CVR %'].map(cell).join(',')]);
+  const lines = [['Placement', 'Spend Misallocation', 'Ad Spend', 'Ad Sales', 'ACOS %', 'Impressions',
+    'Clicks', 'Orders', 'CPC', 'CVR %'].map(cell).join(',')];
   A.names.forEach(p => {
     const [i, c, sp, o, s] = A.place[p];
     lines.push([p, A.mis[p] || 0, sp, s, s > 0 ? (sp * 100 / s).toFixed(1) : '', i, c, o,
@@ -350,7 +288,7 @@ $('plcCsv').onclick = () => {
   });
   // --- the worst offenders ---
   lines.push('');
-  lines.push(['Campaign', 'Placement', 'Brand', 'Clicks', PLC_NOORD].map(cell).join(','));
+  lines.push(['Campaign', 'Placement', 'Brand', 'Clicks', 'Spend that bought nothing'].map(cell).join(','));
   A.worst.forEach(w => lines.push([w.cn, w.p, w.brand, w.c, w.sp].map(cell).join(',')));
   // --- download ---
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
@@ -358,7 +296,7 @@ $('plcCsv').onclick = () => {
   a.href = URL.createObjectURL(blob);
   a.download = 'placement-' + new Date().toISOString().slice(0, 10) + '.csv';
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  URL.revokeObjectURL(a.href);
 };
 
 // Called when the Ad Console opens: load the cached snapshot, draw, fold in last night's run (at most every
@@ -379,9 +317,7 @@ async function ensureTrends() {
     let from = '';
     try { from = await tNightly(); } catch (e) { /* fall through to whatever is on screen */ }
     renderTrends();
-    const amz = T_MATCH.biz || T_MATCH.ads;
-    tMsg(from ? `Up to date — nightly run of ${from}, plus today read live.`
-      + (amz ? ` Sales and ads are Amazon's own totals (as at ${amz.at || '?'}) wherever Amazon has published them.` : '') : '');
+    tMsg(from ? `Up to date — nightly run of ${from}, plus today read live.` : '');
   }
   // --- queued ad reports ---
   // One cheap sweep for reports Amazon has finished since last time. This is what makes the
@@ -482,7 +418,6 @@ async function trendsRefresh() {
         tMsg(`Sales — ${BRAND_NAME[brand]} stopped: ${err.message || err}. Carrying on with the rest.`, true);
       }
     }
-    tMatchApply();                                   // Amazon's own sales back over the days it holds
     TREND.at = new Date().toISOString().slice(0, 16).replace('T', ' ');
     await saveTrends();
     renderTrends();
@@ -540,7 +475,6 @@ async function trendsRefresh() {
       TREND.adAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
       TREND.adFrom = slices.length ? slices[slices.length - 1][0] : TREND.adFrom;
       TREND.adTo = slices.length ? slices[0][1] : TREND.adTo;
-      tMatchApply();                                 // and Amazon's own ad totals (all three types) back over these
       await saveTrends();
     }
     renderTrends();
@@ -557,7 +491,7 @@ async function trendsRefresh() {
   } catch (e) {
     const m = String(e.message || e);
     tMsg('Refresh failed: ' + m
-      + (/permission/i.test(m) ? ' — your account needs the “Overview” permission (Settings → Access).' : ''), true);
+      + (/permission/i.test(m) ? ' — your account needs the “Ad Console” permission (Settings → Access).' : ''), true);
     try { await saveTrends(); } catch (x) { /* nothing more to do */ }
   }
   // --- back to normal ---
@@ -610,7 +544,6 @@ async function tCollect(rounds, wait) {
           c[T_I.adOrders] += v[3] || 0;
           c[T_I.adSales] = Math.round((c[T_I.adSales] + (v[4] || 0)) * 100) / 100;
         });
-        tMatchApply();                               // this report is Sponsored Products alone: Amazon's totals go back on top
         TREND.pending = TREND.pending.filter(p => p.id !== job.id);
         // Marked collected. Whether it is ever asked for again depends on its age, not on this flag
         // alone — a window inside the attribution period is re-fetched even though it is "done".
@@ -656,17 +589,13 @@ function tPeriodLabel(k) {
   return W_MON[d.getUTCMonth()] + ' ' + d.getUTCDate();
 }
 
-// Roll TREND's days into periods for the chosen brands: { keys, agg, adKnown, from, to }. o = { n } for the last n periods, or
-// { from, to } for only the days in that range (every period they touch, its edges holding just those days); left out, the
-// page's own choice (tRange).
-function tSeries(o) {
-  const r = o || tRange();
+// Roll TREND's days into periods for the chosen brands: { keys (the last tSpan periods), agg, adKnown }.
+function tSeries() {
   // --- add the days up per period ---
   const brand = $('tBrand').value;
   const brands = brand === 'ALL' ? adBrands() : [brand].filter(b => adBrands().includes(b));
   const agg = {}, adDays = {}, allDays = {};
   brands.forEach(b => Object.entries(TREND.d[b] || {}).forEach(([day, v]) => {
-    if (r.from && (day < r.from || day > r.to)) return;
     const k = tPeriodKey(day);
     const t = agg[k] || (agg[k] = new Array(T_LEN).fill(0));
     for (let i = 0; i < T_LEN; i++) t[i] += v[i] || 0;
@@ -680,11 +609,8 @@ function tSeries(o) {
   const adKnown = {};
   Object.keys(agg).forEach(k => { adKnown[k] = !!adDays[k] && adDays[k] === allDays[k]; });
   const keys = Object.keys(agg).sort();
-  if (r.from) return { keys, agg, adKnown, from: r.from, to: r.to };
-  const span = r.n || 26;
-  // "Last 1" is the last FULL period (yesterday, last week…): the running one alone has no ad figures yet.
-  const pool = span === 1 ? keys.filter(k => k < tPeriodKey(sdToday())) : keys;
-  return { keys: pool.slice(-span), agg, adKnown };
+  const span = Number($('tSpan').value) || 26;
+  return { keys: keys.slice(-span), agg, adKnown };
 }
 
 // Derived metrics are computed from the SUMS, never averaged from each period's ratio — a quiet week
@@ -694,24 +620,23 @@ function tSeries(o) {
 // was spent", and for months outside Amazon's retention only the first is true.
 // The table's rows: key, title, format (money / money2 / pct / dec), whether ad-dependent, and the value from a period's array.
 const T_ROWS = [
-  // An ad row's name is a getter: it carries tAdTag() — "· all types" or "· SP only", whichever the figures are.
   { k: 'sales', t: 'Sales', money: 1, get: v => v[T_I.sales] },
-  { k: 'spend', get t() { return 'Ad Spend' + tAdTag(); }, money: 1, ad: 1, get: v => v[T_I.spend] },
-  { k: 'tacos', get t() { return 'TACOS' + tAdTag(); }, pct: 1, ad: 1, get: v => (v[T_I.sales] ? v[T_I.spend] / v[T_I.sales] * 100 : null) },
-  { k: 'adSales', get t() { return 'Ad Sales' + tAdTag(); }, money: 1, ad: 1, get: v => v[T_I.adSales] },
-  { k: 'acos', get t() { return 'ACOS' + tAdTag(); }, pct: 1, ad: 1, get: v => (v[T_I.adSales] ? v[T_I.spend] / v[T_I.adSales] * 100 : null) },
-  { k: 'organic', get t() { return tAdTag() === ' · all types' ? 'Organic Sales (no ad credit)' : 'Organic Sales (not SP-credited)'; }, money: 1, ad: 1, get: v => Math.max(0, v[T_I.sales] - v[T_I.adSales]) },
-  { k: 'organicPct', get t() { return tAdTag() === ' · all types' ? 'Organic % (no ad credit)' : 'Organic % (not SP-credited)'; }, pct: 1, ad: 1,
+  { k: 'spend', t: 'Ad Spend', money: 1, ad: 1, get: v => v[T_I.spend] },
+  { k: 'tacos', t: 'TACOS', pct: 1, ad: 1, get: v => (v[T_I.sales] ? v[T_I.spend] / v[T_I.sales] * 100 : null) },
+  { k: 'adSales', t: 'Ad Sales', money: 1, ad: 1, get: v => v[T_I.adSales] },
+  { k: 'acos', t: 'ACOS', pct: 1, ad: 1, get: v => (v[T_I.adSales] ? v[T_I.spend] / v[T_I.adSales] * 100 : null) },
+  { k: 'organic', t: 'Organic Sales', money: 1, ad: 1, get: v => Math.max(0, v[T_I.sales] - v[T_I.adSales]) },
+  { k: 'organicPct', t: 'Organic %', pct: 1, ad: 1,
     get: v => (v[T_I.sales] ? Math.max(0, v[T_I.sales] - v[T_I.adSales]) / v[T_I.sales] * 100 : null) },
-  { k: 'roas', get t() { return 'ROAS' + tAdTag(); }, dec: 2, ad: 1, get: v => (v[T_I.spend] ? v[T_I.adSales] / v[T_I.spend] : null) },
-  { k: 'cpc', get t() { return 'CPC' + tAdTag(); }, money2: 1, ad: 1, get: v => (v[T_I.clicks] ? v[T_I.spend] / v[T_I.clicks] : null) },
-  { k: 'orders', t: 'Order items', get: v => v[T_I.orders] },
-  { k: 'adOrders', get t() { return 'Ad Orders' + tAdTag(); }, ad: 1, get: v => v[T_I.adOrders] },
+  { k: 'roas', t: 'ROAS', dec: 2, ad: 1, get: v => (v[T_I.spend] ? v[T_I.adSales] / v[T_I.spend] : null) },
+  { k: 'cpc', t: 'CPC', money2: 1, ad: 1, get: v => (v[T_I.clicks] ? v[T_I.spend] / v[T_I.clicks] : null) },
+  { k: 'orders', t: 'Orders', get: v => v[T_I.orders] },
+  { k: 'adOrders', t: 'Ad Orders', ad: 1, get: v => v[T_I.adOrders] },
   { k: 'units', t: 'Units', get: v => v[T_I.units] },
-  { k: 'clicks', get t() { return 'Clicks' + tAdTag(); }, ad: 1, get: v => v[T_I.clicks] },
-  { k: 'impr', get t() { return 'Impressions' + tAdTag(); }, ad: 1, get: v => v[T_I.impr] },
-  { k: 'ctr', get t() { return 'CTR' + tAdTag(); }, pct: 1, ad: 1, get: v => (v[T_I.impr] ? v[T_I.clicks] / v[T_I.impr] * 100 : null) },
-  { k: 'cvr', get t() { return 'CVR' + tAdTag(); }, pct: 1, ad: 1, get: v => (v[T_I.clicks] ? v[T_I.adOrders] / v[T_I.clicks] * 100 : null) },
+  { k: 'clicks', t: 'Clicks', ad: 1, get: v => v[T_I.clicks] },
+  { k: 'impr', t: 'Impressions', ad: 1, get: v => v[T_I.impr] },
+  { k: 'ctr', t: 'CTR', pct: 1, ad: 1, get: v => (v[T_I.impr] ? v[T_I.clicks] / v[T_I.impr] * 100 : null) },
+  { k: 'cvr', t: 'CVR', pct: 1, ad: 1, get: v => (v[T_I.clicks] ? v[T_I.adOrders] / v[T_I.clicks] * 100 : null) },
 ];
 
 // Format one table value by its row's kind; null is a muted dash.
@@ -724,31 +649,10 @@ function tFmt(row, v) {
   return Math.round(v).toLocaleString('en-US');
 }
 
-/* ONE WINDOW FOR THE PAGE (the TrainAdz comparison, 18 Nov 2026: "Overview mixes 26 weeks of sales with 14 weeks of ad
- * figures"). Until the stretch is picked by hand, the page opens on the longest "Last N weeks" whose finished weeks all have
- * ad figures — the running week is in every "Last N" and has none until the night's reports land — so the sales, the boxes
- * and the charts speak for the same weeks as the ad figures. T_SPAN_AUTO says what it chose (shown under "Data as of"). */
-let T_SPAN_AUTO = null, T_SPAN_TOUCHED = false;
-function tSpanAuto() {
-  if (T_SPAN_TOUCHED || T_GRAN !== 'week' || !TREND.adFrom || !TREND.adTo) return;
-  const s = $('tSpan');
-  if (!s || s.value === 'custom') return;
-  let first = wKeyOfDate(TREND.adFrom), n = 0;
-  if (first < TREND.adFrom) first = sdShift(first, 7);
-  for (let k = first; sdShift(k, 6) <= TREND.adTo; k = sdShift(k, 7)) n++;
-  if (!n) return;
-  // n finished weeks with ad figures, plus the running week; "Last full week" (1) is a finished week alone
-  const opts = T_SPANS.week.filter(v => v === 1 || v - 1 <= n);
-  const v = opts[opts.length - 1];
-  if (String(v) !== s.value) s.value = String(v);
-  T_SPAN_AUTO = { n: v, weeks: n };
-}
-
 // Draw the Ad Console: the card over the visible span, the chart, and the metrics × periods table.
 function renderTrends() {
   const esc = s => String(s == null ? '' : s)
     .replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-  try { tSpanAuto(); } catch (e) { /* the page keeps the stretch it has */ }
   // --- the periods and their totals ---
   const { keys, agg, adKnown } = tSeries();
   const total = new Array(T_LEN).fill(0);
@@ -787,14 +691,10 @@ function renderTrends() {
     : adAll ? ` · ads cover ${esc(TREND.adFrom)} → ${esc(TREND.adTo)}`
     : adAny ? ` · ad figures over ${covered.length} of ${keys.length} ${T_GRAN}s (to ${esc(TREND.adTo)})`
     : ` · no ad figures in this span (ads cover ${esc(TREND.adFrom)} → ${esc(TREND.adTo)})`;
-  // Where the span reaches back past the first day the three types are in, say so: those days hold Sponsored Products alone.
-  const allFrom = tAllTypesFrom($('tBrand').value === 'ALL' ? tBrands() : [$('tBrand').value]);
-  const spOnly = allFrom && TREND.adFrom && TREND.adFrom < allFrom && keys.length && keys[0] < allFrom
-    ? ` · before ${esc(allFrom)} the ad figures are Sponsored Products only` : '';
-  const adLbl = l => ((adAll || !adAny) ? l : `${l} · ${covered.length}${T_GRAN[0]}`).replace(/^(Ad Spend|TACOS|Ad Sales|ACOS|CTR)$/, '$1' + tAdTag());
+  const adLbl = l => (adAll || !adAny) ? l : `${l} · ${covered.length}${T_GRAN[0]}`;
   $('tKpis').innerHTML = `<div class="kpi" style="flex-basis:100%">
-    <div class="kpihead"><span class="kpiname">${esc(BRAND_NAME[$('tBrand').value] || 'Both brands')} — ${tSpanName(keys.length)}</span>
-      <span class="kpiwhen">${TREND.at ? 'sales as at ' + esc(TREND.at) : 'not pulled yet'}${adNote}${spOnly}</span></div>
+    <div class="kpihead"><span class="kpiname">${esc(BRAND_NAME[$('tBrand').value] || 'Both brands')} — last ${keys.length} ${T_GRAN}${keys.length === 1 ? '' : 's'}</span>
+      <span class="kpiwhen">${TREND.at ? 'sales as at ' + esc(TREND.at) : 'not pulled yet'}${adNote}</span></div>
     <div class="metrics">
       ${kpi('Sales', money(total[T_I.sales]))}
       ${kpi(adLbl('Ad Spend'), money(adAny ? adTot[T_I.spend] : null))}
@@ -807,7 +707,7 @@ function renderTrends() {
     </div></div>`;
 
   // --- the chart ---
-  tChart(keys, agg, adKnown);
+  tChart(keys, agg);
 
   // --- build table: metrics down, periods across ---
   /* Metrics down the side, periods across the top — the shape a trends table is read in. */
@@ -835,18 +735,13 @@ function renderTrends() {
     || `<tr><td colspan="${keys.length + 2}" class="muted" style="padding:14px">Nothing stored yet — hit “Refresh”.</td></tr>`)
     + '</tbody>';
   if (!keys.length) $('tTable').innerHTML = `<tbody><tr><td class="muted" style="padding:14px">Nothing stored yet — hit “Refresh”. Sales come back in a couple of minutes; the ad figures take longer.</td></tr></tbody>`;
-
-  // --- the boxes, the two line charts and Campaign performance (ads/ads-charts.js) ---
-  // Last, and fenced off: whatever happens in there, everything above is already on screen.
-  try { ADSX.draw({ keys, agg, adKnown, total, adTot, covered }); } catch (e) { console.warn('[ads-charts]', e); }
 }
 
 /* ---------- the chart: sales and ad spend as bars, TACOS as a line ---------- */
 // Hand-drawn SVG rather than a charting library: the page loads no external scripts, and this needs
 // exactly one chart shape. Two scales, because a percentage and a dollar figure share no axis.
 // Draw the Ad Console chart into tChart: sales and ad-spend bars per period on a dollar scale, TACOS as a line on a % scale.
-// adKnown (from tSeries) marks the periods whose ad figures were fetched; the others get no spend bar and no TACOS point.
-function tChart(keys, agg, adKnown) {
+function tChart(keys, agg) {
   if (!keys.length) {
     $('tChart').innerHTML = '';
     return;
@@ -856,8 +751,7 @@ function tChart(keys, agg, adKnown) {
   const padL = 62, padR = 48, padT = 14, padB = 34;
   const iw = W - padL - padR, ih = H - padT - padB;
   const maxMoney = Math.max(1, ...keys.map(k => agg[k][T_I.sales]));
-  const adOk = k => !adKnown || adKnown[k];
-  const tac = k => (agg[k][T_I.sales] && adOk(k) ? agg[k][T_I.spend] / agg[k][T_I.sales] * 100 : null);
+  const tac = k => (agg[k][T_I.sales] ? agg[k][T_I.spend] / agg[k][T_I.sales] * 100 : null);
   const maxPct = Math.max(5, ...keys.map(k => tac(k) || 0));
   const x = i => padL + (i + 0.5) * (iw / keys.length);
   const yM = v => padT + ih - (v / maxMoney) * ih;
@@ -879,15 +773,13 @@ function tChart(keys, agg, adKnown) {
   keys.forEach((k, i) => {
     const v = agg[k];
     g += `<rect class="ad-ch-sales" x="${x(i) - bw}" y="${yM(v[T_I.sales])}" width="${bw}" height="${Math.max(0, padT + ih - yM(v[T_I.sales]))}" fill="#94a3b8" rx="1.5">`
-      + `<title>${esc(tPeriodLabel(k))} — Sales ${money(v[T_I.sales])}</title></rect>`;
-    // No spend bar where the ad figures are not known: the table shows a dash there, and a bar would say how much.
-    if (!adOk(k)) return;
-    g += `<rect class="ad-ch-spend" x="${x(i)}" y="${yM(v[T_I.spend])}" width="${bw}" height="${Math.max(0, padT + ih - yM(v[T_I.spend]))}" fill="#6366f1" rx="1.5">`
+      + `<title>${esc(tPeriodLabel(k))} — Sales ${money(v[T_I.sales])}</title></rect>`
+      + `<rect class="ad-ch-spend" x="${x(i)}" y="${yM(v[T_I.spend])}" width="${bw}" height="${Math.max(0, padT + ih - yM(v[T_I.spend]))}" fill="#6366f1" rx="1.5">`
       + `<title>${esc(tPeriodLabel(k))} — Ad spend ${money(v[T_I.spend])}</title></rect>`;
   });
   // --- the TACOS line and its points ---
-  // The TACOS line skips periods with no sales, or no ad figures, rather than dropping to zero — a gap
-  // is honest, a plunge to the axis is a story that did not happen.
+  // The TACOS line skips periods with no sales rather than dropping to zero — a gap is honest, a
+  // plunge to the axis is a story that did not happen.
   let path = '', started = false;
   keys.forEach((k, i) => {
     const t = tac(k);
@@ -915,100 +807,14 @@ function tChart(keys, agg, adKnown) {
 }
 
 // Switch the Ad Console's period (day / week / month / quarter), mark the button, redraw.
-// The "Last N" stretches each period offers — the page's list and each Ad Console chart's own.
-const T_SPANS = { day: [1, 7, 14, 30, 60, 90], week: [1, 4, 7, 13, 26, 52], month: [1, 3, 6, 12, 24], quarter: [1, 2, 4, 8] };
-const T_SPAN_DAYS = { day: 1, week: 7, month: 30.44, quarter: 91.31 };
-// The "Last N" under period `to` closest to the same stretch of time as n under `from` (26 weeks → 6 months → 90 days),
-// never under min (a chart needs at least two periods).
-function tSpanFit(from, n, to, min) {
-  if (n === 'custom') return n;
-  const want = n * (T_SPAN_DAYS[from] || 7) / (T_SPAN_DAYS[to] || 7);
-  const list = (T_SPANS[to] || T_SPANS.week).filter(v => v >= (min || 1));
-  return list.reduce((b, v) => (Math.abs(v - want) < Math.abs(b - want) ? v : b), list[0]);
-}
-// The options of a "Last N" list for period g, with n chosen, from min up: "Last full week" (1), "Last 26 weeks"…
-function tSpanOptions(g, n, min) {
-  return (T_SPANS[g] || T_SPANS.week).filter(v => v >= (min || 1)).map(v => `<option value="${v}"${v === n ? ' selected' : ''}>`
-    + `${v === 1 ? (g === 'day' ? 'Yesterday' : 'Last full ' + g) : `Last ${v} ${g}s`}</option>`).join('')
-    + `<option value="custom"${n === 'custom' ? ' selected' : ''}>Custom dates…</option>`;
-}
-// The first and last day the store holds (any brand), and the custom range it starts on: 30 days, up to yesterday.
-function tDayBounds() {
-  let lo = '', hi = '';
-  Object.values(TREND.d || {}).forEach(m => Object.keys(m || {}).forEach(d => {
-    if (!lo || d < lo) lo = d;
-    if (!hi || d > hi) hi = d;
-  }));
-  const y = sdShift(sdToday(), -1), to = hi && hi < y ? hi : y, from = sdShift(to, -29);
-  return { lo, hi, from: lo && from < lo ? lo : from, to };
-}
-// Two picked days as a range { n: 'custom', from, to }, in order; a missing or broken one falls back to the starting range.
-function tDates(a, b) {
-  const ok = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
-  const d = ok(a) && ok(b) ? null : tDayBounds();
-  let from = ok(a) ? a : d.from, to = ok(b) ? b : d.to;
-  if (from > to) [from, to] = [to, from];
-  return { n: 'custom', from, to };
-}
-// The page's stretch: { n } for "Last N", or its own two days for "Custom dates…".
-function tRange() {
-  const v = $('tSpan').value;
-  return v === 'custom' ? tDates($('tFrom').value, $('tTo').value) : { n: Number(v) || 26 };
-}
-// A range as it reads: "3 Oct – 31 Oct", with the year on a day of another year.
-function tRangeText(r) {
-  const yr = sdToday().slice(0, 4);
-  const f = s => {
-    const x = new Date(s + 'T00:00:00Z');
-    return x.getUTCDate() + ' ' + W_MON[x.getUTCMonth()] + (s.slice(0, 4) === yr ? '' : " '" + s.slice(2, 4));
-  };
-  return r.from === r.to ? f(r.from) : f(r.from) + ' – ' + f(r.to);
-}
-// Fill a pair of date boxes: the days the store holds, and the range (or the starting one) when they are empty.
-function tDatesFill(f, t, r) {
-  if (!f || !t) return;
-  const b = tDayBounds();
-  [f, t].forEach(x => {
-    if (b.lo) x.min = b.lo;
-    x.max = sdToday();
-  });
-  if (!f.value) f.value = (r && r.from) || b.from;
-  if (!t.value) t.value = (r && r.to) || b.to;
-}
-// How the page's stretch reads: "last 26 weeks" — or, for "Last 1", "the last full week" / "yesterday".
-function tSpanName(n) {
-  const r = tRange();
-  if (r.from) return tRangeText(r);
-  if (r.n === 1) return T_GRAN === 'day' ? 'yesterday' : 'the last full ' + T_GRAN;
-  return `last ${n} ${T_GRAN}${n === 1 ? '' : 's'}`;
-}
 function tSetGran(g) {
-  const from = T_GRAN;
-  if (from !== g) T_SPAN_TOUCHED = true;
   T_GRAN = g;
   ['Day', 'Week', 'Month', 'Quarter'].forEach(x => $('tGran' + x).classList.toggle('on', x.toLowerCase() === g));
-  // A new period keeps about the same stretch of time — 26 weeks become 6 months, not 26 months.
-  if (from !== g) {
-    const s = $('tSpan');
-    s.innerHTML = tSpanOptions(g, tSpanFit(from, s.value === 'custom' ? 'custom' : Number(s.value) || 26, g));
-  }
   renderTrends();
 }
 // The four period buttons; brand and span redraw at once; Refresh.
 ['Day', 'Week', 'Month', 'Quarter'].forEach(x => { $('tGran' + x).onclick = () => tSetGran(x.toLowerCase()); });
-// "Custom dates…" shows the two days (the last 30 days to start with); either one changing redraws, like the list.
-function tSpanChange() {
-  T_SPAN_TOUCHED = true;
-  const on = $('tSpan').value === 'custom', box = $('tCustom');
-  if (box) {
-    box.classList.toggle('hide', !on);
-    if (on) tDatesFill($('tFrom'), $('tTo'));
-  }
-  renderTrends();
-}
-$('tBrand').addEventListener('change', renderTrends);
-$('tSpan').addEventListener('change', tSpanChange);
-['tFrom', 'tTo'].forEach(id => { if ($(id)) $(id).addEventListener('change', renderTrends); });
+['tBrand', 'tSpan'].forEach(id => $(id).addEventListener('change', renderTrends));
 $('tRefresh').onclick = trendsRefresh;
 // Export: the metrics × periods table as a CSV, with the ratios to two decimals and the counts rounded.
 $('tExport').onclick = () => {
@@ -1031,5 +837,5 @@ $('tExport').onclick = () => {
   a.href = URL.createObjectURL(blob);
   a.download = `account-trends-${T_GRAN}-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  URL.revokeObjectURL(a.href);
 };

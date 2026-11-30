@@ -54,33 +54,13 @@ const { readersOf, NODES } = require('./read-model');
 const readExpr = node => { const r = readersOf(node);
   return `auth != null && ${NOT_VENDOR} && (${[ADMIN].concat(r.tabs.map(tab), r.rights.map(right)).join(' || ')})`; };
 
-/* PHASE 5 (2026-10-17) — THE CORE REGISTERS ARE WRITTEN ONLY BY THOSE WHOSE SCREENS WORK ON THEM.
- *
- * Until now any of the staff accounts could write the stock, order book, cutting, job work, press and QC registers
- * directly, whatever screens they held; an approval was a button the app showed or hid. A screen that writes a
- * register always reads it first, so the people who may READ a register (read-model.js) are the widest set that can
- * need to write it. Writing is narrowed to them — staff who never open a screen touching the register lose a write
- * they never used. Anything the model misses shows up in pt_monitor as "save refused (401/403)" (core/monitor.js),
- * and rules-tool.js puts the old rules back by itself if the replay finds one wrong answer. */
-const writeExpr = node => { const r = readersOf(node);
-  return `${STAFF} && (${[ADMIN].concat(r.tabs.map(tab), r.rights.map(right)).join(' || ')})`; };
-const lockedIndexed = (node, ix) => (ix ? { '.write': writeExpr(node), '.indexOn': ix } : { '.write': writeExpr(node) });
-/* ADD-ONLY: a new line may be written; an existing one can be neither changed nor deleted, by anybody. */
-const ADD_ONLY = `${STAFF} && !data.exists()`;
-
-/* THE LINE HOLD (Ravi, 26 Nov: two screens saved the same pieces and both were told "saved"). Before a screen saves pieces
- * of a line it writes pt_lineHold/<register>/<line> = { by, form, at }. The database, not the app, refuses a second screen:
- * a hold is free when there is none or it is over 5 minutes old; until then only the same form of the same person may renew
- * it (a repeated Save), and only that person may let it go. "at" is the database's own clock, so a PC with a wrong clock
- * changes nothing. "form" tells two PCs on one shared login apart. */
-const LINE_HOLD_MS = 5 * 60 * 1000;
-const HOLD_OVER = `data.child('at').val() < now - ${LINE_HOLD_MS}`;
-const HOLD_MINE = "data.child('by').val() === auth.token.email";
-const HOLD_SAME_FORM = `${HOLD_MINE} && newData.child('form').val() === data.child('form').val()`;
-const LINE_HOLD = {
-  '.write': `${STAFF} && (!data.exists() || ${HOLD_OVER} || (newData.exists() ? ${HOLD_SAME_FORM} : ${HOLD_MINE}))`,
-  '.validate': "newData.hasChildren(['by', 'form', 'at']) && newData.child('by').val() === auth.token.email && newData.child('at').val() === now",
-  $other: { '.validate': "$other === 'by' || $other === 'form' || $other === 'at'" },
+/* STEP 4a — A CHANGE NOTE MUST BE A SERVER CLOCK READING, NEVER ANYTHING ELSE (null still deletes). The master list and the
+ * master database are saved by right-holders who are not always staff-wide writers of every register, so their note may be
+ * written by staff OR whoever may write that register - in the same save. The other six registers' notes stay staff. */
+const STAMP = "newData.isNumber() && newData.val() === now";
+const SYNC_WRITE = {
+  pt_masterDB: `(${STAFF}) || (${any(ADMIN, right('mdbEdit'), right('prodEdit'))})`,
+  pt_masters: `(${STAFF}) || (${any(ADMIN, right('accEdit'), right('prodEdit'), right('mdbEdit'))})`,
 };
 
 const rules = {
@@ -129,7 +109,7 @@ const rules = {
     $emailKey: { '.read': OWN_ROW, '.write': `${OWN_ROW} && newData.hasChildren(['changedAt'])` },
   },
 
-  pt_vendorOrders: { '.write': writeExpr('pt_vendorOrders'), $code: { '.read': OWN_BRANCH, '.write': OWN_BRANCH } },
+  pt_vendorOrders: { '.write': STAFF, $code: { '.read': OWN_BRANCH, '.write': OWN_BRANCH } },
   /* THE PRINTER'S DAILY CHALLAN (Ravi, 4 Nov; Replenish vendors/portal/daily-challan.js): their own branch, as their orders are —
    * a printer makes and reads only its own challans; staff read (read-model.js) and write the lot. */
   pt_vendorChallans: { '.write': STAFF, $code: { '.read': OWN_BRANCH, '.write': OWN_BRANCH } },
@@ -138,27 +118,17 @@ const rules = {
    * have. Their own branch and nobody else's, exactly as their orders are — one printer must not be
    * able to read, still less edit, what another one is holding. It comes off what gets sent, so it
    * is a claim the office has to be able to see: staff read and write the lot. */
-  pt_rfdStock: { '.write': writeExpr('pt_rfdStock'), $code: { '.read': OWN_BRANCH, '.write': OWN_BRANCH } },
+  pt_rfdStock: { '.write': STAFF, $code: { '.read': OWN_BRANCH, '.write': OWN_BRANCH } },
 
-  pt_baseData: lockedIndexed('pt_baseData', ['sku', 'empName', 'issueDate', 'frozen']),
-  /* Job Work's completed entries, by month (2026-10-01): the same write as pt_baseData; the read mirrors it (read-model.js). */
-  pt_baseDone: lockedIndexed('pt_baseDone'),
-  pt_cuttingData: lockedIndexed('pt_cuttingData', ['sku', 'orderNo', 'cutDate']),
-  pt_pressInventory: lockedIndexed('pt_pressInventory', ['sku', 'orderNo', 'entryDate']),
-  pt_orderBook: lockedIndexed('pt_orderBook', ['sku', 'orderNo', 'orderDate']),
-  pt_fgiLedger: lockedIndexed('pt_fgiLedger'),
-
-  /* THE HISTORY CANNOT BE REWRITTEN (2026-10-17). Who changed what (pt_audit/<month>/<id>), what was deleted
-   * (pt_trash/<id>) and what went wrong in the browser (pt_monitor/<day>/<id>) take new lines only. Until now they
-   * fell under "$other", so any staff account could edit or wipe them. An admin may still mark a deleted record as
-   * restored (core/history.js auditRestore). Only admins read them. */
-  pt_audit: { '.read': any(ADMIN), $ym: { $id: { '.write': ADD_ONLY } } },
-  pt_trash: { '.read': any(ADMIN), $id: { '.write': ADD_ONLY,
-    restoredAt: { '.write': any(ADMIN) }, restoredBy: { '.write': any(ADMIN) } } },
-  pt_monitor: { '.read': any(ADMIN), $day: { $id: { '.write': ADD_ONLY } } },
+  pt_baseData: staffIndexed(['sku', 'empName', 'issueDate', 'frozen']),
+  /* Job Work's completed entries, by month (2026-10-01): the same staff write as pt_baseData; the read mirrors it (read-model.js). */
+  pt_baseDone: { '.write': STAFF },
+  pt_cuttingData: staffIndexed(['sku', 'orderNo', 'cutDate']),
+  pt_pressInventory: staffIndexed(['sku', 'orderNo', 'entryDate']),
+  pt_orderBook: staffIndexed(['sku', 'orderNo', 'orderDate']),
   pt_customSkus: staffIndexed(['sku', 'brand', 'articleType']),
   pt_fabInvLedger: staffIndexed(['orderNo', 'date', 'fabricType']),
-  pt_qcChecks: lockedIndexed('pt_qcChecks', ['sku', 'date']),
+  pt_qcChecks: staffIndexed(['sku', 'date']),
   pt_qcIssuance: staffIndexed(['sku', 'date', 'employee']),
   pt_extraHours: staffIndexed(['date', 'empName', 'status']),
   pt_salesOrders: staffIndexed(['orderNo', 'orderDate', 'channel']),
@@ -168,10 +138,29 @@ const rules = {
    * `pt_sync/_reset/<register>` when a whole register is written. Nothing in a register itself changes.
    * Read by whoever may read that register; indexed on the time so "changed since T" is one small query. */
   pt_sync: Object.assign(
-    Object.fromEntries(SYNC_NODES.map(n => [n, { '.read': readExpr(n), '.write': STAFF, '.indexOn': ['.value'] }])),
-    { _reset: { '.read': STAFF, '.write': STAFF } }),
+    Object.fromEntries(SYNC_NODES.map(n => [n, { '.read': readExpr(n), '.write': SYNC_WRITE[n] || STAFF, '.indexOn': ['.value'], $key: { '.validate': STAMP } }])),
+    { _reset: { '.read': STAFF, '.write': STAFF, $reg: { '.validate': STAMP } } }),
 
-  pt_lineHold: { '.read': STAFF, $register: { $line: LINE_HOLD } },
+  /* THE DATA METER (Step 0): one daily line per person per device, at pt_dataMeter/<day>/<emailKey>/<deviceId>.
+   * Each member of staff writes only their own line (the key is their own email, as pt_perms is keyed);
+   * only an admin reads what everyone's lines say. The day must look like YYYY-MM-DD. Named here, above
+   * "$other", so it is not left open to every staff account. */
+  pt_dataMeter: {
+    '.read': any(ADMIN),
+    $day: {
+      '.validate': "$day.matches(/^\\d{4}-\\d{2}-\\d{2}$/)",
+      $emailKey: { '.write': `${STAFF} && $emailKey === ${KEY}` },
+    },
+  },
+
+  /* PENDING BADGES (Step 1): the app asks these four request lists for the rows with status 'pending' only, to show the red
+   * numbers at sign-in without downloading the whole list (Replenish-App core/pending-badges.js). That query needs an
+   * index on status. Who may read or write them does not change - the staff write they had is repeated here, as for the
+   * other indexed nodes, and each one still gets its read from NODES below. */
+  pt_vendorOrderReqs: staffIndexed(['status']),
+  pt_obDeleteReqs: staffIndexed(['status']),
+  pt_fgiCorrReqs: staffIndexed(['status']),
+  pt_jwCorrReqs: staffIndexed(['status']),
 
   $other: { '.read': any(ADMIN), '.write': STAFF },
 };

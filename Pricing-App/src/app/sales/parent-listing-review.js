@@ -163,7 +163,6 @@ function plThumb(url) {
 // Opening the tab: make sure everything the rows are built from is loaded (listings, parent names, launch
 // dates, ranks, photos, weekly figures, last night's merge), then draw.
 async function ensurePlaudit() {
-  if (typeof plrxShell === 'function') plrxShell();   // the insights' skeletons while the data loads (plr-insights.js)
   if (!H_LOADED) {
     plMsg('Loading listings…');
     await loadHealthCache();
@@ -237,7 +236,6 @@ function plLaunchOf(brand, parent, kids) {
 // cover, launch age, BSR and the suggested action; then filter and sort them as the controls say.
 // → { rows, lastWeek, avgWeeks, bsrWeek, skipped, weekly }.
 function plRows() {
-  const plrx = typeof PLRX !== 'undefined' ? PLRX : null;   // plr-insights.js: the chosen week and the card (28 Nov 2026)
   // --- the controls ---
   const brandSel = $('plBrand').value;
   const brands = adBrands().filter(b => brandSel === 'ALL' || b === brandSel);
@@ -249,9 +247,7 @@ function plRows() {
   // Monday it would otherwise show every listing collapsing against its own six-week average.
   const all = WEEKLY.weeks.length ? WEEKLY.weeks : wWeeksList(26);
   const thisWeek = wKeyOfDate(sdToday());
-  const doneAll = all.filter(w => w < thisWeek);
-  // The 📅 week picker (plr-insights.js): a chosen completed week is "last week", its average the six weeks up to it. None = the latest, as before.
-  const done = plrx && plrx.week && doneAll.includes(plrx.week) ? doneAll.filter(w => w <= plrx.week) : doneAll;
+  const done = all.filter(w => w < thisWeek);
   const lastWeek = done[done.length - 1] || '';
   // Last week is last week whatever happened in it — that is the figure you came to look at. Only
   // the AVERAGE skips event weeks, and reaches further back so it still spans six real ones.
@@ -379,18 +375,11 @@ function plRows() {
     row.action = act.a;
     row.why = act.why;
   });
-  // Sales Alerts' confirmed drops for this week (plr-insights.js: they put a parent on the 📉 Sales down card, never ✅ Healthy)
-  if (typeof plrxMark === 'function') plrxMark(out, lastWeek);
 
   let rows = out;
   if (typeSel !== 'ALL') rows = rows.filter(row => row.type === typeSel);
-  const every = rows;   // the brand's parents for the week and type, before the action / card / search filters (the insights read these)
   const actSel = $('plAct').value;
-  // (28 Nov 2026) A search looks through EVERY parent: the Action filter and a card (plr-insights.js) are set aside while it is typed.
-  // A card picks the actions itself, in place of the Action filter.
-  if (search) { /* every parent */ }
-  else if (plrx && plrx.card && typeof plrxFilter === 'function') rows = plrxFilter(rows);
-  else if (actSel === 'TODO') rows = rows.filter(row => row.action !== 'Steady' && row.action !== 'New — watch');
+  if (actSel === 'TODO') rows = rows.filter(row => row.action !== 'Steady' && row.action !== 'New — watch');
   else if (actSel !== 'ALL') rows = rows.filter(row => row.action === actSel);
   if (search) rows = rows.filter(row => (row.parent + ' ' + row.child + ' ' + row.title).toLowerCase().includes(search));
 
@@ -408,7 +397,7 @@ function plRows() {
   rows.sort((a, b) => (typeof a[sortKey] === 'string')
     ? String(a[sortKey] || '').localeCompare(String(b[sortKey] || '')) * dir
     : ((a[sortKey] == null ? -Infinity : a[sortKey]) - (b[sortKey] == null ? -Infinity : b[sortKey])) * dir);
-  return { rows, lastWeek, avgWeeks, bsrWeek, skipped, weekly, every };
+  return { rows, lastWeek, avgWeeks, bsrWeek, skipped, weekly };
 }
 
 /**
@@ -474,15 +463,12 @@ function renderPlaudit() {
 
   // --- the rows ---
   wRenderCheck();
-  const plInfo = plRows();
-  const { rows, lastWeek, avgWeeks, bsrWeek, skipped, weekly } = plInfo;
-  if (typeof PLRX !== 'undefined') PLRX.info = plInfo;
+  const { rows, lastWeek, avgWeeks, bsrWeek, skipped, weekly } = plRows();
 
   if (!lastWeek) {
     $('plTable').innerHTML = '<tbody><tr><td class="ui-empty">'
-      + 'No completed week stored yet — open Product Performance once and let it load (or its old view, and Refresh).</td></tr></tbody>';
+      + 'No completed week stored yet — open PPC &amp; Organic and Refresh once.</td></tr></tbody>';
     plMsg('');
-    if (typeof plrxAfter === 'function') plrxAfter(null, plInfo);
     return;
   }
 
@@ -571,9 +557,7 @@ function renderPlaudit() {
   };
 
   // --- the body: one row per parent, in the same column order ---
-  // The rows drawn: the top 15 (plr-insights.js plrxLimit), every match of a search or a card, or all after "Show other N".
-  const lim = typeof plrxLimit === 'function' ? plrxLimit(rows, $('plFilter').value.trim()) : { shown: rows, rest: 0 };
-  const body = lim.shown.map(row => '<tr data-pl-row="' + esc(row.brand + '|' + row.parent) + '">'
+  const body = rows.map(row => '<tr>'
     + '<td class="frz"><span class="pl-open" data-pl-parent="' + esc(row.parent) + '" tabindex="0"'
       + ' role="button" title="Open everything known about this parent">' + esc(row.parent) + '</span></td>'
     + '<td class="frz2">' + esc(row.child) + '</td>'
@@ -632,12 +616,9 @@ function renderPlaudit() {
       th.style.top = top + 'px';
     });
   });
-  if (typeof plrxAfter === 'function') plrxAfter(lim, plInfo);
 }
 
 // Every control redraws as it changes.
-// A new Action choice replaces a card (plr-insights.js). Added first, so it runs before the redraw.
-$('plAct').addEventListener('input', () => { if (typeof PLRX !== 'undefined') PLRX.card = ''; });
 ['plBrand', 'plType', 'plAct', 'plFilter'].forEach(id => $(id).addEventListener('input', renderPlaudit));
 
 /* ---------- one parent, everything known about it ------------------------------------------
@@ -737,22 +718,16 @@ document.addEventListener('keydown', e => {
 });
 // Open the card: a click on a parent ASIN, or Enter / Space on it.
 // Delegated, because the table body is rebuilt on every sort and every filter keystroke.
-// (28 Nov 2026) A click anywhere on a row opens the side panel (plr-insights.js); the card is one button away inside it.
 $('plTable').addEventListener('click', e => {
-  const tr = e.target.closest('tr[data-pl-row]');
-  if (tr && typeof plrxPanelOpen === 'function') return plrxPanelOpen(tr.dataset.plRow);
   const el = e.target.closest('[data-pl-parent]');
   if (el) plCardOpen(el.dataset.plParent);
-  return undefined;
 });
 $('plTable').addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
   const el = e.target.closest('[data-pl-parent]');
   if (el) {
     e.preventDefault();
-    const tr = el.closest('tr[data-pl-row]');
-    if (tr && typeof plrxPanelOpen === 'function') plrxPanelOpen(tr.dataset.plRow);
-    else plCardOpen(el.dataset.plParent);
+    plCardOpen(el.dataset.plParent);
   }
 });
 
@@ -794,7 +769,7 @@ $('plRefresh').onclick = async () => {
       // the name on screen turns "why is it 13 when Seller Central says 7" into something readable
       // instead of something to be investigated. (2026-09-01)
       if (report.availCol) usedCol.add(report.availCol);
-      await saveStockDoc(brand, map, stockInMap(report.rows));
+      await saveStockDoc(brand, map);
       // Straight into the rows this tab reads, so the grid updates without a reload. A SKU missing
       // from the report is left alone rather than zeroed — absent from a report is not "sold out".
       ((HEALTH[brand] || {}).rows || []).forEach(row => {

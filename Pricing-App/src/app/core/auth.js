@@ -92,8 +92,6 @@ vfWire();
 // view or the app view, and on sign-in starts the session — permissions, menu, email check, backend
 // address and key, settings.
 onAuthStateChanged(auth, async user => {
-  $('bootView').classList.add('hide');            // the first answer has come: no more "Loading Sellora…"
-  if (!user) TAB_HASH = 'off';                    // signed out: the address keeps its #tab for after the sign-in (core/nav.js)
   $('loginView').classList.toggle('hide', !!user);
   $('appView').classList.toggle('hide', !user);
   if (!user) return;
@@ -126,14 +124,14 @@ onAuthStateChanged(auth, async user => {
 
   if (!ME.tabs.length && !ME.admin) return;      // nothing granted: the notice is already showing
 
-  // --- the backend's address and key: Firestore config/api = { url, key, writeKey } ---
+  // --- the backend's address and key: Firestore config/api = { url, key } ---
   try {
     const snap = await getDoc(doc(db, 'config', 'api'));
     // Trim both: a stray space/newline pasted into the Firestore fields is invisible but would
     // break the key match (or the URL) with a confusing "Unauthorized".
     if (snap.exists()) {
       const cfg = snap.data();
-      API = { url: String(cfg.url || '').trim(), key: String(cfg.key || '').trim(), writeKey: String(cfg.writeKey || '').trim() };
+      API = { url: String(cfg.url || '').trim(), key: String(cfg.key || '').trim() };
     } else {
       API_ERR = 'the Firestore document config/api does not exist';
       showMsg('⚠️ Backend not configured — create the Firestore doc config/api with {url, key}.', true);
@@ -150,7 +148,5 @@ onAuthStateChanged(auth, async user => {
   }
   // --- settings (core/settings.js): the costing numbers, category fees and size tiers, New Product defaults ---
   await loadSettings();
-  // --- the Sellora sync (listing/listing-sync.js): one open browser keeps Seller Central, the shop page and Sellora in step ---
-  if (typeof lyStart === 'function' && (ME.admin || ['health', 'lrules', 'img', 'lerr', 'opt'].some(tab => ME.tabs.includes(tab)))) lyStart();
 });
 

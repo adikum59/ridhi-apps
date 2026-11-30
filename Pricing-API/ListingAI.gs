@@ -16,9 +16,6 @@
  *   Search words  the words that brought sales — the Listing Optimiser's own reading of the ads search-term cache (ListingOptimiser.gs
  *                 listingKeywords_ over the nightly srchTerm / adGroup caches): only terms from single-product ad groups (clean), with
  *                 orders. The SQP cache is not used: nothing writes it yet.
- *   Winning words (task kw, 27 Nov 2026) &win=a|b|c — words of the Brand Analytics searches other brands win for this product type,
- *                 best first, worked out in Sellora (listing/kw-win.js) from the uploaded reports: single words only, never a brand,
- *                 never a title word. Sellora runs its own search-terms rule on the answer before showing it.
  *
  * TASKS (whitelist — any other name is refused; the prompts live here, never in the app):
  *   title, bullets, description, kw   Claude Sonnet (Script Property AI_MODEL, default claude-sonnet-5-5)
@@ -167,14 +164,9 @@ var AI_SYSTEM = [
   '   feel; the hand block print; care as FACTS states it; uses and occasions). Start each with a short capitalised lead phrase and a colon.',
   'DESCRIPTION (task description): 600–1500 characters of plain sentences in 2–4 short paragraphs separated by a blank line; no bullet marks.',
   'SEARCH TERMS (task kw): backend keywords, at most FACTS.kwMax bytes counting only the words (spaces and ; , . do not count).',
-  '   Lower case, words separated by single spaces, no commas. Start from FACTS.searchTermsNow. KEEP, ONE time each, our brand names',
-  '   (ridhi, whimsical corner, cpc, cotton print club) and the important words (hand, block print, hand block print, blockprint,',
-  '   handmade, hand printed, the product, its real shape, material, own colour, size, use words such as kitchen, dining, washable,',
-  '   wrinkle free) when they are in FACTS.searchTermsNow. No word twice (singular and plural are the same word). NEVER another brand\'s',
-  '   name (Angry Orange, Etopia, Maison or any other), no ASINs, no filler (and, the, for, with), no new word that is already in the',
-  '   title. Then add the words of FACTS.winningWords (searches other brands win; best first) that are missing, then the customer search',
-  '   words that brought sales and are not in the title; then synonyms, uses, rooms, other spellings (table cloth / tablecloth).',
-  '   No season words (the season planner adds those).',
+  '   Lower case, words separated by single spaces, no commas. NO word that is already in the title, no word twice, no brand names (ours or',
+  '   anyone\'s), no ASINs, no filler (and, the, for, with). Put first the customer search words that brought sales and are not in the',
+  '   title; then synonyms, uses, occasions, rooms, other spellings (table cloth / tablecloth), sizes written another way.',
   'SEASON (task season): field hl = Item Highlights for the season FACTS.season: one text of at most FACTS.hlMax characters that names',
   '   the season once and keeps the product\'s own facts; field title = a title as above that also names the season once. Never a sale word.',
   'A+ TEXT (task aplus_text): a headline (at most 80 characters) and 3 or 4 blocks, each a heading (at most 60 characters) and a body',
@@ -379,10 +371,7 @@ function aiFacts_(task, brand, sku, asin, p) {
       f.max = Math.min(200, Math.max(60, Number(p.max) || 75));
       f.template = String(p.tpl || '{brand} {product} {shape} {material} {size} {pattern} - {color}').slice(0, 200);
     }
-    if (task === 'kw') {
-      f.kwMax = Math.min(500, Math.max(50, Number(p.max) || 249));
-      f.winningWords = aiList_(p.win, 40, 40);     // 27 Nov 2026: Sellora's winning words (Brand Analytics) — words only, best first
-    }
+    if (task === 'kw') f.kwMax = Math.min(500, Math.max(50, Number(p.max) || 249));
     if (task === 'season') {
       f.season = String(p.season || '').slice(0, 40);
       f.field = p.field === 'title' ? 'title' : 'hl';
@@ -879,25 +868,13 @@ var AI_PLAN = { fast: true, effort: 'low', schema: aiObj_({ moves: { type: 'arra
 var AI_PLAN_SYSTEM = [
   'You order an Amazon Sponsored Products to-do list for a seller of hand block print home textiles and clothing (brands Ridhi and CPC).',
   'FACTS.rows are the changes the seller\'s own rules already suggest (k = the row\'s key; what/type/next/kind = the change; c clicks,',
-  'sp spend $, o orders, s sales $, acos % (null = no sales yet), tgt the target ACoS %, be the break-even ACoS %, brandLimit the ACoS %',
-  'limit for our own brand terms, cp the campaign, season, brandTerm = a search for our own brand).',
-  'TARGETS: tgt and be are the ONLY target and break-even there are, and only for the row that carries them. A row with tgt null has no',
-  'target and a row with be null has no break-even: for such a row never mention a target ACoS, a break-even, or "under / over target",',
-  'and never assume or work one out (there is no default target). The same holds for every row of a brand listed in FACTS.noTarget.',
-  'When no row carries tgt or be, do not mention target ACoS or break-even anywhere in the answer.',
+  'sp spend $, o orders, s sales $, acos %, tgt the target ACoS %, cp the campaign, season, brandTerm = a search for our own brand).',
   'FACTS.rules is the seller\'s own plan, a hint. FACTS.want is what the person asked for, if anything.',
   'Answer with at most 7 moves, the most money first. Group rows by pattern (the same word, the same campaign, the season). Each move:',
   'title = a short plain name for it; why = ONE sentence in plain words with the numbers that matter; keys = the k of every row it covers.',
   'Use ONLY keys from FACTS.rows, never invent one, never a number that is not in FACTS. Never suggest pausing or negating our own brand',
   'terms (brandTerm). Answer ONLY with the JSON object.',
 ].join('\n');
-
-/** A % Sellora sent, or null when it sent none (null, '', not a number). A target or break-even of 0 or less is none too; an ACoS may be 0. */
-function aiPlanPct_(v, zeroOk) {
-  if (v == null || v === '') return null;
-  var n = Number(v);
-  return isFinite(n) && (n > 0 || (zeroOk && n === 0)) ? n : null;
-}
 
 /** Today's count of Plan my moves calls per brand (Script Property AI_PLAN_DAY: { day, n: { SP, CPC, ALL } }). add > 0 adds to it. */
 function aiPlanDay_(brand, day, add) {
@@ -931,15 +908,10 @@ function aiPlan_(p, who) {
       if (!k || k.length > 200 || keys[k]) return;
       keys[k] = 1;
       rows.push({ k: k, brand: aiCut_(r.brand, 4), what: aiCut_(r.what, 160), type: aiCut_(r.type, 40), next: aiCut_(r.next, 80), kind: aiCut_(r.kind, 40),
-        c: aiNum_(r.c), sp: aiNum_(r.sp), o: aiNum_(r.o), s: aiNum_(r.s), acos: aiPlanPct_(r.acos, true),
-        // A4 (24 Nov 2026): a target / break-even only when Sellora really sent one. aiNum_(null) is 0, which read as "target 0%".
-        tgt: aiPlanPct_(r.tgt), be: aiPlanPct_(r.be), brandLimit: r.brandTerm ? aiPlanPct_(r.brandLimit) : null,
+        c: aiNum_(r.c), sp: aiNum_(r.sp), o: aiNum_(r.o), s: aiNum_(r.s), acos: aiNum_(r.acos), tgt: aiNum_(r.tgt),
         cp: aiCut_(r.cp, 120), season: aiCut_(r.season, 40), brandTerm: !!r.brandTerm });
     });
     if (!rows.length) return { ok: false, error: 'No rows to plan' };
-    // the brands with no target at all (Sellora's noTarget): named to Claude so it never speaks of a target for them
-    var noTarget = (Array.isArray(p.noTarget) ? p.noTarget : []).map(function (b) { return String(b).toUpperCase(); })
-      .filter(function (b, i, a) { return (b === 'SP' || b === 'CPC') && a.indexOf(b) === i; });
     var rules = (Array.isArray(p.rules) ? p.rules : []).slice(0, 20).map(function (x) {
       x = x || {};
       return { id: aiCut_(x.id, 40), title: aiCut_(x.title, 160),
@@ -949,10 +921,10 @@ function aiPlan_(p, who) {
     if (month.usd >= month.limit) return { ok: false, error: 'Monthly AI limit reached', monthUsd: aiRound_(month.usd), limitUsd: month.limit };
     // Plan my moves has its own model setting (claude-sonnet-5-5 since 20 Nov), so the quick rewrite button stays on AI_MODEL_FAST
     var model = prop_('AI_MODEL_PLAN') || prop_('AI_MODEL_FAST') || 'claude-haiku-5-5';
-    var user = 'TASK: plan\nFACTS: ' + JSON.stringify({ brand: brand, day: day, rows: rows, rules: rules, noTarget: noTarget, want: aiCut_(p.want, 300) });
-    // the same rows the same day: the kept plan, free (aiplan2_: the prompt changed on 24 Nov, so a plan kept under aiplan1_ is not reused)
+    var user = 'TASK: plan\nFACTS: ' + JSON.stringify({ brand: brand, day: day, rows: rows, rules: rules, want: aiCut_(p.want, 300) });
+    // the same rows the same day: the kept plan, free
     var cache = CacheService.getScriptCache();
-    var ck = 'aiplan2_' + aiHash_([brand, day, model, user].join('\u0001'));
+    var ck = 'aiplan1_' + aiHash_([brand, day, model, user].join('\u0001'));
     var hit = cache.get(ck);
     if (hit) { var kept = JSON.parse(hit); return { ok: true, model: kept.model, moves: kept.moves, cached: true, costUsd: 0, monthUsd: aiRound_(month.usd), limitUsd: month.limit }; }
     var done = (aiPlanDay_(brand, today).n || {})[brand] || 0;
@@ -995,4 +967,13 @@ function aiLog_(route, model, usage, usd, user, result) {
     var n = sh.getLastRow();
     if (n > AI_LOG_MAX + 1) sh.deleteRows(2, n - AI_LOG_MAX - 1);
   } catch (e) { /* the log never stops an answer */ }
+}
+
+function setAiPlanModel() {
+  PropertiesService.getScriptProperties().setProperty('AI_MODEL_PLAN', 'claude-sonnet-5-5');
+  Logger.log('AI_MODEL_PLAN: ' + PropertiesService.getScriptProperties().getProperty('AI_MODEL_PLAN'));
+}
+function setFbKey() {
+  PropertiesService.getScriptProperties().setProperty('FIREBASE_WEB_KEY', 'AIzaSyCBHVKB0bXdawmz2dpAncrWonDZjfRjgqM');
+  Logger.log(PropertiesService.getScriptProperties().getProperty('FIREBASE_WEB_KEY') ? 'set' : 'NOT set');
 }

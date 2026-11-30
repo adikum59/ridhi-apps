@@ -142,8 +142,9 @@ const ST_AUTO_FROM = '2026-10-16T08:15:00Z';
  *   There is no switch and no per-browser override. */
 /* >>> BEFORE THIS GOES TO main (LIVE): set this to the LIVE GO-LIVE DAY (YYYY-MM-DD, the day the store starts accepting). Receipts dated before it were already
  *     counted into the store automatically under the old rule; if the day is set earlier than the real go-live they would be counted AGAIN when accepted, and if it
- *     is set later, receipts between go-live and that day would never be counted at all. 29 Nov 2026 is the UAT day. */
-const ST_CUTOVER_DAY = '2026-11-29';
+ *     is set later, receipts between go-live and that day would never be counted at all.
+ *     SET 30 Nov 2026 for the live go-live: 1 Dec 2026 (Ravi: the release is made on 30 Nov, so receipts of that day, counted automatically under the old rule, are never asked for again; from 1 Dec the store accepts). 29 Nov was the UAT day. */
+const ST_CUTOVER_DAY = '2026-12-01';
 let ST_ACC = null;        // pt_storeAccept as { <key>: record }; null until it has been read
 let ST_ACC_BUSY = false;
 const stAccKey = k => String(k == null ? '' : k).replace(/[\/.#$\[\]\s]/g, '_');

@@ -25,7 +25,6 @@
  *   InventoryAge.gs      FBA inventory age
  *   Notifications.gs     approval mails + two stock-column checks
  *   SalesAnalysis.gs     Sales Analysis from the Orders workbooks
- *   SalesAI.gs           This week in plain English: Claude's summary of last week's sales movers (POST ai: 'sales_insight')
  *   ListingHealth.gs     Listing Health
  *   Research.gs          DataDive, catalogue pictures / parents, Variation explorer, Product research
  *   Setup.gs             setup helper, run once from the editor
@@ -118,20 +117,18 @@ function doGet(e) {
     // Trim the incoming key: a stray space/newline picked up when pasting it into Firestore is
     // invisible but breaks the match, and the resulting "Unauthorized" looks like a real auth fault.
     var sent = String(p.key || '').trim();
-    /* 2026-10-17: the answer no longer says how long the expected key is — that told a guesser half of what
-     * they needed. "No key sent" stays, because it is the common setup mistake and gives nothing away. */
-    if (sent !== key) return json_({ ok: false, error: 'Unauthorized.' + (sent ? '' : ' (no key sent)') });
-
-    /* ---- DIAGNOSTIC ROUTES: OFF unless Script Property DEBUG_ROUTES = 1 (2026-10-17) ----
-     * They were open to anyone holding the read key, and mcfdiag answered with the first characters of the
-     * Shopify token. Nothing in either app calls them. Turn them on for a debugging session, then off again. */
-    if (p.shoptest || p.propnames || p.mcfdiag || p.fuldiag) {
-      if (prop_('DEBUG_ROUTES') !== '1') return json_({ ok: false, error: 'Diagnostic routes are switched off (Script Property DEBUG_ROUTES).' });
-      if (p.shoptest) return json_(shopTest_(String(p.shop || '')));
-      if (p.propnames) return json_({ ok: true, names: PropertiesService.getScriptProperties().getKeys().filter(function (k) { return /SHOPIFY/i.test(k); }).map(function (k) { return JSON.stringify(k); }) });
-      if (p.mcfdiag) return json_(mcfDiag_(String(p.brand || 'SP').toUpperCase(), String(p.shop || '')));
-      if (p.fuldiag) return json_(fulfilDiag_(p.days));
+    if (sent !== key) {
+      return json_({ ok: false, error: 'Unauthorized.' +
+        (sent ? ' (sent a ' + sent.length + '-char key; backend expects ' + key.length + ')' : ' (no key sent)') });
     }
+
+    /* ---- can we actually do MCF and write tracking back? A question, not a change. ---- */
+    /* Names only, never values: enough to spot a property saved under a slightly different name. */
+    /* A real read, not just a scope list: what the store actually has waiting to be shipped. */
+    if (p.shoptest) return json_(shopTest_(String(p.shop || '')));
+    if (p.propnames) return json_({ ok: true, names: PropertiesService.getScriptProperties().getKeys().filter(function (k) { return /SHOPIFY/i.test(k); }).map(function (k) { return JSON.stringify(k); }) });
+    if (p.mcfdiag) return json_(mcfDiag_(String(p.brand || 'SP').toUpperCase(), String(p.shop || '')));
+    if (p.fuldiag) return json_(fulfilDiag_(p.days));
 
     // FabriCrush Inventory app (InvSync.gs): Amazon → the fabricrush-inventory Firestore, no sheets.
     if (p.inv) return json_(invRoute_(p));
@@ -210,10 +207,6 @@ function doGet(e) {
     }
     /* One store's per-SKU sales + stock built now, rather than waiting for the night. */
     if (p.shopSkuBuild) return json_(shopSkuBuild_(String(p.shop || ''), Date.now() + 300000));
-    // Bestseller keyword scout (KeywordScout.gs, 28 Nov 2026): "Run now" in Sellora asks for a run (read-only catalogue searches); its words
-    // are read with ?cache=kwScout below.
-    if (p.kwscout === 'run') return json_(kwsAsk_(p.types));
-    if (p.kwscout === 'status') return json_(kwsStatus_());
     // The Ads caches (AdsEntities.gs / AdsDecide.gs, listed in ADS_TABS) live in their own spreadsheet, "Sellora Ads Cache".
     if (p.cache && typeof ADS_TABS !== 'undefined' && ADS_TABS.indexOf(String(p.cache)) >= 0) {
       var ac = adsCacheRead_(String(p.cache));
@@ -221,7 +214,7 @@ function doGet(e) {
     }
     // Whatever the nightly run has already worked out. One fast read instead of the whole grind.
     if (p.cache) {
-      var c = /^lm(Meta$|Listings_|Catalog_|Aplus_)/.test(String(p.cache)) ? lmCacheRead_(String(p.cache)) : cacheRead_(String(p.cache));   // lm* tabs: ListingMatch.gs's own spreadsheet
+      var c = /^lm(Meta$|Listings_|Catalog_|Aplus_)/.test(String(p.cache)) ? lmCacheRead_(String(p.cache)) : cacheRead_(String(p.cache));
       return json_(c ? { ok: true, name: p.cache, data: c } : { ok: false, error: 'nothing cached for "' + p.cache + '" yet' });
     }
     if (p.cacheState) return json_({ ok: true, state: nState_() });
@@ -308,7 +301,6 @@ function doGet(e) {
     // A+ content. `aplusasin` is the authoritative one (publish records per ASIN); `aplus` is the
     // older document-first sweep, kept for diagnosis.
     if (p.lh === 'aplusasin') { setBrand_(p.brand); return json_(lhAplusAsins_(p.asins)); }
-    // One A+ document, when a person asks for it (Sellora's A+ Content screen: Preview A+, aplusAccuracyReport): ListingMatch.gs
     if (p.lh === 'aplusdoc') { setBrand_(p.brand); return json_(lmAplusDoc_(p.doc, p.asins)); }
     // Weekly BSR snapshot: sales rank + its category for a batch of child ASINs.
     if (p.lh === 'bsr') { setBrand_(p.brand); return json_(lhBsr_(p.asins)); }
@@ -359,27 +351,11 @@ function doPost(e) {
     var raw = (e && e.postData && e.postData.contents) || '{}';
     var p = {};
     try { p = JSON.parse(raw); } catch (x) { return json_({ ok: false, error: 'Body was not JSON.' }); }
-
-    /* CREATOR SETU'S DOOR (16 Nov 2026, CreatorOrders.gs): ?creator=order, with ITS OWN key (CREATOR_SETU_SECRET) in the
-     * body — not the apps' write key, which Creator Setu never holds. Answered before anything is logged: the body
-     * carries a creator's address. */
     if (((e && e.parameter) || {}).creator === 'order') return json_(coOrderIn_(p));
 
-    /* WRITES HAVE THEIR OWN KEY, AND A NAME (2026-10-17).
-     * WRITE_KEY, when set, is the only key a POST accepts; until it is set the old API_KEY still works, so this can
-     * be deployed before the apps carry the new key. Every write also carries the signed-in person's Firebase ID
-     * token: it is checked with Google and the person must have rights on record (Firestore perms/<email>, read
-     * with their own token, so the script holds no database credential). REQUIRE_SIGNIN = 1 refuses a write that
-     * fails that check; until then the failure is only written to the log, so nothing breaks on the day of deploy. */
-    var wkey = prop_('WRITE_KEY') || prop_('API_KEY');
-    if (!wkey) return json_({ ok: false, error: 'WRITE_KEY / API_KEY is not set on the backend.' });
-    if (String(p.key || '').trim() !== wkey) return json_({ ok: false, error: 'Unauthorized.' });
-    var who = writerOf_(p.idToken);
-    var act = p.mail || p.limg || p.lfix || p.mcf || p.shopify || p.listing || (p.creator ? 'creator ' + p.creator : '') || '?';
-    console.log('POST ' + act + ' by ' + (who.email || '(no signed-in person: ' + who.why + ')'));
-    if (!who.email && prop_('REQUIRE_SIGNIN') === '1')
-      return json_({ ok: false, error: 'Sign in again before saving — the backend could not confirm who you are (' + who.why + ').' });
-    delete p.idToken;
+    var key = prop_('API_KEY');
+    if (!key) return json_({ ok: false, error: 'API_KEY is not set on the backend.' });
+    if (String(p.key || '').trim() !== key) return json_({ ok: false, error: 'Unauthorized.' });
 
     if (p.mail === 'po') return json_(mailPo_(p));
     /* The boards' Report bucket by mail (MailPo.gs mailReport_, 23 Nov 2026): a signed-in person with rights only. */
@@ -390,20 +366,21 @@ function doPost(e) {
     if (p.lads === 'drop') return json_(liveAdsDrop_(p));
     if (p.limg === 'patch') return json_(limgPatch_(p));
     if (p.lfix === 'patch') return json_(lfixPatch_(p));
-    if (p.lcreate === 'put') return json_(lcreatePut_(p));   // Create Listing (ListingCreate.gs): a NEW SKU, Amazon's check first
     /* The Listing Optimiser's review of one ASIN, judged on the facts Sellora sends from its ListingMatch cache (a read: nothing is
-     * written). POST only because a listing's whole text does not fit in an address. */
+     * written). POST only because a listing's whole text does not fit in an address. (17 Nov 2026) */
     if (p.listing === 'review') { setBrand_(p.brand); return json_(listingReview_(p.asin, p.target, p.facts)); }
     /* Plan my moves (ListingAI.gs aiPlan_, 20 Nov 2026): it spends the Claude budget, so ONLY for a signed-in person with rights on record
-     * (who, from writerOf_ above) — never through the key alone, even before REQUIRE_SIGNIN is switched on. */
-    if (p.ai === 'plan') return json_(who.email ? aiPlan_(p, who) : { ok: false, error: 'Sign in again — the backend could not confirm who you are (' + who.why + ').' });
-    // This week in plain English (SalesAI.gs, 23 Nov 2026): Claude writes 2–3 sentences from the movers Sellora sent — signed-in people only
-    if (p.ai === 'sales_insight') return json_(who.email ? saiInsight_(p, who) : { ok: false, error: 'Sign in again — the backend could not confirm who you are (' + who.why + ').' });
+     * (writerOf_ checks the Firebase sign-in with Google) — never through the key alone, which is in every page's source. */
+    if (p.ai === 'plan') {
+      var planWho = writerOf_(p.idToken);
+      delete p.idToken;
+      return json_(planWho.email ? aiPlan_(p, planWho) : { ok: false, error: 'Sign in again — the backend could not confirm who you are (' + planWho.why + ').' });
+    }
     if (p.limg === 'upload') return json_(limgUpload_(p));
     if (p.mcf === 'preview') return json_(mcfPreview_(p.order || {}));
     if (p.mcf === 'create')  return json_(mcfCreate_(p.order || {}));
     if (p.mcf === 'status')  return json_(mcfStatus_(p.mcfId, p.brand));
-    /* Tell Creator Setu what happened to a gift (CreatorOrders.gs). The same line as main's Code.gs, which has no "who". */
+    /* This doPost has no signed-in "who" (17 Nov 2026): without the guard every status report failed with "who is not defined". */
     if (p.creator === 'report') return json_(coReport_(p, typeof who === 'undefined' ? null : who));
     if (p.shopify === 'fulfil') {
       /* The tracking has to go to the store the order is actually in. */
@@ -420,6 +397,7 @@ function doPost(e) {
  * Who is writing: { email } for a valid Firebase ID token whose owner has rights on record, else { why }.
  * FIREBASE_WEB_KEY (Script Property) is the apps' public web key — it only lets Google say whose token this is.
  * Cached for ten minutes per token, so a burst of saves costs one check.
+ * (20 Nov 2026: the same function as GitHub dev's Code.gs, brought in for Plan my moves. Only ai:'plan' uses it here.)
  */
 function writerOf_(idToken) {
   idToken = String(idToken || '');
@@ -447,4 +425,3 @@ function writerOf_(idToken) {
   cache.put(ck, JSON.stringify(out), 600);
   return out;
 }
-

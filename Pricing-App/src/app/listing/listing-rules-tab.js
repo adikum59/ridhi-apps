@@ -5,8 +5,7 @@
  *       and saves to Firestore listingrules/config; hSugOpen shows the title lrSuggest builds for one SKU; parentName and the
  *       pnModal handlers keep the names typed by hand in parentnames/{brand}, which win over Amazon's.
  * Main functions: lrParamsParse, hSevDot / hSevCell / hAreaCell (the severity and area cells), ensureLrules, lrAllRows,
- *                 lrAllowRender (the "What people may write" box), renderLrules, the lrTable / lrAllow / lrAdd / lrReset /
- *                 lrSave / lrTry handlers, hSugOpen, loadParentNames,
+ *                 renderLrules, the lrTable / lrAdd / lrReset / lrSave / lrTry handlers, hSugOpen, loadParentNames,
  *                 saveParentNames, parentName, parentNameLocked, parentNameCell, wireParentNameCells, openParentNameEditor. */
 /* ---------- the Listing Rules tab: where the issues are fed in ----------
  *
@@ -58,20 +57,15 @@ function hAreaCell(row, area) {
   /* THE IMAGE COUNT IS WRITTEN BESIDE THE COLOUR (2026-10-05, Ravi: "images nahi h fir bhi show kar rha h ki image h").
    * An out-of-stock listing with no image is shown as Attention, not Critical (the 15 Sept rule), and its amber dot
    * read as "a few images". The number says which: 0 is no image at all. */
-  // The count is the one the rules judged — the catalogue's gallery pictures (healthOf's pics), not the raw snapshot field.
-  const pics = area === 'Images' ? row._h.pics : null;
-  const nImages = pics ? pics.n : null;
-  const cnt = nImages == null ? '' : `<span style="font-size:12px;margin-left:4px;${pics.main ? 'color:var(--muted)' : 'color:var(--bad-ink);font-weight:700'}">`
-    + `${pics.main ? nImages : (nImages ? nImages + ' · no main' : '0 · no image')}</span>`;
+  const nImages = area === 'Images' && row.content ? Number(row.content.images) || 0 : null;
+  const cnt = nImages == null ? '' : `<span style="font-size:12px;margin-left:4px;${nImages ? 'color:var(--muted)' : 'color:var(--bad-ink);font-weight:700'}">`
+    + `${nImages ? nImages : '0 · no image'}</span>`;
   if (hits.length) {
     const worst = hits.sort((a, b) => LR_SEV[b.sev].rank - LR_SEV[a.sev].rank)[0];
     return `<span class="sev ${LR_SEV[worst.sev].cls}" title="${lrEsc(hits.map(hit => hit.name + ' — ' + hit.detail).join('\n'))}"></span>` + cnt;
   }
-  const judged = area === 'Images' ? !!row._h.pics : area === 'Content' ? !!row.content : !!hTitleText(row);
-  // The four answers (Rule Engine): ✓ Pass · ◐ A person needs to look (the main picture, not marked yet — not an error) · ○ Not checked.
-  const look = area === 'Images' && (row._h.looks || []).length;
-  if (judged && look) return `<span class="muted" title="${lrEsc('A person needs to look: ' + row._h.looks[0].what + ' — Image Manager → Picture check')}">◐</span>` + cnt;
-  return judged ? '<span class="sev-ok" title="Pass">✓</span>' + cnt : '<span class="muted" title="Not checked: not read yet — not an error">○</span>';
+  const judged = (area === 'Images' || area === 'Content') ? !!row.content : !!hTitleText(row);
+  return judged ? '<span class="sev-ok">✓</span>' + cnt : '<span class="muted">—</span>';
 }
 
 // First visit to the tab: the saved rules, the listings snapshot (for the counts) and the brand catalogues, then draw.
@@ -96,43 +90,6 @@ function lrAllRows() {
   return ['SP', 'CPC'].flatMap(b => ((HEALTH[b] && HEALTH[b].rows) || []).map(row => Object.assign({}, row, { brand: b })));
 }
 
-// The "What people may write" box above the issues (Part A, 5 Nov 2026): the allowances, each with a plain-words note of what it
-// means. Every input writes into LR.allow (the lrAllow handler below); Save sends them with the rules, in the same document.
-function lrAllowRender(cfg) {
-  const allow = lrAllow(cfg);
-  const field = (key, value, cls, extra) => `<input data-lra="${key}" class="${cls}" value="${lrEsc(value)}"${extra || ''}>`;
-  $('lrAllow').innerHTML = `<div class="lr-allow-head"><b>What people may write</b><span class="muted"> — written on purpose, so not errors. The same
-      allowances apply to every parent and every listing of both brands: Listing Health, the Workspace and the Audit all read them from here.</span></div>
-    <div class="lr-allow-row"><label>Short forms allowed from ${field('shortFrom', allow.shortFrom, 'w-xs', ' type="number" min="1" max="75"')} characters</label>
-      <span class="muted">A title of ${allow.shortFrom} to 75 characters was shortened on purpose to fit Amazon's 75, so in it these are fine: Inch written as Inc, In, In., in,
-      " ″ ” or left out; Inches as Inch or In; Centimeter as cm; no spaces around x, X or ×; "&amp;" for and, "w/" for with, Pc or Pcs for Pieces, "2 Pack", "Pack of 2"
-      or "2 Pcs" for Set of 2. Below ${allow.shortFrom} characters the house style stays strict ("18 x 18 Inch"); over 75 the title is asked to be shortened.</span></div>
-    <div class="lr-allow-row"><label>Our brand words ${field('ourBrands', allow.ourBrands, 'w-l')}</label>
-      <span class="muted">All of these are ours, for every listing of both brand accounts. A title has its brand when it holds any of them as whole words — upper or
-      lower case, with "the", "my", "by" and punctuation skipped, so "My Whimsical Corner" counts and "Ridhima" does not. The brand Amazon shows for a listing counts
-      too once Sellora has read it. Empty = only Amazon's brand is looked for.</span></div>
-    <div class="lr-allow-row"><label>Embroidery colours ${field('embColors', allow.embroideryColors, 'w-m')}</label>
-      <span class="muted">Pieces in these colours are embroidery, so "Block Print" is never asked of them; nor of a listing that says Embroidered or Embroidery. Otherwise
-      "Block Print" is asked for only with proof that the product is block print — a sibling's title under the same parent, or the listing's own bullets or description on
-      Amazon say it. A mixed colour such as "Blue &amp; White" is not white.</span></div>
-    <div class="lr-allow-row"><label>Other brands' names (trademarks) ${field('otherBrands', allow.otherBrands, 'w-xl')}</label>
-      <span class="muted">IP &amp; Trademark Guard (Listing → 2 · Check): another brand's or a licensed name in a title, bullets, description, search terms or Item Highlights —
-      Amazon can remove the listing. Whole words, any case, also as "Pottery Barn style" / "inspired by …". Fix all search terms takes these words out. Separate them with commas.</span></div>
-    <div class="lr-allow-row"><label>Restricted claims ${field('claims', allow.claims, 'w-xl')}</label>
-      <span class="muted">Words that need proof or a certificate (the same Guard screen, amber). A listing that holds the certificate is marked "Allowed on purpose" there.</span></div>
-    <div class="lr-allow-row"><span class="muted">Always, at any length, the same meaning is never an error: upper / lower case, singular / plural, Grey / Gray, Colour / Color,
-      Tablecloth / Table Cloth / Table-Cloth, Pillow Cover / Cushion Cover, Block Print / Block-Print / Blockprint / Block Printed / Hand Block Printed, hyphens, commas,
-      "|" and extra spaces. Siblings' sizes compare by meaning: "18x18" = "18 x 18" = "18×18".</span></div>`
-    + (typeof aiOn === 'function' && aiOn() && typeof aiStyleSectionHtml === 'function' ? aiStyleSectionHtml() : '');      // ✨ AI house style (listing-ai.js): shown only when AI is set up
-}
-
-/** A saved template whose parts are in another order than OUR TITLE FORMAT (listing-rules.js LR_TITLE_FORMAT) — shown, never changed. */
-function lrTplOld(tpl) {
-  const ours = (String(typeof LR_TITLE_FORMAT !== 'undefined' ? LR_TITLE_FORMAT : '').match(/\{(\w+)\}/g) || []).map(t => t.slice(1, -1));
-  const mine = (String((tpl && tpl.template) || '').match(/\{(\w+)\}/g) || []).map(t => t.slice(1, -1)).filter(k => ours.includes(k));
-  const want = ours.filter(k => mine.includes(k));
-  return mine.join() !== want.join();
-}
 // Draw the current view (issues / titles / season) into lrTable, with live counts from the listings snapshot.
 function renderLrules() {
   ['issues', 'titles', 'season'].forEach(view => $('lrView' + view[0].toUpperCase() + view.slice(1)).classList.toggle('on', LR_VIEW === view));
@@ -142,10 +99,6 @@ function renderLrules() {
   const ctx = hCtx(rows);
   $('lrAdd').textContent = LR_VIEW === 'issues' ? '+ Add issue' : LR_VIEW === 'titles' ? '+ Add template' : '+ Add occasion';
   $('lrTry').classList.toggle('hide', LR_VIEW !== 'titles');
-  $('lrAllow').classList.toggle('hide', LR_VIEW !== 'issues');
-  if (LR_VIEW === 'issues') lrAllowRender(cfg);
-  lrHistoryRender();
-  if (typeof kwPanelDraw === 'function') kwPanelDraw();       // the "Winning keywords" card under the rules (listing/kw-win.js)
 
   // --- the issues view ---
   if (LR_VIEW === 'issues') {
@@ -154,11 +107,9 @@ function renderLrules() {
     rows.forEach(row => healthOf(row, ctx).found.forEach(hit => { count[hit.id] = (count[hit.id] || 0) + 1; }));
     const order = { critical: 0, action: 1, review: 2 };
     const list = cfg.issues.map((it, i) => ({ it, i })).sort((a, b) => (order[a.it.sev] - order[b.it.sev]) || a.i - b.i);
-    // The three pickers of one row, with the current value selected. The level names say which of the two words a problem list
-    // uses (Part B1); the search-term rule is never an Error (Part A4), so Critical is not offered for it.
-    const sevSel = (i, selected, detector) => `<select data-lri="${i}" data-f="sev" style="width:auto">${Object.entries(LR_SEV)
-      .filter(([key]) => !(detector === 'keyword_bytes' && key === 'critical' && selected !== 'critical'))
-      .map(([key, sev]) => `<option value="${key}"${key === selected ? ' selected' : ''}>${sev.label} — ${lrLevel(key).word}</option>`).join('')}</select>`;
+    // The three pickers of one row, with the current value selected.
+    const sevSel = (i, selected) => `<select data-lri="${i}" data-f="sev" style="width:auto">${Object.entries(LR_SEV)
+      .map(([key, sev]) => `<option value="${key}"${key === selected ? ' selected' : ''}>${sev.label}</option>`).join('')}</select>`;
     const areaSel = (i, selected) => `<select data-lri="${i}" data-f="area" style="width:auto">${LR_AREAS
       .map(area => `<option${area === selected ? ' selected' : ''}>${area}</option>`).join('')}</select>`;
     const detSel = (i, selected) => `<select data-lri="${i}" data-f="detector" style="max-width:230px">${Object.entries(LR_DETECTORS)
@@ -170,7 +121,7 @@ function renderLrules() {
         return `<tr>
           <td>${hSevDot(it.sev)}</td>
           <td style="text-align:left"><input class="w-l" data-lri="${i}" data-f="name" value="${lrEsc(it.name)}"></td>
-          <td>${sevSel(i, it.sev, it.detector)}</td><td>${areaSel(i, it.area)}</td><td style="text-align:left">${detSel(i, it.detector)}</td>
+          <td>${sevSel(i, it.sev)}</td><td>${areaSel(i, it.area)}</td><td style="text-align:left">${detSel(i, it.detector)}</td>
           <td>${params.length
             ? `<input data-lri="${i}" data-f="params" value="${lrEsc(lrParamsText(it.params))}" placeholder="${params.map(param => param + '=').join(', ')}" class="w-s">`
             : '<span class="muted">—</span>'}</td>
@@ -183,10 +134,7 @@ function renderLrules() {
         </tr>`;
       }).join('') + '</tbody>';
     const manual = cfg.issues.filter(issue => issue.detector === 'manual').length;
-    const offLevels = cfg.issues.filter(issue => { const def = LR_DEFAULT.issues.find(each => each.id === issue.id); return def && def.sev !== issue.sev; }).length;
     lrMsg(`${cfg.issues.length} issues · ${manual} not detectable yet · counts are from the listings snapshot${rows.length ? ' (' + rows.length.toLocaleString('en-US') + ' listings)' : ' — none loaded'}`
-      + ` · on every screen Critical reads "Error: fix first", Attention and Review read "Needs attention"`
-      + (offLevels ? ` · ${offLevels} rule${offLevels === 1 ? '' : 's'} not at the recommended level` : '')
       + `${LR_SAVED_AT ? ' · last saved ' + LR_SAVED_AT.toLocaleString() : ' · using the built-in lists until you save'}${LR_DIRTY ? ' · UNSAVED CHANGES' : ''}`);
     return;
   }
@@ -204,12 +152,12 @@ function renderLrules() {
           <td><select data-lrt="${i}" data-f="brand" style="width:auto">${['ALL', 'SP', 'CPC']
             .map(brand => `<option value="${brand}"${brand === tpl.brand ? ' selected' : ''}>${brand === 'ALL' ? 'Both' : BRAND_NAME[brand]}</option>`).join('')}</select></td>
           <td>${input(i, 'match', 110)}</td><td>${input(i, 'product', 130)}</td><td>${input(i, 'material', 100)}</td><td>${input(i, 'pattern', 120)}</td>
-          <td>${input(i, 'uses', 220)}</td><td>${input(i, 'required', 180)}</td><td>${input(i, 'template', 320)}${lrTplOld(tpl) ? '<div class="muted" style="font-size:11px;color:var(--warn-ink)" title="Titles are checked against our title format (Brand · Colour · Hand Block Print · Shape · Product · Size Inch), in their own word order — this template is not used for the order">Old template — differs from our title format</div>' : ''}</td>
+          <td>${input(i, 'uses', 220)}</td><td>${input(i, 'required', 180)}</td><td>${input(i, 'template', 320)}</td>
           <td><textarea data-lrt="${i}" data-f="reference" rows="1" style="width:240px">${lrEsc(tpl.reference || '')}</textarea></td>
           <td class="num" style="font-weight:700">${rows.length ? off.toLocaleString('en-US') : '—'}</td>
           <td><button class="ghost lr-del" data-lrdel="templates|${i}" title="Delete this template">×</button></td>
         </tr>`;
-      }).join('') + '</tbody>' + (typeof aiOn === 'function' && aiOn() && typeof aiTplHtml === 'function' ? aiTplHtml(cfg) : '');      // ✨ Draft title template (listing-ai.js)
+      }).join('') + '</tbody>';
     lrMsg('Tokens: {brand} {product} {shape} {material} {size} {pattern} {uses} {occasions} {color}. "Must have" lists the tokens a title is checked for, in template order. '
       + '{occasions} is filled only with occasions in season today. Shape comes from the catalog sub-category, size and colour from the catalog row. Type a SKU in "Try a SKU" to see its suggestion.'
       + (LR_CAT.SP && LR_CAT.CPC ? '' : ' · the brand catalogues could not be read, so no title can be suggested yet'));
@@ -247,19 +195,13 @@ function renderLrules() {
     + '<th class="num" title="Titles in the listings snapshot that name it">Titles</th><th></th></tr></thead><tbody>'
     + cfg.events.map((occasion, i) => {
       const season = lrSeason(occasion, today, cfg.events);
-      // this year's and next year's date, worked out by themselves (or typed: a typed date wins) — "Easter 2027: 28 Mar"
-      const y = today.getFullYear();
-      const typedOf = year => !!(occasion.on && occasion.on[String(year)]);
-      const dates = [y, y + 1].map(year => ({ year, date: lrEventDate(occasion, year, cfg.events), typed: typedOf(year) }));
-      const typedVal = (occasion.on && (occasion.on[String(y)] || occasion.on[String(y + 1)])) || '';
       return `<tr>
         <td><input class="w-s" data-lre="${i}" data-f="name" value="${lrEsc(occasion.name)}"></td>
         <td><input class="w-m" data-lre="${i}" data-f="words" value="${lrEsc(occasion.words)}" title="${lrEsc(occasion.words)}"></td>
-        <td>${lrEsc(whenText(occasion))}<div class="muted lr-dates" title="${lrEsc(dates.map(d => `${occasion.name} ${d.year}: ${short(d.date)}`).join(' · '))}">${dates.map(d => `${d.year}: ${short(d.date)}${d.typed ? ' (typed)' : ''}`).join(' · ')}</div>`
-          + `<input type="date" class="lr-on" data-lre="${i}" data-f="on" value="${lrEsc(typedVal)}" title="Type a date only to use it instead of the worked-out one (for that year); clear it to go back"></td>
+        <td>${lrEsc(whenText(occasion))}</td>
         <td>${season.next ? short(season.next) + " '" + String(season.next.getUTCFullYear()).slice(2) : '—'}</td>
         <td>${season.from ? short(season.from) + ' → ' + short(season.to) : '—'}</td>
-        <td>${(st => `<span class="lr-pill ${st.expired ? 'lr-out' : 'lr-in'}" title="${st.active ? 'Time to add it (from its days before up to the day)' : st.keep ? 'Just past: not added any more, not removed or flagged yet' : 'Over: OK to remove, and a title naming it is flagged'}">${st.active ? 'in season' : st.keep ? 'just past' : 'out'}</span>`)(lrSeasonState(occasion, today, cfg.events))}</td>
+        <td><span class="lr-pill ${season.inSeason ? 'lr-in' : 'lr-out'}">${season.inSeason ? 'in season' : 'out'}</span></td>
         <td class="num" style="white-space:nowrap"><input class="w-xs" data-lre="${i}" data-f="lead" type="number" min="0" value="${occasion.lead || 0}" title="days before">
           <span class="muted">·</span> <input class="w-xs" data-lre="${i}" data-f="lag" type="number" min="0" value="${occasion.lag || 0}" title="days after"></td>
         <td><input class="w-s" data-lre="${i}" data-f="except" value="${lrEsc(occasion.except || '')}" placeholder="e.g. Tree Skirt" title="${lrEsc(occasion.except || '')}"></td>
@@ -293,31 +235,8 @@ $('lrTable').addEventListener('change', e => {
   } else if (el.hasAttribute('data-lre')) {
     const occasion = cfg.events[+el.getAttribute('data-lre')];
     if (!occasion) return;
-    if (field === 'on') {
-      // a typed date for its own year wins over the worked-out one; an empty box goes back to the worked-out dates
-      const y = new Date().getFullYear();
-      occasion.on = Object.assign({}, occasion.on || {});
-      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) occasion.on[val.slice(0, 4)] = val;
-      else { delete occasion.on[String(y)]; delete occasion.on[String(y + 1)]; }
-      if (!Object.keys(occasion.on).length) delete occasion.on;
-    } else occasion[field] = (field === 'lead' || field === 'lag') ? Math.max(0, parseInt(val, 10) || 0) : val;
+    occasion[field] = (field === 'lead' || field === 'lag') ? Math.max(0, parseInt(val, 10) || 0) : val;
   } else return;
-  LR_DIRTY = true;
-  H_CTX = null;
-  renderLrules();
-});
-// The "What people may write" box: every input writes into the allowances in memory; Save sends them with the rules.
-$('lrAllow').addEventListener('change', e => {
-  const key = e.target.getAttribute('data-lra');
-  if (!key) return;
-  const cfg = LR || (LR = JSON.parse(JSON.stringify(LR_DEFAULT)));
-  const allow = cfg.allow = lrAllow(cfg);
-  const value = String(e.target.value || '').trim();
-  if (key === 'shortFrom') allow.shortFrom = Math.min(75, Math.max(1, parseInt(value, 10) || LR_DEFAULT.allow.shortFrom));
-  else if (key === 'ourBrands') allow.ourBrands = value;
-  else if (key === 'embColors') allow.embroideryColors = value;
-  else if (key === 'otherBrands') allow.otherBrands = value;
-  else if (key === 'claims') allow.claims = value;
   LR_DIRTY = true;
   H_CTX = null;
   renderLrules();
@@ -376,25 +295,6 @@ $('lrAdd').onclick = () => {
   H_CTX = null;
   renderLrules();
 };
-// Use recommended levels (Part B2, 6 Nov 2026): every rule's level becomes the built-in one — Error (Critical) for Amazon
-// reports an error, Suppressed from search, Stock but Inactive, No price, Main image missing, Secondary images missing and
-// A+ missing; Needs attention for everything else. Only the levels change, in memory; the person presses Save to keep them.
-$('lrLevels').onclick = () => {
-  const cfg = LR || (LR = JSON.parse(JSON.stringify(LR_DEFAULT)));
-  let changed = 0;
-  cfg.issues.forEach(issue => {
-    const def = LR_DEFAULT.issues.find(each => each.id === issue.id);
-    if (def && def.sev !== issue.sev) {
-      issue.sev = def.sev;
-      changed++;
-    }
-  });
-  LR_VIEW = 'issues';
-  LR_DIRTY = LR_DIRTY || changed > 0;
-  H_CTX = null;
-  renderLrules();
-  lrMsg(changed ? `${changed} level${changed === 1 ? '' : 's'} set to the recommended one — press “Save rules” to keep them (saving works on live Sellora).` : 'Every rule is already at its recommended level.');
-};
 // Reset: back to the built-in lists (LR_DEFAULT) in memory; nothing is saved until Save.
 $('lrReset').onclick = () => {
   if (!confirm("Put back Ravi's original lists, templates and calendar? Your edits are lost once you save.")) return;
@@ -404,97 +304,17 @@ $('lrReset').onclick = () => {
   renderLrules();
 };
 // Save: write the three lists to Firestore listingrules/config.
-/* ---- HISTORY (Rule Engine, 12 Nov 2026): every "Save rules" keeps the version it replaces, inside listingrules/config itself (the last
- *      LR_HISTORY_MAX), with who saved, when, and what the save changed in words. Compare with now; no restore button. ---- */
-const LR_HISTORY_MAX = 20;
-// A person's name from an e-mail: the part before the @ (and before a dot), capitalised.
-const lrWho = email => { const s = String(email || '').split(/[@._-]/)[0]; return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'Someone'; };
-// What changed from one version of the rules to another, in words: ["changed 'A+ missing' from Attention to Critical", …].
-function lrRulesDiff(a, b) {
-  a = a || {};
-  b = b || {};
-  const out = [];
-  const lvl = sev => (LR_SEV[sev] ? LR_SEV[sev].label : String(sev || '—'));
-  const ai = new Map((a.issues || []).map(issue => [issue.id, issue]));
-  const bi = new Map((b.issues || []).map(issue => [issue.id, issue]));
-  bi.forEach((x, id) => {
-    const o = ai.get(id);
-    if (!o) return out.push(`added the rule '${x.name}'`);
-    if (o.name !== x.name) out.push(`renamed '${o.name}' to '${x.name}'`);
-    if (o.sev !== x.sev) out.push(`changed '${x.name}' from ${lvl(o.sev)} to ${lvl(x.sev)}`);
-    if ((o.on !== false) !== (x.on !== false)) out.push(`turned '${x.name}' ${x.on === false ? 'off' : 'on'}`);
-    if (o.area !== x.area) out.push(`moved '${x.name}' from ${o.area} to ${x.area}`);
-    if (o.detector !== x.detector) out.push(`changed how '${x.name}' is found`);
-    const op = o.params || {};
-    const np = x.params || {};
-    const keys = [...new Set(Object.keys(op).concat(Object.keys(np)))].filter(k => String(op[k]) !== String(np[k]));
-    if (keys.length) out.push(`changed the settings of '${x.name}' (${keys.map(k => `${k}: ${op[k] == null ? '—' : op[k]} → ${np[k] == null ? '—' : np[k]}`).join(', ')})`);
-  });
-  ai.forEach((o, id) => { if (!bi.has(id)) out.push(`removed the rule '${o.name}'`); });
-  const tkey = tpl => `${tpl.brand || 'ALL'}|${tpl.match || ''}`;
-  const at = new Map((a.templates || []).map(tpl => [tkey(tpl), tpl]));
-  const bt = new Map((b.templates || []).map(tpl => [tkey(tpl), tpl]));
-  bt.forEach((x, k) => { if (!at.has(k)) out.push(`added the title template for '${x.match || 'anything'}'`); else if (JSON.stringify(at.get(k)) !== JSON.stringify(x)) out.push(`changed the title template for '${x.match || 'anything'}'`); });
-  at.forEach((o, k) => { if (!bt.has(k)) out.push(`removed the title template for '${o.match || 'anything'}'`); });
-  const ae = new Map((a.events || []).map(ev => [ev.id, ev]));
-  const be = new Map((b.events || []).map(ev => [ev.id, ev]));
-  be.forEach((x, id) => { if (!ae.has(id)) out.push(`added '${x.name}' to the season calendar`); else if (JSON.stringify(ae.get(id)) !== JSON.stringify(x)) out.push(`changed '${x.name}' in the season calendar`); });
-  ae.forEach((o, id) => { if (!be.has(id)) out.push(`removed '${o.name}' from the season calendar`); });
-  const aa = lrAllow(a);
-  const ba = lrAllow(b);
-  const allowName = { shortFrom: 'Short forms allowed from', ourBrands: 'Our brand words', embroideryColors: 'Embroidery colours', otherBrands: "Other brands' names", claims: 'Restricted claims' };
-  Object.keys(allowName).forEach(k => { if (String(aa[k]) !== String(ba[k])) out.push(`changed '${allowName[k]}' from '${aa[k]}' to '${ba[k]}'`); });
-  return out;
-}
-// The History card: each save — who, when, what it changed — and "Compare with now" (that version against the rules in force).
-const LR_HIST_OPEN = new Set();
-function lrHistoryRender() {
-  const box = $('lrHistory');
-  if (!box) return;
-  const cfg = LR || LR_DEFAULT;
-  const when = ms => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const rows = LR_HISTORY.map((entry, i) => {
-    const open = LR_HIST_OPEN.has(i);
-    const now = open ? lrRulesDiff(entry.prev, cfg) : [];
-    return `<div class="lr-h-row"><div class="lr-h-who"><b>${lrEsc(entry.who || lrWho(entry.by))}</b> <span class="sp-dim">· ${lrEsc(when(entry.at))}</span></div>`
-      + `<ul class="lr-h-list">${(entry.changes || []).length ? entry.changes.map(line => `<li>${lrEsc(line)}</li>`).join('') : '<li class="sp-dim">saved without a change</li>'}</ul>`
-      + `<button type="button" class="sp-link" data-lrh="${i}" aria-expanded="${open}">${open ? 'Hide the comparison' : 'Compare with now'}</button>`
-      + (open ? `<div class="lr-h-cmp"><b>From the version before this save to the rules now:</b>${now.length ? `<ul class="lr-h-list">${now.map(line => `<li>${lrEsc(line)}</li>`).join('')}</ul>` : '<p class="sp-dim">The same as now.</p>'}</div>` : '')
-      + '</div>';
-  }).join('');
-  box.innerHTML = `<div class="lr-h-head"><b>History</b><span class="sp-dim">The last ${LR_HISTORY_MAX} saves. Each one keeps the rules as they were before it, so you can see what changed.</span></div>`
-    + (rows || '<p class="sp-dim lr-h-none">No save yet. When someone presses “Save rules”, it shows here: who, when and what changed.</p>');
-}
-if ($('lrHistory') && $('lrHistory').addEventListener) $('lrHistory').addEventListener('click', e => {
-  const btn = e.target.closest ? e.target.closest('[data-lrh]') : null;
-  if (!btn) return;
-  const i = +btn.dataset.lrh;
-  if (LR_HIST_OPEN.has(i)) LR_HIST_OPEN.delete(i); else LR_HIST_OPEN.add(i);
-  lrHistoryRender();
-  const again = $('lrHistory').querySelector(`[data-lrh="${i}"]`);
-  if (again) again.focus({ preventScroll: true });
-});
-// The rules as one plain object (what is saved and compared), from a config or a saved document.
-const lrRulesOf = cfg => JSON.parse(JSON.stringify({ issues: cfg.issues || [], templates: cfg.templates || [], events: cfg.events || [], allow: lrAllow(cfg) }));
 $('lrSave').onclick = async () => {
   const cfg = LR || LR_DEFAULT;
   /* Firestore refuses undefined anywhere in a document. */
-  const clean = lrRulesOf(cfg);
+  const clean = JSON.parse(JSON.stringify({ issues: cfg.issues, templates: cfg.templates, events: cfg.events }));
   if (clean.issues.some(issue => !String(issue.name || '').trim())) {
     lrMsg('Every issue needs a name.', true);
     return;
   }
   $('lrSave').disabled = true;
   try {
-    // The version this save replaces, read fresh (someone else may have saved since this page loaded): kept in the history.
-    const snap = await getDoc(doc(db, 'listingrules', 'config'));
-    const data = snap.exists() ? snap.data() : null;
-    const prev = data ? Object.assign(lrRulesOf(Object.assign({}, LR_DEFAULT, data, { allow: data.allow })), { at: data.at && data.at.toMillis ? data.at.toMillis() : 0, by: data.by || '' })
-      : Object.assign(lrRulesOf(LR_DEFAULT), { at: 0, by: '' });
-    const history = [{ at: Date.now(), by: ME.email, who: lrWho(ME.email), changes: lrRulesDiff(prev, clean), prev }]
-      .concat(data && Array.isArray(data.history) ? data.history : []).slice(0, LR_HISTORY_MAX);
-    await setDoc(doc(db, 'listingrules', 'config'), Object.assign(clean, { at: serverTimestamp(), by: ME.email, history: JSON.parse(JSON.stringify(history)) }));
-    LR_HISTORY = history;
+    await setDoc(doc(db, 'listingrules', 'config'), Object.assign(clean, { at: serverTimestamp(), by: ME.email }));
     LR_SAVED_AT = new Date();
     LR_DIRTY = false;
     H_CTX = null;
@@ -537,7 +357,8 @@ function hSugOpen(brand, sku) {
     <div class="muted" style="font-size:11.5px" id="hSugLen">${sug.length} / 200 characters</div>
     ${!cat ? '<div class="err" style="margin-top:8px">This SKU is not in the brand catalog, so its colour, size and sub-category are unknown — no title can be built.</div>' : ''}
     ${cat && !tpl ? '<div class="err" style="margin-top:8px">No title template matches its sub-category "' + lrEsc(cat.subcat) + '" — add one in Listing Rules → Title templates.</div>' : ''}
-    <div class="lr-probs" style="margin-top:12px;max-width:none">${lrProblemsHtml(health.found.filter(hit => hit.area === 'Title' || hit.area === 'Size' || hit.area === 'Variation'), { brand, sku })
+    <div style="margin-top:12px;font-size:12.5px">${health.found.filter(hit => hit.area === 'Title' || hit.area === 'Size' || hit.area === 'Variation')
+      .map(hit => `<div>${hSevDot(hit.sev)}<b>${lrEsc(hit.name)}</b> — ${lrEsc(hit.detail)}</div>`).join('')
       || '<span class="muted">No title, size or variation issue on this listing.</span>'}</div>`;
   $('hSugModal').classList.remove('hide');
 }

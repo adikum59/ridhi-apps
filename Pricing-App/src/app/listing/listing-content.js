@@ -56,31 +56,23 @@ function lcCheck(field, vals, ctx) {
     const len = lcRule('title_length');
     if (len && nChars && (nChars < +len.params.min || nChars > +len.params.max)) push(false, `Listing Rules: ${len.params.min}–${len.params.max} characters (${len.name}).`);
     const kw = lcRule('title_keyword');
-    if (kw && title && !lrWords(kw.params.words).some(word => lrHas(title, word))) {
-      // Block Print is never asked of an embroidery colour, nor of a title that says Embroidered (Listing Rules, "What people may write").
-      const bp = lrWords(kw.params.words).some(word => lrNorm(word) === 'block print');
-      if (!bp || !(lrIsEmbroideryColor(ctx.color || '', LR || LR_DEFAULT) || /embroider/.test(lrNorm(title)))) push(false, `Listing Rules: needs one of "${kw.params.words}" (${kw.name}).`);
-    }
+    if (kw && title && !lrWords(kw.params.words).some(word => lrHas(title, word))) push(false, `Listing Rules: needs one of "${kw.params.words}" (${kw.name}).`);
     ((LR || LR_DEFAULT).issues || []).filter(issue => issue.detector === 'title_contains' && issue.on !== false)
       .forEach(issue => lrWords(issue.params.words).filter(word => lrHas(title, word)).forEach(word => push(false, `Listing Rules: "${word}" — ${issue.name}.`)));
     const today = new Date();
     const cfg = LR || LR_DEFAULT;
     (cfg.events || []).forEach(ev => {
       const season = lrSeason(ev, today, cfg.events);
-      if (lrSeasonState(ev, today, cfg.events).expired && lrWords(ev.words).some(word => lrHas(title, word))   // the one season-date rule
+      if (!season.inSeason && lrWords(ev.words).some(word => lrHas(title, word))
           && !lrWords(ev.except).some(word => lrHas(ctx.subcat || '', word) || lrHas(ctx.color || '', word))) {
         push(false, `Names ${ev.name}, which is out of season now (in season ${lrFmtDate(season.from)} – ${lrFmtDate(season.to)}).`);
       }
     });
     const sizeRule = lcRule('size_format');
     if (sizeRule) {
-      // OUR TITLE FORMAT (20 Nov 2026): "54x54 Inch" or the family's "54 x 54 Inch"; the 74–75 short forms; no unit = "Missing Inch" below
-      hTitleSizes(title).filter(size => LR_UNIT_RE.test(size.text) && !lrSizeOurs(size.text, LR || LR_DEFAULT, title, sizeRule.params.example))
-        .forEach(size => push(false, `Size "${size.text}" — write it our way, like "54x54 Inch".`));
+      hTitleSizes(title).filter(size => !lrSizeOk(size.text, sizeRule.params.example))
+        .forEach(size => push(false, `Size "${size.text}" — Listing Rules write it like "${sizeRule.params.example}".`));
     }
-    // the real mistakes of OUR TITLE FORMAT (listing-rules.js lrTitleProblems — the same rule as Listing Health): spelling, shape, a missing part
-    const fx = lcTitleFix(ctx.brand, ctx.sku, title);
-    if (fx) fx.probs.forEach(p => push(false, p.what + '.'));
   } else if (field === 'bullet_point') {
     // --- bullets: how many, how long, repeated ---
     const bullets = vals.filter(bullet => bullet.trim());
@@ -103,21 +95,15 @@ function lcCheck(field, vals, ctx) {
     if (desc.length > 2000) push(true, desc.length + ' characters — Amazon\'s limit is 2,000.');
     if (need && desc.length < (+need.params.n || 200)) push(false, `${desc.length} characters — Listing Rules want at least ${+need.params.n || 200}.`);
   } else if (field === 'generic_keyword') {
-    // --- search terms: the byte limit the way Amazon counts it (the words only — spaces and ; , . do not count; Listing Rules,
-    //     Part A4), no ASINs, nothing the title already says ---
+    // --- search terms: the byte limit, no ASINs, nothing the title already says ---
     const text = vals.join(' ');
-    const bytes = lrKwBytes(text);
-    const max = lcKwMax();
-    if (bytes > max) push(true, `${bytes} bytes of words — over ${max} Amazon ignores all of the search terms (spaces and ; , . do not count).`);
+    const bytes = lcBytes(text);
+    if (bytes > 249) push(true, bytes + ' bytes — Amazon reads only the first 249 (US).');
     if (/\bB0[A-Z0-9]{8}\b/i.test(text)) push(false, 'Contains an ASIN — Amazon does not want ASINs in search terms.');
     const titleWords = new Set(String(ctx.title || '').toLowerCase().split(/[^a-z0-9]+/).filter(word => word.length > 2));
     const repeated = [...new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter(word => titleWords.has(word)))];
     if (repeated.length) push(false, `Already in the title (Amazon indexes them once, so these bytes are wasted): ${repeated.slice(0, 8).join(', ')}.`);
   }
-  // IP & Trademark Guard (listing/ip-guard.js): another brand's name or a restricted claim in this field — a note for the person editing
-  // (never a refusal). A word marked "Allowed on purpose" for the listing is not named.
-  if (typeof ipgTitleRisk === 'function') [...new Set(ipgTitleRisk(ctx.brand || '', ctx.sku || '', null, vals.join('\n'), LR || LR_DEFAULT))]
-    .forEach(why => push(false, `IP & Trademark Guard: ${why} — take it out, or mark it “Allowed on purpose” on that screen.`));
   return out;
 }
 
@@ -133,10 +119,10 @@ async function lcEnsureRules() {
     LC_RULES_AT = Date.now();
   }
 }
-/** The template filled to fit `max`, and what had to come out: the occasions first, then the words THE ONE SUGGESTION-WORDS RULE
- *  (listing-rules.js lrSuggestWords, 19 Nov 2026) lets go, in the template's order — never the brand, product, shape, material, size,
- *  the print ("Hand Block Print" stays whole) or the colour. When only those are left it may stay over `max` (nothing important is cut);
- *  a required part with none of its words left is NAMED in `dropped`. */
+/** The template filled to fit `max`, and what had to come out. Order of what goes: the occasions, the uses phrase, then
+ *  the parts the template does not require — but a part carrying a word the title_keyword rule requires is cut down to
+ *  that word ("Hand Block Print" → "Block Print") rather than dropped. Only then a required part, last resort, and it is
+ *  NAMED in `dropped` so nobody takes a title that breaks the rules for one that follows them. */
 // Returns { title, dropped }: the template filled to at most `max` characters, and the required parts that had to go.
 function lcTemplateFit(brand, sku, max) {
   const cfg = LR || LR_DEFAULT;
@@ -145,37 +131,37 @@ function lcTemplateFit(brand, sku, max) {
   if (!tpl) return { title: '', dropped: [] };
   const values = Object.assign({}, lrParts(row, tpl, cfg, new Date()));     // token → text, a copy so it can be trimmed
   const required = lrWords(tpl.required);
+  const kwRule = lcRule('title_keyword');
+  const keys = kwRule ? lrWords(kwRule.params.words) : [];
   // Fill the template without the tokens in `drop`, then tidy spaces and dashes.
   const fill = drop => String(tpl.template || '').replace(/\{(\w+)\}/g, (_, name) => (drop.includes(name) ? '' : (values[name] || '')))
     .replace(/\s+-\s+(?=-|$)/g, ' ').replace(/\s{2,}/g, ' ').replace(/\s+-\s*$/, '').replace(/^\s*-\s+/, '').trim();
-  let out = fill([]);
-  if (out.length > max) out = fill(['occasions']);
-  if (out.length > max) out = lrSuggestWords(out, { mode: 'title', facts: lrSwFacts(row, cfg), fits: text => text.length <= max }).after;
-  // a required part none of whose words is left (the one rule never lets one go — kept for the screen's warning)
-  const left = new Set(lrNorm(out).split(/[^a-z0-9%]+/).filter(Boolean));
-  const dropped = required.filter(name => values[name] && !lrNorm(values[name]).split(/[^a-z0-9%]+/).filter(Boolean).some(word => left.has(word)));
-  return { title: out, dropped };
-}
-/** OUR TITLE FORMAT (20 Nov 2026): the smallest fix of this title (listing-rules.js lrTitleFix — the one rule every title suggestion uses):
- *  its own words in its own order, only its real mistakes corrected. null when the rules are not loaded. */
-function lcTitleFix(brand, sku, title) {
-  if (typeof lrTitleFix !== 'function' || !title || !brand || typeof hCtx !== 'function') return null;
-  const hr = ((typeof HEALTH !== 'undefined' && HEALTH[brand] && HEALTH[brand].rows) || []).find(r => r.sku === sku) || { sku };
-  const row = Object.assign({}, hr, { brand, sku, shownTitle: title });
-  let ctx;
-  // the rules alone when Listing Health has not loaded (no family, no Amazon read): still the same title rule
-  try { ctx = hCtx(); } catch (e) { ctx = { cfg: LR || LR_DEFAULT, today: new Date(), parents: new Map(), rows: [], iml: {}, healthAt: {}, parentAplus: {}, imlAt: {} }; }
-  return lrTitleFix(row, ctx, { title, risk: typeof ipgKwRisk === 'function' && sku ? ipgKwRisk(brand, sku, row, ctx.cfg) : null });
+  const parts = (String(tpl.template || '').match(/\{(\w+)\}/g) || []).map(token => token.slice(1, -1));
+  const drop = [];
+  let out = fill(drop);
+  // --- what goes first: occasions, uses, the optional parts, then required parts other than brand / product / colour / size ---
+  const steps = ['occasions', 'uses']
+    .concat(parts.filter(name => !['occasions', 'uses', 'brand', 'product', 'color'].includes(name) && !required.includes(name)),
+      required.filter(name => !['brand', 'product', 'color', 'size'].includes(name)));
+  for (const name of steps) {
+    if (out.length <= max) break;
+    if (!values[name] || drop.includes(name)) continue;
+    const key = keys.find(word => lrHas(values[name], word));
+    if (key && values[name].trim().toLowerCase() !== key.toLowerCase()) {
+      values[name] = key;                                 // cut the part down to the required word
+      out = fill(drop);
+      if (out.length <= max) break;
+    }
+    if (key) continue;                                   // the required word stays
+    drop.push(name);
+    out = fill(drop);
+  }
+  if (out.length > max) out = out.slice(0, max).replace(/\s+\S*$/, '').replace(/[\s,\-–]+$/, '');
+  return { title: out, dropped: drop.filter(name => required.includes(name)) };
 }
 // Just the title of lcTemplateFit.
 const lcTemplateTitle = (brand, sku, max) => lcTemplateFit(brand, sku, max).title;
-// The search-term byte limit from Listing Rules (the "Search terms over the limit" rule), 249 when the rule is off or gone.
-const lcKwMax = () => { const rule = lcRule('keyword_bytes'); return rule ? (+(rule.params || {}).max || 249) : 249; };
-/** Search terms: the template's own words that the title does not carry (its important words — hand, block print, its product, shape,
- *  material, colour, use words — even when the title has them), then what is there now; never a shape or colour from the template that is
- *  not the product's; fitted to the byte limit by THE ONE SUGGESTION-WORDS RULE (listing-rules.js lrSuggestWords), not cut off at the end.
- *  OUR WORD RULES (27 Nov 2026): our brands kept once, every repeat and other brands' names out, and the WINNING WORDS of its product type
- *  added when they fit (listing/kw-win.js — our ads, the bestseller scout; none when that data is missing or old). */
+/** Search terms: the template's own words that the title does not carry, then what is there now — never past 249 bytes. */
 function lcSuggestKeywords(brand, sku, title, current) {
   const cfg = LR || LR_DEFAULT;
   const row = { brand, sku };
@@ -183,25 +169,18 @@ function lcSuggestKeywords(brand, sku, title, current) {
   const parts = tpl ? lrParts(row, tpl, cfg, new Date()) : {};
   const stop = new Set(['for', 'and', 'the', 'with', 'of', 'a', 'an', 'to', 'in', 'on', '&', '-', 'x', 'inch']);
   const inTitle = new Set(String(title || '').toLowerCase().split(/[^a-z0-9']+/).filter(Boolean));
-  const facts = lrSwFacts(row, cfg, null, { title });
-  // what the one rule protects for this listing: such a word is suggested even when the title already says it
-  const keep = new Set(lrSuggestWords([parts.uses, parts.material, parts.pattern, parts.product, parts.shape, title].join(' '), { mode: 'kw', facts, riskOnly: true }).toks
-    .filter(t => t.cls).map(t => lrSwKey(t.w)));
-  // the template's shape word only when it is the product's real shape ("Square" is never suggested for a 118 x 70 cloth)
-  const wrong = word => { const k = lrSwKey(word); return !!facts.shape && LR_SW_SHAPE_OF.has(k) && LR_SW_SHAPE_OF.get(k) !== facts.shape; };
-  const words = [], seen = new Set();
-  const add = (text, fromTemplate) => String(text || '').toLowerCase().split(/[^a-z0-9'%]+/).forEach(word => {
-    const k = lrSwKey(word);
-    if (word.length > 1 && !stop.has(word) && (!inTitle.has(word) || keep.has(k)) && !/^b0[a-z0-9]{8}$/.test(word) && !seen.has(k) && !(fromTemplate && wrong(word))) { seen.add(k); words.push(word); }
-  });
-  [parts.uses, parts.occasions, parts.material, parts.pattern, parts.product].forEach(text => add(text, false));
-  add(parts.shape, true);
-  add(current, false);
-  const max = lcKwMax();
-  if (typeof kwEnsure === 'function') kwEnsure();            // the winning-word data: read once per visit (the next suggestion has it)
-  const win = typeof kwWinFor === 'function' ? kwWinFor({ brand, sku, title, kw: current, facts, pt: ((typeof lmGet === 'function' && lmGet(sku, brand)) || {}).pt, cfg }) : null;
-  return lrSuggestWords(words.join(' '), { mode: 'kw', facts, title, brands: lrBrandWords(row, cfg), others: typeof kwOthers === 'function' ? kwOthers(cfg) : [],
-    add: win ? win.words : null, proof: win ? win.proof : null, risk: typeof ipgKwRisk === 'function' && sku ? ipgKwRisk(brand, sku, row, cfg) : null, fits: text => lrKwBytes(text) <= max }).after;
+  const words = [];
+  [parts.uses, parts.occasions, parts.material, parts.pattern, parts.product, parts.shape, current].join(' ').toLowerCase().split(/[^a-z0-9']+/)
+    .forEach(word => {
+      if (word.length > 1 && !stop.has(word) && !inTitle.has(word) && !/^b0[a-z0-9]{8}$/.test(word) && !words.includes(word)) words.push(word);
+    });
+  let out = '';
+  for (const word of words) {
+    const next = out ? out + ' ' + word : word;
+    if (lcBytes(next) > 249) break;
+    out = next;
+  }
+  return out;
 }
 
 /* ============================================================================================
@@ -228,15 +207,11 @@ const lcFindHtml = list => list.length
 // The ctx lcCheck wants for the listing on screen: its title now and its catalogue sub-category and colour.
 function lcCtx() {
   const cat = (LR_CAT[$('leBrand').value] || {})[LE.sku] || {};
-  return { title: lcNow('item_name')[0] || '', subcat: cat.subcat, color: cat.color, brand: $('leBrand').value, sku: LE.sku };
+  return { title: lcNow('item_name')[0] || '', subcat: cat.subcat, color: cat.color };
 }
 
 let LC_FOR = '';        // the SKU the bullet boxes below were counted for
 let LC_EXTRA = 0;       // empty bullet boxes added by hand, for the listing on screen
-/* A suggestion brought from another screen (the Season planner's "Fix by hand"): { brand, sku, title, kw, hint, done }. When that
- * listing opens here, the title and search-term boxes start with the suggestion typed in and the hint shows above them; nothing is
- * sent until the person presses Apply. Applied once (done), kept for the hint until another listing opens. */
-let LC_PREFILL = null;
 // The Content section's HTML: title (with the template suggestions), bullets, description, search terms — each with its findings.
 function lcSectionHtml() {
   const brand = $('leBrand').value;
@@ -244,32 +219,28 @@ function lcSectionHtml() {
   if (LC_FOR !== sku) {
     LC_FOR = sku;
     LC_EXTRA = 0;
-    if (LC_PREFILL && (LC_PREFILL.sku !== sku || LC_PREFILL.brand !== brand)) LC_PREFILL = null;
   }
-  if (LC_PREFILL && LC_PREFILL.sku === sku && LC_PREFILL.brand === brand && !LC_PREFILL.done) {
-    LC_PREFILL.done = true;
-    if (LC_PREFILL.title) lcSetVals('item_name', [LC_PREFILL.title]);
-    if (LC_PREFILL.kw != null) lcSetVals('generic_keyword', [LC_PREFILL.kw]);
-  }
-  const hint = LC_PREFILL && LC_PREFILL.sku === sku && LC_PREFILL.hint ? `<div class="lc-hint">✎ From the Season planner: ${leEsc(LC_PREFILL.hint)} The boxes below hold the suggestion — change what you like, then Check and Apply.</div>` : '';
   const title = lcNow('item_name')[0] || '';
   const bullets = lcNow('bullet_point');
   const desc = lcNow('product_description').join('\n');
   const kw = lcNow('generic_keyword').join(' ');
-  const tFix = lcTitleFix(brand, sku, title);         // OUR TITLE FORMAT: the smallest fix of its own title (never another order)
+  const tFull = lcTemplateTitle(brand, sku, 200);
+  const t75 = lcTemplateTitle(brand, sku, 75);
   const ch = name => LE_EDIT[name] ? ' <span style="color:var(--accent-ink);font-size:11.5px">· changed</span>' : '';
   const nBoxes = Math.min(10, Math.max(5, bullets.length) + LC_EXTRA);
   return `<div class="card" style="padding:10px 14px;margin-bottom:10px">
-    <div style="font-weight:600;font-size:13px;margin-bottom:6px">Content <span class="muted" style="font-weight:400;font-size:11.5px">— checked against Listing Rules as you type</span></div>${hint}
-    <div style="margin-bottom:10px"${typeof aiOn === 'function' && aiOn() ? ' data-ai-block' : ''}><div style="font-weight:600;font-size:12.5px">Title${ch('item_name')}${typeof aiOn === 'function' && aiOn() ? ' ' + aiBtnHtml('title', brand, sku, { use: 'lc', place: 'block', label: 'AI title' }) : ''}</div>
+    <div style="font-weight:600;font-size:13px;margin-bottom:6px">Content <span class="muted" style="font-weight:400;font-size:11.5px">— checked against Listing Rules as you type</span></div>
+    <div style="margin-bottom:10px"><div style="font-weight:600;font-size:12.5px">Title${ch('item_name')}</div>
       <textarea id="lcTitle" rows="2" style="width:100%">${leEsc(title)}</textarea>
       <div class="muted" style="font-size:11px"><span id="lcTitleN">${title.length}</span> characters</div>
       <div id="lcTitleF">${lcFindHtml(lcCheck('item_name', [title], lcCtx()))}</div>
-      ${tFix && tFix.after && tFix.after !== title ? `<div style="font-size:11.5px;margin-top:4px" class="muted">Suggested fix (our title format, its own words and order): <b>${leEsc(tFix.after)}</b> (${tFix.after.length})
-          <button class="ghost im-b" data-lcuse="fix">Use it</button> <span style="color:var(--act-ink)">— ${leEsc(tFix.fixes.join(' · '))}</span></div>`
-        : `<div class="muted" style="font-size:11.5px;margin-top:4px">${title ? 'No mistake to correct — the title keeps its own format.' : 'No title yet.'}</div>`}
+      ${tFull ? `<div style="font-size:11.5px;margin-top:4px" class="muted">Listing Rules template: <b>${leEsc(tFull)}</b> (${tFull.length})
+          <button class="ghost im-b" data-lcuse="full">Use it</button>
+          ${t75 && t75 !== tFull ? `<br>Cut to 75: <b>${leEsc(t75)}</b> (${t75.length}) <button class="ghost im-b" data-lcuse="75">Use it</button>${
+            (dropped => dropped.length ? ` <span style="color:var(--act-ink)">— leaves out what the template requires: ${leEsc(dropped.join(', '))}</span>` : '')(lcTemplateFit(brand, sku, 75).dropped)}` : ''}</div>`
+        : `<div class="muted" style="font-size:11.5px;margin-top:4px">No Listing Rules template matches this SKU (its sub-category is not one the templates name, or the SKU is not in the brand catalogue).</div>`}
     </div>
-    <div style="margin-bottom:10px"${typeof aiOn === 'function' && aiOn() ? ' data-ai-block' : ''}><div style="font-weight:600;font-size:12.5px">Bullet points${ch('bullet_point')}${typeof aiOn === 'function' && aiOn() ? ' ' + aiBtnHtml('bullets', brand, sku, { use: 'lc', place: 'block', label: 'AI bullets' }) : ''}</div>
+    <div style="margin-bottom:10px"><div style="font-weight:600;font-size:12.5px">Bullet points${ch('bullet_point')}</div>
       ${Array.from({ length: nBoxes }, (_, i) => `<div style="display:flex;gap:6px;align-items:flex-start;margin:3px 0">`
         + `<span class="muted" style="font-size:11px;width:18px;padding-top:6px">${i + 1}</span>
         <textarea class="lcBullet" data-i="${i}" rows="2" style="flex:1">${leEsc(bullets[i] || '')}</textarea>
@@ -278,14 +249,14 @@ function lcSectionHtml() {
       <div id="lcBulletsF">${lcFindHtml(lcCheck('bullet_point', bullets))}</div>
       <div class="muted" style="font-size:11px">Listing Rules hold no bullet template, so nothing is written for you here — only checked.</div>
     </div>
-    <div style="margin-bottom:10px"${typeof aiOn === 'function' && aiOn() ? ' data-ai-block' : ''}><div style="font-weight:600;font-size:12.5px">Description${ch('product_description')}${typeof aiOn === 'function' && aiOn() ? ' ' + aiBtnHtml('description', brand, sku, { use: 'lc', place: 'block', label: 'AI description' }) : ''}</div>
+    <div style="margin-bottom:10px"><div style="font-weight:600;font-size:12.5px">Description${ch('product_description')}</div>
       <textarea id="lcDesc" rows="5" style="width:100%">${leEsc(desc)}</textarea>
       <div class="muted" style="font-size:11px"><span id="lcDescN">${desc.length}</span> characters</div>
       <div id="lcDescF">${lcFindHtml(lcCheck('product_description', [desc]))}</div>
     </div>
-    <div${typeof aiOn === 'function' && aiOn() ? ' data-ai-block' : ''}><div style="font-weight:600;font-size:12.5px">Search terms (backend keywords)${ch('generic_keyword')}${typeof aiOn === 'function' && aiOn() ? ' ' + aiBtnHtml('kw', brand, sku, { use: 'lc', place: 'block', label: 'AI search terms' }) : ''}</div>
+    <div><div style="font-weight:600;font-size:12.5px">Search terms (backend keywords)${ch('generic_keyword')}</div>
       <textarea id="lcKw" rows="2" style="width:100%">${leEsc(kw)}</textarea>
-      <div class="muted" style="font-size:11px"><span id="lcKwN">${lrKwBytes(kw)}</span> / ${lcKwMax()} bytes of words (spaces and ; , . do not count)
+      <div class="muted" style="font-size:11px"><span id="lcKwN">${lcBytes(kw)}</span> / 249 bytes
         <button class="ghost im-b" id="lcKwSug" title="Words from the Listing Rules template this title does not carry, then what is there now">Suggest from Listing Rules</button></div>
       <div id="lcKwF">${lcFindHtml(lcCheck('generic_keyword', [kw], lcCtx()))}</div>
     </div></div>`;
@@ -338,14 +309,13 @@ function lcWire(redraw) {
   };
   $('lcKw').oninput = () => {
     lcSetVals('generic_keyword', [$('lcKw').value]);
-    $('lcKwN').textContent = lrKwBytes($('lcKw').value);
+    $('lcKwN').textContent = lcBytes($('lcKw').value);
     $('lcKwF').innerHTML = lcFindHtml(lcCheck('generic_keyword', [$('lcKw').value], lcCtx()));
     recount();
   };
   // --- the suggestion buttons: Use it (full / cut to 75) and Suggest from Listing Rules ---
   document.querySelectorAll('[data-lcuse]').forEach(btn => btn.onclick = () => {
-    const fx = btn.dataset.lcuse === 'fix' ? lcTitleFix($('leBrand').value, LE.sku, titleBox.value) : null;
-    titleBox.value = fx ? fx.after : lcTemplateTitle($('leBrand').value, LE.sku, btn.dataset.lcuse === '75' ? 75 : 200);
+    titleBox.value = lcTemplateTitle($('leBrand').value, LE.sku, btn.dataset.lcuse === '75' ? 75 : 200);
     titleBox.oninput();
     redraw();
   });
@@ -410,9 +380,9 @@ async function lcDownload() {
         lcCheck('product_description', [desc]), lcCheck('generic_keyword', [kw], { title }))
         .map(finding => (finding.bad ? '✕ ' : '• ') + finding.msg).join('\n');
       out.push([item.sku, item.asin || cur.asin, cur.productType, item.c || cat.color || '', item.z || cat.size || '', title, title.length,
-        (lcTitleFix(brand, item.sku, title) || {}).after || title, (lcTitleFix(brand, item.sku, title) || {}).after || title]      // our title format: the smallest fix of its own title
+        lcTemplateTitle(brand, item.sku, 200), lcTemplateTitle(brand, item.sku, 75)]
         .concat(Array.from({ length: nBullets }, (_, i) => bullets[i] || ''),
-          [desc, kw, lrKwBytes(kw), lcSuggestKeywords(brand, item.sku, title, kw), finds]));
+          [desc, kw, lcBytes(kw), lcSuggestKeywords(brand, item.sku, title, kw), finds]));
     });
     // --- the file ---
     const blob = new Blob([lcXlsx(out)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -571,24 +541,11 @@ const lcStateHtml = row => ({
 
 /** One SKU at a time, each previewed by Amazon (the backend sends for real only when the preview is clean). Stops after
  *  three refusals in a row: the fourth would fail the same way. */
-// Check all (apply = false): ask Amazon about each ready row, here. Apply all (apply = true): THE ONE SEND PATH (#10, listing-send-check.js)
-// — the Amazon check popup for every ready row; each row's state follows what Amazon did.
+// Check all (apply = false) or Apply all (apply = true) for the rows that are ready, updating each row's state as it goes.
 async function lcUpSend(apply) {
   const todo = LC_UP.rows.filter(row => ['ready', 'checked'].includes(row.state));
   if (!todo.length) return;
-  if (apply) {
-    const up = LC_UP;
-    return sqSendWithCheck(todo.map(row => ({ brand: up.brand, sku: row.sku, asin: '', label: row.sku, row, body: { lfix: 'patch', brand: up.brand, sku: row.sku, productType: row.productType, patches: row.patches },
-      changes: row.fields.map(change => Object.assign({ field: LC_LABEL[change.name] || change.name, old: change.old.join(' | '), new: change.new.join(' | '),
-        attr: change.name, oldV: change.old.map(value => ({ value, language_tag: 'en_US' })) },
-        change.name === 'generic_keyword' ? { max: 249, unit: 'bytes' } : {})) })), {
-      screen: 'Listing Content upload', title: 'Upload: ' + up.file,
-      onSent: (job, reply) => { job.row.state = 'sent'; job.row.msg = reply.submissionId ? '(' + reply.submissionId.slice(0, 8) + '…)' : ''; },
-      onDone: sum => {
-        sum.jobs.forEach(job => { if (job.state === 'no' || job.state === 'rejected') { job.row.state = 'fail'; job.row.msg = (job.state === 'no' ? 'Amazon says no: ' : 'Amazon rejected: ') + job.why; } });
-        if (LC_UP === up) lcUpRender();
-      } });
-  }
+  if (apply && !confirm(`Send the changes for ${todo.length} listing(s) to Amazon?\n\nEach is checked by Amazon first; one Amazon objects to is not sent and is named.`)) return;
   $('lcUpCheck').disabled = $('lcUpApply').disabled = true;
   let refusals = 0;     // refusals in a row
   let i = 0;

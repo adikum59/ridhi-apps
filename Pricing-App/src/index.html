@@ -27,9 +27,7 @@
 <body>
 
 <!-- ============ LOGIN ============ -->
-<!-- Shown until Firebase says whether this browser is signed in (core/auth.js): no sign-in flash on a refresh. -->
-<div id="bootView" class="wrap" role="status" style="max-width:340px;margin:30vh auto;text-align:center;color:var(--muted);font-size:14px">Loading Sellora…</div>
-<div id="loginView" class="wrap login hide">
+<div id="loginView" class="wrap login">
   <!-- The moving background, behind the card: soft drifting light (styles.css) and faint drifting dots
        joined by lines (app/core/fx.js draws them). Inside this screen, so it goes when the screen does. -->
   <div class="fx-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -70,9 +68,6 @@
     <!-- Each heading names the tabs it owns in data-tabs. That one attribute is what lets a group
          hide itself when every tab under it is hidden or not permitted, so there is no second list
          to keep in step when a tab moves between groups. -->
-    <!-- THE DASHBOARD (20 Nov 2026, app/core/dashboard.js): the first screen after sign-in, one button with no menu under it.
-         Not a .navgrp (nav.js reads every .navgrp as a menu group); TABS in nav.js wires its click like every tab's. -->
-    <div class="navwrap"><button id="tabDash" class="navdash" type="button">Dashboard</button></div>
     <div class="navwrap"><button class="navgrp" id="grpResearch" type="button" aria-controls="secResearch" data-grp="research" data-tabs="link,new,pr,kw">
       <span class="caret">&#9656;</span> Research</button>
     <div class="navsec" id="secResearch">
@@ -82,27 +77,13 @@
       <button id="tabKw" class="nav">Keywords</button>
     </div></div>
 
-    <div class="navwrap"><button class="navgrp" id="grpSales" type="button" aria-controls="secSales" data-grp="sales" data-tabs="sales,profit,sa,plaudit,ncheck,salert,fcast,atrack,shop,adj,ba">
+    <div class="navwrap"><button class="navgrp" id="grpSales" type="button" aria-controls="secSales" data-grp="sales" data-tabs="sales,profit,sa,plaudit,shop,adj,ba">
       <span class="caret">&#9656;</span> Sales</button>
     <div class="navsec" id="secSales">
-      <!-- THE SALES DROP-DOWN (21 Nov 2026): the Listing menu's columns (styles.css "THE LISTING DROP-DOWN"), four groups.
-           A group with no screen this account can open hides, and the numbers count only the groups on show (class "num").
-           To add a screen: one button line inside its group, e.g. in Check & alerts
-             <button id="tabSalert" class="nav">Sales Alerts</button>
-           (plus its key in data-tabs above, its pane and its TABS / TAB_TITLE entry in nav.js, as for every screen,
-           and one #tabSalert{--ic:…} icon line in styles.css). -->
-      <div class="navcol"><div class="navcol-h num">Overview</div>
-      <button id="tabSales" class="nav">Sales Dashboard</button></div>
-      <div class="navcol"><div class="navcol-h num">Check &amp; alerts</div>
-      <button id="tabNcheck" class="nav">Numbers Check</button>
-      <button id="tabSalert" class="nav">Sales Alerts</button>
-      <button id="tabFcast" class="nav">Forecast</button>
-      <button id="tabAtrack" class="nav">Action Tracker</button></div>
-      <div class="navcol"><div class="navcol-h num">Analyse</div>
+      <button id="tabSales" class="nav">Sales Dashboard</button>
       <button id="tabProfit" class="nav">Profit &amp; Margin</button>
       <button id="tabSa" class="nav">Sales Analysis</button>
-      <button id="tabPlaudit" class="nav">Parent Listing Review</button></div>
-      <div class="navcol"><div class="navcol-h num">Act</div></div>
+      <button id="tabPlaudit" class="nav">Parent Listing Review</button>
       <!-- MOVED to the Replenishment app, which is where these two are worked now. Hidden rather
            than deleted: the code below still runs, so anything that turns out to have been missed in
            the move can be checked against the original before it is finally removed. -->
@@ -111,39 +92,28 @@
       <button id="tabBa" class="nav">Analytics</button>
     </div></div>
 
-    <div class="navwrap"><button class="navgrp" id="grpListing" type="button" aria-controls="secListing" data-grp="listing" data-tabs="opt,img,lerr,create,basket,health,lrules,audit,bsr,fam,aplus,ipg,lhist">
+    <div class="navwrap"><button class="navgrp" id="grpListing" type="button" aria-controls="secListing" data-grp="listing" data-tabs="opt,img,lerr,basket,health,lrules,audit,bsr">
       <span class="caret">&#9656;</span> Listing</button>
     <div class="navsec" id="secListing">
-      <div class="navcol"><div class="navcol-h">1 · Fix &amp; improve</div>
       <button id="tabOpt" class="nav">Listing Optimiser</button>
-      <button id="tabLerr" class="nav">Listing Errors</button>
       <button id="tabImg" class="nav">Image Manager</button>
-      <button id="tabCreate" class="nav">Create Listing</button></div>
-      <div class="navcol"><div class="navcol-h">2 · Check</div>
+      <button id="tabLerr" class="nav">Listing Errors</button>
+      <button id="tabBasket" class="nav">Bought Together</button>
       <button id="tabHealth" class="nav">Listing Health</button>
+      <button id="tabLrules" class="nav">Listing Rules</button>
       <button id="tabAudit" class="nav">Listing Audit</button>
       <button id="tabBsr" class="nav">BSR Audit</button>
-      <button id="tabFam" class="nav">Family &amp; Category Check</button>
-      <button id="tabAplus" class="nav">A+ Content</button>
-      <button id="tabIpg" class="nav">IP &amp; Trademark Guard</button></div>
-      <div class="navcol"><div class="navcol-h">3 · Rules &amp; ideas</div>
-      <button id="tabLrules" class="nav">Listing Rules</button>
-      <button id="tabBasket" class="nav">Bought Together</button></div>
-      <div class="navcol"><div class="navcol-h">4 · Records</div>
-      <button id="tabLhist" class="nav">Listing History</button></div>
     </div></div>
 
-    <div class="navwrap"><button class="navgrp" id="grpAds" type="button" aria-controls="secAds" data-grp="ads" data-tabs="trends,weekly,ppcn,yoy,st,ngram,plc,ppch,deals">
+    <div class="navwrap"><button class="navgrp" id="grpAds" type="button" aria-controls="secAds" data-grp="ads" data-tabs="trends,weekly,ppcn,yoy,st,plc,deals">
       <span class="caret">&#9656;</span> Advertising</button>
     <div class="navsec" id="secAds">
-      <button id="tabTrends" class="nav">Overview</button>
+      <button id="tabTrends" class="nav">Ad Console</button>
       <button id="tabWeekly" class="nav">PPC &amp; Organic</button>
-      <button id="tabPpcn" class="nav">Product Performance</button>
+      <button id="tabPpcn" class="nav">PPC &amp; Organic · New <span class="navtag">TEST</span></button>
       <button id="tabYoy" class="nav">Live vs Last Year</button>
-      <button id="tabSt" class="nav">Search Term Analysis</button>
-      <button id="tabNgram" class="nav">N-Gram Analysis</button>
+      <button id="tabSt" class="nav">Search Terms</button>
       <button id="tabPlc" class="nav">Placement</button>
-      <button id="tabPpch" class="nav">PPC History</button>
       <button id="tabDeals" class="nav">Deal Calendar</button>
     </div></div>
 
@@ -151,15 +121,6 @@
       <span class="caret">&#9656;</span> Inventory</button>
     <div class="navsec" id="secInv">
       <button id="tabAge" class="nav">Inventory Age</button>
-    </div></div>
-
-    <!-- Reimbursement (24 Nov 2026): its own group and its own right ('reimb'). Overview and To Claim (it comes with the
-         same right: TAB_INHERIT in core/nav.js); Paid, Cases, Fee Check later. -->
-    <div class="navwrap"><button class="navgrp" id="grpReimb" type="button" aria-controls="secReimb" data-grp="reimb" data-tabs="reimb,rbclaim">
-      <span class="caret">&#9656;</span> Reimbursement</button>
-    <div class="navsec" id="secReimb">
-      <button id="tabReimb" class="nav">Overview</button>
-      <button id="tabRbclaim" class="nav">To Claim</button>
     </div></div>
 
     <div class="navwrap"><button class="navgrp" id="grpSocial" type="button" aria-controls="secSocial" data-grp="social" data-tabs="tiktok,carousel">
@@ -179,17 +140,6 @@
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
         </svg>
       </button>
-      <!-- The animation on / off for the Dashboard and the Sales Dashboard (app/core/dashboard.js keeps aria-pressed = on and the
-           choice, localStorage selloraDashFx; sales/sales-charts.js follows it). The only ✨ in the app. -->
-      <button id="fxBtn" class="themesw dashfx" type="button" aria-label="Animation" aria-pressed="true" title="Animation: on">
-        <span aria-hidden="true">&#10024;</span>
-      </button>
-      <!-- 🔔 Fix status (app/listing/fix-status.js): Listing users — fixes Amazon still shows 24 h later, new errors after a fix; and "My tasks"
-           (app/sales/tasks.js) for anyone with tasks: new, overdue, verdicts on tasks they made. -->
-      <button id="fsBell" class="themesw fs-bell" type="button" aria-label="Fix status" aria-haspopup="dialog" aria-expanded="false" aria-controls="fsPanel" hidden>
-        <span aria-hidden="true">&#128276;</span><span class="fs-badge" hidden></span>
-      </button>
-      <div id="fsPanel" class="fs-panel" role="dialog" aria-label="Not accepted by Amazon" hidden></div>
       <!-- THE GUIDE, on every screen: opens /guide/ at the part about the screen you are on. -->
       <button id="guideBtn" class="ghost" type="button"
             title="How this screen works, step by step — English and Hindi">Guide · गाइड</button>
@@ -457,17 +407,14 @@
             <label><input type="checkbox" class="accbrand" data-br="SP"> Ridhi</label>
             <label><input type="checkbox" class="accbrand" data-br="CPC"> CPC</label>
             <span class="muted">(none ticked = both)</span></div>
-          <div class="accg-note">Hides the other brand in Product Performance, Overview, Search Term Analysis and Placement only — every other screen shows both. A display limit, not isolation: fine for colleagues, not for a separate party.</div>
-          <button id="accessAdOnly" class="ghost accg-preset" type="button" title="Ticks Product Performance, Overview, Search Term Analysis and Placement and unticks everything else in both apps">Ad data only — untick everything else</button>
+          <div class="accg-note">Hides the other brand in PPC &amp; Organic, Ad Console, Search Terms and Placement only — every other screen shows both. A display limit, not isolation: fine for colleagues, not for a separate party.</div>
+          <button id="accessAdOnly" class="ghost accg-preset" type="button" title="Ticks PPC & Organic, Ad Console, Search Terms and Placement and unticks everything else in both apps">Ad data only — untick everything else</button>
         </div></section>
 
       <section class="accg" data-accg="research"><header><h4>Research</h4><span class="accg-n"></span><span class="accg-app">Sellora</span><button type="button" class="ghost accg-all">All</button><button type="button" class="ghost accg-none">None</button></header>
         <div class="accg-boxes"></div></section>
 
       <section class="accg" data-accg="stock"><header><h4>Inventory &amp; social</h4><span class="accg-n"></span><span class="accg-app">Sellora</span><button type="button" class="ghost accg-all">All</button><button type="button" class="ghost accg-none">None</button></header>
-        <div class="accg-boxes"></div></section>
-
-      <section class="accg" data-accg="reimb"><header><h4>Reimbursement</h4><span class="accg-n"></span><span class="accg-app">Sellora</span><button type="button" class="ghost accg-all">All</button><button type="button" class="ghost accg-none">None</button></header>
         <div class="accg-boxes"></div></section>
 
       <section class="accg" data-accg="other"><header><h4>Other</h4><span class="accg-n"></span><span class="accg-app"></span><button type="button" class="ghost accg-all">All</button><button type="button" class="ghost accg-none">None</button></header>
@@ -485,10 +432,6 @@
   </div>
 
   <!-- ============ PANE: by link (variation explorer) ============ -->
-  <!-- ============ DASHBOARD ============ -->
-  <!-- Drawn by app/core/dashboard.js from what the other screens already hold: no Amazon call, no AI, no write. -->
-  <div id="paneDash" class="hide"><div id="dashRoot" class="dash"></div></div>
-
   <div id="paneLink">
   <div class="card">
     <label>Reference product — link or ASIN</label>
@@ -714,70 +657,41 @@
   </div><!-- /paneBa -->
 
   <!-- ============ PANE: FBA inventory age ============ -->
-  <!-- THE INVENTORY AGE LOOK (17 Nov 2026): the Ad Console layout (Overview / Product Performance / Search Terms) — a meta
-       line, a toolbar card (pill switch, search box with its icon, outline Export, one dark round main button), five number
-       boxes that also pick what the table shows, the stock's age mix as bars, and a flush table card whose parent rows open
-       to their SKUs. Every id the JS reads is kept; the look is the .ag-* rules (styles.css, INVENTORY AGE block). -->
   <div id="paneAge" class="hide">
-    <div class="ag-meta"><span><b>Inventory Age</b> · how long the FBA stock has sat at Amazon</span><span id="ageWhen"></span></div>
-    <div class="card ag-toolbar">
-      <div class="toolbar ag-tb">
-        <div class="seg ag-seg" role="group" aria-label="View">
-          <button id="ageViewParent" class="segbtn on" type="button">Parent ASINs</button>
-          <button id="ageViewChild" class="segbtn" type="button">Child ASINs</button>
+    <div class="card" style="padding:12px 14px">
+      <div class="toolbar">
+        <div class="seg">
+          <button id="ageViewParent" class="segbtn on">Parent ASINs</button>
+          <button id="ageViewChild" class="segbtn">Child ASINs</button>
         </div>
-        <select id="ageBrandView" class="ag-sel" aria-label="Brand">
+        <select id="ageBrandView" style="flex:0 0 140px">
           <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">CPC</option>
         </select>
-        <label class="ag-search"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="ageFilter" placeholder="Search SKU / ASIN / Parent / product" aria-label="Search SKU, ASIN, parent or product"></label>
-        <span class="ui-spacer"></span>
-        <button id="ageCsv" class="ghost ag-btn" type="button" title="Exactly what the table shows — view, brand, search, focus and sort — as a CSV">Export</button>
-        <button id="ageGo" class="ag-btn ag-dark" type="button" title="Asks Amazon for a fresh FBA inventory age report for Ridhi, then CPC (a few minutes each)">Refresh both brands</button>
+        <input id="ageFilter" style="flex:1 1 150px;min-width:0" placeholder="Filter SKU / ASIN / Parent / product">
+        <button id="ageCsv" class="ghost">Export</button>
+        <button id="ageGo">Refresh both brands</button>
       </div>
       <div id="ageMsg" class="muted"></div>
     </div>
 
     <div id="ageResult" class="hide">
-      <div id="ageKpis" class="ag-boxes"></div>
-      <div id="ageMix" class="card ag-card ag-mix"></div>
-      <div class="card ag-card ag-tcard">
-        <div class="ag-thead">
-          <div class="tt"><b id="ageTitle">Every parent ASIN</b><small id="ageSub"></small></div>
-          <div class="seg ag-seg" id="ageFocusSeg" role="group" aria-label="Show">
-            <button class="segbtn on" type="button" data-f="all">All stock</button>
-            <button class="segbtn" type="button" data-f="aged">Aged 181+</button>
-            <button class="segbtn" type="button" data-f="year">Over a year</button>
-            <button class="segbtn" type="button" data-f="healthy">Healthy only</button>
-          </div>
-        </div>
-        <div class="ag-wrap"><table class="xl ag-tbl" id="ageTable"></table></div>
-      </div>
+      <div id="ageKpis" class="kpis"></div>
+      <div class="card xlwrap"><table class="xl" id="ageTable"></table></div>
     </div>
   </div><!-- /paneAge -->
 
   <!-- ============ PANE: listing health ============ -->
-  <!-- THE LISTING HEALTH LOOK (6 Nov 2026): the Ad Console / PPC & Organic · New layout — a meta line, a sticky toolbar card
-       (pill switches, the search box, outline buttons, one dark round main button), number boxes, a flush list card, a side
-       panel. Every id, data- attribute and class the JS reads is kept; the look is the .ls-* rules in the LISTING block. -->
   <div id="paneHealth" class="hide">
-    <div id="hMeta" class="ls-meta"><span><b>Listing Health</b></span><span></span></div>
-    <div class="card ls-toolbar" id="hToolbar">
-      <div class="toolbar ls-tb">
-        <div class="seg ls-seg" role="group" aria-label="View">
+    <div class="card" style="padding:12px 14px">
+      <div class="toolbar">
+        <div class="seg">
           <button id="hViewParent" class="segbtn">Parent ASINs</button>
           <button id="hViewChild" class="segbtn on">Child listings</button>
-          <button id="hViewWs" class="segbtn" type="button" aria-pressed="false" title="A checklist for every listing, from Amazon's own data: live only, problems per parent and per child">Workspace</button>
         </div>
-        <!-- Which listings the Workspace lists and reads: shown in the Workspace view only (listing/listing-workspace.js keeps it in step). -->
-        <div class="seg ls-seg" id="hModeSeg" role="group" aria-label="Which listings">
-          <button type="button" class="segbtn on" data-li-ws-mode="live" aria-pressed="true">Live</button>
-          <button type="button" class="segbtn" data-li-ws-mode="off" aria-pressed="false">Not live / inbound</button>
-          <button type="button" class="segbtn" data-li-ws-mode="all" aria-pressed="false">All</button>
-        </div>
-        <select id="hBrandView" class="ls-sel">
+        <select id="hBrandView" style="flex:0 0 140px">
           <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">CPC</option>
         </select>
-        <select id="hIssueView" class="ls-sel">
+        <select id="hIssueView" style="flex:0 0 170px">
           <option value="ALL">All listings</option>
           <option value="critical">Critical</option>
           <option value="action">Needs Action</option>
@@ -791,35 +705,23 @@
           <option value="noimg">Image missing</option>
           <option value="fewimg">Fewer than 6 images</option>
           <option value="noaplus">A+ content missing</option>
-          <!-- New listings (listing/new-listings.js): first listed in the last 30 / 7 days — the Dashboard's "New listings → Open". -->
-          <option value="new30">New (30 days)</option>
-          <option value="new7">New (7 days)</option>
         </select>
-        <label class="ls-search"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="hFilter" placeholder="Search SKU / ASIN / Parent / title" aria-label="Search SKU, ASIN, parent or title"></label>
-        <span class="ui-spacer"></span>
-        <button id="hOptimiser" class="ghost ls-btn" title="Opens the Title &amp; Highlights Optimizer in a new tab: titles down to 75 characters, and Item Highlights up to 125. It runs inside Claude, not in this app.">Title optimiser &#8599;</button>
-        <button id="hRaw" class="ghost ls-btn">Raw fields</button>
-        <button id="hCsv" class="ghost ls-btn">Export</button>
-        <button id="hGo" class="ghost ls-btn">Refresh both brands</button>
-        <!-- The one main button: reads only the listings in view that show an Error (listing/listing-workspace.js runs it). -->
-        <button id="hRecheck" class="ls-btn ls-dark" type="button" data-li-ws-recheck="go" title="Reads only the listings in view that show an Error — status, Amazon's issues, the catalogue's pictures, content and A+ — so an Error from old data is confirmed or cleared">Re-check all errors with Amazon</button>
+        <input id="hFilter" style="flex:1 1 150px;min-width:0" placeholder="Filter SKU / ASIN / Parent / title">
+        <button id="hOptimiser" class="ghost" title="Opens the Title &amp; Highlights Optimizer in a new tab: titles down to 75 characters, and Item Highlights up to 125. It runs inside Claude, not in this app.">Title optimiser &#8599;</button>
+        <button id="hRaw" class="ghost">Raw fields</button>
+        <button id="hCsv" class="ghost">Export</button>
+        <button id="hGo">Refresh both brands</button>
       </div>
       <div id="hMsg" class="muted"></div>
+      <div id="hSchema" class="hide" style="margin-top:10px;font-size:12px"></div>
     </div>
-    <div id="hSchema" class="card hide ls-schema"></div>
     <!-- The standing scope/truncation text that used to sit here now lives in "Raw fields". -->
 
     <div id="hResult" class="hide">
-      <div id="hFocus" class="card hide ls-head"></div>
+      <div id="hFocus" class="card hide" style="padding:10px 14px;margin-bottom:10px"></div>
       <div id="hKpis" class="kpis"></div>
-      <div class="card xlwrap ls-card ls-clip"><table class="xl ls-tbl" id="hTable"></table></div>
+      <div class="card xlwrap"><table class="xl" id="hTable"></table></div>
     </div>
-    <!-- The third view, Listing Workspace (a checklist per listing from Amazon's data): drawn by listing/listing-workspace.js. -->
-    <div id="liWs" class="li-ws hide"></div>
-    <!-- The side panel one parent opens into (listing/listing-workspace.js draws it): What to fix / Listings / Audit. -->
-    <aside id="lsPanel" class="ls-panel" role="dialog" aria-label="Parent details" hidden></aside>
-    <!-- The sidebar one child listing opens into on Child listings (listing/listing-kid.js draws it; the Workspace panel uses the same component). -->
-    <aside id="lsKid" class="ls-panel ls-kidp" role="dialog" aria-label="Listing details" hidden></aside>
   </div><!-- /paneHealth -->
 
   <!-- ============ PANE: listing audit ============ -->
@@ -827,7 +729,6 @@
   <style>
     .sev{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;margin-right:6px}
     .sev-c{background:#dc2626}.sev-a{background:#f59e0b}.sev-r{background:#facc15}.sev-m{background:#d1d5db}.sev-g{background:#16a34a}
-    .sev-s{background:transparent;box-shadow:inset 0 0 0 2px #dc2626}
     .sev-ok{color:#16a34a;font-weight:700}
     /* Listing Rules tables are forms: the app's roomy inputs made every row tall and every column wide. */
     #lrTable td{padding:3px 8px;vertical-align:middle}
@@ -851,19 +752,12 @@
         <span style="flex:1"></span>
         <button id="lrTry" class="ghost hide">Try a SKU</button>
         <button id="lrAdd" class="ghost">+ Add issue</button>
-        <button id="lrLevels" class="ghost" title="Fills the recommended level into every rule: Error for Amazon reports an error, Suppressed from search, Stock but Inactive, No price, Main image missing, Secondary images missing and A+ missing; Needs attention for everything else. Press Save rules to keep them.">Use recommended levels</button>
         <button id="lrReset" class="ghost">Reset to the original lists</button>
         <button id="lrSave">Save rules</button>
       </div>
       <div id="lrMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
     </div>
-    <!-- "What people may write": the allowances (not errors), drawn by listing/listing-rules-tab.js in the Issues view. -->
-    <div id="lrAllow" class="card lr-allow hide"></div>
     <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="lrTable"></table></div>
-    <!-- Winning keywords: 📈 proven in our ads · 🔎 bestseller words (the weekly Bestseller keyword scout) — listing/kw-win.js draws it. -->
-    <div id="kwWin" class="card kw-win"></div>
-    <!-- History: each "Save rules" keeps the version it replaces (listing/listing-rules-tab.js draws it). -->
-    <div id="lrHistory" class="card lr-hist"></div>
   </div>
 
   <div id="paneAudit" class="hide">
@@ -908,14 +802,10 @@
 
   <!-- ============ PANE: BSR audit ============ -->
   <div id="paneBsr" class="hide">
-    <!-- (28 Nov 2026) The decision page: how are we doing, what needs action, why, what to do (listing/bsr-decide.js draws it). -->
-    <div id="bsxPane"></div>
-    <!-- Full history (and Take snapshot): the existing view, shown when "Full history" is picked (listing/bsr-audit.js). -->
-    <div id="bsxOld" class="hide">
     <div class="card" style="padding:12px 14px">
       <div class="toolbar">
         <div class="seg">
-          <button id="bModeCompare" class="segbtn on">← Decision page</button>
+          <button id="bModeCompare" class="segbtn on">Compare 2 weeks</button>
           <button id="bModeHistory" class="segbtn">Full history</button>
         </div>
         <select id="bBrandView" style="flex:0 0 140px">
@@ -937,13 +827,6 @@
           <option value="20">Last 20 weeks</option>
           <option value="999">All weeks</option>
         </select>
-        <!-- 📅 a date range: only the weeks inside it (listing/bsr-decide.js bsxCalOpen) -->
-        <button type="button" id="bHistCal" class="ghost histOnly hide bsx-calbtn" data-bsx-act="hcal" aria-label="Pick dates" title="Pick dates" style="flex:0 0 auto;width:auto">📅</button>
-        <span id="bHistChip" class="histOnly hide"></span>
-        <div id="bHistKind" class="seg histOnly hide" role="group" aria-label="Which rank Full history shows">
-          <button type="button" class="segbtn on" data-kind="sub" aria-pressed="true">Sub category</button>
-          <button type="button" class="segbtn" data-kind="main" aria-pressed="false">Main category</button>
-        </div>
         <input id="bFilter" style="flex:1 1 140px;min-width:0" placeholder="Filter parent / name">
         <button id="bCsv" class="ghost">Export</button>
         <select id="bSaveAs" style="flex:0 0 150px" title="Which week to file this snapshot under">
@@ -963,35 +846,16 @@
         <div id="bRules" class="muted" style="font-size:12px"></div>
       </div>
     </div>
-    <!-- One parent: its children, its rank by week, the facts behind the action (listing/bsr-audit.js bsrPanelOpen). -->
-    <aside id="bPanel" class="bs-panel" role="dialog" aria-label="Parent details" hidden></aside>
-    </div><!-- /bsxOld -->
-    <!-- One family on the decision page: chart, why it moved, what to do, its sizes (listing/bsr-decide.js bsxPanelOpen). -->
-    <aside id="bsxPanel" class="bsx-panel" role="dialog" aria-label="Family details" hidden></aside>
   </div><!-- /paneBsr -->
 
-  <!-- Listing History: every change sent to Amazon (listing/listing-history.js draws it) -->
-  <div id="paneLhist" class="hide"><div id="lhPane"></div></div>
-
-  <!-- Family & Category Check: children out of their family, duplicate / missing colour-size, theme (listing/family-check.js draws it) -->
-  <div id="paneFam" class="hide"><div id="fcPane"></div></div>
-  <!-- A+ Content (listing/aplus-audit.js draws it whole): which products have A+, which do not, what to do -->
-  <div id="paneAplus" class="hide"><div id="apcPane"></div></div>
-  <!-- IP & Trademark Guard (listing/ip-guard.js draws it whole): other brands' names and restricted claims in our listings -->
-  <div id="paneIpg" class="hide"><div id="ipgPane"></div></div>
-  <div id="paneCreate" class="hide"><div id="clPane"></div></div>
-
-  <!-- ============ Product Performance (was PPC & Organic · New): drawn whole by app/ads/ppc-new.js ============ -->
+  <!-- ============ PPC & Organic · New (test): drawn whole by app/ads/ppc-new.js ============ -->
   <div id="panePpcn" class="hide"></div>
 
-  <!-- ============ PPC & Organic (old view, off the menu since 12 Nov): one row per ASIN, one column per week ============ -->
+  <!-- ============ PPC & Organic: one row per ASIN, one column per week ============ -->
   <div id="paneWeekly" class="hide">
     <!-- Sales that failed the nightly cross-check. Held back rather than shown, and said so here. -->
     <div id="wCheckBanner" class="card hide"
          style="padding:10px 14px;margin-bottom:12px;border-left:4px solid var(--bad);font-size:13px"></div>
-    <!-- Rows with no brand (22 Nov 2026, wRenderUnassigned): listed, never dropped from "All"; no number changes. -->
-    <div id="wUnassigned" class="card hide"
-         style="padding:10px 14px;margin-bottom:12px;border-left:4px solid var(--act);font-size:13px"></div>
     <div class="card" style="padding:12px 14px">
       <div class="toolbar">
         <select id="wBrand" style="flex:0 0 140px">
@@ -1071,474 +935,69 @@
     </div>
   </div><!-- /paneWeekly -->
 
-  <!-- ============ Search Term Analysis: what shoppers typed, what it cost, and what to do about it ============ -->
-  <div id="paneSt" class="hide sta-scope">
-    <!-- The no-target warning (24 Nov): per brand, at the top, never inside the notes (staTgtWarn, shared with N-Gram and Placement). -->
-    <div id="stTgtWarn" class="sta-tgtwarns hide"></div>
-    <div class="card sta-barcard">
-      <!-- The bar, 23 Nov 2026: brand, date window, filters, then the actions; the search and the rest of the filters below. -->
-      <div class="toolbar sta-top">
-        <div class="sta-fld"><span class="sta-lab">Brand</span>
-          <select id="stBrand" class="sta-brandsel" aria-label="Brand">
-            <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">Cotton Print Club</option>
-          </select></div>
-        <div class="sta-fld"><span class="sta-lab" title="The days every figure, verdict and table is drawn from. The same on N-Gram Analysis, and remembered on this device.">Date window</span>
-          <div class="seg sta-win" id="stWin" role="group" aria-label="Date window"></div></div>
-        <div class="sta-fld sta-pff"><span class="sta-lab" title="A search term belongs to an ad group, so it shows under every product in that ad group.">Filter by product and campaign</span>
-          <div class="sta-pf" id="stPf" role="group" aria-label="Filter by product and campaign"></div></div>
-        <div class="sta-acts">
-          <button id="stPlanBtn" class="ghost sta-planbtn" type="button" title="The 5–7 moves worth making first, from Sellora's top suggestions; one click ticks each move's rows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Plan my moves</button>
-          <button id="stRlBtn" class="ghost sta-rl" type="button" title="Changes picked here, waiting to be approved and downloaded as an Amazon bulk file">Review list<span id="stRlN" class="sta-n hide">0</span></button>
-          <button id="stCsv" class="ghost" type="button" title="Every row of the view on screen, under the filters and the date window, as a CSV">Export</button>
-          <button id="stSetBtn" class="ghost" type="button" title="Brand terms, product words, blocked words, competitor brands, break-even">Lists &amp; settings</button>
-        </div>
-      </div>
-      <div class="toolbar sta-row2">
-        <label class="sta-fld sta-grow"><span class="sta-lab">Search</span>
-          <input id="stFilter" placeholder="Search term, campaign or ASIN" aria-label="Filter"></label>
-        <label class="sta-fld"><span class="sta-lab">Min spend</span>
-          <input id="stMinSpend" class="sta-minsp" type="number" min="0" step="1" placeholder="$ 0" aria-label="Minimum spend"></label>
-        <div class="sta-fld"><span class="sta-lab">More filters</span>
-          <button id="stMoreBtn" class="ghost" type="button" aria-expanded="false" title="Match type, campaign type, verdict and tag">Match type, campaign type, verdict, tag<span id="stMoreN" class="sta-n hide">0</span></button></div>
-      </div>
-      <div id="stMore" class="toolbar sta-more-f hide">
-        <select id="stFMt" aria-label="Match type"><option value="">Every match type</option><option value="exact">Exact</option><option value="phrase">Phrase</option><option value="broad">Broad</option><option value="auto">Auto targets</option><option value="pt">Product / category targets</option></select>
-        <select id="stFCt" aria-label="Campaign type"><option value="">Every campaign type</option><option value="auto">Auto campaigns</option><option value="kw">Manual keyword</option><option value="pt">Manual product targeting</option></select>
-        <select id="stFV" aria-label="Verdict"><option value="">Every verdict</option><option value="act">To act on</option><option value="burn">Burning money</option><option value="scale">Worth scaling</option><option value="watch">Watch</option><option value="hold">On hold</option><option value="ok">Selling / winner</option><option value="check">Data check</option></select>
-        <select id="stFTag" aria-label="Tag"><option value="">Every tag</option><option value="brand">Brand term</option><option value="leak">Brand leak (outside brand campaigns)</option><option value="product">Product word</option><option value="main">Main keyword</option><option value="season">Seasonal</option><option value="own">Own product ASIN</option><option value="sister">Sister-brand ASIN</option><option value="comp">Competitor ASIN</option><option value="new">New or launch</option><option value="halo">Mostly other products' sales</option></select>
-        <button id="stFClear" class="ghost" type="button">Clear filters</button>
-      </div>
-      <div id="stChips" class="sta-fchips hide" role="group" aria-label="Active filters"></div>
-      <div id="stWinNote" class="sta-winnote hide" role="note"></div>
-      <div id="stMsg" class="sta-msg"></div>
-    </div>
-    <h3 class="sta-h" title="Spend, sales, ACoS, orders and clicks of the ads in view, and the money Sellora suggests stopping or moving">At a glance <small id="stSumSub"></small></h3>
-    <div id="stSum" class="sta-sum"></div>
-    <h3 class="sta-h" title="Each box opens its view in the table below">Where to act <small>click a box to open its view</small></h3>
-    <div id="stBoxes" class="sta-boxes"></div>
-    <div class="card sta-tcard">
-      <div class="sta-thead">
-        <div class="tt"><b id="stTitle">Every search term</b><small id="stSub"></small></div>
-        <button id="stLegendBtn" class="ghost sta-legend-btn" type="button" aria-haspopup="dialog">How Sellora decides</button>
-      </div>
-      <div class="sta-vbar">
-        <div class="seg" id="stViewSeg" role="tablist" aria-label="View">
-          <button class="segbtn" type="button" data-v="burn" title="Search terms that spent with no sales, sold above break-even, or convert poorly">Burning money</button>
-          <button class="segbtn" type="button" data-v="scale" title="Search terms selling under their campaign's target ACoS, with room to grow">Worth scaling</button>
-          <button class="segbtn" type="button" data-v="paths" title="The same search term reaching the same product through more than one keyword or target">Competing paths</button>
-          <button class="segbtn on" type="button" data-v="all" title="Every search term with the target that caught it, a verdict and the next step">All terms</button>
-          <button class="segbtn" type="button" data-v="new" title="Campaigns, ad groups and keywords launched in the last 30 days: watched, not judged yet">New <span class="sta-segn">under 30 days</span></button>
-          <button class="segbtn" type="button" data-v="cp" title="Every campaign × product: how it did over 30 days, what to do about it, and the FBA stock behind it.">Campaign × Product</button>
-        </div>
-        <div class="sta-tools">
-          <div class="seg hide" id="stBurnSeg" aria-label="Burning money by">
-            <button class="segbtn on" type="button" data-s="term" title="One row per search term">By search term</button>
-            <button class="segbtn" type="button" data-s="target" title="One row per keyword or target, with one bid line each">By target</button>
-            <button class="segbtn" type="button" data-s="word" title="Words that recur across many search terms without selling, and your blocked words and competitor brands">By word</button>
-          </div>
-          <select id="stCpShow" class="hide" style="flex:0 0 150px" title="Show only one kind of verdict" aria-label="Verdict">
-            <option value="">Every verdict</option><option value="bad">Bad only</option><option value="good">Good only</option><option value="watch">Watch only</option><option value="running">Running ads only</option><option value="stopped">Paused / archived only</option>
-          </select>
-          <button id="stCpTarget" class="ghost hide" type="button" aria-haspopup="dialog"
-            title="Where Campaign × Product's target comes from: a product's own break-even when its unit cost is known, else the brand's target ACoS in Lists &amp; settings — the same one every page uses. Click to set it.">Target ACoS →</button>
-          <label class="sta-pgsz" id="stSizeWrap">Rows <select id="stSize" aria-label="Rows per page"><option>50</option><option selected>100</option><option>250</option></select></label>
-        </div>
-      </div>
-      <div class="sta-actbar hide" id="stActBar" role="group" aria-label="Show rows by next step"></div>
-      <div class="sta-wrap"><table id="stTable" class="xl"></table></div>
-      <div id="stFoot" class="sta-more"></div>
-    </div>
-    <div id="stSelBar" class="sta-selbar hide"><span id="stSelTxt"></span><button id="stSelAdd" type="button">Add to the review list</button><button id="stSelClear" class="ghost" type="button">Clear</button></div>
-
-  </div><!-- /paneSt -->
-  <!-- Search Term Analysis's dialogs, outside its pane so Placement opens the same review list (18 Nov 2026). -->
-  <div id="staModals" class="sta-scope">
-    <!-- One dialog for every change: Add negative, Raise / Reduce bid, Pause, Add as exact, Negative phrase for a word. Filled by staOpen. -->
-    <div id="stDlg" class="modal sta-modal hide" role="dialog" aria-modal="true" aria-labelledby="stDlgTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="stDlgTitle"></b><small id="stDlgSub"></small></div><button id="stDlgX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="stDlgBody" class="sta-mb"></div>
-      <div class="sta-mf"><small id="stDlgNote"></small>
-        <div class="btns"><button id="stDlgXlsx" class="ghost hide" type="button" title="This pattern's campaigns and search terms as an Excel file">Download Excel</button><button id="stDlgCancel" class="ghost" type="button">Cancel</button><button id="stDlgApply" class="ghost sta-applybtn" type="button" disabled><svg class="sta-lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Apply at Amazon</button><button id="stDlgOk" type="button">Add to review list</button></div></div>
-    </div></div>
-
-    <!-- The review list: changes waiting, approved, downloaded; the bulk file is previewed before it downloads. -->
-    <div id="stRl" class="modal sta-modal sta-wide hide" role="dialog" aria-modal="true" aria-label="Review list"><div class="modalbox">
-      <div class="sta-mh"><div><b id="stRlTitle">Review list</b><small id="stRlSub"></small></div><button id="stRlX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div class="seg sta-rlseg" id="stRlSeg">
-        <button class="segbtn on" type="button" data-r="open">Open</button>
-        <button class="segbtn" type="button" data-r="done">Downloaded and done</button>
-        <button class="segbtn" type="button" data-r="removed">Removed</button>
-      </div>
-      <div class="sta-mb sta-rlbody"><table id="stRlTable" class="xl"></table></div>
-      <div id="stRlNote" class="sta-rlnote"></div>
-      <div class="sta-mf"><small id="stRlSel"></small>
-        <div class="btns"><button id="stRlBack" class="ghost hide" type="button">Back</button><button id="stRlRemove" class="ghost" type="button">Remove</button><button id="stRlUnapprove" class="ghost" type="button">Un-approve</button><button id="stRlApprove" class="ghost" type="button">Approve</button><button id="stRlRestore" class="ghost hide" type="button">Put back</button><button id="stRlCancel" class="ghost hide" type="button" title="For a download that was never uploaded">Cancel download</button><button id="stRlApply" class="ghost" type="button" disabled><svg class="sta-lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Apply approved</button><button id="stRlDl" type="button">Preview bulk file</button></div></div>
-    </div></div>
-
-    <!-- Plan my moves: the 5–7 moves worth making first; each ticks its rows (search-terms.js, PLAN MY MOVES). -->
-    <div id="stPlan" class="modal sta-modal hide" role="dialog" aria-modal="true" aria-label="Plan my moves"><div class="modalbox">
-      <div class="sta-mh"><div><b>Plan my moves</b><small id="stPlanSub"></small></div><button id="stPlanX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="stPlanBody" class="sta-mb"></div>
-      <div class="sta-mf"><small>Claude can only point at changes Sellora already suggested; each still passes the usual checks when added.</small>
-        <div class="btns"><button id="stPlanAgain" class="ghost" type="button">Plan again</button></div></div>
-    </div></div>
-
-    <!-- Lists & settings, per brand: brand terms, product words, blocked words, competitor brands, the target ACoS without a unit cost. -->
-    <div id="stSet" class="modal sta-modal hide" role="dialog" aria-modal="true" aria-label="Lists and settings"><div class="modalbox">
-      <div class="sta-mh"><div><b>Lists &amp; settings</b><small id="stSetSub">What Sellora never negates, and what it always flags. One list per brand.</small></div><button id="stSetX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div class="sta-mb">
-        <div class="seg" id="stSetSeg" style="width:max-content;margin-bottom:12px"><button class="segbtn on" type="button" data-b="SP">Ridhi</button><button class="segbtn" type="button" data-b="CPC">Cotton Print Club</button></div>
-        <div id="stSetBody"></div>
-      </div>
-      <div class="sta-mf"><small id="stSetNote"></small>
-        <div class="btns"><button id="stSetCancel" class="ghost" type="button">Cancel</button><button id="stSetOk" type="button">Save</button></div></div>
-    </div></div>
-
-    <!-- How Sellora decides: every line the verdicts are drawn with, and what each badge means. -->
-    <div id="stLegend" class="modal sta-modal sta-wide hide" role="dialog" aria-modal="true" aria-label="How Sellora decides"><div class="modalbox">
-      <div class="sta-mh"><div><b>How Sellora decides</b><small>Every rule on this page, with its numbers. Nothing here changes anything at Amazon by itself.</small></div><button id="stLegendX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="stLegendBody" class="sta-mb sta-legend"></div>
-    </div></div>
-    <!-- "Who is making this change?" on a shared login (once per device), and "Name this device" (ads/ppc-history.js). Last, so it sits over the review list. -->
-    <div id="ppchDlg" class="modal sta-modal hide" role="dialog" aria-modal="true" aria-labelledby="ppchDlgTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="ppchDlgTitle">Who is making this change?</b><small id="ppchDlgSub"></small></div><button id="ppchDlgX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div class="sta-mb"><div class="sta-f"><label id="ppchDlgLbl" for="ppchDlgIn">Your name</label><input id="ppchDlgIn" maxlength="40" autocomplete="off"><small id="ppchDlgHelp"></small></div></div>
-      <div class="sta-mf"><small id="ppchDlgNote"></small>
-        <div class="btns"><button id="ppchDlgCancel" class="ghost" type="button">Cancel</button><button id="ppchDlgOk" type="button">Save</button></div></div>
-    </div></div>
-  </div><!-- /staModals -->
-
-  <!-- ============ N-Gram Analysis: word patterns across the search terms, and the action each supports (ads/ngram.js) ============ -->
-  <div id="paneNgram" class="hide sta-scope">
-    <!-- The no-target warning (24 Nov): per brand, at the top (staTgtWarn, the same piece as Search Term Analysis's). -->
-    <div id="ngTgtWarn" class="sta-tgtwarns hide"></div>
-    <div class="card sta-barcard">
-      <!-- Search Term Analysis's bar, 23 Nov 2026: brand, date window, filters, then the actions; the pattern choices below. -->
-      <div class="toolbar sta-top">
-        <div class="sta-fld"><span class="sta-lab">Brand</span>
-          <select id="ngBrand" class="sta-brandsel" aria-label="Brand">
-            <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">Cotton Print Club</option>
-          </select></div>
-        <div class="sta-fld"><span class="sta-lab" title="The days every pattern is summed over. The same on Search Term Analysis, and remembered on this device.">Date window</span>
-          <div class="seg sta-win" id="ngWin" role="group" aria-label="Date window"></div></div>
-        <div class="sta-fld sta-pff"><span class="sta-lab" title="A search term belongs to an ad group, so it shows under every product in that ad group.">Filter by product and campaign</span>
-          <div class="sta-pf" id="ngPf" role="group" aria-label="Filter by product and campaign"></div></div>
-        <div class="sta-acts">
-          <button id="ngRlBtn" class="ghost sta-rl" type="button" title="Changes picked here and in Search Term Analysis, waiting to be approved and downloaded as an Amazon bulk file">Review list<span id="ngRlN" class="sta-n hide">0</span></button>
-          <button id="ngCsv" class="ghost" type="button" title="Every row after the filters and the date window, as a CSV">Export</button>
-          <button id="ngXlsx" class="ghost hide" type="button" title="The Waste patterns on screen and the campaigns each would be negated in, as an Excel file">Download Excel</button>
-        </div>
-      </div>
-      <div class="toolbar sta-row2">
-        <label class="sta-fld sta-grow"><span class="sta-lab">Search</span>
-          <input id="ngFilter" placeholder="Search pattern, term or campaign" aria-label="Filter"></label>
-        <div class="sta-fld"><span class="sta-lab" title="1-, 2- or 3-word patterns, or every size together">Pattern size</span>
-          <div class="seg ng-size" id="ngSize" role="group" aria-label="Pattern size">
-            <button class="segbtn on" type="button" data-n="1" aria-pressed="true">1-word</button><button class="segbtn" type="button" data-n="2" aria-pressed="false">2-word</button><button class="segbtn" type="button" data-n="3" aria-pressed="false">3-word</button><button class="segbtn" type="button" data-n="0" aria-pressed="false">All</button>
-          </div></div>
-        <label class="sta-fld"><span class="sta-lab" title="Patterns with fewer clicks are Needs data">Min clicks</span>
-          <select id="ngMin" class="sta-ngmin" aria-label="Minimum clicks" title="Patterns with fewer clicks are Needs data">
-            <option value="5">5+ clicks</option><option value="10" selected>10+ clicks</option><option value="20">20+ clicks</option><option value="50">50+ clicks</option>
-          </select></label>
-        <label class="sta-fld"><span class="sta-lab">Classification</span>
-          <select id="ngClass" class="sta-ngcls" aria-label="Classification">
-            <option value="">Every classification</option><option value="waste">Waste</option><option value="waste-ns">Waste · no sales</option><option value="waste-be">Waste · over break-even</option><option value="winner">Winner</option><option value="mixed">Mixed</option><option value="need">Needs data</option>
-          </select></label>
-        <button id="ngLegendBtn" class="ghost sta-row2btn" type="button" aria-haspopup="dialog">How Sellora decides</button>
-      </div>
-      <div id="ngChips" class="sta-fchips hide" role="group" aria-label="Active filters"></div>
-      <div id="ngWinNote" class="sta-winnote hide" role="note"></div>
-      <div id="ngMsg" class="sta-msg"></div>
-    </div>
-    <h3 class="sta-h" title="Each box sets the classification of the table below">Where to act <small>each search term counted once per box · click a box to show its patterns</small></h3>
-    <div id="ngBoxes" class="sta-boxes"></div>
-    <div class="card sta-tcard">
-      <div class="sta-thead">
-        <div class="tt"><b id="ngTitle">Word patterns</b><small id="ngSub"></small></div>
-      </div>
-      <div class="sta-actbar" id="ngActBar" role="group" aria-label="Show rows by classification"></div>
-      <div class="sta-wrap"><table id="ngTable" class="xl"></table></div>
-      <div id="ngFoot" class="sta-more"></div>
-    </div>
-    <div id="ngSelBar" class="sta-selbar hide"><span id="ngSelTxt"></span><button id="ngSelAdd" type="button">Add to the review list</button><button id="ngSelClear" class="ghost" type="button">Clear</button></div>
-
-    <div id="ngLegend" class="modal sta-modal sta-wide hide" role="dialog" aria-modal="true" aria-label="How Sellora decides word patterns"><div class="modalbox">
-      <div class="sta-mh"><div><b>How Sellora decides word patterns</b><small>Every rule on this page, with its numbers. Nothing here changes anything at Amazon by itself.</small></div><button id="ngLegendX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="ngLegendBody" class="sta-mb sta-legend"></div>
-    </div></div>
-  </div><!-- /paneNgram -->
-
-  <!-- ============ Placement: where the ad was shown, and what each spot bought ============ -->
-  <div id="panePlc" class="hide sta-scope plx">
-    <!-- The no-target warning (24 Nov): per brand, at the top (staTgtWarn, the same piece as Search Term Analysis's and N-Gram's). -->
-    <div id="plcTgtWarn" class="sta-tgtwarns hide"></div>
-    <div class="card sta-barcard">
-      <!-- The bar, 24 Nov 2026: Search Term Analysis's and N-Gram's — brand, date window, filters, then the actions; search and
-           the placement on the second row; the chips of every active filter with "Showing X of Y campaigns". -->
-      <div class="toolbar sta-top">
-        <div class="sta-fld"><span class="sta-lab">Brand</span>
-          <select id="plcBrand" class="sta-brandsel" aria-label="Brand">
-            <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">Cotton Print Club</option>
-          </select></div>
-        <div class="sta-fld"><span class="sta-lab" title="The days the decisions are drawn from. The same on Search Term Analysis and N-Gram, and remembered on this device.">Date window</span>
-          <div class="seg sta-win" id="plcWinSeg" role="group" aria-label="Date window"></div></div>
-        <div class="sta-fld sta-pff"><span class="sta-lab" title="Placement figures are per campaign, so they cover every product in it.">Filter by product and campaign</span>
-          <div class="sta-pf" id="plcPf" role="group" aria-label="Filter by product and campaign"></div></div>
-        <div class="sta-acts">
-          <button id="plxRlBtn" class="ghost sta-rl" type="button" title="Changes picked here and in Search Term Analysis, waiting to be approved and downloaded as an Amazon bulk file">Review list<span id="plxRlN" class="sta-n hide">0</span></button>
-          <button id="plcCsv" class="ghost" type="button" title="The decisions table, the placement totals and the spend with no orders, as one CSV">Export</button>
-        </div>
-      </div>
-      <div class="toolbar sta-row2">
-        <label class="sta-fld sta-grow"><span class="sta-lab">Search</span>
-          <input id="plxFilter" placeholder="Filter campaign" aria-label="Filter campaigns"></label>
-        <label class="sta-fld"><span class="sta-lab">Placement</span>
-          <select id="plxPlace" aria-label="Placement">
-            <option value="">Every placement</option><option value="tos">Top of Search</option><option value="ros">Rest of Search</option><option value="pp">Product Page</option><option value="off">Off Amazon</option>
-          </select></label>
-      </div>
-      <div id="plcChips" class="sta-fchips hide" role="group" aria-label="Active filters"></div>
-      <div id="plcWinNote" class="sta-winnote hide" role="note"></div>
-      <div id="plcMsg" class="sta-msg"></div>
-    </div>
-    <div id="plxKpis" class="plx-kpis"></div>
-    <div class="card sta-tcard">
-      <div class="sta-thead">
-        <div class="tt"><b>Placement decisions by campaign <span id="plxWin" class="plx-win"></span></b><small id="plxSub"></small></div>
-        <button id="plxLegendBtn" class="ghost sta-legend-btn" type="button" aria-haspopup="dialog">How Sellora decides</button>
-      </div>
-      <div class="sta-actbar" id="plxActBar" role="group" aria-label="Show rows by decision"></div>
-      <div class="sta-wrap"><table id="plxTable" class="xl"></table></div>
-      <div id="plxFoot" class="sta-more"></div>
-    </div>
-    <div id="plxSelBar" class="sta-selbar hide"><span id="plxSelTxt"></span><button id="plxSelAdd" type="button">Send to review</button><button id="plxSelClear" class="ghost" type="button">Clear</button></div>
-
-    <p class="plx-split">From a different report than the decisions above, so totals differ slightly.</p>
-    <div class="card plx-chcard">
-      <div class="sta-thead">
-        <div class="tt"><b>Spend by placement <span class="plx-win">Last 30 days · 30-day sales</span></b><small id="plcChSub">Every Sponsored Products campaign, day by day.</small></div>
-        <div class="seg" id="plcGranSeg">
-          <button class="segbtn on" type="button" data-g="day">Day</button>
-          <button class="segbtn" type="button" data-g="week">Week</button>
-          <button class="segbtn" type="button" data-g="month">Month</button>
-        </div>
-      </div>
-      <div id="plcKpis" class="plx-legend"></div>
-      <div id="plcChart" class="plx-chart"></div>
-    </div>
-
-    <div class="card sta-tcard">
-      <div class="sta-thead"><div class="tt"><b>Every placement together <span class="plx-win">Last 30 days · 30-day sales</span></b><small>From the nightly placement report. Spend with no orders: spend on clicks that produced no order at all, per campaign and placement.</small></div></div>
-      <div class="sta-wrap"><table id="plcTable" class="xl"></table></div>
-    </div>
-
-    <div class="card sta-tcard">
-      <div class="sta-thead"><div class="tt"><b>Where the spend with no orders is <span class="plx-win">Last 30 days · 30-day sales</span></b><small>Each campaign and placement that took clicks and returned no order at all across the 30 days. Counted over the window, not per day: a click needs weeks to convert.</small></div></div>
-      <div class="sta-wrap" style="max-height:44vh"><table id="plcWorst" class="xl"></table></div>
-    </div>
-
-    <div id="plxLegend" class="modal sta-modal sta-wide hide" role="dialog" aria-modal="true" aria-label="How Sellora decides placements"><div class="modalbox">
-      <div class="sta-mh"><div><b>How Sellora decides placements</b><small>Every rule on this page, with its numbers. Nothing here changes anything at Amazon by itself.</small></div><button id="plxLegendX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="plxLegendBody" class="sta-mb sta-legend"></div>
-    </div></div>
-  </div><!-- /panePlc -->
-
-  <!-- ============ PPC History: who changed what in the ads from Sellora, from which device, and when (ads/ppc-history.js) ============ -->
-  <div id="panePpch" class="hide sta-scope">
+  <!-- ============ Search Terms: what people typed vs what we bid on ============ -->
+  <div id="paneSt" class="hide">
     <div class="card" style="padding:12px 14px">
       <div class="toolbar">
-        <select id="ppchBrand" style="flex:0 0 180px" aria-label="Brand">
-          <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">Cotton Print Club</option>
+        <select id="stBrand" style="flex:0 0 160px">
+          <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">CPC</option>
         </select>
-        <input id="ppchFilter" style="flex:1 1 220px;min-width:0" placeholder="Filter term / keyword / campaign / person" aria-label="Filter">
-        <select id="ppchRange" style="flex:0 0 150px" aria-label="Time range">
-          <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90" selected>Last 90 days</option><option value="365">Last 365 days</option>
+        <div class="seg" id="stViewSeg">
+          <button class="segbtn on" data-v="harvest" title="Search terms that produced orders but are not in your target list.">Harvest</button>
+          <button class="segbtn" data-v="waste" title="Targets you added that spent money and produced no order.">Waste</button>
+          <button class="segbtn" data-v="neg" title="Search terms that spent money and produced no order.">Negative</button>
+          <button class="segbtn" data-v="all" title="Every search term with the target that caught it. Nothing filtered out.">All terms</button>
+          <button class="segbtn" data-v="cp" title="Every campaign × product: how it did over 30 days, what to do about it, and the FBA stock behind it.">Campaign × Product</button>
+        </div>
+        <select id="stCpShow" class="hide" style="flex:0 0 150px" title="Show only one kind of verdict">
+          <option value="">Every verdict</option><option value="bad">Bad only</option><option value="good">Good only</option><option value="watch">Watch only</option><option value="running">Running ads only</option><option value="stopped">Paused / archived only</option>
         </select>
-        <button id="ppchMoreBtn" class="ghost" type="button" aria-expanded="false" aria-controls="ppchMore" title="Person, action, change type, reached Amazon">Filters<span id="ppchMoreN" class="sta-n hide">0</span></button>
-        <button id="ppchCsv" class="ghost" type="button" title="Every row of the view on screen, as a CSV">Export</button>
+        <input id="stCpTarget" class="hide" type="number" min="1" max="100" step="1" style="flex:0 0 120px" placeholder="Target ACoS %"
+          title="The ACoS a product is judged against when its unit cost is not known. Where the cost is known, its own break-even ACoS is used instead.">
+        <input id="stFilter" style="flex:1 1 150px;min-width:0" placeholder="Filter term / campaign / ASIN">
+        <input id="stMinSpend" type="number" min="0" step="1" style="flex:0 0 130px" placeholder="Min spend $">
+        <button id="stCsv" class="ghost">Export</button>
       </div>
-      <div id="ppchMore" class="toolbar sta-more-f hide">
-        <select id="ppchFPerson" aria-label="Person"><option value="">Every person</option></select>
-        <select id="ppchFAct" aria-label="Action"><option value="">Every action</option></select>
-        <select id="ppchFKind" aria-label="Change type"><option value="">Every change type</option></select>
-        <label class="ppch-chk"><input id="ppchFAmz" type="checkbox" class="sta-cb">Only changes that reached Amazon</label>
-        <button id="ppchFClear" class="ghost" type="button">Clear filters</button>
-      </div>
-      <div id="ppchMsg" class="sta-msg"></div>
+      <div id="stMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
     </div>
-    <div id="ppchSum" class="sta-sum"></div>
-    <div class="card sta-tcard">
-      <div class="sta-thead">
-        <div class="tt"><b id="ppchTitle">Every change made from Sellora</b><small id="ppchSub"></small></div>
-      </div>
-      <div class="sta-vbar">
-        <div class="seg" id="ppchViewSeg" role="tablist" aria-label="View">
-          <button class="segbtn on" type="button" data-v="item" aria-selected="true" title="One row per change; open a row for its steps">By change</button>
-          <button class="segbtn" type="button" data-v="step" aria-selected="false" title="Every step of every change, newest first">Every step</button>
+    <div class="card xlwrap" style="margin-top:12px;overflow:auto;max-height:70vh">
+      <table id="stTable" class="xl"></table>
+    </div>
+  </div><!-- /paneSt -->
+
+  <!-- ============ Placement: where the ad was shown, and what each spot bought ============ -->
+  <div id="panePlc" class="hide">
+    <div class="card" style="padding:12px 14px">
+      <div class="toolbar">
+        <select id="plcBrand" style="flex:0 0 160px">
+          <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">CPC</option>
+        </select>
+        <div class="seg" id="plcGranSeg">
+          <button class="segbtn on" data-g="day">Day</button>
+          <button class="segbtn" data-g="week">Week</button>
+          <button class="segbtn" data-g="month">Month</button>
         </div>
-        <div class="sta-tools">
-          <label class="sta-pgsz">Rows <select id="ppchSize" aria-label="Rows per page"><option>50</option><option selected>100</option><option>250</option></select></label>
-        </div>
+        <button id="plcCsv" class="ghost">Export</button>
       </div>
-      <div class="sta-actbar" id="ppchActBar" role="group" aria-label="Show rows by change type"></div>
-      <div class="sta-wrap"><table id="ppchTable" class="xl"></table></div>
-      <div id="ppchFoot" class="sta-more"></div>
-    </div>
-  </div><!-- /panePpch -->
-
-  <!-- ============ Reimbursement · Overview: what Amazon owes us, what to claim this week, and what it paid (reimb/reimb-overview.js) ============
-       Search Term Analysis's and N-Gram Analysis's look (sta-scope); rb- adds only what they lack (styles.css: REIMBURSEMENT).
-       Real data only (reimb/reimb-data.js, rbLoad): the backend caches, else uploaded reports, else "Connect Amazon's data".
-       The sample only with ?sample=1. Changes nothing at Amazon. -->
-  <div id="paneReimb" class="hide sta-scope rb-scope">
-    <div class="card sta-barcard">
-      <div class="toolbar sta-top">
-        <div class="sta-fld"><span class="sta-lab">Brand</span>
-          <select id="rbBrand" class="sta-brandsel" aria-label="Brand">
-            <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">Cotton Print Club</option>
-          </select></div>
-        <div class="sta-fld"><span class="sta-lab" title="Changes Recovered and Lost to deadlines, and their arrows. Owed now, Expiring, Underpaid and Open cases are always today.">Period</span>
-          <div class="seg rb-period" id="rbPeriod" role="group" aria-label="Period">
-            <button class="segbtn on" type="button" data-p="30" aria-pressed="true">30 days</button><button class="segbtn" type="button" data-p="90" aria-pressed="false">90 days</button><button class="segbtn" type="button" data-p="365" aria-pressed="false">12 months</button><button class="segbtn" type="button" data-p="custom" aria-pressed="false">Custom</button>
-          </div></div>
-        <div class="sta-fld rb-dates hide" id="rbDates"><span class="sta-lab">From – to</span>
-          <div class="rb-dates-in"><input type="date" id="rbFrom" aria-label="From"><span aria-hidden="true">→</span><input type="date" id="rbTo" aria-label="To"></div></div>
-        <div class="sta-acts" id="rbBarInfo">
-          <span id="rbAsOf" class="rb-asof"></span>
-          <span id="rbSampleBadge" class="rb-sample hide" title="Opened with ?sample=1: every number on this page is made up">Sample data</span>
-          <button id="rbUpBtn" class="ghost" type="button" aria-haspopup="dialog" title="Amazon's Reimbursements report and Inventory Ledger, downloaded from Seller Central">Upload Amazon reports</button>
-          <button id="rbLegendBtn" class="ghost" type="button" aria-haspopup="dialog">How Sellora counts</button>
-          <button id="rbCsv" class="ghost" type="button" title="The action list below, every row under its choices, as a CSV">Export</button>
-        </div>
-      </div>
-      <div id="rbSampleNote" class="rb-banner rb-banner-rev hide" role="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>
-        <div><b>Sample data</b> — Amazon's reimbursement reports aren't connected yet. The numbers are made up to show the page.</div></div>
-      <div id="rbMsg" class="sta-msg"></div>
-    </div>
-    <!-- Nothing read yet: what to upload and what each report unlocks (rbDrawConnect), in place of everything below. -->
-    <div id="rbConnect" class="card rb-connect hide"></div>
-    <div id="rbMain">
-    <div id="rbBoxes" class="rb-boxes"></div>
-    <p id="rbLater" class="rb-later"></p>
-    <div id="rbFix" class="rb-banner rb-banner-act hide" role="note"></div>
-
-    <div class="card sta-tcard" id="rbWeekCard">
-      <div class="sta-thead">
-        <div class="tt"><b>Do this week <span class="rb-count" id="rbWeekN"></span></b><small id="rbWeekSub"></small></div>
-        <div class="sta-tools"><label class="rb-switch"><input type="checkbox" id="rbArch" class="sta-cb"> <span>Show archived</span></label></div>
-      </div>
-      <div class="sta-actbar" id="rbChips" role="group" aria-label="Show rows by type"></div>
-      <div id="rbWeekBody"><div class="sta-wrap"><table id="rbTable" class="xl"></table></div></div>
-      <div id="rbFoot" class="sta-more"></div>
-      <div id="rbWeekGo" class="sta-more rb-weekgo"></div>
+      <div id="plcMsg" class="muted" style="margin-top:8px;font-size:13px"></div>
     </div>
 
-    <div class="card rb-chartcard" id="rbChartCard">
-      <div class="adx-ch-head"><div class="adx-ch-tt"><h3 class="ui-card-title">Payouts by month</h3><div class="ui-note adx-ch-sub">The last 12 months, always · reversals below the line</div></div>
-        <div class="seg" id="rbChartSeg" role="group" aria-label="Chart view"><button class="segbtn on" type="button" data-cm="cases" aria-pressed="true">Cases vs automatic</button><button class="segbtn" type="button" data-cm="reason" aria-pressed="false">By reason</button></div></div>
-      <div id="rbChartBody">
-        <div class="adx-legend" id="rbChartLegend"></div>
-        <div class="adx-plot" id="rbPlot"></div>
-        <p class="rb-empty hide" id="rbChartEmpty">No payouts in the last 12 months.</p>
-      </div>
+    <div class="card" style="margin-top:12px;padding:12px 14px">
+      <div id="plcKpis" style="display:flex;gap:26px;flex-wrap:wrap;margin-bottom:10px"></div>
+      <div id="plcChart" style="overflow-x:auto"></div>
     </div>
 
-    <div class="card sta-tcard" id="rbLostCard">
-      <div class="sta-thead"><div class="tt"><b>Most-lost products</b><small id="rbLostSub">The last 12 months, from the inventory ledger and the payouts · the top 10 by value</small></div></div>
-      <div id="rbLostBody"><div class="sta-wrap"><table id="rbLost" class="xl"></table></div></div>
-      <div class="sta-more"><span>Many losses on one product often mean packaging or prep — worth a look.</span></div>
+    <div class="card xlwrap" style="margin-top:12px"><table id="plcTable" class="xl"></table></div>
+
+    <div class="card" style="margin-top:12px;padding:12px 14px">
+      <div class="sec" style="margin-top:0">Where the wasted spend is</div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">Each campaign and placement that
+        took clicks and returned no order at all across the whole window. Counted over the window, not
+        per day — a click needs weeks to convert, so a daily count would call almost everything waste
+        and then quietly improve on its own.</div>
+      <div class="xlwrap" style="max-height:40vh"><table id="plcWorst" class="xl"></table></div>
     </div>
-    </div><!-- /rbMain -->
-
-  </div><!-- /paneReimb -->
-
-  <!-- ============ Reimbursement · To Claim: every claim we can still make, its proof, and the case text (reimb/reimb-claim.js) ============
-       Overview's engine, statuses, pills, case dialog, archive, trail, upload dialog and legend (in #rbDialogs below, shared
-       by both pages); the sta-scope look, rb- for what it lacks, rbq- for this page's own cells (styles.css: REIMBURSEMENT).
-       Inbound, Lost, Damaged and Reversals; Removals, Disposals and Returns greyed "coming soon". Real data only (rbLoad);
-       the sample only with ?sample=1. Changes nothing at Amazon. -->
-  <div id="paneRbclaim" class="hide sta-scope rb-scope">
-    <div class="card sta-barcard">
-      <div class="toolbar sta-top">
-        <div class="sta-fld"><span class="sta-lab">Brand</span>
-          <select id="rbqBrand" class="sta-brandsel" aria-label="Brand">
-            <option value="ALL">Both brands</option><option value="SP">Ridhi</option><option value="CPC">Cotton Print Club</option>
-          </select></div>
-        <div class="sta-fld"><span class="sta-lab" title="Each type is its own table: what Amazon owes, and how to claim it. The counts follow the status and the search.">Type</span>
-          <div class="sta-chips rbq-chips" id="rbqTypes" role="group" aria-label="Claim type"></div></div>
-        <div class="sta-acts" id="rbqBarInfo">
-          <span id="rbqAsOf" class="rb-asof"></span>
-          <span id="rbqSampleBadge" class="rb-sample hide" title="Opened with ?sample=1: every number on this page is made up">Sample data</span>
-          <button id="rbqUpBtn" class="ghost" type="button" aria-haspopup="dialog" title="Amazon's Reimbursements report and Inventory Ledger, downloaded from Seller Central">Upload Amazon reports</button>
-          <button id="rbqLegendBtn" class="ghost" type="button" aria-haspopup="dialog">How Sellora counts</button>
-          <button id="rbqCsv" class="ghost" type="button" title="Every row of the table under its choices (not only the first 50), as a CSV">Export</button>
-        </div>
-      </div>
-      <div class="toolbar sta-row2">
-        <div class="sta-fld"><span class="sta-lab" title="Claim now: open to claim today. Wait: Amazon may still pay or count it by itself. Expired and archived rows are added to the list when shown.">Status</span>
-          <div class="sta-chips rbq-chips" id="rbqSt" role="group" aria-label="Status"></div></div>
-        <label class="sta-fld sta-grow"><span class="sta-lab">Search</span>
-          <input id="rbqQ" type="search" placeholder="Shipment, SKU, ASIN, FNSKU or title" aria-label="Search the claims" autocomplete="off"></label>
-      </div>
-      <div id="rbqSampleNote" class="rb-banner rb-banner-rev hide" role="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>
-        <div><b>Sample data</b> — Amazon's reimbursement reports aren't connected yet. The numbers are made up to show the page.</div></div>
-      <div id="rbqMsg" class="sta-msg"></div>
-    </div>
-    <div id="rbqBoxes" class="rb-boxes rbq-boxes"></div>
-    <p id="rbqLater" class="rb-later"></p>
-    <div class="card sta-tcard" id="rbqCard">
-      <div class="sta-thead">
-        <div class="tt"><b><span id="rbqTitle">To claim</span> <span class="rb-count" id="rbqN"></span></b><small id="rbqSub"></small></div>
-        <div class="sta-tools" id="rbqFocus"></div>
-      </div>
-      <div id="rbqBody"><div class="sta-wrap"><table id="rbqTable" class="xl"></table></div></div>
-      <div id="rbqFoot" class="sta-more"></div>
-    </div>
-    <div id="rbqSel" class="sta-selbar rbq-selbar hide" role="region" aria-label="Ticked items" aria-live="polite"></div>
-  </div><!-- /paneRbclaim -->
-
-  <!-- Reimbursement's dialogs, shared by Overview and To Claim (reimb/reimb-overview.js opens and fills them). Outside both
-       panes, so either page can open them while the other is hidden; sta-scope / rb-scope give them the same look. -->
-  <div id="rbDialogs" class="sta-scope rb-scope">
-    <!-- Upload Amazon reports: the brand first, then each report read in this browser, checked, and saved on "Save" (rbUpDraw). -->
-    <div id="rbUpDlg" class="modal sta-modal rb-updlg hide" role="dialog" aria-modal="true" aria-labelledby="rbUpTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="rbUpTitle">Upload Amazon reports</b><small>Download each report in Seller Central, then choose it here. Uploading again replaces the rows it shares, never doubles them.</small></div><button id="rbUpX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div class="sta-mb">
-        <div class="sta-fld rb-upbrand"><span class="sta-lab">Brand — first</span>
-          <div class="seg" id="rbUpBrand" role="group" aria-label="Brand of the report"><button class="segbtn" type="button" data-b="SP" aria-pressed="false">Ridhi</button><button class="segbtn" type="button" data-b="CPC" aria-pressed="false">Cotton Print Club</button></div></div>
-        <div id="rbUpBody"></div>
-      </div>
-      <div class="sta-mf"><small id="rbUpNote"></small><div class="btns"><button id="rbUpClose" class="ghost" type="button">Close</button></div></div>
-    </div></div>
-
-    <!-- Make case / Re-check / Dispute: one dialog, filled by rbOpen. Closing it after Copy with no case ID asks rbAsk. -->
-    <div id="rbDlg" class="modal sta-modal rb-dlg hide" role="dialog" aria-modal="true" aria-labelledby="rbDlgTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="rbDlgTitle"></b><small id="rbDlgSub"></small></div><button id="rbDlgX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="rbDlgBody" class="sta-mb"></div>
-      <div class="sta-mf"><small id="rbDlgNote"></small><div class="btns"><button id="rbDlgClose" class="ghost" type="button">Close</button></div></div>
-    </div></div>
-    <div id="rbAsk" class="modal sta-modal rb-ask hide" role="alertdialog" aria-modal="true" aria-labelledby="rbAskTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="rbAskTitle">Did you create the case?</b><small>You copied the case text. If you made the case, put its ID in, so Sellora never suggests a second claim for it.</small></div></div>
-      <div class="sta-mf"><small></small><div class="btns"><button id="rbAskNo" class="ghost" type="button">No, not yet</button><button id="rbAskYes" type="button">Yes — add the case ID</button></div></div>
-    </div></div>
-    <div id="rbArchDlg" class="modal sta-modal hide" role="dialog" aria-modal="true" aria-labelledby="rbArchTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="rbArchTitle">Archive</b><small id="rbArchSub"></small></div><button id="rbArchX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="rbArchBody" class="sta-mb rb-archbody"></div>
-      <div class="sta-mf"><small id="rbArchMsg"></small><div class="btns"><button id="rbArchCancel" class="ghost" type="button">Cancel</button><button id="rbArchOk" type="button">Archive</button></div></div>
-    </div></div>
-    <div id="rbCasesDlg" class="modal sta-modal sta-wide rb-casesdlg hide" role="dialog" aria-modal="true" aria-labelledby="rbCasesTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="rbCasesTitle">Open cases</b><small id="rbCasesSub"></small></div><button id="rbCasesX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="rbCasesBody" class="sta-mb"></div>
-    </div></div>
-    <div id="rbFixDlg" class="modal sta-modal hide" role="dialog" aria-modal="true" aria-labelledby="rbFixTitle"><div class="modalbox">
-      <div class="sta-mh"><div><b id="rbFixTitle">Set our sourcing cost at Amazon (2 steps)</b><small>So the next reimbursements for these products are paid at our cost.</small></div><button id="rbFixX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="rbFixBody" class="sta-mb"></div>
-    </div></div>
-    <div id="rbLegend" class="modal sta-modal sta-wide hide" role="dialog" aria-modal="true" aria-label="How Sellora counts"><div class="modalbox">
-      <div class="sta-mh"><div><b>How Sellora counts</b><small>Every rule on this page, with its numbers. Nothing here changes anything at Amazon.</small></div><button id="rbLegendX" class="sta-x" type="button" title="Close" aria-label="Close">✕</button></div>
-      <div id="rbLegendBody" class="sta-mb sta-legend"></div>
-    </div></div>
-  </div><!-- /rbDialogs -->
+  </div><!-- /panePlc -->
 
   <!-- ============ Ad Console: whole-account KPIs, chart, and metrics × periods ============ -->
   <div id="paneTrends" class="hide">
@@ -1554,17 +1013,10 @@
           <button id="tGranQuarter" class="segbtn">Quarter</button>
         </div>
         <select id="tSpan" style="flex:0 0 170px" title="How much history to show">
-          <option value="1">Last full week</option>
-          <option value="4">Last 4 weeks</option>
-          <option value="7">Last 7 weeks</option>
-          <option value="13">Last 13 weeks</option>
-          <option value="26" selected>Last 26 weeks</option>
-          <option value="52">Last 52 weeks</option>
-          <option value="custom">Custom dates…</option>
+          <option value="14">Last 14 periods</option>
+          <option value="26" selected>Last 26 periods</option>
+          <option value="52">Last 52 periods</option>
         </select>
-        <span id="tCustom" class="adx-dates hide" title="Only the days in this range; the first and last period hold just the days inside it">
-          <input type="date" id="tFrom" aria-label="From"><span aria-hidden="true">→</span><input type="date" id="tTo" aria-label="To">
-        </span>
         <span style="flex:1 1 auto"></span>
         <button id="tRefresh" class="ghost" title="Pull daily sales from the Orders workbooks and daily ad figures from the Amazon Ads API, for both brands.">Refresh</button>
         <button id="tExport" class="ghost">Export</button>
@@ -1572,18 +1024,7 @@
       <div id="tMsg" class="muted" style="margin-top:8px;font-size:12px"></div>
     </div>
 
-    <!-- Money at stake and Data as of (ads/ads-health.js): the waste the Recommendation names, counted once per campaign. -->
-    <div id="tStake" class="card adt-stake hide"></div>
     <div id="tKpis" class="kpis" style="margin-top:12px"></div>
-    <!-- The boxes, two line charts and Campaign performance (ads/ads-charts.js). Each stays hidden until it has drawn;
-         the card above is hidden only while the boxes are showing. -->
-    <div id="tBoxes" class="hide"></div>
-    <!-- Recommendation (ads/ads-health.js): suggestions from ACoS and stock over the last 30 days, ranked. -->
-    <div id="tHealth" class="card adh hide"></div>
-    <div id="tCharts" class="adx-charts hide"></div>
-    <!-- Sales, ad spend, ACoS & TACOS (ads/ads-charts.js), with its own period, in place of the old chart below, which shows again if it cannot draw. -->
-    <div id="tBars" class="card adx-bars hide"></div>
-    <div id="tCamp" class="card adx-camp hide"></div>
 
     <div class="card" style="margin-top:12px">
       <div id="tChart" style="width:100%;overflow-x:auto"></div>
@@ -1594,17 +1035,9 @@
       </div>
     </div>
 
-    <!-- Performance Overview: the metrics × periods table, folded away until opened (ads/ads-charts.js opens it on the newest period). -->
-    <details id="tPerf" class="card adx-fold">
-      <summary class="adx-fold-sum">
-        <span class="adx-fold-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M9 9.5V20"/></svg></span>
-        <span class="adx-fold-tt"><b>Performance Overview</b><small id="tPerfNote">Every measure, period by period</small></span>
-        <span class="adx-fold-chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-      </summary>
-      <div class="card xlwrap">
-        <table id="tTable" class="xl"></table>
-      </div>
-    </details>
+    <div class="card xlwrap" style="margin-top:12px">
+      <table id="tTable" class="xl"></table>
+    </div>
   </div><!-- /paneTrends -->
 
   <!-- ============ Live vs Last Year (sales/live-yoy.js) ============
@@ -1802,164 +1235,72 @@
   </div>
 
   <!-- ============ Sales Dashboard ============ -->
-  <!-- NUMBERS CHECK (21 Nov 2026, app/sales/sales-check.js): the rule book for every sales / ads / stock number, and the same number
-       compared across screens. Drawn by the script; reads only what is loaded or cached. -->
-  <div id="paneNcheck" class="hide"><div id="ncPane"></div></div>
-  <!-- ============ Sales Alerts (sales/sales-alerts.js draws all of it into #alPane; styles: styles.css "SALES ALERTS") ============ -->
-  <div id="paneSalert" class="hide"><div id="alPane"></div></div>
-  <!-- ============ Forecast (sales/forecast.js draws all of it into #foPane, and its drawer #foDr beside it; styles: styles.css "FORECAST") ============ -->
-  <div id="paneFcast" class="hide"><div id="foPane"></div></div>
-  <!-- ============ Action Tracker (sales/tasks.js draws the board into #tkPane, its drawer #tkDr beside it; the + Task form #tkF on the page; styles: styles.css "ACTION TRACKER") ============ -->
-  <div id="paneAtrack" class="hide"><div id="tkPane"></div></div>
-
-  <div id="paneSales" class="hide" data-mode="story">
-    <!-- THE SALES DASHBOARD AS CHAPTERS (23 Nov 2026 — the approved preview Pricing-App/design/sales-dashboard/, with Sellora's own numbers).
-         Every number is still written by renderSales (sales/sales-dashboard.js) into the same ids; sales/sales-charts.js draws the charts,
-         the motion and the background; sales/sales-insight.js fills "This week, explained". Styles: #paneSales only (styles.css "sdx"). -->
-    <div class="sdx-bg" aria-hidden="true"><div class="sdx-glow" id="sdxGlow"></div><canvas id="sdxDots"></canvas></div>
-
-    <!-- One row: the brand on the left; Numbers checked, Refresh today and Story / Compact on the right. Motion and light / dark are
-         the app's own ✨ and 🌙 in the menu bar (#fxBtn, #themeBtn) — one place, the same switches on every screen. -->
-    <header class="sdx-bar">
-      <div class="sdx-seg" id="sdBrand" role="group" aria-label="Brand">
-        <button type="button" data-ch="SP" class="on" aria-pressed="true">Ridhi</button><button type="button" data-ch="CPC" aria-pressed="false">CPC</button><button type="button" data-ch="SHOP" aria-pressed="false">Shopify</button><button type="button" data-ch="ALL" aria-pressed="false">All</button>
-      </div>
+  <div id="paneSales" class="hide">
+    <div class="toolbar sa-gap-12 sa-sd-head">
       <span id="sdMsg" class="muted"></span>
-      <div class="sdx-bar-r">
-        <!-- the Numbers Check chip (sales/sales-check.js ncChipPaint): hidden until a check has run -->
-        <button id="ncChipSd" class="nc-chip" type="button" hidden></button>
-        <button id="sdRefresh" type="button" class="sdx-btn"
-          title="Re-read the last few days from the Orders sheets and Shopify. The rest of the history comes from the nightly run.">Refresh today</button>
-        <div class="sdx-seg" id="sdxMode" role="group" aria-label="Layout">
-          <button type="button" data-m="story" aria-pressed="true">Story</button><button type="button" data-m="compact" aria-pressed="false">Compact</button>
-        </div>
+      <button id="sdRefresh" class="ghost sa-btn-sm"
+        title="Re-read the last few days from the Orders sheets and Shopify. The rest of the history comes from the nightly run.">Refresh today</button>
+      <div class="sd-toggle" id="sdBrand">
+        <button data-ch="SP" class="on">Ridhi</button>
+        <button data-ch="CPC">CPC</button>
+        <button data-ch="SHOP">Shopify</button>
+        <button data-ch="ALL">All</button>
       </div>
-    </header>
-
-    <div class="sdx-main">
-      <!-- Needs attention (sales/sales-alerts.js alStripPaint): the brand on view's real drops, hidden when there are none -->
-      <div id="alStrip" class="al-strip" role="status" hidden></div>
-      <!-- 1 -->
-      <section class="sdx-ch" data-glow="#4d8dff">
-        <div class="sdx-lines-box" aria-hidden="true"><svg class="sdx-lines" viewBox="0 0 1200 420" preserveAspectRatio="none"></svg></div>
-        <h2 class="sdx-h">Sales today.</h2>
-        <p class="sdx-sub">Where the day, the week, the month and the year stand — each against the same days last year.</p>
-        <div class="sdx-card"><div class="sdx-kpis">
-          <div class="sdx-kpi"><div class="sdx-kpi-l">Today</div><div class="sdx-kpi-v" id="sdToday">—</div><div class="sdx-kpi-s" id="sdTodayp">so far · US Pacific day</div><div class="sdx-spark" data-spark="today"></div></div>
-          <div class="sdx-kpi"><div class="sdx-kpi-l">Yesterday</div><div class="sdx-kpi-v" id="sdYest">—</div><div class="sdx-kpi-s" id="sdYestp">US portal day</div><div class="sdx-spark" data-spark="yest"></div></div>
-          <div class="sdx-kpi"><div class="sdx-kpi-l">Last 7 days</div><div class="sdx-kpi-v" id="sd7">—</div><div class="sdx-kpi-s" id="sd7p">—</div><div class="sdx-spark" data-spark="seven"></div></div>
-          <div class="sdx-kpi"><div class="sdx-kpi-l">Month to date</div><div class="sdx-kpi-v" id="sdMtd">—</div><div class="sdx-kpi-s" id="sdMtdp">—</div><div class="sdx-spark" data-spark="mtd"></div></div>
-          <div class="sdx-kpi" id="sdProjCard"
-               title="Where this month lands if the last seven complete days keep up. Today is left out of the run rate — Amazon's figure for it is hours behind all day.">
-            <div class="sdx-kpi-l">Expected — month</div><div class="sdx-kpi-v" id="sdProj">—</div><div class="sdx-kpi-s" id="sdProjp">—</div><div class="sdx-spark" data-spark="proj"></div></div>
-          <div class="sdx-kpi"><div class="sdx-kpi-l">Year to date</div><div class="sdx-kpi-v" id="sdYtd">—</div><div class="sdx-kpi-s" id="sdYtdp">—</div><div class="sdx-spark" data-spark="ytd"></div></div>
-        </div></div>
-      </section>
-
-      <!-- 2 -->
-      <section class="sdx-ch" data-glow="#8b5cf6">
-        <div class="sdx-lines-box" aria-hidden="true"><svg class="sdx-lines" viewBox="0 0 1200 420" preserveAspectRatio="none"></svg></div>
-        <h2 class="sdx-h">This week, explained.</h2>
-        <p class="sdx-sub">Last finished week against the week before — the products that moved it, and why.</p>
-        <!-- "This week in plain English" (sales/sales-insight.js viDraw) -->
-        <div class="sdx-card"><div class="sdx-split" id="viBox" aria-labelledby="viH" hidden></div></div>
-      </section>
-
-      <!-- 3 -->
-      <section class="sdx-ch" data-glow="#14b8a6">
-        <div class="sdx-lines-box" aria-hidden="true"><svg class="sdx-lines" viewBox="0 0 1200 420" preserveAspectRatio="none"></svg></div>
-        <h2 class="sdx-h">Every day vs last year.</h2>
-        <p class="sdx-sub">This year in blue, the same weekday last year in grey. Hover any day for the gap.</p>
-        <div class="sdx-card">
-          <div class="sdx-ctl">
-            <div class="sdx-legend"><span><i></i>This year</span><span><i class="ly"></i>Same weekday last year</span></div>
-            <div class="sdx-ctl-r">
-              <div class="sdx-seg" id="sdcMetric" role="group" aria-label="Measure"><button type="button" data-m="sales" aria-pressed="true">Sales</button><button type="button" data-m="units" aria-pressed="false">Units</button><button type="button" data-m="ads" aria-pressed="false">Ad spend</button></div>
-              <div class="sdx-seg" id="sdcRange" role="group" aria-label="Days"><button type="button" data-r="30" aria-pressed="false">30 days</button><button type="button" data-r="90" aria-pressed="true">90 days</button><button type="button" data-r="ytd" aria-pressed="false">This year</button></div>
-            </div>
-          </div>
-          <div class="sdx-chart tall" id="sdChartDaily" data-chart="daily"></div>
-          <p class="sdx-note" id="sdcNote"></p>
-        </div>
-      </section>
-
-      <!-- 4 -->
-      <section class="sdx-ch" data-glow="#f59e0b">
-        <div class="sdx-lines-box" aria-hidden="true"><svg class="sdx-lines" viewBox="0 0 1200 420" preserveAspectRatio="none"></svg></div>
-        <h2 class="sdx-h">Your busiest days.</h2>
-        <p class="sdx-sub">The last thirteen weeks, day by day — and the products carrying this month.</p>
-        <div class="sdx-split even">
-          <div class="sdx-card"><h3 class="sdx-card-h">Sales calendar</h3><p class="sdx-card-p">Darker = more sales.</p><div class="sdx-chart tall" id="sdxHeat" data-chart="heat"></div></div>
-          <div class="sdx-card"><h3 class="sdx-card-h">Top products this month</h3><p class="sdx-card-p" id="sdxTopSub">Against the same days last month.</p><div class="sdx-chart tall" id="sdxTop" data-chart="top"></div></div>
-        </div>
-      </section>
-
-      <!-- 5 -->
-      <section class="sdx-ch" data-glow="#22c3ee">
-        <div class="sdx-lines-box" aria-hidden="true"><svg class="sdx-lines" viewBox="0 0 1200 420" preserveAspectRatio="none"></svg></div>
-        <h2 class="sdx-h">Your weekly rhythm.</h2>
-        <p class="sdx-sub">Which weekdays sell — and where this month's sales come from.</p>
-        <div class="sdx-split even">
-          <div class="sdx-card"><h3 class="sdx-card-h">By weekday</h3><p class="sdx-card-p" id="sdxBest">Average of the last 8 weeks.</p><div class="sdx-chart mid" id="sdxPolar" data-chart="polar"></div></div>
-          <div class="sdx-card"><h3 class="sdx-card-h">Where sales come from</h3><p class="sdx-card-p">This month so far, all three channels.</p><div class="sdx-chart mid" id="sdxDonut" data-chart="donut"></div></div>
-        </div>
-      </section>
-
-      <!-- 6 -->
-      <section class="sdx-ch" data-glow="#22c55e">
-        <div class="sdx-lines-box" aria-hidden="true"><svg class="sdx-lines" viewBox="0 0 1200 420" preserveAspectRatio="none"></svg></div>
-        <h2 class="sdx-h">Month by month.</h2>
-        <p class="sdx-sub">Every month this year beside the same month last year.</p>
-        <div class="sdx-card">
-          <div class="sdx-ctl"><div class="sdx-legend"><span><i class="sq"></i>This year</span><span><i class="sq ly"></i>Last year</span></div></div>
-          <div class="sdx-chart" id="sdChartMonthly" data-chart="month"></div>
-        </div>
-      </section>
-
-      <!-- 7 -->
-      <section class="sdx-ch" data-glow="#64748b">
-        <h2 class="sdx-h">The details.</h2>
-        <p class="sdx-sub">Every window against last year, and every month — as tables.</p>
-        <div class="sdx-card">
-          <button type="button" class="sdx-link" id="sdTablesBtn" aria-expanded="false" aria-controls="sdTables">Show tables ▾</button>
-          <div class="sdx-tables" id="sdTables" hidden>
-            <div class="sdx-tbl-wrap">
-              <h3 class="sdx-card-h">Period Comparison — <span id="sdBrandLabel">Ridhi</span></h3>
-              <table class="sdx-tbl">
-                <thead><tr>
-                  <th>Metric</th><th class="num">Today</th><th class="num">Yesterday</th><th class="num">WTD</th><th class="num">LYWTD</th><th class="num">%Δ</th>
-                  <th class="num">MTD</th><th class="num">LYMTD</th><th class="num">%Δ</th><th class="num">YTD</th><th class="num">LYYTD</th><th class="num">%Δ</th>
-                </tr></thead>
-                <tbody id="sdPeriodBody"></tbody>
-              </table>
-            </div>
-            <div class="sdx-tbl-wrap">
-              <h3 class="sdx-card-h">Monthly Comparison — This Year vs Last Year</h3>
-              <table class="sdx-tbl">
-                <thead><tr><th>Month</th><th class="num">This Year</th><th class="num">Last Year</th><th class="num">Change %</th></tr></thead>
-                <tbody id="sdMonthlyBody"></tbody>
-              </table>
-            </div>
-            <div class="sdx-range">
-              <div class="sdx-range-h">
-                <h3 class="sdx-card-h">Custom Range</h3>
-                <input id="sdFrom" type="date" class="sa-date-sm">
-                <span class="muted">to</span>
-                <input id="sdTo" type="date" class="sa-date-sm">
-                <button id="sdApply" type="button" class="sdx-btn">Apply</button>
-              </div>
-              <div class="sdx-stats">
-                <div><div class="sdx-kpi-l">Sales</div><div class="sdx-stat-v" id="sdrSales">—</div></div>
-                <div><div class="sdx-kpi-l">Quantity</div><div class="sdx-stat-v" id="sdrQty">—</div></div>
-                <div><div class="sdx-kpi-l">Order items</div><div class="sdx-stat-v" id="sdrItems">—</div></div>
-                <div><div class="sdx-kpi-l">Avg $ / item</div><div class="sdx-stat-v" id="sdrAvg">—</div></div>
-              </div>
-            </div>
-          </div>
-        </div>
-        <p class="sdx-foot">Last synced: <span id="sdSynced">—</span> · US Pacific days, as Seller Central.</p>
-      </section>
     </div>
+
+    <div class="sd-kpis">
+      <div class="sd-card sd-b-cyan"><div class="lbl">Today</div><div class="val" id="sdToday">—</div><div class="sub">—</div></div>
+      <div class="sd-card sd-b-teal"><div class="lbl">Yesterday</div><div class="val" id="sdYest">—</div><div class="sub">US portal day</div></div>
+      <div class="sd-card sd-b-orange"><div class="lbl">Last 7 days</div><div class="val" id="sd7">—</div><div class="sub" id="sd7p">—</div></div>
+      <div class="sd-card sd-b-purple"><div class="lbl">MTD</div><div class="val" id="sdMtd">—</div><div class="sub" id="sdMtdp">—</div></div>
+      <div class="sd-card sd-b-indigo" id="sdProjCard"
+           title="Where this month lands if the last seven complete days keep up. Today is left out of the run rate — Amazon's figure for it is hours behind all day.">
+        <div class="lbl">Expected — month</div><div class="val" id="sdProj">—</div>
+        <div class="sub" id="sdProjp">—</div></div>
+      <div class="sd-card sd-b-pink"><div class="lbl">YTD</div><div class="val" id="sdYtd">—</div><div class="sub" id="sdYtdp">—</div></div>
+    </div>
+
+    <div class="sd-panel">
+      <div class="toolbar sa-gap-12 mb-12">
+        <h2 class="sd-h2 sa-flush">Custom Range</h2>
+        <input id="sdFrom" type="date" class="sa-date-sm">
+        <span class="muted sa-fs-14">to</span>
+        <input id="sdTo" type="date" class="sa-date-sm">
+        <button id="sdApply" class="sa-btn-dark">Apply</button>
+      </div>
+      <div class="sd-stats">
+        <div class="sd-stat"><div class="lbl">Sales</div><div class="val" id="sdrSales">—</div></div>
+        <div class="sd-stat"><div class="lbl">Quantity</div><div class="val" id="sdrQty">—</div></div>
+        <div class="sd-stat"><div class="lbl">Order items</div><div class="val" id="sdrItems">—</div></div>
+        <div class="sd-stat"><div class="lbl">Avg $ / item</div><div class="val" id="sdrAvg">—</div></div>
+      </div>
+    </div>
+
+    <div class="sd-charts">
+      <div class="sd-panel sa-flush"><h2 class="sd-h2">Daily Sales — Last 90 Days</h2><div id="sdChartDaily"></div></div>
+      <div class="sd-panel sa-flush"><h2 class="sd-h2">Monthly — TY vs LY</h2><div id="sdChartMonthly"></div></div>
+    </div>
+
+    <div class="sd-panel re-scroll-x">
+      <h2 class="sd-h2">Period Comparison — <span id="sdBrandLabel">Ridhi</span></h2>
+      <table class="xl">
+        <thead><tr>
+          <th>Metric</th><th class="num">Today</th><th class="num">Yesterday</th><th class="num">WTD</th><th class="num">LYWTD</th><th class="num">%Δ</th>
+          <th class="num">MTD</th><th class="num">LYMTD</th><th class="num">%Δ</th><th class="num">YTD</th><th class="num">LYYTD</th><th class="num">%Δ</th>
+        </tr></thead>
+        <tbody id="sdPeriodBody"></tbody>
+      </table>
+    </div>
+
+    <div class="sd-panel re-scroll-x">
+      <h2 class="sd-h2">Monthly Comparison — This Year vs Last Year</h2>
+      <table class="xl">
+        <thead><tr><th>Month</th><th class="num">This Year</th><th class="num">Last Year</th><th class="num">Change %</th></tr></thead>
+        <tbody id="sdMonthlyBody"></tbody>
+      </table>
+    </div>
+
+    <div class="ui-note right">Last synced: <span id="sdSynced">—</span></div>
   </div><!-- /paneSales -->
 
   <!-- ============ Parent Listing Review: one row per parent, last week against its own recent
@@ -1972,8 +1313,6 @@
       <div class="toolbar">
         <select id="plBrand" class="sa-fix-150"><option value="ALL">Both brands</option>
           <option value="SP">Ridhi</option><option value="CPC">CPC</option></select>
-        <label class="plrx-wk" title="Which completed week is &quot;last week&quot;. Its 6-week average is the six weeks up to and including it (as before).">📅
-          <select id="plWeek" class="sa-fix-190" aria-label="Week"><option value="">Latest week</option></select></label>
         <select id="plType" class="sa-fix-190" title="New means the listing went live inside the last 120 days.">
           <option value="ALL">All listings</option>
           <option value="New">New only</option>
@@ -2002,13 +1341,9 @@
       <div id="plMsg" class="muted"></div>
     </div>
 
-    <!-- (28 Nov 2026) The story, the KPIs and the action cards (plr-insights.js) — above the unchanged table. -->
-    <section id="plIns" class="plrx-ins" aria-label="This week at a glance"></section>
     <div class="card xlwrap sa-h74">
       <table id="plTable" class="xl"></table>
     </div>
-    <div id="plMore" class="plrx-more"></div>
-    <aside id="plrxPanel" class="plrx-panel" hidden aria-label="One parent"></aside>
   </div><!-- /panePlaudit -->
 
   <!-- ============ Shopify Orders: what has to ship, whether Amazon can ship it, and where it
@@ -2462,12 +1797,9 @@
       </div>
       <div id="saMsg" class="muted"></div>
     </div>
-    <!-- (28 Nov 2026) Insights: the story, the top 10 and the trend, Rising / Falling / Seasonal (sales/sales-analysis-insights.js) -->
-    <section id="saIns" class="sai" aria-label="Insights"></section>
     <div class="card xlwrap mt-12">
       <table id="saTable" class="xl"></table>
     </div>
-    <div id="saMore" class="sai-more"></div>
   </div>
 
   <!-- ============ Deal Calendar: what is planned and running, per parent ============ -->
@@ -2586,13 +1918,6 @@
        served from /toolkit.html on this same site.
        Loaded LAZILY (src set on first open) so it is not fetched by everyone who never opens it. -->
   <div id="paneOpt" class="hide">
-    <!-- Review one ASIN (today's screen, below) or the Season planner (listing/season-planner.js draws #spPane). -->
-    <div class="seg sp-switch" id="spSwitch" role="group" aria-label="What to do">
-      <button type="button" class="segbtn on" data-sp-view="one" aria-pressed="true">Review one ASIN</button>
-      <button type="button" class="segbtn" data-sp-view="season" aria-pressed="false">Season planner<small>Seasonal Title Optimiser</small></button>
-    </div>
-    <div id="spPane" class="sp-root hide"></div>
-    <div id="loOne">
     <div class="card" style="padding:12px 14px;margin-bottom:12px">
       <div class="toolbar">
         <input id="loAsin" placeholder="ASIN, e.g. B0FD7L369M" style="flex:0 0 200px;font-family:ui-monospace,monospace">
@@ -2608,59 +1933,41 @@
       </div>
     </div>
     <div id="loBody"></div>
-    </div><!-- /loOne -->
   </div>
 
   <div id="paneImg" class="hide">
-    <!-- The toolbar sticks under the menu bar (--im-top, measured by imStick in image-manager.js). -->
-    <div id="imTb" class="card im-tb" style="padding:12px 14px;margin-bottom:12px">
-      <div class="toolbar im-tbar">
-        <select id="imBrand" aria-label="Brand">
+    <div class="card" style="padding:12px 14px;margin-bottom:12px">
+      <div class="toolbar">
+        <select id="imBrand" style="flex:0 0 110px">
           <option value="SP">Ridhi</option><option value="CPC">CPC</option>
         </select>
-        <label class="im-search"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="imQ" placeholder="Search SKU, ASIN, title, colour" aria-label="Search SKU, ASIN, title or colour"><kbd title="Press / to search">/</kbd></label>
-        <select id="imFilter" aria-label="Filter">
+        <input id="imQ" placeholder="Search SKU, ASIN, title, colour" style="flex:0 0 260px">
+        <select id="imFilter" style="flex:0 0 220px">
           <option value="all">All listings</option>
-          <option value="nomain">No main at all</option>
-          <option value="pcbad">Main not OK (Picture check)</option>
           <option value="diff">Live image differs from yours</option>
+          <option value="other">Amazon shows another SKU's pictures</option>
           <option value="sup">Search suppressed</option>
-          <option value="amzerr">Amazon picture error</option>
+          <option value="amzerr">Amazon reports an error</option>
+          <option value="noown">No main image of your own</option>
           <option value="few">Fewer than 7 images</option>
+          <option value="noswatch">No swatch</option>
           <option value="nobuy">Not buyable</option>
         </select>
-        <!-- Stock > 0 only (the A+ Content / IP Guard box): on = only children with FBA stock; remembered (image-manager.js imStockSet). -->
-        <label class="im-tog" title="On: only children with 1 or more FBA units, with their picture problems. Off: every child — those without stock show no marks. Counts always count children with stock."><input type="checkbox" id="imStock" checked> Stock &gt; 0 only</label>
-        <select id="imView" title="Which picture each tile shows first" aria-label="Which picture each tile shows">
+        <select id="imView" style="flex:0 0 210px" title="Which picture each tile shows first">
           <option value="mine">Show the pictures you sent</option>
           <option value="live">Show what Amazon serves</option>
         </select>
-        <span class="im-dense" role="group" aria-label="Row size"><button type="button" data-im-dense="comfortable" title="Big pictures">Comfortable</button><button type="button" data-im-dense="compact" title="More rows on screen">Compact</button></span>
-        <!-- Picture check: the main pictures a person must judge (listing/picture-check.js). -->
-        <button id="imPcChip" type="button" class="sp-chip" aria-pressed="false">◐ Picture check</button>
+        <button id="imGo" class="ghost" style="flex:0 0 120px" title="Open the editor for exactly this SKU or ASIN">Open editor</button>
+        <button id="imRefresh" class="ghost" style="flex:0 0 190px">Refresh from Amazon</button>
         <span style="flex:1"></span>
-        <button id="imGo" class="ghost" title="Open the editor for exactly the SKU or ASIN typed in the search">Open editor</button>
-        <button id="imRefresh" class="ghost" title="Read every listing's pictures from Amazon again (about two minutes)">Refresh</button>
-        <!-- ⬇ Download errors: a sheet of every live listing (stock > 0) with a picture problem (image-manager.js imDlDownload). -->
-        <button id="imDl" class="ghost" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="imDlMenu" title="Download every live listing (stock > 0) with a picture problem, as a sheet for Excel">⬇ Download errors</button>
-        <div id="imDlMenu" class="im-dlm" hidden></div>
-        <button type="button" class="ghost im-helpbtn" data-im-help="open" title="Keys and tips (?)" aria-label="Keys and tips">?</button>
-        <!-- Messages: shown as toasts (bottom right); this line stays for screen readers. -->
-        <span id="imMsg" class="im-sr" role="status" aria-live="polite"></span>
+        <span id="imMsg" class="muted" style="align-self:center;font-size:12px"></span>
       </div>
-      <div id="imProg" class="im-prog" role="progressbar" aria-label="Reading listings from Amazon" hidden></div>
     </div>
-    <!-- The editor opens as a panel on the right; the list stays where it was (image-manager.js imShowEditor). -->
-    <aside id="imEditWrap" class="im-side hide" role="dialog" aria-label="Edit pictures">
-      <div class="im-side-h"><b>Edit pictures</b><span style="flex:1"></span><button id="imBack" class="ghost" type="button" style="width:auto;padding:5px 14px" title="Close (Esc)">&#10005; Close</button></div>
+    <div id="imEditWrap" class="hide">
+      <div style="margin-bottom:8px"><button id="imBack" class="ghost" style="width:auto;padding:5px 14px">&larr; All listings</button></div>
       <div id="imBody"></div>
-    </aside>
+    </div>
     <div id="imListWrap"><div id="imList"></div></div>
-    <div id="imPcWrap" class="hide"></div>
-    <!-- The picture viewer (image-manager.js imViewOpen), the file chooser behind a tile's Replace, the toasts. -->
-    <div id="imViewer" class="im-vw" hidden></div>
-    <input type="file" id="imFile2" accept="image/jpeg,image/png,image/tiff,image/gif" class="hide">
-    <div id="imToasts" class="im-toasts" aria-live="polite"></div>
   </div>
 
   <div id="paneLerr" class="hide">
@@ -2935,14 +2242,6 @@
       <div id="hSugBody" style="margin-top:10px"></div>
     </div>
   </div>
-
-  <!-- The Season planner's confirm window and progress bar (listing/season-planner.js fills it). -->
-  <div id="spModal" class="modal hide" role="dialog" aria-modal="true" aria-label="Send changes">
-    <div class="modalbox sp-modal" id="spModalBox"></div>
-  </div>
-  <!-- The Season planner's side panels: one parent (#spPanel), one child (#spKid). -->
-  <aside id="spPanel" class="sp-root sp-side sp-pp" role="dialog" aria-label="One product and its listings" tabindex="-1" hidden></aside>
-  <aside id="spKid" class="sp-root sp-side sp-kp" role="dialog" aria-label="One listing" tabindex="-1" hidden></aside>
 
   <div id="pnModal" class="modal hide">
     <div class="modalbox">
