@@ -406,7 +406,11 @@ try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value
 var FC_SEASON = true, FC_HAND = true, FC_ARTCOL = false;
 const fcViewSet = v => { FC_ARTCOL = v === 'a'; FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f' && v !== 'a'; };
 const fcViewOf = () => (FC_ARTCOL ? 'a' : FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
-try { fcViewSet(localStorage.getItem('repl_season') || '1'); } catch (e) { /* default: typed by hand, else season */ }
+/* ARTICLE × COLOUR IS THE DEFAULT (Ravi, 30 Nov: "live kar do default bana kar"): every browser moves to it once (repl_season_ac), after that its own pick is kept. */
+try {
+  if (localStorage.getItem('repl_season_ac') !== '1') { localStorage.setItem('repl_season', 'a'); localStorage.setItem('repl_season_ac', '1'); }
+  fcViewSet(localStorage.getItem('repl_season') || 'a');
+} catch (e) { fcViewSet('a'); /* no storage: the default */ }
 $('rSeason').value = fcViewOf();
 $('rSeason').addEventListener('change', () => {
   fcViewSet($('rSeason').value);

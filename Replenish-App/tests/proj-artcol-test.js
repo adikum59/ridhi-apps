@@ -51,5 +51,6 @@ ok('a new SKU leans 30% on the median of its family + colour', nw[0].ac && /new:
 ok('a stopped SKU gets no projection', res.out.GONE.every(x => x.proj === 0));
 ok('the select offers the view', IX.includes('<option value="a">Proj: article × colour season (hand-typed hidden)</option>'));
 ok('the forecast cache is rebuilt when the view changes to or from "a"', /FC_ARTCOL \? 'a' : ''/.test(RT));
+ok('it is the default: every browser moves to it once (repl_season_ac), then its own pick is kept', RP.includes("localStorage.getItem('repl_season_ac') !== '1'") && RP.includes("localStorage.setItem('repl_season', 'a')"));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) process.exit(1);
