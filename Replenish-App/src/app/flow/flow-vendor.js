@@ -102,6 +102,7 @@ async function flowVpAfterLoad() {
   if (FLOW_VP_AS && flowVpMayLook()) {
     VP.code = FLOW_VP_AS.code; VP.name = FLOW_VP_AS.name; VP.viewAs = true;
     try { VP.rows = ptList(await ptGet('pt_vendorOrders/' + VP.code)); } catch (e) { VP.rows = []; }
+    if (typeof vpPortalRows === 'function') VP.rows = vpPortalRows(VP.rows);   // what the printer does not see, the office's look-as-printer does not either
   }
   if (!VP.code) return;
   VP.rows = flowVpHoldApply(VP.rows, VP.viewAs);
