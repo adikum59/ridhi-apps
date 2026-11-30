@@ -125,48 +125,60 @@ export async function runMcf(db: Db, amazon: Amazon, store: string, owner: strin
     }
     if (res.listDone) cursor.updated_at = listStart;
 
-    // 2. DETAIL — items and parcels
-    let pending: any[] = [];
-    const flush = async () => { if (pending.length) { await db.mcfIngest(store, pending, runId); pending = []; } };
-    let detailEmpty = false;
-    while (left() > 6_000) {
-      const ids: string[] = await db.mcfNeedDetail(store, 20);
-      if (!ids.length) { detailEmpty = true; break; }
-      const missing: string[] = [];
-      for (const id of ids) {
-        if (left() < 4_000) break;
-        try {
-          const j: any = await amazon.get('Amazon MCF order', `${OUT}/fulfillmentOrders/${encodeURIComponent(id)}`);
-          const d = mapDetail(j && j.payload || {});
-          if (!d.seller_fulfillment_order_id) d.seller_fulfillment_order_id = id;
-          pending.push(d); res.detailed++;
-          if (pending.length >= BATCH) await flush();
-        } catch (e) { if (gone(e)) missing.push(id); else throw e; }
+    // 2. DETAIL — items and parcels, and 3. TRACK — parcels not delivered yet.
+    // They share the time that is left: detail first for half of it, tracking for the rest, so delivery statuses start
+    // arriving at once instead of after every order's detail. Time one step leaves unused goes to the other.
+    const stopAt = t0 + budgetMs - 6_000;                    // leave time to save and to finish the run
+    const empty = { detail: false, track: false };           // set when a queue has nothing left
+
+    const detailPass = async (until: number) => {
+      let pending: any[] = [];
+      const flush = async () => { if (pending.length) { await db.mcfIngest(store, pending, runId); pending = []; } };
+      while (now() < until) {
+        const ids: string[] = await db.mcfNeedDetail(store, 20);
+        if (!ids.length) { empty.detail = true; break; }
+        const missing: string[] = [];
+        for (const id of ids) {
+          if (now() >= until) break;
+          try {
+            const j: any = await amazon.get('Amazon MCF order', `${OUT}/fulfillmentOrders/${encodeURIComponent(id)}`);
+            const d = mapDetail(j && j.payload || {});
+            if (!d.seller_fulfillment_order_id) d.seller_fulfillment_order_id = id;
+            pending.push(d); res.detailed++;
+            if (pending.length >= BATCH) await flush();
+          } catch (e) { if (gone(e)) missing.push(id); else throw e; }
+        }
+        await flush();
+        if (missing.length) await db.mcfMarkDetail(store, missing);
       }
       await flush();
-      if (missing.length) await db.mcfMarkDetail(store, missing);
-    }
-    await flush();
+    };
 
-    // 3. TRACK — parcels not delivered yet
-    let trackEmpty = false;
-    while (left() > 6_000) {
-      const work: { o: string; n: number }[] = await db.mcfNeedTracking(store, 20);
-      if (!work.length) { trackEmpty = true; break; }
-      const rows: any[] = [];
-      for (const w of work) {
-        if (left() < 4_000) break;
-        try {
-          const j: any = await amazon.get('Amazon MCF tracking', `${OUT}/tracking`, { packageNumber: String(w.n) });
-          rows.push(mapTracking(w.o, w.n, j && j.payload || {})); res.tracked++;
-        } catch (e) {
-          // Amazon has nothing for this parcel (too old or gone): mark it checked so it is not asked every run
-          if (gone(e)) rows.push({ seller_fulfillment_order_id: w.o, package_number: w.n }); else throw e;
+    const trackPass = async (until: number) => {
+      while (now() < until) {
+        const work: { o: string; n: number }[] = await db.mcfNeedTracking(store, 20);
+        if (!work.length) { empty.track = true; break; }
+        const rows: any[] = [];
+        for (const w of work) {
+          if (now() >= until) break;
+          try {
+            const j: any = await amazon.get('Amazon MCF tracking', `${OUT}/tracking`, { packageNumber: String(w.n) });
+            rows.push(mapTracking(w.o, w.n, j && j.payload || {})); res.tracked++;
+          } catch (e) {
+            // Amazon has nothing for this parcel (too old or gone): mark it checked so it is not asked every run
+            if (gone(e)) rows.push({ seller_fulfillment_order_id: w.o, package_number: w.n }); else throw e;
+          }
         }
+        if (rows.length) await db.mcfPackageUpdate(store, rows);
       }
-      if (rows.length) await db.mcfPackageUpdate(store, rows);
-    }
-    res.queueEmpty = detailEmpty && trackEmpty;
+    };
+
+    const middle = now() + Math.max(0, stopAt - now()) / 2;
+    await detailPass(middle);
+    await trackPass(stopAt);
+    if (empty.track && !empty.detail) await detailPass(stopAt);   // nothing to track: all the time goes to detail
+    if (empty.detail && !empty.track) await trackPass(stopAt);    // nothing left to read: all the time goes to tracking
+    res.queueEmpty = empty.detail && empty.track;
   } catch (e) {
     error = String((e as Error).message || e).slice(0, 1500);
     res.ok = false; res.error = error;

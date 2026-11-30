@@ -79,10 +79,13 @@ export const flowmerceShopifyOrders = onSchedule(
 async function runFeeds(budgetMs: number) {
   const d = db();
   const out: unknown[] = [];
-  for (const code of STORES) {
+  const tStart = Date.now(), mcfBudget = budgetMs * 0.65;
+  for (const [i, code] of STORES.entries()) {
     const cred = amazonCred(processEnv, code);
     if (!cred) { out.push({ feed: 'amazon.mcf', store: code, skipped: 'no Amazon login set' }); continue; }
-    try { out.push(await runMcf(d, new SpApi(cred), code, `mcf:${process.env.K_REVISION || 'local'}:${Date.now()}`, budgetMs * 0.65 / STORES.length)); }
+    // each store gets an equal share of the time that is LEFT, so a store with nothing to do gives its time to the next
+    const share = Math.max(15_000, (mcfBudget - (Date.now() - tStart)) / (STORES.length - i));
+    try { out.push(await runMcf(d, new SpApi(cred), code, `mcf:${process.env.K_REVISION || 'local'}:${Date.now()}`, share)); }
     catch (e) { out.push({ feed: 'amazon.mcf', store: code, ok: false, error: String((e as Error).message).slice(0, 300) }); }
   }
   // Shopify analytics (ShopifyQL) needs the store's own app (read_reports); the Sellora token is not used for it

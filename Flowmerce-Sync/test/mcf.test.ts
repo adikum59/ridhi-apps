@@ -97,6 +97,41 @@ test('Amazon refusing the login stops the run with a clear error and leaves the 
   assert.equal(db.finished[0].cursor.updated_at, '2026-11-30T10:00:00.000Z');
 });
 
+test('detail and tracking share the time: with a long queue of orders, parcels are still tracked in the same run', async () => {
+  let clock = Date.parse('2026-11-30T09:00:00Z');                 // every Amazon call takes one second
+  const db = fakeDb();
+  for (let i = 1; i <= 100; i++) db.orders.set('SHOP-' + i, { detail: false });
+  const amazon = fakeAmazon((path) => {
+    clock += 1000;
+    if (path === LIST) return { payload: { fulfillmentOrders: [] } };
+    if (path.endsWith('/tracking')) return { payload: { currentStatus: 'IN_TRANSIT', trackingEvents: [] } };
+    const id = decodeURIComponent(path.split('/').pop()!);
+    return { payload: { fulfillmentOrder: order(id), fulfillmentOrderItems: [],
+      fulfillmentShipments: [{ fulfillmentShipmentPackage: [{ packageNumber: Number(id.slice(5)), trackingNumber: 'T' + id }] }] } };
+  });
+  const r = await runMcf(db, amazon, 'RBP', 'owner', 60_000, 'schedule', () => clock);
+  assert.ok(r.detailed >= 20, `detailed ${r.detailed}`);
+  assert.ok(r.tracked >= 20, `tracked ${r.tracked}`);
+  assert.ok(r.detailed < 100, 'the queue was not finished: time ran out first');
+  assert.equal(r.queueEmpty, false);
+  assert.equal(db.finished[0].status, 'partial');
+});
+
+test('with nothing to track, all the time goes to reading detail', async () => {
+  let clock = Date.parse('2026-11-30T09:00:00Z');
+  const db = fakeDb();
+  for (let i = 1; i <= 100; i++) db.orders.set('X-' + i, { detail: false });     // not SHOP-ids, no parcels in the answer
+  const amazon = fakeAmazon((path) => {
+    clock += 1000;
+    if (path === LIST) return { payload: { fulfillmentOrders: [] } };
+    const id = decodeURIComponent(path.split('/').pop()!);
+    return { payload: { fulfillmentOrder: order(id), fulfillmentOrderItems: [], fulfillmentShipments: [] } };
+  });
+  const r = await runMcf(db, amazon, 'RBP', 'owner', 60_000, 'schedule', () => clock);
+  assert.equal(r.tracked, 0);
+  assert.ok(r.detailed >= 45, `detailed ${r.detailed}`);              // about 53 seconds of the 54 usable
+});
+
 test('a job that is switched off does nothing', async () => {
   const db = fakeDb(); db.jobStart = async () => ({ ok: false, reason: 'job is switched off' });
   const amazon = fakeAmazon(() => { throw new Error('should not be called'); });
