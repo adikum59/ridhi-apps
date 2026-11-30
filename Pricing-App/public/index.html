@@ -22,9 +22,7 @@
      Caslon Text for one thing only, the name on the sign-in screen. -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&family=Libre+Caslon+Text:wght@400&display=swap">
 <link rel="apple-touch-icon" href="/logo.png">
-<!-- The "By product" report on Live vs Last Year, shared with live.html (public/products.js). Bump ?v= when it changes:
-     .js files are served with an hour's cache. -->
-<script src="/products.js?v=3" defer></script>
+<!-- By product was removed from Live vs Last Year on 30 Nov 2026 (as on live.html, 25 Nov). -->
 <!-- Live vs Last Year's figures from Sellora's own backend (Supabase sellora.page_data), shared with live.html. Ravi 21 Nov 2026. -->
 <script src="/live-data.js?v=2" defer></script>
 <style>
@@ -1031,11 +1029,6 @@
   #paneYoy .yoy-sec[data-chan="shop"] .sd-card{--glow:#95BF47}
   /* Trend (2026-11-20): indigo, and its parts stay on view in every period (the period rule hides other sections' day parts). */
   #paneYoy .yoy-sec.yoy-trend{--sec:#6366f1;--sec-tag:#4F46E5}
-  /* By product: the report takes the screen, as Events does. */
-  #paneYoy .yoy-prod{display:none}
-  #paneYoy[data-period="products"] .yoy-prod{display:block;margin-bottom:16px}
-  #paneYoy[data-period="products"] .yoy-sec{display:none}
-  #paneYoy[data-period="products"] #yoyChan,#paneYoy[data-period="products"] #yoyBrand{display:none}
   #paneYoy .yoy-sec.yoy-trend > .yoy-always{display:grid !important}
   #paneYoy .yoy-sec.yoy-trend > .yoy-always-b{display:block !important;margin-bottom:16px}
   .yoy-sec-h{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin:0 0 14px}
@@ -2790,7 +2783,6 @@
         <button data-p="quarter">Quarter</button>
         <button data-p="year">Year</button>
         <button data-p="events">Events</button>
-        <button data-p="products" title="Month by month per ASIN or SKU since January 2025, with uploaded ad reports">By product</button>
       </div>
       <!-- Which month or financial quarter (Apr–Mar year), shown for Month and Quarter (yoyFillPick). -->
       <select id="yoyPick" hidden title="Which month or quarter"></select>
@@ -2813,9 +2805,6 @@
     <p class="yoy-pnote" id="yoyPnote"></p>
     <!-- Events (Ravi, 2026-11-20): one card per Amazon shopping event — what it is, and how we did (yoyRenderEvents). -->
     <div class="yoy-events" id="yoyEvents"></div>
-    <!-- By product (Ravi, 2026-11-20): month by month per ASIN / SKU since Jan 2025, drawn by public/products.js (shared with
-         live.html); ad reports for old months are uploaded here (yoyRenderProducts). -->
-    <div class="yoy-prod" id="yoyProd"></div>
     <!-- LAYOUT A (Ravi, 2026-11-20: "every section has everything, easy to read"): Total, Amazon and Shopify each have the same
          parts in the same order — four sales numbers, four ad numbers, the hour-by-hour chart beside a Today / comparison table —
          and the bigger charts under "Show more". Figures this layout does not show sit in the hidden holder at the end. -->
@@ -14030,7 +14019,6 @@ function yoyRenderPeriod(V, tot, lySame, lyDay) {
   $('paneYoy').dataset.period = YOY_PERIOD;
   if (!['month', 'quarter'].includes(YOY_PERIOD)) $('yoyPick').hidden = true;
   if (YOY_PERIOD === 'day') return;
-  if (YOY_PERIOD === 'products') { yoyRenderProducts(); return; }
   const H = YOY_HIST, amzK = V.keys, T = V.day;
   yoyLoadHist();                                     // a no-op unless ten minutes have passed
   if (YOY_PERIOD === 'events') { if (H && H.d) yoyRenderEvents(V, tot, lySame, lyDay, H); else { $('yoyPnote').textContent = YOY_HIST_ERR ? 'Could not read the history: ' + YOY_HIST_ERR : 'Reading the history…'; $('yoyEvents').innerHTML = ''; } return; }
@@ -14112,46 +14100,6 @@ function yoyRenderPeriod(V, tot, lySame, lyDay) {
       + yoyCard('sd-b-teal', 'Orders a day', (shp.orders / Math.max(1, days.length + (live ? 1 : 0))).toFixed(1), 'over ' + (days.length + (live ? 1 : 0)) + ' day' + (days.length + (live ? 1 : 0) === 1 ? '' : 's') + (live ? ', today included' : ''))
       + yoyCard('sd-b-indigo', 'Best day', best.shop ? yoyMoney(best.shop[1]) : '—', best.shop ? yoyDate(best.shop[0], false) : 'today is the first day')
     : yoyCard('sd-b-cyan', 'Shopify', '—', 'This store’s history is still being read (about 60 days every 15 minutes)');
-}
-
-/* ---------- BY PRODUCT (Ravi, 2026-11-20: "Jan'25 to May'25 Ridhi month on month, Jan'25 to Mar'26 CPC — sales, ads /
- * organic, spend, orders, units, ASIN SKU wise") ----------
- * ?live=months (Pricing-API/SalesLive.gs liveMonths_), drawn by public/products.js (window.ProdReport, shared with live.html).
- * Here, unlike live.html, old Ads console reports can be uploaded (POST lads=put) and taken out again (lads=drop): Amazon's
- * Ads API keeps about 95 days, so that is the only way ad spend and organic sales reach the older months. Read once, then
- * every ten minutes; redrawn only when the data changed, so a search or scroll survives the five-minute refresh. */
-let YOY_PROD = null, YOY_PROD_AT = 0, YOY_PROD_BUSY = false, YOY_PROD_ERR = '', YOY_PROD_DRAWN = '';
-async function yoyPost(body) {
-  if (!API || !API.url) throw new Error('Backend not configured — ' + (API_ERR || 'config/api was not read'));
-  // text/plain keeps it a simple request: Apps Script cannot answer a CORS preflight.
-  const res = await fetch(API.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify(Object.assign({ key: API.key }, body)), redirect: 'follow' });
-  const text = await res.text();
-  try { return JSON.parse(text); } catch (e) { throw new Error('The backend did not answer with data: ' + text.slice(0, 120)); }
-}
-async function yoyLoadProducts(force) {
-  if (YOY_PROD_BUSY || (!force && YOY_PROD && Date.now() - YOY_PROD_AT < 10 * 60 * 1000)) return;
-  YOY_PROD_BUSY = true; YOY_PROD_AT = Date.now();
-  try { YOY_PROD = await baCall({ live: 'months' }); YOY_PROD_ERR = ''; }
-  catch (e) { YOY_PROD_ERR = String(e.message || e); }
-  finally { YOY_PROD_BUSY = false; }
-  if (YOY_PERIOD === 'products') yoyRenderProducts();
-}
-function yoyRenderProducts() {
-  $('yoyPnote').innerHTML = '<b>By product</b> · Amazon.com sales month by month per ASIN or SKU since January 2025 · pick the brand and months below';
-  const host = $('yoyProd');
-  if (!window.ProdReport) { host.textContent = 'The report script did not load — reload Sellora.'; return; }
-  yoyLoadProducts();
-  if (!YOY_PROD) { host.innerHTML = `<p class="muted">${YOY_PROD_ERR ? 'Could not read the report: ' + YOY_PROD_ERR : 'Reading the report…'}</p>`; return; }
-  const stamp = YOY_PROD.at + '|' + YOY_PROD.adsAt + '|' + JSON.stringify(YOY_PROD.building);
-  if (stamp === YOY_PROD_DRAWN && host.firstElementChild) return;
-  YOY_PROD_DRAWN = stamp;
-  window.ProdReport.render(host, YOY_PROD, {
-    readFile: async file => (/\.xlsx$/i.test(file.name) ? lcReadXlsx(new Uint8Array(await file.arrayBuffer())) : lcCsv(await file.text())),
-    upload: body => yoyPost(Object.assign({ lads: 'put' }, body)),
-    drop: body => yoyPost(Object.assign({ lads: 'drop' }, body)),
-    reload: () => { YOY_PROD_DRAWN = ''; yoyLoadProducts(true); },
-  });
 }
 
 /* ---------- TREND (Ravi, 2026-11-20: "add day by day and week by week") ----------
@@ -14481,7 +14429,7 @@ $('yoyTrendSeg').querySelectorAll('button').forEach(b => b.onclick = () => {
   try { localStorage.setItem('yoy.trend', b.dataset.t); } catch (e) { /* no storage */ }
 });
 try { yoySetTrend(localStorage.getItem('yoy.trend') === 'week' ? 'week' : 'day'); } catch (e) { yoySetTrend('day'); }
-try { const p = localStorage.getItem('yoy.period'); yoySetPeriod(['day', 'yesterday', 'week', 'month', 'quarter', 'year', 'events', 'products'].includes(p) ? p : 'day'); } catch (e) { yoySetPeriod('day'); }
+try { const p = localStorage.getItem('yoy.period'); yoySetPeriod(['day', 'yesterday', 'week', 'month', 'quarter', 'year', 'events'].includes(p) ? p : 'day'); } catch (e) { yoySetPeriod('day'); }
 $('yoyPick').onchange = e => { YOY_PICK[YOY_PERIOD] = e.target.value; if (YOY_KEY) yoyRender(); };
 try {
   const saved = localStorage.getItem('yoy.brand');
