@@ -1714,7 +1714,12 @@
   .ad-key-tacos{width:14px;height:2px;border-radius:2px;background:var(--act);vertical-align:middle}
 
   /* ===== MODULE: MANAGEMENT · DASHBOARD (the MIS page in a frame) ===== */
-  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:1px solid var(--card-line,var(--line));border-radius:14px;background:#f7f6f2}
-  @media (max-width:860px){ #paneMis iframe{height:calc(100dvh - 70px);border-radius:10px} }
+  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:0;border-radius:16px;background:#f7f6f2;overflow:hidden}
+  #paneMis iframe.fit{min-height:0}
+  /* the dashboard has its own heading: no "Management Dashboard" title row above it, and less padding around it */
+  body[data-tab="mis"] .pagehead{display:none}
+  @media (min-width:861px){ body[data-tab="mis"] .topbar{display:none} }
+  body[data-tab="mis"] .main{padding:14px 18px}
+  @media (max-width:860px){ body[data-tab="mis"] .main{padding:8px 6px} #paneMis iframe{border-radius:12px} }
 
   /* ===== MODULE: INVENTORY ===== */

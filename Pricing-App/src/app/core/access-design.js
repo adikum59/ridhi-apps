@@ -837,6 +837,7 @@ const SELLORA_GROUPS = [
   { name: 'Listing', items: [['opt', 'Listing Optimiser'], ['img', 'Image Manager'], ['lerr', 'Listing Errors'], ['basket', 'Bought Together'], ['health', 'Listing Health'], ['lrules', 'Listing Rules'], ['audit', 'Listing Audit'], ['bsr', 'BSR Audit']] },
   { name: 'Advertising', items: [['trends', 'Ad Console'], ['weekly', 'PPC & Organic'], ['st', 'Search Terms'], ['plc', 'Placement'], ['deals', 'Deal Calendar']] },
   { name: 'Inventory & social', items: [['age', 'Inventory Age'], ['tiktok', 'TikTok Toolkit'], ['carousel', 'Carousel Builder']] },
+  { name: 'Management', items: [['mis', 'Management Dashboard']] },
 ];
 const SELLORA_HIDDEN = ['link', 'kw', 'ba'];
 

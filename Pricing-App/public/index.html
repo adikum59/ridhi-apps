@@ -1742,8 +1742,13 @@
   .ad-key-tacos{width:14px;height:2px;border-radius:2px;background:var(--act);vertical-align:middle}
 
   /* ===== MODULE: MANAGEMENT · DASHBOARD (the MIS page in a frame) ===== */
-  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:1px solid var(--card-line,var(--line));border-radius:14px;background:#f7f6f2}
-  @media (max-width:860px){ #paneMis iframe{height:calc(100dvh - 70px);border-radius:10px} }
+  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:0;border-radius:16px;background:#f7f6f2;overflow:hidden}
+  #paneMis iframe.fit{min-height:0}
+  /* the dashboard has its own heading: no "Management Dashboard" title row above it, and less padding around it */
+  body[data-tab="mis"] .pagehead{display:none}
+  @media (min-width:861px){ body[data-tab="mis"] .topbar{display:none} }
+  body[data-tab="mis"] .main{padding:14px 18px}
+  @media (max-width:860px){ body[data-tab="mis"] .main{padding:8px 6px} #paneMis iframe{border-radius:12px} }
 
   /* ===== MODULE: INVENTORY ===== */</style>
 </head>
@@ -1854,7 +1859,7 @@
     </div></div>
 
     <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (public/mis.html) — goals, months, ads, stock, customers, operations
-         for both brands. Comes with Sales Dashboard (TAB_INHERIT), so nobody's access changes. -->
+         for both brands. Granted on its own from the Access page (key "mis", on the Sales card). -->
     <div class="navwrap"><button class="navgrp" id="grpMgmt" type="button" aria-controls="secMgmt" data-grp="mgmt" data-tabs="mis">
       <span class="caret">&#9656;</span> Management</button>
     <div class="navsec" id="secMgmt">
@@ -4737,7 +4742,7 @@ const ACCESS_GROUPS = [
   { key: 'vendors', repl: ['vreq', 'vord', 'rfd', 'vend', 'vlog', 'palloc'] },
   { key: 'people', repl: ['att', 'hr'] },
   { key: 'reports', repl: ['rep', 'pa', 'ka'] },
-  { key: 'sales', sellora: ['sales', 'profit', 'sa', 'plaudit'] },
+  { key: 'sales', sellora: ['sales', 'profit', 'sa', 'plaudit', 'mis'] },   // mis = Management Dashboard
   { key: 'listing', sellora: ['opt', 'img', 'lerr', 'basket', 'health', 'lrules', 'audit', 'bsr'] },
   { key: 'ads', sellora: ['trends', 'weekly', 'st', 'plc', 'deals'] },
   { key: 'research', sellora: ['new', 'pr', 'link', 'kw'] },
@@ -5720,6 +5725,7 @@ const SELLORA_GROUPS = [
   { name: 'Listing', items: [['opt', 'Listing Optimiser'], ['img', 'Image Manager'], ['lerr', 'Listing Errors'], ['basket', 'Bought Together'], ['health', 'Listing Health'], ['lrules', 'Listing Rules'], ['audit', 'Listing Audit'], ['bsr', 'BSR Audit']] },
   { name: 'Advertising', items: [['trends', 'Ad Console'], ['weekly', 'PPC & Organic'], ['st', 'Search Terms'], ['plc', 'Placement'], ['deals', 'Deal Calendar']] },
   { name: 'Inventory & social', items: [['age', 'Inventory Age'], ['tiktok', 'TikTok Toolkit'], ['carousel', 'Carousel Builder']] },
+  { name: 'Management', items: [['mis', 'Management Dashboard']] },
 ];
 const SELLORA_HIDDEN = ['link', 'kw', 'ba'];
 
@@ -6634,8 +6640,9 @@ HIDDEN_TABS.forEach(t => $('tab' + capId(t)).classList.add('hide'));
 // new tab by itself would only ever open an empty screen. Kept out of the Access form for that reason.
 // A list means any one of those tabs brings it. Live vs Last Year (Ravi, 19 Nov: "everyone with PPC access gets it"):
 // with PPC & Organic, and still with Sales Dashboard, so nobody who had it loses it.
-// Management · Dashboard (Umesh, 1 Dec): the MIS page shows the same sales figures as Sales Dashboard, so it comes with it.
-const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'], mis: 'sales' };
+// Management · Dashboard (mis) is granted on its own from the Access page (Umesh, 1 Dec: "add this page in access page");
+// it no longer comes with Sales Dashboard.
+const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'] };
 
 /* ---------- sidebar: collapsible groups + the 3-line menu button ---------- */
 // Read straight off the markup, so adding a group is an HTML edit and nothing here changes.
@@ -6739,6 +6746,7 @@ function showTab(which) {
   $('toggleSettings').classList.remove('on');
   if ($('setMenu')) $('setMenu').classList.remove('open');
   $('pageTitle').textContent = TAB_TITLE[which] || '';
+  document.body.dataset.tab = which;      // CSS hook: the Management Dashboard drops the page title (styles.css)
   // --- the menu ---
   // Never leave the open tab sitting inside a collapsed group, and on a phone get the drawer out of
   // the way now that a choice has been made.
@@ -6777,9 +6785,19 @@ function showTab(which) {
   if (which === 'mis') ensureMis();
 }
 // Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
+// The frame grows to the dashboard's full height (same site, so it can be measured), so the page has ONE scrollbar —
+// Sellora's — on a phone as on a laptop. If measuring fails, the frame keeps its fixed height and scrolls inside.
 function ensureMis() {
   const f = $('misFrame');
-  if (f && !f.getAttribute('src')) f.src = '/mis.html?embed=1';
+  if (!f || f.getAttribute('src')) return;
+  f.addEventListener('load', () => {
+    try {
+      const doc = f.contentDocument, fit = () => { const h = doc.documentElement.scrollHeight; if (h > 200) f.style.height = h + 'px'; };
+      f.classList.add('fit'); fit();
+      new ResizeObserver(fit).observe(doc.body);
+    } catch (e) { f.classList.remove('fit'); }
+  });
+  f.src = '/mis.html?embed=1';
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *

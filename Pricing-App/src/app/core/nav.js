@@ -33,8 +33,9 @@ HIDDEN_TABS.forEach(t => $('tab' + capId(t)).classList.add('hide'));
 // new tab by itself would only ever open an empty screen. Kept out of the Access form for that reason.
 // A list means any one of those tabs brings it. Live vs Last Year (Ravi, 19 Nov: "everyone with PPC access gets it"):
 // with PPC & Organic, and still with Sales Dashboard, so nobody who had it loses it.
-// Management · Dashboard (Umesh, 1 Dec): the MIS page shows the same sales figures as Sales Dashboard, so it comes with it.
-const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'], mis: 'sales' };
+// Management · Dashboard (mis) is granted on its own from the Access page (Umesh, 1 Dec: "add this page in access page");
+// it no longer comes with Sales Dashboard.
+const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'] };
 
 /* ---------- sidebar: collapsible groups + the 3-line menu button ---------- */
 // Read straight off the markup, so adding a group is an HTML edit and nothing here changes.
@@ -138,6 +139,7 @@ function showTab(which) {
   $('toggleSettings').classList.remove('on');
   if ($('setMenu')) $('setMenu').classList.remove('open');
   $('pageTitle').textContent = TAB_TITLE[which] || '';
+  document.body.dataset.tab = which;      // CSS hook: the Management Dashboard drops the page title (styles.css)
   // --- the menu ---
   // Never leave the open tab sitting inside a collapsed group, and on a phone get the drawer out of
   // the way now that a choice has been made.
@@ -176,9 +178,19 @@ function showTab(which) {
   if (which === 'mis') ensureMis();
 }
 // Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
+// The frame grows to the dashboard's full height (same site, so it can be measured), so the page has ONE scrollbar —
+// Sellora's — on a phone as on a laptop. If measuring fails, the frame keeps its fixed height and scrolls inside.
 function ensureMis() {
   const f = $('misFrame');
-  if (f && !f.getAttribute('src')) f.src = '/mis.html?embed=1';
+  if (!f || f.getAttribute('src')) return;
+  f.addEventListener('load', () => {
+    try {
+      const doc = f.contentDocument, fit = () => { const h = doc.documentElement.scrollHeight; if (h > 200) f.style.height = h + 'px'; };
+      f.classList.add('fit'); fit();
+      new ResizeObserver(fit).observe(doc.body);
+    } catch (e) { f.classList.remove('fit'); }
+  });
+  f.src = '/mis.html?embed=1';
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *

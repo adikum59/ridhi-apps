@@ -47,7 +47,7 @@ table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:
 .heat{display:grid;grid-template-columns:30px repeat(13,1fr);gap:4px}.heat div{height:20px;border-radius:4px}.heat .wd{font-size:10.5px;color:var(--soft);background:none;line-height:20px}
 .say{background:#fff;border-radius:14px;padding:10px 14px;font-size:13.5px;line-height:1.55;margin-bottom:16px;box-shadow:0 1px 2px rgba(28,36,52,.04)}.say b{font-weight:700}
 .err{background:#fdecea;color:var(--bad);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:none}
-.hide{display:none!important}
+.hide{display:none!important}.nodata{display:none!important}
 /* Power BI-style KPI cards: white, round coloured icon, value, change vs last year */
 .kc{background:#fff;border-radius:16px;padding:16px 18px;display:flex;gap:14px;align-items:center;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
 .kc .ri{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}.kc .ri svg{width:24px;height:24px}
@@ -120,6 +120,25 @@ select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
  .mr{grid-template-columns:36px 1fr 66px 50px;gap:7px;font-size:12px}.take .card{flex-direction:column}
  .tabintro{font-size:12.5px}.heat{gap:3px}.heat div{height:16px}}
 @media(max-width:380px){.kc svg.sp{display:none}.mr{grid-template-columns:32px 1fr 60px}.mr .mp{display:none}}
+@media(max-width:1400px) and (min-width:641px){.kc svg.sp{width:54px}.kc{gap:11px;padding:14px}.kc .ri{width:42px;height:42px}}
+/* breakdown tiles: sales on one line, orders under it — never cut off */
+.strip{grid-auto-columns:minmax(108px,1fr)}.st .c{white-space:normal;line-height:1.35}
+/* phone: the 4 headline numbers 2 × 2, compact (no icon / sparkline) so all four are seen at once */
+@media(max-width:640px){#tiles .c3{grid-column:span 6}.kc{padding:12px;gap:0}.kc .ri,.kc svg.sp{display:none}.kc .v{font-size:22px}.kc .lb{font-size:11.5px}.kc .s{font-size:11px}
+ .strip{grid-auto-columns:minmax(96px,1fr)}}
+@media(max-width:340px){#tiles .c3{grid-column:span 12}}
+/* INSIDE SELLORA (mis.html?embed=1): Sellora's own menu is above, so this page's side menu becomes one slim bar on top
+   and the dashboard gets the full width. The frame grows to the page's height (Sellora measures it), so nothing here
+   may depend on the window height. */
+.embed body{background:transparent}
+.embed .lay{grid-template-columns:1fr;min-height:0}
+.embed .side{position:static;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:10px;padding:8px 12px;border:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:#fff}
+.embed .side::-webkit-scrollbar{display:none}
+.embed .logo{display:none}.embed .brandbox{flex-direction:row;margin:0;padding:0;background:none;border:0;flex:none}.embed .brandbox>.s{display:none}
+.embed .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}.embed .nav button{width:auto;padding:7px 11px;white-space:nowrap}
+.embed .fresh{display:block;margin:0 0 0 auto;padding:5px 10px;white-space:nowrap;flex:none;font-size:11px}.embed .fresh br{display:none}
+.embed .main{padding:16px 18px 18px}.embed .hi h1{font-size:22px}
+@media(max-width:640px){.embed .fresh{display:none}.embed .main{padding:10px 8px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 
 /* ===== soft-colour layer (make-soft.js) ===== */
@@ -169,9 +188,11 @@ body{background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-seri
 select.cb{border-color:var(--line);background-color:#faf9f6}select.cb.own{background-color:#eef2fb;border-color:#c9d4ee;color:#4867b5}
 /* phones and tablets: the soft layer must not undo the responsive sizes */
 @media(max-width:900px){.side{border-right:0;border-bottom:1px solid var(--line)}.brandbox{background:none;border:0}}
-@media(max-width:640px){.hi h1{font-size:22px}.kc .v{font-size:26px}.kc .ri{width:40px;height:40px}.card,.kc{border-radius:12px}.card:hover,.kc:hover{transform:none}}
-/* inside Sellora (mis.html?embed=1): Sellora's own top bar is above, so no second logo, and the menu sits flatter */
-.embed .side .logo{display:none}.embed .side{background:#fbfaf7}
+@media(max-width:640px){.hi h1{font-size:21px}.kc .v{font-size:23px}.card,.kc{border-radius:12px}.card:hover,.kc:hover{transform:none}}
+/* inside Sellora (mis.html?embed=1): one slim bar on top instead of the side menu */
+.embed .side{background:#fbfaf7;border-right:0;border-bottom:1px solid var(--line);border-radius:16px 16px 0 0}
+.embed .brandbox,.embed .fresh{background:#fff;border:1px solid var(--line)}.embed .brandbox select{border:0}
+.embed .hi h1{font-size:25px}
 </style></head><body>
 <div class="lay">
 <aside class="side">
@@ -314,12 +335,12 @@ function ads(a,e,brs=BRS()){const t={i:0,c:0,sp:0,o:0,s:0,meta:0,mv:0,type:{sp:[
  days(a,e).forEach(d=>brs.forEach(b=>{const x=(HI.ads[b]||{})[d];if(x&&CH!='shopify'){t.i+=x[0];t.c+=x[1];t.sp+=x[2];t.o+=x[3];t.s+=x[4]}const A=(PD.ads||{})[b]||{};
   if(CH!='shopify')['sp','sb','sd'].forEach(k=>{const y=(A[k]||{})[d];if(y)y.forEach((v,i)=>t.type[k][i]+=+v||0)});const M=(A.meta||{})[d];if(M&&CH!='amazon'){t.mi=(t.mi||0)+(+M[0]||0);t.mc=(t.mc||0)+(+M[1]||0);t.meta+=+M[2]||0;t.mp=(t.mp||0)+(+M[3]||0);t.mv+=+M[4]||0}}));return t}
 // ---- tabs: one line saying what the tab answers, and "coming" cards for what the backend does not collect yet ----
-const INTRO={amazon:'<b>Amazon</b> — sales, ads and goals for Amazon only. Traffic, Buy Box, returns, account health and rank arrive when the backend reads those Amazon reports.',
- shop:'<b>Shopify</b> — the store’s own sales breakdown and what Meta (Facebook / Instagram) ads brought back. Visits, conversion and checkouts arrive with Shopify analytics.',
+const INTRO={amazon:'<b>Amazon</b> — sales, ads, goals, returns, stock and account health for Amazon only.',
+ shop:'<b>Shopify</b> — the store’s own sales breakdown, what Meta (Facebook / Instagram) ads brought back, customers and refunds.',
  ads:'<b>Ads</b> — every ad dollar in one place: Amazon Sponsored Products, Brands, Display, and Meta. Higher return (×) is better; TACoS = all ad spend ÷ all sales.',
- stock:'<b>Stock</b> — will we run out, or sit on too much? These cards fill in when the backend reads Amazon’s FBA inventory reports.',
- cust:'<b>Customers</b> — are people happy and coming back? Returns, reviews and repeat buyers from Amazon and Shopify.',
- ops:'<b>Operations</b> — what needs doing today: orders to ship, late orders, open cases.'};
+ stock:'<b>Stock</b> — will we run out, or sit on too much? From Amazon’s FBA inventory reports.',
+ cust:'<b>Customers</b> — are people happy and coming back? Returns, refunds and repeat buyers from Amazon and Shopify.',
+ ops:'<b>Operations</b> — what needs doing today: Shopify orders to ship and Amazon account health.'};
 const PEND=[
  ['amazon','Traffic and conversion',['Sessions (visits)','Conversion rate','Page views','Buy Box %'],'Amazon Sales & Traffic report','free'],
  ['amazon','Best Seller Rank · top 10 products',['Rank today','Change vs last week','Category'],'Amazon Catalog API','free'],
@@ -338,7 +359,8 @@ const PEND=[
  ['ops','Orders to ship',['Waiting to ship','Late orders','Shipped today'],'Shopify fulfilment + ERP orders','free'],
  ['ops','Customer service',['Open cases','Oldest case','Answered today'],'Amazon messages / Shopify inbox','free']];
 const introCards=()=>Object.entries(INTRO).map(([t,x])=>`<div class="tabintro" data-tab="${t}">${x}</div>`).join('');
-function comingCards(){return PEND.map(([tabs,t,items,src,cost],i)=>`<div class="card c4 pend" id="pend${i}" data-tab="${tabs}"><div class="hd"><div><h2>${t}</h2></div><span class="soon">Coming</span></div>${items.map(i=>`<div class="row2"><span>${i}</span><span class="sk"></span></div>`).join('')}<div class="src">Fills from: <b>${src}</b> · ${cost}</div></div>`).join('')}
+// every MIS card starts hidden ("nodata") and appears only when drawMis has real figures for it — no "Coming" cards
+function comingCards(){return PEND.map(([tabs,t,items,src,cost],i)=>`<div class="card c4 pend nodata" id="pend${i}" data-tab="${tabs}"><div class="hd"><div><h2>${t}</h2></div><span class="soon">Coming</span></div>${items.map(i=>`<div class="row2"><span>${i}</span><span class="sk"></span></div>`).join('')}<div class="src">Fills from: <b>${src}</b> · ${cost}</div></div>`).join('')}
 const endOf=(d,mo)=>new Date(Date.UTC(+d.slice(0,4),+d.slice(5,7)-1+mo,0)).toISOString().slice(0,10);
 const spark=(v,col)=>{const mx=Math.max(...v),mn=Math.min(...v),r=mx-mn||1;return`<svg class="sp" viewBox="0 0 96 34" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${v.map((x,i)=>(i*96/(v.length-1)).toFixed(1)+','+(31-(x-mn)/r*28).toFixed(1)).join(' ')}"/></svg>`};
 const IC={cart:'<path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',box:'<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',tag:'<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
@@ -483,7 +505,7 @@ function draw(){
   $('take').innerHTML=take.map(x=>`<li>${x}</li>`).join('');$('watch').innerHTML=watch.slice(0,4).map(x=>`<li>${x}</li>`).join('')}
  // ---- freshness ----
  const bad=Object.values(PD.runs||{}).filter(v=>v&&v.ok===false).length;
- $('fresh').innerHTML=`<span class="dot"></span><b>Live</b> · data to ${new Date(PD.asOf).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} PT<br>refreshes every 5 minutes`+(bad?`<br><span class="dn">${bad} feed${bad>1?'s':''} failing</span>`:'');
+ $('fresh').innerHTML=`<span class="dot"></span><b>Live</b> · data to ${new Date(PD.asOf).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} PT <br>· refreshes every 5 minutes`+(bad?`<br><span class="dn">${bad} feed${bad>1?'s':''} failing</span>`:'');
  if(PER=='events')drawEvents();
  drawStrip();
  drawMis();
@@ -526,17 +548,23 @@ const list=(rows)=>rows.map(r=>`<div class="row2"><span style="min-width:0;overf
 const fmtPct=v=>v==null?'—':(v*100).toFixed(2)+'%';
 // renderers by card title: return the card body, or '' to keep "Coming"
 const MISR={
- 'Traffic and conversion':(a,e)=>{const t=inRange(mk('traffic'),a,e<PD.day?e:sh(PD.day,-1));if(!t.length)return'';const s=t.reduce((x,r)=>({se:x.se+r.v.sessions,pv:x.pv+r.v.pageViews,u:x.u+r.v.units,bb:x.bb+r.v.buyBox*r.v.pageViews}),{se:0,pv:0,u:0,bb:0});
+ // REAL DATA ONLY (Umesh, 1 Dec: "dont show false data"): a card shows only when its feed has complete figures for the
+ // period; otherwise it returns '' and the card is hidden — never zeros, never part of a period passed off as all of it.
+ 'Traffic and conversion':(a,e)=>{const t=inRange(mk('traffic'),a,e<PD.day?e:sh(PD.day,-1)).filter(r=>r.v.sessions>0);if(!t.length)return'';const s=t.reduce((x,r)=>({se:x.se+r.v.sessions,pv:x.pv+r.v.pageViews,u:x.u+r.v.units,bb:x.bb+r.v.buyBox*r.v.pageViews}),{se:0,pv:0,u:0,bb:0});
   return grid2(box2('Sessions (visits)',nn(s.se),t.length+' day'+(t.length>1?'s':'')),box2('Conversion',(s.se?s.u/s.se*100:0).toFixed(1)+'%','units ÷ sessions'),box2('Page views',nn(s.pv)),box2('Buy Box',(s.pv?s.bb/s.pv:0).toFixed(1)+'%','',s.pv&&s.bb/s.pv<95?'#cf5a4e':'#3f9a6b'))},
  'Best Seller Rank · top 10 products':()=>{const r=mk('bsr');if(!r.length)return'';const it=r.flatMap(x=>x.v.items||[]).filter(i=>i.rank).sort((p,q)=>p.rank-q.rank).slice(0,10);return list(it.map(i=>[`${i.name||i.asin} <span class="s">${i.category||''}</span>`,'#'+nn(i.rank)]))},
  'Amazon returns and refunds':(a,e)=>{const r=inRange(mk('returns'),a,e),f=inRange(mk('fees'),a,e);if(!r.length&&!f.length)return'';const u=r.reduce((t,x)=>t+x.v.units,0),reasons={};r.forEach(x=>Object.entries(x.v.reasons||{}).forEach(([k,v])=>reasons[k]=(reasons[k]||0)+v));
   const top=Object.entries(reasons).sort((p,q)=>q[1]-p[1])[0],au=sum(a,e,BRS(),['amazon']).u,ref=f.reduce((t,x)=>t+x.v.refunds,0);
-  return grid2(box2('Units returned',nn(u),au?pc(u/au)+' of units sold':''),box2('Refunds',m(ref),(()=>{const n=days(a,e).length,k=new Set(f.map(x=>x.d)).size;return k<n?`posted by Amazon · ${k} of ${n} days so far`:'posted by Amazon'})(),'#cf5a4e'),`<div style="grid-column:span 2">${box2('Top reason',top?top[0].replace(/_/g,' ').toLowerCase():'—',top?nn(top[1])+' units':'')}</div>`)},
- 'Account health':()=>{const h=mk('health').sort((p,q)=>q.d.localeCompare(p.d))[0];if(!h)return'';const v=h.v,c=(x,lim)=>x==null?'':x<lim?'#3f9a6b':'#cf5a4e';
-  return grid2(box2('Health rating',v.ahrScore??'—',v.ahrStatus||''),box2('Order defect rate',fmtPct(v.orderDefectRate),'must stay under 1%',c(v.orderDefectRate,.01)),box2('Late shipment',fmtPct(v.lateShipmentRate),'under 4%',c(v.lateShipmentRate,.04)),box2('Policy issues',nn(v.policyIssues||0),'cancel rate '+fmtPct(v.cancelRate),v.policyIssues?'#cf5a4e':'#3f9a6b'))},
- 'Profit after costs':(a,e)=>{const f=inRange(mk('fees'),a,e);if(!f.length)return'';const t=f.reduce((x,r)=>({p:x.p+r.v.principal,fe:x.fe+r.v.fees,re:x.re+r.v.refunds}),{p:0,fe:0,re:0});
-  return grid2(box2('Sales posted',m(t.p),'Amazon'),box2('Amazon fees',m(t.fe),t.p?pc(t.fe/t.p)+' of sales':'','#cf5a4e'),box2('Refunds',m(t.re),'','#cf5a4e'),box2('Product cost','—','needs cost per SKU from the ERP'))},
- 'Days of stock and reorder list':()=>{const inv=mk('inventory').sort((p,q)=>q.d.localeCompare(p.d)),tr=mk('traffic');if(!inv.length)return'';const sold={};tr.filter(r=>r.d>=sh(PD.day,-30)).forEach(r=>(r.v.asins||[]).forEach(x=>sold[x.asin]=(sold[x.asin]||0)+x.units));const days=Math.max(1,new Set(tr.filter(r=>r.d>=sh(PD.day,-30)).map(r=>r.d)).size);
+  // refunds $ only when Amazon's figures cover every day of the period (and every brand on view); otherwise left out
+  const n=days(a,e).length,fullRef=BRS().every(b=>new Set(f.filter(x=>x.b==b).map(x=>x.d)).size>=n);if(!r.length)return'';
+  return grid2(box2('Units returned',nn(u),au?pc(u/au)+' of units sold':''),fullRef?box2('Refunds',m(ref),'posted by Amazon','#cf5a4e'):box2('Top reason',top?top[0].replace(/_/g,' ').toLowerCase():'—',top?nn(top[1])+' units':''),fullRef?`<div style="grid-column:span 2">${box2('Top reason',top?top[0].replace(/_/g,' ').toLowerCase():'—',top?nn(top[1])+' units':'')}</div>`:'')},
+ 'Account health':()=>{const all=mk('health').sort((p,q)=>q.d.localeCompare(p.d)),h=all[0];if(!h)return'';const v=h.v,c=(x,lim)=>x==null?'':x<lim?'#3f9a6b':'#cf5a4e';
+  // one brand's health is never shown as both brands': say whose it is
+  const whose=BRS().length>1||h.b!=BR?`<div class="s" style="margin-bottom:6px">${h.b=='SP'?'Ridhi':'CPC'} account${BRS().filter(b=>!all.some(x=>x.b==b)).length?' · '+BRS().filter(b=>!all.some(x=>x.b==b)).map(b=>b=='SP'?'Ridhi':'CPC').join(', ')+' not available from Amazon':''}</div>`:'';
+  return whose+grid2(box2('Health rating',v.ahrScore??'—',v.ahrStatus||''),box2('Order defect rate',fmtPct(v.orderDefectRate),'must stay under 1%',c(v.orderDefectRate,.01)),box2('Late shipment',fmtPct(v.lateShipmentRate),'under 4%',c(v.lateShipmentRate,.04)),box2('Policy issues',nn(v.policyIssues||0),'cancel rate '+fmtPct(v.cancelRate),v.policyIssues?'#cf5a4e':'#3f9a6b'))},
+ 'Profit after costs':(a,e)=>{const f=inRange(mk('fees'),a,e),n=days(a,e).length;if(!f.length||!BRS().every(b=>new Set(f.filter(x=>x.b==b).map(x=>x.d)).size>=n))return'';const t=f.reduce((x,r)=>({p:x.p+r.v.principal,fe:x.fe+r.v.fees,re:x.re+r.v.refunds}),{p:0,fe:0,re:0});
+  return grid2(box2('Sales posted',m(t.p),'Amazon'),box2('Amazon fees',m(t.fe),t.p?pc(t.fe/t.p)+' of sales':'','#cf5a4e'),box2('Refunds',m(t.re),'','#cf5a4e'),box2('Left after fees',m(t.p-t.fe-t.re),'before product cost'))},
+ 'Days of stock and reorder list':()=>{const inv=mk('inventory').sort((p,q)=>q.d.localeCompare(p.d)),tr=mk('traffic').filter(r=>(r.v.asins||[]).length);if(!inv.length||!tr.length)return'';const sold={};tr.filter(r=>r.d>=sh(PD.day,-30)).forEach(r=>(r.v.asins||[]).forEach(x=>sold[x.asin]=(sold[x.asin]||0)+x.units));const days=Math.max(1,new Set(tr.filter(r=>r.d>=sh(PD.day,-30)).map(r=>r.d)).size);
   const skus=inv.flatMap(r=>r.v.skus||[]).map(s=>({...s,per:(sold[s.asin]||0)/days})).filter(s=>s.per>0).map(s=>({...s,left:Math.round(s.fulfillable/s.per)})).sort((p,q)=>p.left-q.left);const T=inv.reduce((t,r)=>t+r.v.totals.fulfillable,0);
   return `<div class="s" style="margin-bottom:4px">${nn(T)} units ready to sell · ${skus.filter(s=>s.left<14).length} SKUs under 14 days</div>`+list(skus.slice(0,7).map(s=>[`${s.sku} <span class="s">${s.per.toFixed(1)}/day</span>`,`<span style="color:${s.left<14?'#cf5a4e':s.left<30?'#d0923a':'#3f9a6b'}">${s.left} days</span>`]))},
  'Stranded and unfulfillable':()=>{const s=mk('stranded').sort((p,q)=>q.d.localeCompare(p.d)),inv=mk('inventory').sort((p,q)=>q.d.localeCompare(p.d));if(!s.length&&!inv.length)return'';const st=s.reduce((t,r)=>({u:t.u+r.v.units,v:t.v+r.v.value,k:t.k+r.v.skus}),{u:0,v:0,k:0}),un=inv.reduce((t,r)=>t+r.v.totals.unfulfillable,0);
@@ -545,14 +573,15 @@ const MISR={
   return grid2(box2('Stock 180+ days',nn(old),t.available?pc(old/t.available)+' of stock':'',old?'#d0923a':''),box2('Storage next month',m(t.storageNext||0),'estimated'),box2('365+ days',nn(t.a365||0),'highest fees',t.a365?'#cf5a4e':''),box2('Excess units',nn(t.excess||0),'Amazon suggests clearing'))},
  'Inbound shipments':()=>{const r=mk('inbound').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const sh2=r.flatMap(x=>x.v.shipments||[]);return `<div class="s" style="margin-bottom:4px">${sh2.length} shipments on their way to Amazon</div>`+list(sh2.slice(0,6).map(s=>[s.name||s.id,s.status.replace(/_/g,' ').toLowerCase()]))},
  'Shopify visits and conversion':(a,e)=>{const s=inRange(mk('shop_sessions'),a,e),c=inRange(mk('shop_checkouts'),a,e);if(!s.length&&!c.length)return'';const se=s.reduce((t,r)=>t+r.v.sessions,0),o=sum(a,e,BRS(),['shopify']).o;
-  return grid2(box2('Sessions',s.length?nn(se):'—',s.length?'':'needs read_reports'),box2('Conversion',se?(o/se*100).toFixed(1)+'%':'—','orders ÷ sessions'),box2('Abandoned checkouts',nn(c.reduce((t,r)=>t+r.v.count,0))),box2('Value left in them',m(c.reduce((t,r)=>t+r.v.value,0)),'','#cf5a4e'))},
+  // visits only when Shopify sent them; abandoned checkouts on their own otherwise
+  return grid2(...(se?[box2('Sessions',nn(se)),box2('Conversion',(o/se*100).toFixed(1)+'%','orders ÷ sessions')]:[]),box2('Abandoned checkouts',nn(c.reduce((t,r)=>t+r.v.count,0))),box2('Value left in them',m(c.reduce((t,r)=>t+r.v.value,0)),'','#cf5a4e'))},
  'New vs returning customers':(a,e)=>{const c=inRange(mk('shop_customers'),a,e);if(!c.length)return'';const t=c.reduce((x,r)=>({n:x.n+r.v.newC,re:x.re+r.v.returning,g:x.g+r.v.guest}),{n:0,re:0,g:0}),all=t.n+t.re||1;
   return grid2(box2('New customers',nn(t.n),pc(t.n/all)),box2('Returning',nn(t.re),pc(t.re/all),'#3f9a6b'),box2('Guest checkouts',nn(t.g)),box2('Repeat share',pc(t.re/all),'of known customers'))},
  'Customer cost and lifetime value':(a,e)=>{const c=inRange(mk('shop_customers'),a,e);if(!c.length)return'';const t=c.reduce((x,r)=>({n:x.n+r.v.newC,ns:x.ns+r.v.newSales,rs:x.rs+r.v.returningSales,re:x.re+r.v.returning}),{n:0,ns:0,rs:0,re:0}),meta=ads(a,e).meta,cac=t.n?meta/t.n:NaN;
   return grid2(box2('Cost to win a customer',isFinite(cac)?'$'+cac.toFixed(2):'—','Meta spend ÷ new customers'),box2('New customer order',t.n?'$'+(t.ns/t.n).toFixed(2):'—','first order value'),box2('Returning order',t.re?'$'+(t.rs/t.re).toFixed(2):'—','','#3f9a6b'),box2('First order ÷ cost',isFinite(cac)&&cac?(t.ns/t.n/cac).toFixed(1)+'×':'—','above 1× = first order pays for itself'))},
  'Shopify refunds by product':()=>{const r=mk('shop_refunds').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const v=r[0].v,prods={};r.forEach(x=>(x.v.products||[]).forEach(p=>prods[p.name]=(prods[p.name]||0)+p.amount));
   return `<div class="s" style="margin-bottom:4px">last 30 days · ${nn(r.reduce((t,x)=>t+x.v.refunds,0))} refunds · rate ${v.rate}% · ${m(r.reduce((t,x)=>t+x.v.amount,0))}</div>`+list(Object.entries(prods).sort((p,q)=>q[1]-p[1]).slice(0,6).map(([n2,a2])=>[n2,m(a2)]))},
- 'Orders to ship':()=>{const r=mk('shop_fulfil').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const t=r.reduce((x,y)=>({w:x.w+y.v.waiting,l:x.l+y.v.late,f:x.f+y.v.fulfilledLast24h,o:Math.max(x.o,y.v.oldestHours)}),{w:0,l:0,f:0,o:0});
+ 'Orders to ship':()=>{const r=mk('shop_fulfil').sort((p,q)=>q.d.localeCompare(p.d)).filter(x=>x.v.ages);if(!r.length)return'';   // the first, wrong count (no age split) is never shownconst t=r.reduce((x,y)=>({w:x.w+y.v.waiting,l:x.l+y.v.late,f:x.f+y.v.fulfilledLast24h,o:Math.max(x.o,y.v.oldestHours)}),{w:0,l:0,f:0,o:0});
   // waiting split by age (orders placed in the last 30 days): 0–2 days is normal, 15+ days needs a look
   const A=r.reduce((x,y)=>{const g=y.v.ages||{};return{a:x.a+(g.d0_2||0),b:x.b+(g.d3_7||0),c:x.c+(g.d8_14||0),d:x.d+(g.d15||0)}},{a:0,b:0,c:0,d:0}),hasA=r.some(y=>y.v.ages);
   const od=t.o>=48?Math.round(t.o/24)+' days':t.o+' h';
@@ -561,6 +590,7 @@ const MISR={
   return grid2(box2('Waiting to ship',nn(t.w),'Shopify · last 30 days of orders'),box2('Shipped in 24h',nn(t.f),'shipments made'),box2('Late (3+ days)',nn(t.l),'',t.l?'#cf5a4e':'#3f9a6b'),box2('Oldest waiting',od,''))+bars},
 };
 function drawMis(){if(!MIS||!PD)return;const R=rangeOf(PD.day);PEND.forEach(([tabs,t],i)=>{const el=$('pend'+i),fn=MISR[t];if(!el||!fn)return;let body='';try{body=fn(R.a,R.e)}catch(e){body=''}
+ el.classList.toggle('nodata',!body);
  if(body){el.classList.remove('pend');el.innerHTML=`<div class="hd"><div><h2>${t}</h2><div class="s">${R.label}</div></div><span class="soon" style="background:#e6f6ee;color:#3f9a6b">Live</span></div>${body}`}})}
 async function load(){try{PD=await LiveData.load();HI=LiveData.hist(PD);$('err').style.display='none';await loadMis();draw();drawMis()}catch(e){$('err').style.display='block';$('err').textContent='Could not read the backend: '+(e.message||e)}}
 if(!window.LiveData){$('err').style.display='block';$('err').textContent='The data reader (live-data.js) did not load — check the internet connection.'}else{load();setInterval(load,5*60*1000)}
