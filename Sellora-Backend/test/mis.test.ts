@@ -146,3 +146,18 @@ test('parsers on their own', () => {
   assert.equal(sx.foldFulfilment([], NOW).waiting, 0);
   assert.equal(ptDay(NOW), '2026-11-30');
 });
+
+test('orders to ship: refunded / voided / closed orders are not waiting; shipped = fulfilments made in the last 24 h; split by age', () => {
+  const at = (days: number) => new Date(NOW - days * 86400000).toISOString();
+  const o = (days: number, ful: string, pay = 'PAID', extra: object = {}) => ({ createdAt: at(days), displayFulfillmentStatus: ful, displayFinancialStatus: pay, fulfillments: [], ...extra });
+  const x = sx.foldFulfilment([
+    o(1, 'UNFULFILLED'), o(5, 'UNFULFILLED'), o(10, 'PARTIALLY_FULFILLED'), o(20, 'UNFULFILLED'),
+    o(20, 'UNFULFILLED', 'REFUNDED'), o(9, 'UNFULFILLED', 'VOIDED'), o(12, 'UNFULFILLED', 'PAID', { closedAt: at(3) }), o(3, 'UNFULFILLED', 'PAID', { cancelledAt: at(2) }),
+    o(6, 'FULFILLED', 'PAID', { fulfillments: [{ createdAt: at(0.5) }] }), o(8, 'FULFILLED', 'PAID', { fulfillments: [{ createdAt: at(3) }] }),
+  ], NOW);
+  assert.equal(x.waiting, 4);
+  assert.deepEqual(x.ages, { d0_2: 1, d3_7: 1, d8_14: 1, d15: 1 });
+  assert.equal(x.late, 3);
+  assert.equal(x.fulfilledLast24h, 1);
+  assert.equal(x.leftOut, 3);
+});

@@ -544,7 +544,12 @@ const MISR={
  'Shopify refunds by product':()=>{const r=mk('shop_refunds').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const v=r[0].v,prods={};r.forEach(x=>(x.v.products||[]).forEach(p=>prods[p.name]=(prods[p.name]||0)+p.amount));
   return `<div class="s" style="margin-bottom:4px">last 30 days · ${nn(r.reduce((t,x)=>t+x.v.refunds,0))} refunds · rate ${v.rate}% · ${m(r.reduce((t,x)=>t+x.v.amount,0))}</div>`+list(Object.entries(prods).sort((p,q)=>q[1]-p[1]).slice(0,6).map(([n2,a2])=>[n2,m(a2)]))},
  'Orders to ship':()=>{const r=mk('shop_fulfil').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const t=r.reduce((x,y)=>({w:x.w+y.v.waiting,l:x.l+y.v.late,f:x.f+y.v.fulfilledLast24h,o:Math.max(x.o,y.v.oldestHours)}),{w:0,l:0,f:0,o:0});
-  return grid2(box2('Waiting to ship',nn(t.w),'Shopify'),box2('Late (2+ days)',nn(t.l),'',t.l?'#cf5a4e':'#3f9a6b'),box2('Shipped in 24h',nn(t.f)),box2('Oldest waiting',t.o+' h',''))},
+  // waiting split by age (orders placed in the last 30 days): 0–2 days is normal, 15+ days needs a look
+  const A=r.reduce((x,y)=>{const g=y.v.ages||{};return{a:x.a+(g.d0_2||0),b:x.b+(g.d3_7||0),c:x.c+(g.d8_14||0),d:x.d+(g.d15||0)}},{a:0,b:0,c:0,d:0}),hasA=r.some(y=>y.v.ages);
+  const od=t.o>=48?Math.round(t.o/24)+' days':t.o+' h';
+  const bars=hasA&&t.w?`<div style="margin-top:10px"><div class="s" style="margin-bottom:5px">How long they have waited</div><div style="display:flex;height:12px;border-radius:6px;overflow:hidden;background:#f1f3f7">${[[A.a,'#3f9a6b'],[A.b,'#d0923a'],[A.c,'#d98b5f'],[A.d,'#cf5a4e']].map(([v,c])=>v?`<i style="width:${v/t.w*100}%;background:${c}"></i>`:'').join('')}</div>
+   <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:6px;font-size:11.5px">${[['0–2 days',A.a,'#3f9a6b'],['3–7 days',A.b,'#d0923a'],['8–14 days',A.c,'#d98b5f'],['15+ days',A.d,'#cf5a4e']].map(([k,v,c])=>`<div><b style="color:${c};font-size:14px">${nn(v)}</b><div class="s">${k}</div></div>`).join('')}</div></div>`:'';
+  return grid2(box2('Waiting to ship',nn(t.w),'Shopify · last 30 days of orders'),box2('Shipped in 24h',nn(t.f),'shipments made'),box2('Late (3+ days)',nn(t.l),'',t.l?'#cf5a4e':'#3f9a6b'),box2('Oldest waiting',od,''))+bars},
 };
 function drawMis(){if(!MIS||!PD)return;const R=rangeOf(PD.day);PEND.forEach(([tabs,t],i)=>{const el=$('pend'+i),fn=MISR[t];if(!el||!fn)return;let body='';try{body=fn(R.a,R.e)}catch(e){body=''}
  if(body){el.classList.remove('pend');el.innerHTML=`<div class="hd"><div><h2>${t}</h2><div class="s">${R.label}</div></div><span class="soon" style="background:#e6f6ee;color:#3f9a6b">Live</span></div>${body}`}})}
