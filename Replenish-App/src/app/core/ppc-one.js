@@ -1070,7 +1070,7 @@ function p1WipPage() {
     .w{overflow:auto;border:1px solid #E8EDF3;border-radius:8px}table{border-collapse:collapse;width:100%}th{background:#EDF0E7;text-align:left;font-weight:600;position:sticky;top:0}
     th,td{padding:5px 8px;border-bottom:1px solid #E8EDF3;white-space:nowrap}td.n{text-align:right;font-variant-numeric:tabular-nums}.top{display:flex;gap:10px;align-items:center}
     button{border:1px solid #CBD2DA;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}@media print{.top button{display:none}.w{overflow:visible;border:0}th{position:static}}</style></head><body>
-    <div class="top"><div><h1>PPC — work in progress</h1><div style="color:#5A6472">R-one · made ${h(new Date().toLocaleString('en-IN'))} · ${p1N(D.rows.length)} lots in production</div></div><span style="flex:1"></span><button onclick="print()">Print</button></div>
+    <div class="top"><div><h1>PPC — work in progress</h1><div style="color:#5A6472">Ridhi Operations · made ${h(new Date().toLocaleString('en-IN'))} · ${p1N(D.rows.length)} lots in production</div></div><span style="flex:1"></span><button onclick="print()">Print</button></div>
     ${sh.map(tbl).join('')}</body></html>`;
   const u = URL.createObjectURL(new Blob([html], { type: 'text/html' })), w = window.open(u, '_blank');
   if (!w && typeof frToast === 'function') frToast('The browser blocked the new page — allow pop-ups for this site and press it again.', null, 6000);

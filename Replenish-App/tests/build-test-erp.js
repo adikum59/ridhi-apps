@@ -789,7 +789,7 @@ function buildFactory(folder, mode) {
   html = must(html, "+ 'Ridhi Home & Living'; } catch (e) { /* nothing depends on it */ }",
     `+ 'R1${tag}'; } catch (e) { /* nothing depends on it */ }`, null, name + ' tab name');
   /* UAT: the browser tab says so, and the Reset button sits in the bar with Guide · Install app · Sign out (Ravi's screenshot, 21 Nov) */
-  if (uat) html = must(html, '<title>R-one</title>', `<title>R-one ·${tag}</title>`, 1, name + ' tab title');
+  if (uat) html = must(html, '<title>Ridhi Operations</title>', `<title>Ridhi Operations ·${tag}</title>`, 1, name + ' tab title');
   if (uat) html = must(html, '<button id="logoutBtn" class="nav">Sign out</button>',
     '<button id="uatResetBtn" class="nav" type="button" title="Your test changes on this PC: reset all, undo after a time, restore points">UAT · Reset</button>'
     + '<button id="logoutBtn" class="nav">Sign out</button>', 1, name + ' Reset button');

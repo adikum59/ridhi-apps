@@ -6,7 +6,7 @@
        src/app/<group>/ the code, by group: core, replenishment, masters, production, vendors, orders, shopify, flow, dashboard, people-pay, inventory, reports, shared, meera
      Rebuild after editing src/:  node Replenish-App/tests/assemble.js
      Inside the script below, every source file starts with a "FILE: src/app/..." comment, every group with "GROUP:".
-     ================================================================================================ --><title>R-one</title>
+     ================================================================================================ --><title>Ridhi Operations</title>
 <!-- The Ridhi Home & Living wordmark on a white square, so the tab is recognisable in a strip of
      twenty. White rather than transparent on purpose: dark lettering cut out of nothing disappears
      on a dark tab strip. Served from this site; nothing is fetched from outside. -->
@@ -51,7 +51,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="R-one">
+<meta name="apple-mobile-web-app-title" content="Ridhi Operations">
 <style>
   /* Cotton Print Club's ground and face, read off the live site. The serif is a SYSTEM stack — nothing
      is fetched, nothing can fail to load — and it is used on the brand, the sign-in and the page title
@@ -2988,7 +2988,7 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
 <div id="loginView" class="login">
   <div class="card">
     <div class="signin">
-      <img src="/r-one-wordmark.png" alt="R-one" width="230" height="76"
+      <img src="/r-one-wordmark.png" alt="Ridhi Operations" width="230" height="76"
         style="width:230px;height:auto;margin:0 auto 4px">
     </div>
     <div id="loginErr" class="err hide"></div>
@@ -3033,7 +3033,7 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
   <div id="ptStuckCover" aria-live="polite"><div class="ptLoading"><img src="/loading-print.svg" alt="" width="108" height="110"><span id="ptStuckWords">Still working…</span></div></div>
   <aside class="side">
     <div class="brand">
-      <span class="brandname r1-brand"><img src="/r-one-wordmark.png" alt="R-one"></span>
+      <span class="brandname r1-brand"><img src="/r-one-wordmark.png" alt="Ridhi Operations"></span>
       <button id="navClose" class="navclose" type="button" aria-label="Hide menu">&#8249;</button>
     </div>
 
@@ -7330,7 +7330,7 @@ function showTab(which) {
   if (typeof mobSync === 'function') mobSync(which);
   try { meeraBridgeEmit('screen', which); } catch (e) { /* Meera (through her bridge) is not on the page yet — the screen still opens */ }
   /* The screen's name where a name belongs when it is not on the page: the browser tab. */
-  try { document.title = ($('pageTitle').textContent || '') + ($('pageTitle').textContent ? ' · ' : '') + 'R-one'; } catch (e) { /* nothing depends on it */ }
+  try { document.title = ($('pageTitle').textContent || '') + ($('pageTitle').textContent ? ' · ' : '') + 'Ridhi Operations'; } catch (e) { /* nothing depends on it */ }
   /* There is no drawer to close any more: the menu is the bar across the top, on every width. */
   if (which === 'dash') ensureDash();
   /* THE REPLENISHMENT SCREENS READ THEIR OWN SNAPSHOT (2026-09-26). Sign-in used to read the full copy and draw the
@@ -92732,7 +92732,7 @@ if ($('secShopify') && $('paneShop') && typeof $('paneShop').after === 'function
     TAB_NOW = 'creators';
     $('pageTitle').textContent = 'Content Creators';
     try {
-      document.title = 'Content Creators · R-one';
+      document.title = 'Content Creators · Ridhi Operations';
       if (!croIsMine(location.hash)) history.pushState(null, '', '#creators' + (CRO.want ? '?ref=' + encodeURIComponent(CRO.want) : ''));
     } catch (e) { /* only the address */ }
     if (typeof navOpenFor === 'function') navOpenFor('shop');
@@ -96295,7 +96295,7 @@ function mobBuild() {
   if (!app || !main) return;
   const head = document.createElement('div');
   head.id = 'mobHead';
-  head.innerHTML = '<span class="mob-brand"><img src="/r-one-wordmark.png" alt="R-one" class="r1-mob"></span><b id="mobTitle"></b>';
+  head.innerHTML = '<span class="mob-brand"><img src="/r-one-wordmark.png" alt="Ridhi Operations" class="r1-mob"></span><b id="mobTitle"></b>';
   main.insertBefore(head, main.firstChild);
 
   const bar = document.createElement('nav');
@@ -104947,12 +104947,12 @@ const R1_GROUPS = [
   { key: 'reports', name: 'Reports & analysis', hi: 'रिपोर्ट', tabs: ['rep', 'pa', 'ka'], lead: [], perms: [],
     job: 'Reports, Production Analysis, Karigar Analysis.' }
 ];
-const R1_ROLES = [{ key: 'admin', name: 'Admin', hi: 'एडमिन', job: 'Everything in R-one.', admin: true, tabs: [], perms: [] }]
+const R1_ROLES = [{ key: 'admin', name: 'Admin', hi: 'एडमिन', job: 'Everything in Ridhi Operations.', admin: true, tabs: [], perms: [] }]
   .concat(...R1_GROUPS.map(g => {
     const view = { key: g.key + ':view', group: g.key, name: `${g.name} — view & entry`, hi: `${g.hi} — देखना और भरना`,
       job: g.job + ' Opens them and adds entries; changing others\' entries stays with the person in charge.', tabs: g.tabs.slice(), perms: [] };
     const lead = { key: g.key + ':lead', group: g.key, name: `${g.name} — in charge`, hi: `${g.hi} — इंचार्ज`,
-      job: g.job + ' Everything the group can do in R-one.', tabs: g.tabs.concat(g.lead), perms: g.perms.slice() };
+      job: g.job + ' Everything the group can do in Ridhi Operations.', tabs: g.tabs.concat(g.lead), perms: g.perms.slice() };
     return g.perms.length || g.lead.length ? [view, lead] : [Object.assign(view, { name: g.name, hi: g.hi, job: g.job })];
   }))
   .concat([{ key: 'vendors:view', group: 'vendors', name: 'Vendors — printer portal', hi: 'वेंडर — प्रिंटर पोर्टल',
@@ -105318,7 +105318,7 @@ function frDraw() {
       <div class="fr-sub2">${total ? `${total} thing${total > 1 ? 's' : ''} need${total > 1 ? '' : 's'} you today.${n('approve') ? ' Start with the approvals.' : ''}` : FR.loading ? 'Checking what is waiting…' : 'Nothing is waiting for you right now.'}</div>
       <div class="fr-when">${FR.loading ? 'Checking…' : `Last checked ${FR.at || '—'}`} · <button type="button" data-fr-ref>↻ Refresh</button></div></div>
       <div class="fr-hright">${ME.admin && typeof R1_ROLES !== 'undefined' ? `<label class="fr-view" title="What this page shows to one role — your own access stays the same">Viewing as <select data-fr-view>${FR_VIEWS.map(v => `<option value="${v[0]}"${(FR.view || '') === v[0] ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>` : ''}
-        ${ME.admin && typeof R1_ROLES !== 'undefined' ? '<button type="button" class="fr-how" data-fr-roles title="Ready-made roles: what each one gets in R-one">Roles</button>' : ''}
+        ${ME.admin && typeof R1_ROLES !== 'undefined' ? '<button type="button" class="fr-how" data-fr-roles title="Ready-made roles: what each one gets in Ridhi Operations">Roles</button>' : ''}
         <button type="button" class="fr-how" data-fr-how>How this page works</button></div></div>
     ${frAlertCan() && !frAlertOn() && Notification.permission !== 'denied' && !FR.alertHide ? `<div class="fr-alertask"><span>🔔 <b>Get a desktop alert</b> when something new needs you — even when Ridhi is behind other windows.</span><button type="button" class="fr-yes" data-fr-alert-on>Turn on</button><button type="button" class="fr-later" data-fr-alert-no>Not now</button></div>` : ''}
     <div class="fr-stats">
@@ -105391,7 +105391,7 @@ const FR_TAB_NAMES = { flppc: 'PPC', fldem: 'Demand', flacc: 'Accessories (flow)
 function frRoles() {
   const menu = Object.fromEntries(frScreens().map(s => [s.tab, s.name]));
   const scr = t => FR_TAB_NAMES[t] || menu[t] || t;
-  ptOpenDialog({ title: 'Roles — what each one gets in R-one', subtitle: `${R1_ROLES.length} roles, made from R-one's own menu groups and permissions.`,
+  ptOpenDialog({ title: 'Roles — what each one gets in Ridhi Operations', subtitle: `${R1_ROLES.length} roles, made from Ridhi Operations' own menu groups and permissions.`,
     note: 'Not in any role: approving vendor requests and RFD, marking RFD fabric sent, accepting printer deliveries — their screens have been off the menu since 15 Oct (PPC does that work now).',
     html: `<div class="fr-roles">${R1_ROLES.map(r => `<div class="fr-role">
         <div class="fr-role-h"><b>${esc(r.name)}</b><span>${esc(r.hi)}</span><button type="button" class="fr-go" data-fr-as="${r.key}">View as</button></div>
@@ -106942,7 +106942,7 @@ function p1WipPage() {
     .w{overflow:auto;border:1px solid #E8EDF3;border-radius:8px}table{border-collapse:collapse;width:100%}th{background:#EDF0E7;text-align:left;font-weight:600;position:sticky;top:0}
     th,td{padding:5px 8px;border-bottom:1px solid #E8EDF3;white-space:nowrap}td.n{text-align:right;font-variant-numeric:tabular-nums}.top{display:flex;gap:10px;align-items:center}
     button{border:1px solid #CBD2DA;background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}@media print{.top button{display:none}.w{overflow:visible;border:0}th{position:static}}</style></head><body>
-    <div class="top"><div><h1>PPC — work in progress</h1><div style="color:#5A6472">R-one · made ${h(new Date().toLocaleString('en-IN'))} · ${p1N(D.rows.length)} lots in production</div></div><span style="flex:1"></span><button onclick="print()">Print</button></div>
+    <div class="top"><div><h1>PPC — work in progress</h1><div style="color:#5A6472">Ridhi Operations · made ${h(new Date().toLocaleString('en-IN'))} · ${p1N(D.rows.length)} lots in production</div></div><span style="flex:1"></span><button onclick="print()">Print</button></div>
     ${sh.map(tbl).join('')}</body></html>`;
   const u = URL.createObjectURL(new Blob([html], { type: 'text/html' })), w = window.open(u, '_blank');
   if (!w && typeof frToast === 'function') frToast('The browser blocked the new page — allow pop-ups for this site and press it again.', null, 6000);

@@ -346,7 +346,7 @@ function frDraw() {
       <div class="fr-sub2">${total ? `${total} thing${total > 1 ? 's' : ''} need${total > 1 ? '' : 's'} you today.${n('approve') ? ' Start with the approvals.' : ''}` : FR.loading ? 'Checking what is waiting…' : 'Nothing is waiting for you right now.'}</div>
       <div class="fr-when">${FR.loading ? 'Checking…' : `Last checked ${FR.at || '—'}`} · <button type="button" data-fr-ref>↻ Refresh</button></div></div>
       <div class="fr-hright">${ME.admin && typeof R1_ROLES !== 'undefined' ? `<label class="fr-view" title="What this page shows to one role — your own access stays the same">Viewing as <select data-fr-view>${FR_VIEWS.map(v => `<option value="${v[0]}"${(FR.view || '') === v[0] ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label>` : ''}
-        ${ME.admin && typeof R1_ROLES !== 'undefined' ? '<button type="button" class="fr-how" data-fr-roles title="Ready-made roles: what each one gets in R-one">Roles</button>' : ''}
+        ${ME.admin && typeof R1_ROLES !== 'undefined' ? '<button type="button" class="fr-how" data-fr-roles title="Ready-made roles: what each one gets in Ridhi Operations">Roles</button>' : ''}
         <button type="button" class="fr-how" data-fr-how>How this page works</button></div></div>
     ${frAlertCan() && !frAlertOn() && Notification.permission !== 'denied' && !FR.alertHide ? `<div class="fr-alertask"><span>🔔 <b>Get a desktop alert</b> when something new needs you — even when Ridhi is behind other windows.</span><button type="button" class="fr-yes" data-fr-alert-on>Turn on</button><button type="button" class="fr-later" data-fr-alert-no>Not now</button></div>` : ''}
     <div class="fr-stats">
@@ -419,7 +419,7 @@ const FR_TAB_NAMES = { flppc: 'PPC', fldem: 'Demand', flacc: 'Accessories (flow)
 function frRoles() {
   const menu = Object.fromEntries(frScreens().map(s => [s.tab, s.name]));
   const scr = t => FR_TAB_NAMES[t] || menu[t] || t;
-  ptOpenDialog({ title: 'Roles — what each one gets in R-one', subtitle: `${R1_ROLES.length} roles, made from R-one's own menu groups and permissions.`,
+  ptOpenDialog({ title: 'Roles — what each one gets in Ridhi Operations', subtitle: `${R1_ROLES.length} roles, made from Ridhi Operations' own menu groups and permissions.`,
     note: 'Not in any role: approving vendor requests and RFD, marking RFD fabric sent, accepting printer deliveries — their screens have been off the menu since 15 Oct (PPC does that work now).',
     html: `<div class="fr-roles">${R1_ROLES.map(r => `<div class="fr-role">
         <div class="fr-role-h"><b>${esc(r.name)}</b><span>${esc(r.hi)}</span><button type="button" class="fr-go" data-fr-as="${r.key}">View as</button></div>

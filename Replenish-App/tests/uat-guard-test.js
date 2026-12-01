@@ -160,7 +160,7 @@ console.log('== the built pages (a real build, in a folder of its own) ==');
     ok('Test: no live Firebase connection', test.indexOf("import('https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js')") < 0 && test.indexOf('const ptLiveable = node => false &&') >= 0);
     ok('Test: the live mirror is off', /const MIR = \{\r?\n\s*on: false && /.test(test));
     ok('Test: Reset sits next to Sign out', test.indexOf('<button id="uatResetBtn"') >= 0 && test.indexOf('<button id="uatResetBtn"') < test.indexOf('<button id="logoutBtn"'));
-    ok('Test: the tab says Test', test.indexOf('<title>R-one · Test</title>') >= 0);
+    ok('Test: the tab says Test', test.indexOf('<title>Ridhi Operations · Test</title>') >= 0);
     const redirect = fs.readFileSync(path.join(out, 'uat', 'index.html'), 'utf8');
     ok('uat/ opens the Test page with UAT mode on', /localStorage\.setItem\('uat:r1UatMode', '1'\)/.test(redirect) && /location\.replace\('\.\.\/replenish\/'/.test(redirect) && redirect.indexOf('UAT GUARD') < 0);
     ok('Sellora: reads ERP data, test saves off, no UAT layer', sell.indexOf('__TEST_ERP_SB_PAGE = true') >= 0 && /testSaves: false/.test(sell) && sell.indexOf('UAT GUARD (Ravi') < 0);

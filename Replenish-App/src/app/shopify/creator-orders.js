@@ -855,7 +855,7 @@ if ($('secShopify') && $('paneShop') && typeof $('paneShop').after === 'function
     TAB_NOW = 'creators';
     $('pageTitle').textContent = 'Content Creators';
     try {
-      document.title = 'Content Creators · R-one';
+      document.title = 'Content Creators · Ridhi Operations';
       if (!croIsMine(location.hash)) history.pushState(null, '', '#creators' + (CRO.want ? '?ref=' + encodeURIComponent(CRO.want) : ''));
     } catch (e) { /* only the address */ }
     if (typeof navOpenFor === 'function') navOpenFor('shop');

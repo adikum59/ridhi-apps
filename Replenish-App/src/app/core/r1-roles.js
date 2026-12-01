@@ -32,12 +32,12 @@ const R1_GROUPS = [
   { key: 'reports', name: 'Reports & analysis', hi: 'रिपोर्ट', tabs: ['rep', 'pa', 'ka'], lead: [], perms: [],
     job: 'Reports, Production Analysis, Karigar Analysis.' }
 ];
-const R1_ROLES = [{ key: 'admin', name: 'Admin', hi: 'एडमिन', job: 'Everything in R-one.', admin: true, tabs: [], perms: [] }]
+const R1_ROLES = [{ key: 'admin', name: 'Admin', hi: 'एडमिन', job: 'Everything in Ridhi Operations.', admin: true, tabs: [], perms: [] }]
   .concat(...R1_GROUPS.map(g => {
     const view = { key: g.key + ':view', group: g.key, name: `${g.name} — view & entry`, hi: `${g.hi} — देखना और भरना`,
       job: g.job + ' Opens them and adds entries; changing others\' entries stays with the person in charge.', tabs: g.tabs.slice(), perms: [] };
     const lead = { key: g.key + ':lead', group: g.key, name: `${g.name} — in charge`, hi: `${g.hi} — इंचार्ज`,
-      job: g.job + ' Everything the group can do in R-one.', tabs: g.tabs.concat(g.lead), perms: g.perms.slice() };
+      job: g.job + ' Everything the group can do in Ridhi Operations.', tabs: g.tabs.concat(g.lead), perms: g.perms.slice() };
     return g.perms.length || g.lead.length ? [view, lead] : [Object.assign(view, { name: g.name, hi: g.hi, job: g.job })];
   }))
   .concat([{ key: 'vendors:view', group: 'vendors', name: 'Vendors — printer portal', hi: 'वेंडर — प्रिंटर पोर्टल',
