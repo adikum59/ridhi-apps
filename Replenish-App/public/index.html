@@ -58192,7 +58192,7 @@ function soFormOpen(id) {
   const canEdit = soCanEdit(editing);
   const today = dToday();
   const o = editing || { _id: '', orderDate: today, orderTypeKey: 'regular', deliveryMode: 'complete', deliveryDate: '', lines: [], status: 'draft' };
-  SOF = { id: editing ? editing._id : null, page: 0,
+  SOF = { id: editing ? editing._id : null, page: 0, deliveryAuto: null,
     lines: soLines(o).map(l => Object.assign({ sku: l.sku || '', qty: l.qty == null ? '' : l.qty, deliveryDate: l.deliveryDate || '',
       orderTypeKey: l.orderTypeKey || o.orderTypeKey || 'regular', priority: l.priority || '' },
       SO_B2B_KEYS.reduce((a, k) => { if (l[k] != null && l[k] !== '') a[k] = l[k]; return a; }, {}))) };
@@ -58227,7 +58227,7 @@ function soFormOpen(id) {
   const tools = `<div class="sof-bar"><span class="sof-h">Order lines</span><span style="flex:1"></span>${canEdit ? `
       <button id="sof_add" data-part="so.dlg.form.btn.addLine" class="ghost" type="button">+ Add line</button>
       <button id="sof_tmpl" data-part="so.dlg.form.btn.template" class="ghost" type="button" title="A file to fill in: SKU, quantity, delivery date.">Template</button>
-      <button id="sof_up" data-part="so.dlg.form.btn.upload" class="ghost" type="button" title="A file replaces or adds to the lines below. One unknown SKU rejects the whole file. A negative quantity subtracts from what is already on order.">Upload</button>
+      <button id="sof_up" data-part="so.dlg.form.btn.upload" class="ghost" type="button" title="A file replaces or adds to the lines below. A row with a problem (an unknown SKU included) is left out and named in a downloaded error file; the rest still load. A negative quantity subtracts from what is already on order.">Upload</button>
       <input id="sof_file" type="file" accept=".csv,.xlsx,text/csv" style="display:none">` : ''}
     </div>`;
 
@@ -58269,6 +58269,7 @@ function soFormOpen(id) {
     $('sof_channel').addEventListener('change', () => { if ($('sof_modeL') && $('sof_modeL').style) $('sof_modeL').style.display = soNeedsMode($('sof_channel').value) ? '' : 'none'; });
     /* B2B lines have their own columns: the table follows the channel. */
     $('sof_channel').addEventListener('change', () => soFormLines());
+    ['sof_mode', 'sof_smonth'].forEach(i => { if ($(i)) $(i).addEventListener('change', soAutoDelivery); });
     $('sof_add').onclick = () => { SOF.lines.push({ sku: '', qty: '', deliveryDate: '', orderTypeKey: $('sof_type').value, priority: '' });
       SOF.page = Math.floor((SOF.lines.length - 1) / SOF_PAGE); soFormLines(); };
     $('sof_tmpl').onclick = soTemplate;
@@ -58294,6 +58295,27 @@ function soIdPreview() {
   put(soGenId(ch, dt, cur, mode), 'Claimed when you save.');
 }
 
+/* AUTO DELIVERY DATE FOR AN AMAZON ORDER (Ravi, 1 Dec: "amazon ke liye sales month march 27 select karu and sea select
+ * karu to auto delivery date march 2027 se 90 din pahle ki auto fill ho and manually bhi add kar sakoon, air select
+ * karu to one month pahle ka auto select ho"). Fills the Delivery box the moment Sale month and Shipping (AIR/SEA) are
+ * both known. A typed delivery date is never overwritten — only an empty box, or one this same rule filled before, is
+ * replaced when the sale month or shipping changes again. */
+const SO_SEA_DAYS = 90;
+/** 1st of the sale month, less 90 days (SEA) or one calendar month (AIR). '' when either is missing. */
+function soAutoDeliveryDate(saleMonth, mode) {
+  const m = String(saleMonth || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m || (mode !== 'SEA' && mode !== 'AIR')) return '';
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, 1));
+  if (mode === 'SEA') d.setUTCDate(d.getUTCDate() - SO_SEA_DAYS); else d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 10);
+}
+function soAutoDelivery() {
+  const el = $('sof_delivery'); if (!el) return;
+  if (!soNeedsMode(($('sof_channel') || {}).value)) return;
+  const want = soAutoDeliveryDate(($('sof_smonth') || {}).value, ($('sof_mode') || {}).value);
+  if (want && (!el.value || el.value === SOF.deliveryAuto)) { el.value = want; SOF.deliveryAuto = want; }
+}
+
 function soFormLines() {
   const total = SOF.lines.length;
   const pages = Math.max(1, Math.ceil(total / SOF_PAGE));
@@ -58303,7 +58325,7 @@ function soFormLines() {
   const d = ro ? ' disabled' : '';
   if ($('sof_up')) $('sof_up').title = soIsB2B(($('sof_channel') || {}).value)
     ? 'B2B: Template gives the buyer columns (Excel). No image link? Paste the picture into its row in the .xlsx — it is read and kept. A SKU not in the Master Database, or a blank one, goes on the Custom SKUs list with its brand. Any extra column in the file is kept on the line.'
-    : 'A file replaces or adds to the lines below. One unknown SKU rejects the whole file. A negative quantity subtracts from what is already on order.';
+    : 'A file replaces or adds to the lines below. A row with a problem (an unknown SKU included) is left out and named in a downloaded error file; the rest still load. A negative quantity subtracts from what is already on order.';
   soFormTotals();
   if (soIsB2B(($('sof_channel') || {}).value)) {
     const inp = (i, f, l, w, ph) => `<input data-sof="${f}" data-i="${i}" value="${esc(l[f] == null ? '' : l[f])}" placeholder="${ph || ''}"${d} style="width:${w}px">`;
@@ -58537,11 +58559,14 @@ async function soBulkFile(file) {
     if (pr === null) { errors.push(row + 'priority for ' + sku + ' must be blank or P1 to P4, not "' + at(ix.pr) + '".'); return; }
     parsed.push({ sku, qty, deliveryDate: dd, orderTypeKey: ot, priority: pr });
   });
-  if (dates.size > 1) errors.push('Every row must carry the same order date. This file has ' + dates.size + ': ' + [...dates].sort().join(', ') + '.');
-  /* One bad row rejects the file. A part-loaded order is worse than none — nobody can tell what is missing. */
-  if (errors.length) { ptDlgMsg('Nothing was loaded. ' + errors.slice(0, 6).join(' ')
-    + (errors.length > 6 ? ' …and ' + nf(errors.length - 6) + ' more problem(s).' : ''), true); return; }
-  if (!parsed.length) { ptDlgMsg('That file has no usable rows.', true); return; }
+  /* MIXED ORDER DATES still reject the whole file — one order cannot carry two order dates, so there is no telling
+   * which rows to keep. Every OTHER problem, a SKU the master lacks included, is now a PER-ROW problem: that row is
+   * left out and named in a downloaded error file, and every row that did pass still loads as the order (Ravi, 1 Dec:
+   * "jo masterdata me available h unka sales order create ho jay" — a part-loaded order, with the misses named in a
+   * file to fix and re-upload, beats none at all). */
+  if (dates.size > 1) { ptDlgMsg('Nothing was loaded. Every row must carry the same order date. This file has ' + dates.size + ': ' + [...dates].sort().join(', ') + '.', true); return; }
+  if (errors.length) soDownloadUploadErrors(errors);
+  if (!parsed.length) { ptDlgMsg(errors.length ? `Nothing was loaded — every row had a problem (${nf(errors.length)}), downloaded as an error file.` : 'That file has no usable rows.', true); return; }
 
   if (dates.size === 1) $('sof_date').value = [...dates][0];
   if (legacy) $('sof_legacy').value = legacy;
@@ -58552,7 +58577,14 @@ async function soBulkFile(file) {
   SOF.page = 0;
   soFormLines(); soIdPreview();
   ptDlgMsg(`Loaded ${nf(parsed.length)} line(s) from ${file.name}.`
+    + (errors.length ? ` ${nf(errors.length)} row(s) had a problem and were left out — downloaded as an error file.` : '')
     + (newSkus.size ? ` ${nf(newSkus.size)} SKU(s) are not in the master — they go on the Custom SKUs list when the order is saved.` : ''));
+}
+/** The rows an upload left out, as a CSV: Row, Problem (the same wording shown on screen, one row of the file per line). */
+function soDownloadUploadErrors(errors) {
+  const rows = [['Row', 'Problem'].map(csvCell).join(',')];
+  errors.forEach(e => { const m = /^Row (\d+): ([\s\S]*)$/.exec(e); rows.push([m ? m[1] : '', m ? m[2] : e].map(csvCell).join(',')); });
+  ptDownload('sales-order-upload-errors', rows);
 }
 
 /**
