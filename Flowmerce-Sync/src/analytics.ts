@@ -16,6 +16,7 @@ export const HISTORY_DAYS = 396;           // about 13 months
 export const FINAL_AFTER_DAYS = 4;         // a day older than this is final
 const REFRESH_EVERY_MS = 5.5 * 3_600_000;
 const RETRY_FAILED_MS = 24 * 3_600_000;
+const RETRY_THROTTLED_MS = 20 * 60_000;              // Shopify said "slow down": that is not a broken query, try again soon
 const LIMIT = 10_000;
 
 // ---- small readers ------------------------------------------------------------------------------------------------
@@ -148,7 +149,8 @@ export async function runAnalytics(db: Db, shop: Shopify, owner: string, budgetM
       if (left() < 8_000) { pending++; continue; }
       const st = (state[d.table] ||= {});
       const out = (res.tables[d.table] ||= { rows: 0 });
-      if (st.failed_at && now() - Date.parse(st.failed_at) < RETRY_FAILED_MS) { out.error = st.error; if (d.required) errors.push(`${d.table}: ${st.error}`); continue; }
+      const wait = /throttled/i.test(st.error || '') ? RETRY_THROTTLED_MS : RETRY_FAILED_MS;
+      if (st.failed_at && now() - Date.parse(st.failed_at) < wait) { out.error = st.error; if (d.required) errors.push(`${d.table}: ${st.error}`); continue; }
 
       const save = async (rows: Row[]) => {
         const mapped = dedupe(rows.map(r => d.map(r, ctx)).filter((r): r is Row => !!r), d.key);

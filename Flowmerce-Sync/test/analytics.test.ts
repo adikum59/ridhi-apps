@@ -84,6 +84,19 @@ test('an optional table that Shopify refuses does not stop the run and is not as
   assert.ok(!shop.asked.slice(asked).some((q: string) => /FROM payment_attempts/.test(q)));
 });
 
+test('a table Shopify throttled is asked again after 20 minutes, not 24 hours', async () => {
+  const db = fakeDb();
+  const shop = fakeShop(() => { throw new Error('Shopify: still throttled after 6 tries'); });
+  await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_payments_daily'));
+  const cur = db.finished[0].cursor;
+  const early = fakeShop(() => []);
+  await runAnalytics(fakeDb(cur), early, 'owner', 120_000, 'schedule', () => NOW + 10 * 60_000, pick('sq_payments_daily'));
+  assert.equal(early.asked.length, 0);                                    // 10 minutes: still waiting
+  const later = fakeShop(() => []);
+  await runAnalytics(fakeDb(cur), later, 'owner', 120_000, 'schedule', () => NOW + 25 * 60_000, pick('sq_payments_daily'));
+  assert.ok(later.asked.length > 0);                                      // 25 minutes: asks again
+});
+
 test('a required table that Shopify refuses makes the run fail with Shopify\'s own words', async () => {
   const db = fakeDb();
   const shop = fakeShop(() => { throw new Error('ShopifyQL: column device_type not found'); });
