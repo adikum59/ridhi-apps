@@ -9,7 +9,9 @@
  * quick filters and a Returned column; and the Return button, which sits in the entries dialog, is heard wherever it is on the page. */
 const fs = require('fs'), path = require('path');
 const rd = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
-const SRC = rd('src/app/inventory/store.js'), VH = rd('src/app/orders/vendor-holdings.js');
+/* 1 Dec 2026: live counts the flow from the clean-up (ST_AUTO_FROM 2026-12-01). These cases test the rule itself on the dates they were
+ * written for, so the source is read with the old start; the live date is checked on its own (below the cases). */
+const SRC_LIVE = rd('src/app/inventory/store.js'), SRC = SRC_LIVE.replace(/const ST_AUTO_FROM = '[^']+';/, "const ST_AUTO_FROM = '2026-10-16T08:15:00Z';"), VH = rd('src/app/orders/vendor-holdings.js');
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + (extra ? ' - ' + extra : '')); } };
 
@@ -148,6 +150,7 @@ console.log('== Return to the printer ==');
     const M = load({ vlog: VL });
     ok('running cloth goes back in metres (31.6 m: 40 refused, 10.5 taken)', /Only 31.6 m/.test(await M.stReturnSave(M.stMoves().find(m => m.unit === 'm' && m.src === 'printer'), { qty: 40, reason: 'x' }))
       && (await M.stReturnSave(M.stMoves().find(m => m.unit === 'm' && m.src === 'printer'), { qty: 10.5, reason: 'x' })) === '');
+    ok('live: the store counts the flow from the 1 Dec clean-up (ST_AUTO_FROM 2026-12-01), and says so', /const ST_AUTO_FROM = '2026-12-01T/.test(SRC_LIVE) && /since 1 Dec/.test(SRC_LIVE) && !/since 16 Oct/.test(SRC_LIVE));
     console.log(`\n${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);
   })();

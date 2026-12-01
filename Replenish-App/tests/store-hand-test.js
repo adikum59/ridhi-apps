@@ -2,7 +2,8 @@
  * printed fabric kitna pada h jise me manually chadaunga"). Loads src/app/inventory/store.js alone with its neighbours
  * stubbed, once in the default (by hand) mode and once with storeAuto = 1.   node tests/store-hand-test.js */
 const fs = require('fs'), path = require('path');
-const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'inventory', 'store.js'), 'utf8');
+/* 1 Dec 2026: the live start is the clean-up (ST_AUTO_FROM 2026-12-01); the cases keep their 16 Oct dates and wording. */
+const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'inventory', 'store.js'), 'utf8').replace(/const ST_AUTO_FROM = '[^']+';/, "const ST_AUTO_FROM = '2026-10-16T08:15:00Z';").replace(/since 1 Dec/g, 'since 16 Oct');
 let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + (extra ? ' — ' + extra : '')); } };
 
