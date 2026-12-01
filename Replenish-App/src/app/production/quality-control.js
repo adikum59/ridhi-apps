@@ -1194,13 +1194,15 @@ function qcRecordedText(v) {
     .filter(([n]) => ptNum(n) > 0).map(([n, t]) => nf(ptNum(n)) + ' ' + t).join(', ') || 'nothing';
 }
 function qcInboxDoneWindow(x) {
-  const fix = qcCorrectable(x), admin = !!ME.admin;
+  /* Admins and whoever has "Correct production entries" (perms.prodEdit — the right every other QC correction already asks for) may correct it
+   * (Ravi, 1 Dec: a QC checker with that right saw no Save). */
+  const fix = qcCorrectable(x), admin = ptCanEdit();
   ptOpenDialog({
     title: 'QC Pass', subtitle: qcCheckSubtitle(x.r), msg: qcCheckItem(x.r),
     note: `Nothing is left waiting on this entry — all ${nf(x.since)} piece(s) received have been through QC. `
-      + (admin ? `QC recorded ${qcRecordedText(fix.values)}. As admin you can type the corrected numbers and Save; pieces you leave out go back to waiting.`
+      + (admin ? `QC recorded ${qcRecordedText(fix.values)}. You can type the corrected numbers and Save; pieces you leave out go back to waiting.`
         + (fix.fixed ? ` ${nf(fix.fixed)} piece(s) already back from spotting or touching, or taken on the old Checks form, stay as they are.` : '')
-        : 'This is what QC recorded. Only an admin can correct it.'),
+        : 'This is what QC recorded. Only an admin, or somebody with "Correct production entries", can correct it.'),
     /* Ravi, 20 Nov, pointing at the window with its number boxes empty: "when I click on qc pass button it should look like
      * this" — the admin types the numbers; what QC recorded is in the note above them. */
     fields: qcCheckFields(x, admin ? Object.assign({}, fix.values, QC_EMPTY_SPLIT) : { checkedBy: x.by || x.receivedBy || '', passed: x.passed, forAlteration: x.alteration, rejected: x.rejected,
@@ -1273,7 +1275,7 @@ async function qcSetCheckedBy(baseId, name) {
 }
 /** An admin's correction of a row's QC checks: the old ones go, the new split is written, in one update. '' or why not. */
 async function qcInboxCorrect(baseId, entry) {
-  if (!ME.admin) return 'Only an admin can correct a QC check that is already filled in.';
+  if (!ptCanEdit()) return 'Only an admin, or somebody with "Correct production entries", can correct a QC check that is already filled in.';
   const x = qcInboxStatuses().find(e => e.r.id === baseId);
   if (!x) return 'That entry is no longer on the list — press Refresh.';
   if (QC_SPLIT.some(k => qcPcs(entry[k]) < 0)) return 'Passed, alteration, rejected, spotting and touching cannot be negative.';
