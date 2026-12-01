@@ -47157,7 +47157,7 @@ UI.invShow = 'all';
 /* CUSTOM ORDERS: THE SHP BOARD AND THE ONLINE BOARD (Ravi, 28 Nov: "shp/online board ke liye custom orders, jisko dekhkar ham RFD pcs bhej sake"). Beside the fabric table, a list of the
  * made-to-order lines (SHP, ONL, Etsy) waiting on Demand → RFD: the order, the product, the pieces to make, the RFD they need, whether the shelf has it, the printer. The same lines
  * as Demand → RFD (flowShLine), so what is sent from there is what is counted here; "Send to printer" opens Demand → RFD at that fabric. Reads only. */
-UI.invView = 'fab'; UI.invBoard = 'all'; UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; UI.cuSel = {}; UI.cuRep = false;
+UI.invView = 'fab'; UI.invBoard = 'all'; UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; UI.cuSel = {}; UI.cuRep = false; UI.cuTab = 'pend';
 var CU_BOARDS = { shp: 'SHP board', onl: 'Online board' };
 function cuBoardOf(r) {
   var pre = String((r && r.orderNo) || '').split('-')[0].trim().toUpperCase(), src = String((r && r.src) || '').trim().toUpperCase();
@@ -47204,6 +47204,13 @@ function cuHtml() {
   var all = cuLines(), tb = '<div class="row" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">'
     + '<button type="button" class="ghost" data-invview="fab">← Fabrics</button>';
   if (all === null) return INV_CSS + tb + '</div><div class="card" style="padding:30px;text-align:center;color:var(--muted)">Loading the custom orders…</div>';
+  /* PENDING CHALLAN · HISTORY (Ravi, 1 Dec: "yaha sirf pending challan wale hi show ho jiska challan ban chuka h wo history tab bane usme bane hue challan
+   * show ho"): the list below is the lines whose challan is still to be made; History is the challans already made for SHP / Online board lines. */
+  var hist = cuHistRows();
+  tb += '<div class="seg" role="tablist" aria-label="Pending or made">' + [['pend', 'Pending challan', all.length], ['hist', 'History · challans made', hist.length]].map(function (t) {
+    return '<button type="button" role="tab" class="segbtn' + (UI.cuTab === t[0] ? ' on' : '') + '" aria-selected="' + (UI.cuTab === t[0]) + '" data-cutab="' + t[0] + '">' + t[1] + ' <span class="n">' + nf(t[2]) + '</span></button>';
+  }).join('') + '</div>';
+  if (UI.cuTab === 'hist') return cuHistHtml(tb, hist);
   var n = function (b) { return all.filter(function (c) { return b === 'all' || c.board === b; }).length; };
   tb += '<div class="seg" role="tablist" aria-label="Board">' + ['all', 'shp', 'onl'].map(function (b) {
     return '<button type="button" role="tab" class="segbtn' + (UI.invBoard === b ? ' on' : '') + '" aria-selected="' + (UI.invBoard === b) + '" data-invboard="' + b + '">'
@@ -47243,6 +47250,57 @@ function cuHtml() {
   return INV_CSS + tb + (UI.cuRep ? cuRepHtml(rows) : '') + '<div class="card"><div class="ff-grid"><table class="xl">' + head
     + '<tbody>' + (body || emptyRow(10, 'No SHP or Online board order matches.')) + '</tbody></table></div></div>'
     + '<div class="lm-why">' + plural(rows.length, 'line') + ' · ' + nf(tp) + ' pcs · ' + m1(tm) + ' m. Tick the lines to send (only lines that can go have a tick) and press Make challan: it shows what goes to which printer, and nothing is saved until you press Yes. A line without a tick says why (no cloth per piece on its master row, no printer from PPC, cut pieces go from Demand → RFD).</div>';
+}
+/** The challans already made for SHP / Online board lines, one row per challan line, newest first. Cancelled challans and lines moved to another
+ *  printer are left out. [{ no, date, code, vendor, orderNo, sku, fabric, board, unit, sent, recv, state }] */
+function cuHistRows() {
+  if (typeof FLOW === 'undefined' || !FLOW || !FLOW.ch || typeof flowChSent !== 'function') return [];
+  var out = [];
+  Object.keys(FLOW.ch).forEach(function (no) {
+    var c = FLOW.ch[no]; if (!c || c.cancelled) return;
+    var recv = typeof flowChRecv === 'function' ? flowChRecv(c) : {};
+    (c.lines || []).forEach(function (l) {
+      if (!l || (typeof flowChMoved === 'function' && flowChMoved(c, l))) return;
+      var orderNo = String(l.key || '').split('__')[0], board = cuBoardOf({ orderNo: orderNo });
+      if (!board) return;
+      var unit = flowChUnit(l), sent = flowChSent(l), got = +recv[l.key] || 0;
+      out.push({ no: c.no || no, date: String(c.date || '').slice(0, 10), code: String((c.vendor && c.vendor.code) || ''), vendor: String((c.vendor && c.vendor.name) || ''),
+        orderNo: orderNo, sku: l.sku || '', fabric: l.fabric || '', board: board, unit: unit, sent: sent, recv: got,
+        state: c.closed ? 'closed' : got >= sent - 0.01 ? 'received' : got > 0 ? 'part' : 'sent' });
+    });
+  });
+  return out.sort(function (a, b) { return b.date.localeCompare(a.date) || String(b.no).localeCompare(String(a.no)); });
+}
+function cuHistHtml(tb, hist) {
+  var n = function (b) { return hist.filter(function (h) { return b === 'all' || h.board === b; }).length; };
+  tb += '<div class="seg" role="tablist" aria-label="Board">' + ['all', 'shp', 'onl'].map(function (b) {
+    return '<button type="button" role="tab" class="segbtn' + (UI.invBoard === b ? ' on' : '') + '" aria-selected="' + (UI.invBoard === b) + '" data-invboard="' + b + '">'
+      + (b === 'all' ? 'Both boards' : CU_BOARDS[b]) + ' <span class="n">' + n(b) + '</span></button>';
+  }).join('') + '</div>';
+  var prs = {}; hist.forEach(function (h) { if (h.code) prs[h.code] = h.vendor || h.code; });
+  tb += '<label class="muted" style="font-size:12px;display:flex;align-items:center;gap:5px">Challan from <input type="date" data-cuf="cuFrom" value="' + esc(UI.cuFrom) + '" style="width:auto;height:34px"></label>'
+    + '<label class="muted" style="font-size:12px;display:flex;align-items:center;gap:5px">To <input type="date" data-cuf="cuTo" value="' + esc(UI.cuTo) + '" style="width:auto;height:34px"></label>'
+    + '<select data-cuf="cuPrn" aria-label="Printer" style="width:auto;height:34px"><option value="">All printers</option>'
+    + Object.keys(prs).sort(function (a, b) { return prs[a].localeCompare(prs[b]); }).map(function (k) { return '<option value="' + esc(k) + '"' + (UI.cuPrn === k ? ' selected' : '') + '>' + esc(prs[k]) + '</option>'; }).join('') + '</select>'
+    + ((UI.cuFrom || UI.cuTo || UI.cuPrn) ? '<button type="button" class="ghost" data-cuclear="1" style="height:34px">Clear filters</button>' : '') + '</div>';
+  var rows = hist.filter(function (h) {
+    if (UI.invBoard !== 'all' && h.board !== UI.invBoard) return false;
+    if (UI.cuFrom && h.date < UI.cuFrom) return false;
+    if (UI.cuTo && h.date > UI.cuTo) return false;
+    if (UI.cuPrn && h.code !== UI.cuPrn) return false;
+    return lmMatch(h.orderNo) || lmMatch(h.sku) || lmMatch(h.no) || lmMatch(h.fabric);
+  });
+  var pill = { sent: '<span class="pill">with the printer</span>', part: '<span class="pill pill-low">part back</span>', received: '<span class="pill pill-ok">back in full</span>', closed: '<span class="pill pill-ok">closed</span>' };
+  var q = function (v, u) { return u === 'pcs' ? nf(v) + ' pcs' : m1(v) + ' m'; };
+  var chs = {}; rows.forEach(function (h) { chs[h.no] = 1; });
+  var body = rows.map(function (h) {
+    return '<tr><td class="tl b"><a href="#" data-cuprint="' + esc(h.no) + '" title="Open the challan to print">' + esc(h.no) + '</a></td><td class="tl" style="white-space:nowrap">' + esc(h.date) + '</td>'
+      + '<td class="tl">' + esc(h.vendor) + '</td><td class="tl b">' + esc(h.orderNo) + '</td><td class="tl"><span class="pill pill-sea">' + esc(CU_BOARDS[h.board]) + '</span></td>'
+      + '<td class="tl mono">' + esc(h.sku) + '</td><td class="tl">' + esc(h.fabric) + '</td><td class="num">' + q(h.sent, h.unit) + '</td><td class="num">' + (h.recv ? q(h.recv, h.unit) : '<span class="muted">—</span>') + '</td><td class="tl">' + (pill[h.state] || '') + '</td></tr>';
+  }).join('');
+  var head = th(['Challan', 'Date', 'Printer', 'Order', 'Board', 'SKU', 'Fabric', 'Sent', 'Back', 'Status'], [7, 8]);
+  return INV_CSS + tb + '<div class="card"><div class="ff-grid"><table class="xl">' + head + '<tbody>' + (body || emptyRow(10, 'No challan made for an SHP or Online board order under these filters.')) + '</tbody></table></div></div>'
+    + '<div class="lm-why">' + plural(Object.keys(chs).length, 'challan') + ' · ' + plural(rows.length, 'line') + '. Challans made for SHP / Online board orders, from Make challan here, Demand → RFD or Cut to size. Click a challan number to open it for printing. Reads only.</div>';
 }
 /** Make challan for the ticked lines: the Send-to-printer card's review (flowShReviewOpen) and writer (flowShCommit), with these lines in it. Several fabrics may go in one go. */
 function cuMake() {
@@ -47299,7 +47357,9 @@ document.addEventListener('click', function (ev) {
   cuMake();
 });
 document.addEventListener('click', function (ev) {
-  var t = ev.target && ev.target.closest ? ev.target.closest('[data-curep]') : null; if (!t || UI.invView !== 'custom') return;
+  var t = ev.target && ev.target.closest ? ev.target.closest('[data-curep],[data-cutab],[data-cuprint]') : null; if (!t || UI.invView !== 'custom') return;
+  if (t.getAttribute('data-cutab')) { UI.cuTab = t.getAttribute('data-cutab'); UI.cuPrn = ''; render(); return; }   // the printers differ between the two lists
+  if (t.getAttribute('data-cuprint')) { ev.preventDefault(); var er = typeof flowChallanPrint === 'function' ? flowChallanPrint(t.getAttribute('data-cuprint')) : 'Printing is not in this app.'; if (er) alert(er); return; }
   UI.cuRep = !UI.cuRep; render();
 });
 }

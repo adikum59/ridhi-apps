@@ -59,7 +59,7 @@ t(vm.runInContext('UI.cuPrn', c) === 'p2' && !/data-cusel="k1"/.test(vm.runInCon
 vm.runInContext("UI.cuPrn=''", c);
 // PRINTER-WISE TOTAL (1 Dec): per printer, under the filters, view only
 h = vm.runInContext('cuHtml()', c); t(/data-curep="1"/.test(h) && !/Printer-wise total to send/.test(h), 'the Printer-wise total button, report off by default');
-c.listeners.click({ target: { closest: s => (s === '[data-curep]' ? { getAttribute: () => '1' } : null) } });
+c.listeners.click({ target: { closest: s => (/data-curep/.test(s) ? { getAttribute: k => (k === 'data-curep' ? '1' : null) } : null) } });
 h = vm.runInContext('cuHtml()', c);
 t(/Printer-wise total to send/.test(h) && /Pick a printer in the filter above/.test(h) && !/<th class="tl">Size<\/th>/.test(h), 'no printer picked: the report asks for one');
 vm.runInContext("UI.cuPrn='p1'", c); h = vm.runInContext('cuHtml()', c);
@@ -80,4 +80,23 @@ vm.runInContext("UI.cuPrn=''; UI.cuFrom=''; UI.cuRep=false", c);
   vm.runInContext("UI.cuSel={k1:true,k2:true}", mx); vm.runInContext('cuMake()', mx);
   t(mx.calls.alerts.length === 1 && /separately/.test(mx.calls.alerts[0]) && mx.calls.review === 0, 'cut pieces and running cloth ticked together: told to send them separately');
 t(/Loading the custom orders/.test(vm.runInContext('cuHtml()', mk([], false))), 'loading state');
+// PENDING CHALLAN · HISTORY (1 Dec): the list is what still needs a challan; History lists the challans made for board orders
+{ const hc = mk(rows, true);
+  hc.FLOW = { ch: {
+    'RFD-1': { no: 'RFD-1', date: '2026-11-29', vendor: { code: 'p1', name: 'RBP-Bagru' }, lines: [{ key: 'SHP-7__S1', sku: 'S1', fabric: 'Sheeting 62', pcs: 2, print: { kind: 'sku' } }, { key: 'AMZ-1__S9', sku: 'S9', metres: 5 }], receipts: { r1: { items: { 'SHP-7__S1': 2 } } } },
+    'RFD-2': { no: 'RFD-2', date: '2026-11-30', vendor: { code: 'p2', name: 'Bhavya' }, lines: [{ key: 'ONL-3__S2', sku: 'S2', fabric: 'Percale', metres: 3 }] },
+    'RFD-3': { no: 'RFD-3', date: '2026-11-30', cancelled: { why: 'x' }, vendor: { code: 'p1' }, lines: [{ key: 'SHP-8__S3', pcs: 1, print: { kind: 'sku' } }] } } };
+  hc.flowChUnit = l => (l && l.print && l.print.kind === 'sku' ? 'pcs' : 'm'); hc.flowChSent = l => (hc.flowChUnit(l) === 'pcs' ? +l.pcs || 0 : +l.metres || 0);
+  hc.flowChRecv = c => { const o = {}; Object.values(c.receipts || {}).forEach(rc => Object.entries(rc.items || {}).forEach(([k, v]) => { o[k] = (o[k] || 0) + v; })); return o; };
+  hc.flowChMoved = () => false;
+  let hh = vm.runInContext('cuHtml()', hc);
+  t(/data-cutab="pend"[^>]*>Pending challan <span class="n">3<\/span>/.test(hh) && /data-cutab="hist"[^>]*>History · challans made <span class="n">2<\/span>/.test(hh) && /data-cusel="k1"/.test(hh), 'the Pending challan tab is the list (3 lines); History counts 2 challan lines (Amazon and cancelled left out)');
+  hc.listeners.click({ target: { closest: s => (/data-cutab/.test(s) ? { getAttribute: k => (k === 'data-cutab' ? 'hist' : null) } : null) } });
+  hh = vm.runInContext('cuHtml()', hc);
+  t(/data-cuprint="RFD-2"/.test(hh) && /data-cuprint="RFD-1"/.test(hh) && !/RFD-3/.test(hh) && !/AMZ-1/.test(hh) && !/data-cusel=/.test(hh), 'History shows the made challans (newest first), no ticks, no cancelled challan, no Amazon line');
+  t(hh.indexOf('RFD-2') < hh.indexOf('RFD-1') && /back in full/.test(hh) && /with the printer/.test(hh), 'newest first; RFD-1 back in full, RFD-2 still with the printer');
+  vm.runInContext("UI.cuPrn='p2'", hc); hh = vm.runInContext('cuHtml()', hc);
+  t(/RFD-2/.test(hh) && !/data-cuprint="RFD-1"/.test(hh), 'the printer filter works on History');
+  vm.runInContext("UI.cuPrn=''; UI.cuTo='2026-11-29'", hc); hh = vm.runInContext('cuHtml()', hc);
+  t(/data-cuprint="RFD-1"/.test(hh) && !/data-cuprint="RFD-2"/.test(hh), 'the date range works on the challan date'); }
 console.log(ok + ' passed, 0 failed'); })().catch(e => { console.error(e); process.exit(1); });
