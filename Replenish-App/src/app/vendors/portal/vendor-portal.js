@@ -110,6 +110,9 @@ function vendTabRule(isVendor) {
   return asked ? 'ask' : 'no';
 }
 
+/* OFF THE PRINTER'S PORTAL, NOT OFF THE BOOKS (Ravi, 30 Nov: "sirf printer portal se delete karne the, apne order console se nahi"). A vendor order
+ * marked portalHidden stays everywhere in the office (Order Console, PPC, boards, challans) and is only left out of the printer's own list. */
+const vpPortalRows = rows => (rows || []).filter(o => !(o && o.portalHidden === true));
 async function ensureVp() {
   if (typeof flowVpBar === 'function') flowVpBar();   // Production flow (preview only): view as a printer
   if (VP.rows === null) {
@@ -153,7 +156,7 @@ async function ensureVp() {
       VP.code = code;
       VP.name = name;
       // Only this vendor's branch is ever asked for. Reading the node would hand over every vendor.
-      VP.rows = code ? ptList(await ptGet('pt_vendorOrders/' + code)) : [];
+      VP.rows = code ? vpPortalRows(ptList(await ptGet('pt_vendorOrders/' + code))) : [];
       if (typeof flowVpAfterLoad === 'function') { await flowVpAfterLoad(); code = VP.code; }   // Production flow (preview only)
       /* WHAT THIS PRINTER HAS SAID IS ON THEIR FLOOR. Their branch and nobody else's, for the same
        * reason. A failed read leaves the boxes empty and the requirement at its full size, which is
@@ -192,7 +195,7 @@ function vpLiveWatch(code) {
     if (VP_LIVE.code !== code) return;
     VP_LIVE.off = m.onValue(m.ref(db, 'pt_vendorOrders/' + code), sn => {
       if (VP.code !== code || VP.busy) return;
-      VP.rows = ptList(sn.val()); VP.at = ptStamp(); vpLiveDraw();
+      VP.rows = vpPortalRows(ptList(sn.val())); VP.at = ptStamp(); vpLiveDraw();
     }, e => console.warn('[vendor portal] live updates off:', e && e.message));
   }).catch(e => console.warn('[vendor portal] live updates off:', e && e.message));
 }

@@ -102,6 +102,10 @@ const K = 'AMZ-1__S1';
     ok('an Amazon order dated today stays with PPC', b(L({ orderDate: '2026-10-28' })) === 'ppc');
     ok('an order date written year-day-month (2026-28-10) is read as 28 Oct', A.flowBoardOwns(shp({ orderDate: '2026-28-10' })) === true && A.flowBoardOwns(shp({ orderDate: '2026-19-10' })) === false);
     ok('a test order is never the board', A.flowBoardOwns(shp({ __t: { given: 0 } })) === false);
+    /* 30 Nov: the shipping team's two pending sheets — older Shopify orders the board owns by name */
+    ok('an older Shopify order on the pending sheets is the board\'s (SHP-RBP6729, SHP-7869)', A.flowBoardOwns(shp({ orderNo: 'SHP-RBP6729', orderDate: '2026-10-07' })) === true
+      && A.flowBoardOwns(shp({ orderNo: 'shp-7869 ', orderDate: '2026-10-16' })) === true && b(shp({ orderNo: 'SHP-RBP6478', orderDate: '2026-10-03', openIso: '2026-10-19' })) === 'board');
+    ok('…another older Shopify order still stays with PPC', A.flowBoardOwns(shp({ orderNo: 'SHP-7870', orderDate: '2026-10-16' })) === false);
   }
   /* 27 Oct: issued from the Job Work Register before PPC planned it — PPC must show it, and plan only the rest. */
   {

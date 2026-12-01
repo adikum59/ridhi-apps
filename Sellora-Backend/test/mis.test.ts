@@ -1,0 +1,143 @@
+/* The hourly MIS run, with Amazon and Shopify faked: every parser, the report ask → collect cycle, pacing, privacy. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
+import { FakeDb, fakeFetch, json, env } from './fakes.ts';
+import { runMis } from '../src/mis.ts';
+import * as sp from '../src/spapi.ts';
+import * as sx from '../src/shopextra.ts';
+import { ptDay } from '../src/time.ts';
+
+const NOW = Date.parse('2026-11-30T18:00:00Z');
+
+const TRAFFIC = { salesAndTrafficByDate: [{ date: '2026-11-29', salesByDate: { unitsOrdered: 30, orderedProductSales: { amount: 900 } }, trafficByDate: { sessions: 300, pageViews: 450, buyBoxPercentage: 97.5, unitSessionPercentage: 10 } }],
+  salesAndTrafficByAsin: [
+    { parentAsin: 'P1', childAsin: 'A1', salesByAsin: { unitsOrdered: 20, orderedProductSales: { amount: 600 } }, trafficByAsin: { sessions: 200, pageViews: 300, buyBoxPercentage: 99, unitSessionPercentage: 10 } },
+    { parentAsin: 'P2', childAsin: 'A2', salesByAsin: { unitsOrdered: 10, orderedProductSales: { amount: 300 } }, trafficByAsin: { sessions: 100, pageViews: 150, buyBoxPercentage: 95, unitSessionPercentage: 10 } }] };
+const RETURNS = 'return-date\torder-id\tsku\tasin\tfnsku\tproduct-name\tquantity\tfulfillment-center-id\tdetailed-disposition\treason\tstatus\tlicense-plate-number\tcustomer-comments\n' +
+  '2026-11-28T10:00:00+00:00\t111-SECRET-ORDER\tSKU1\tA1\tX\tQueen sheet set\t2\tFC1\tSELLABLE\tNOT_AS_DESCRIBED\tUnit returned\tLPN\tI hated the colour, my name is Jane\n' +
+  '2026-11-29T10:00:00+00:00\t112-SECRET-ORDER\tSKU2\tA2\tY\tPillow pair\t1\tFC1\tDAMAGED\tDEFECTIVE\tUnit returned\tLPN\t\n';
+const HEALTH = { performanceMetrics: [{ accountHealthRating: { ahrScore: 230, ahrStatus: 'GOOD' }, orderDefectRate: { afn: { rate: 0.003 } }, lateShipmentRate: { rate: 0.011 },
+  preFulfillmentCancellationRate: { rate: 0.004 }, listingPolicyViolations: { defectsCount: 2 } }] };
+const AGED = 'sku\tasin\tproduct-name\tavailable\tinv-age-0-to-90-days\tinv-age-91-to-180-days\tinv-age-181-to-270-days\tinv-age-271-to-365-days\tinv-age-365-plus-days\testimated-storage-cost-next-month\tdays-of-supply\n' +
+  'SKU1\tA1\tQueen sheet set\t100\t60\t20\t10\t5\t5\t12.5\t40\n';
+const STRANDED = 'sku\tasin\tproduct-name\tstatus-primary\tfulfillable-qty\tunfulfillable-qty\tyour-price\nSKU9\tA9\tOld quilt\tNo listing\t4\t1\t20\n';
+
+function routes(opts: { reportsReady?: boolean; noReadReports?: boolean } = {}) {
+  return [
+    (u: URL) => u.hostname === 'api.amazon.com' ? json({ access_token: 'tok', expires_in: 3600 }) : null,
+    (u: URL) => u.pathname === '/fba/inventory/v1/summaries' ? json({ payload: { inventorySummaries: [
+      { sellerSku: 'SKU1', asin: 'A1', productName: 'Queen sheet set', totalQuantity: 130, inventoryDetails: { fulfillableQuantity: 100, inboundWorkingQuantity: 10, inboundShippedQuantity: 5, inboundReceivingQuantity: 5, reservedQuantity: { totalReservedQuantity: 8 }, unfulfillableQuantity: { totalUnfulfillableQuantity: 2 } } }] } }) : null,
+    (u: URL, i: RequestInit) => u.pathname === '/reports/2021-06-30/reports' && i.method === 'POST' ? json({ reportId: 'R-' + JSON.parse(String(i.body)).reportType }) : null,
+    (u: URL) => u.pathname.startsWith('/reports/2021-06-30/reports/') ? json({ processingStatus: opts.reportsReady ? 'DONE' : 'IN_PROGRESS', reportDocumentId: 'D-' + u.pathname.split('/').pop() }) : null,
+    (u: URL) => u.pathname.startsWith('/reports/2021-06-30/documents/') ? json({ url: 'https://dl.example/' + u.pathname.split('/').pop(), compressionAlgorithm: 'GZIP' }) : null,
+    (u: URL) => {
+      if (u.hostname !== 'dl.example') return null;
+      const t = u.pathname.includes('SALES_AND_TRAFFIC') ? JSON.stringify(TRAFFIC) : u.pathname.includes('RETURNS') ? RETURNS : u.pathname.includes('PERFORMANCE') ? JSON.stringify(HEALTH)
+        : u.pathname.includes('PLANNING') ? AGED : STRANDED;
+      return new Response(gzipSync(Buffer.from(t)), { status: 200 });
+    },
+    (u: URL) => u.pathname === '/fba/inbound/v0/shipments' ? json({ payload: { ShipmentData: [{ ShipmentId: 'FBA1', ShipmentName: 'Nov restock', ShipmentStatus: 'IN_TRANSIT', DestinationFulfillmentCenterId: 'ONT8' }] } }) : null,
+    (u: URL) => u.pathname === '/finances/v0/financialEvents' ? json({ payload: { FinancialEvents: {
+      ShipmentEventList: [{ PostedDate: '2026-11-29T12:00:00Z', ShipmentItemList: [{ ItemChargeList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyAmount: 50 } }], ItemFeeList: [{ FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyAmount: -6.5 } }, { FeeType: 'Commission', FeeAmount: { CurrencyAmount: -7.5 } }] }] }],
+      RefundEventList: [{ PostedDate: '2026-11-29T15:00:00Z', ShipmentItemAdjustmentList: [{ QuantityShipped: 1, ItemChargeAdjustmentList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyAmount: -25 } }] }] }] } } }) : null,
+    (u: URL) => u.pathname.startsWith('/catalog/2022-04-01/items/') ? json({ salesRanks: [{ classificationRanks: [{ rank: 1234, title: 'Sheet Sets' }] }], summaries: [{ itemName: 'Queen sheet set' }] }) : null,
+    (u: URL, i: RequestInit) => {
+      if (!u.pathname.endsWith('/graphql.json')) return null;
+      const q = String(JSON.parse(String(i.body)).query);
+      if (q.includes('shopifyqlQuery')) return opts.noReadReports ? json({ errors: [{ message: 'Access denied for shopifyqlQuery field. Required access: `read_reports`' }] })
+        : json({ data: { shopifyqlQuery: { tableData: { columns: [{ name: 'day' }, { name: 'sessions' }, { name: 'conversion_rate' }], rowData: [['2026-11-29', 500, 0.032]] }, parseErrors: [] } } });
+      return json({ data: { orders: { pageInfo: { hasNextPage: false }, nodes: [
+        { createdAt: '2026-11-29T18:00:00Z', test: false, displayFulfillmentStatus: 'FULFILLED', totalPriceSet: { shopMoney: { amount: '100' } }, customer: { createdAt: '2026-11-29T17:59:00Z', numberOfOrders: 1, email: 'never@kept.com' }, refunds: [] },
+        { createdAt: '2026-11-29T19:00:00Z', test: false, displayFulfillmentStatus: 'UNFULFILLED', totalPriceSet: { shopMoney: { amount: '80' } }, customer: { createdAt: '2025-01-01T00:00:00Z', numberOfOrders: 5 },
+          refunds: [{ createdAt: '2026-11-30T10:00:00Z', note: 'too small', refundLineItems: { nodes: [{ quantity: 1, subtotalSet: { shopMoney: { amount: '40' } }, lineItem: { title: 'Throw blanket', sku: 'T1' } }] } }] },
+        { createdAt: '2026-11-25T10:00:00Z', test: false, displayFulfillmentStatus: 'UNFULFILLED', totalPriceSet: { shopMoney: { amount: '60' } }, customer: null, refunds: [] },
+        { createdAt: '2026-11-29T10:00:00Z', test: true, displayFulfillmentStatus: 'UNFULFILLED', totalPriceSet: { shopMoney: { amount: '999' } }, customer: null, refunds: [] }] } } });
+    },
+    (u: URL) => u.pathname.endsWith('/checkouts.json') ? json({ checkouts: [{ created_at: '2026-11-29T20:00:00Z', total_price: '55.5', completed_at: null, email: 'never@kept.com' }, { created_at: '2026-11-29T21:00:00Z', total_price: '10', completed_at: '2026-11-29T21:05:00Z' }] }) : null,
+  ];
+}
+
+test('first hour: inventory, inbound, fees and Shopify written; reports asked for, not yet collected', async () => {
+  const db = new FakeDb(), f = fakeFetch(routes());
+  try {
+    const out = await runMis(db as any, env, NOW);
+    const bad = out.filter(r => !r.ok);
+    assert.deepEqual(bad.map(r => r.job + ':' + r.brand + ' ' + r.error), []);
+    const inv = db.rows('mis_snapshot').find(r => r.kind === 'inventory' && r.brand === 'SP');
+    assert.equal(inv.data.totals.fulfillable, 100);
+    assert.equal(inv.data.totals.inbound, 20);
+    const fees = db.rows('mis_snapshot').find(r => r.kind === 'fees' && r.day === '2026-11-29');
+    assert.equal(fees.data.fees, 14);
+    assert.equal(fees.data.refunds, 25);
+    assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'inbound').data.count, 1);
+    // Shopify: test order left out, new vs returning, late order, refunds, checkouts, sessions
+    const cust = db.rows('mis_snapshot').find(r => r.kind === 'shop_customers' && r.day === '2026-11-29');
+    assert.deepEqual([cust.data.orders, cust.data.newC, cust.data.returning], [2, 1, 1]);
+    const ful = db.rows('mis_snapshot').find(r => r.kind === 'shop_fulfil');
+    assert.deepEqual([ful.data.waiting, ful.data.late], [2, 1]);
+    const ref = db.rows('mis_snapshot').find(r => r.kind === 'shop_refunds');
+    assert.equal(ref.data.products[0].name, 'Throw blanket');
+    assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'shop_checkouts').data.count, 1);
+    assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'shop_sessions').data.conversion, 3.2);
+    // reports: five asked per brand
+    assert.equal(f.calls.filter(c => c.url.endsWith('/reports/2021-06-30/reports') && c.method === 'POST').length, 10);
+    // nothing personal kept
+    const all = JSON.stringify(db.rows('mis_snapshot'));
+    assert.ok(!/never@kept|Jane|SECRET-ORDER/.test(all));
+  } finally { f.restore(); }
+});
+
+test('next hour: reports collected and parsed; paced steps do not run again', async () => {
+  const db = new FakeDb();
+  let f = fakeFetch(routes());
+  try { await runMis(db as any, env, NOW); } finally { f.restore(); }
+  f = fakeFetch(routes({ reportsReady: true }));
+  try {
+    const out = await runMis(db as any, env, NOW + 3600000);
+    assert.ok(out.every(r => r.ok), JSON.stringify(out.filter(r => !r.ok)));
+    assert.ok(!out.some(r => r.job === 'mis_inbound' || r.job === 'mis_fees'), 'six-hourly steps wait');
+    const tr = db.rows('mis_snapshot').find(r => r.kind === 'traffic' && r.brand === 'SP');
+    assert.equal(tr.day, '2026-11-29');
+    assert.deepEqual([tr.data.sessions, tr.data.buyBox, tr.data.conversion], [300, 97.5, 10]);
+    const ret = db.rows('mis_snapshot').filter(r => r.kind === 'returns' && r.brand === 'SP');
+    assert.equal(ret.length, 31);
+    assert.equal(ret.find(r => r.day === '2026-11-28').data.reasons.NOT_AS_DESCRIBED, 2);
+    const h = db.rows('mis_snapshot').find(r => r.kind === 'health');
+    assert.deepEqual([h.data.ahrScore, h.data.orderDefectRate, h.data.policyIssues], [230, 0.003, 2]);
+    assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'aged').data.totals.a365, 5);
+    assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'stranded').data.units, 5);
+    assert.deepEqual(db.state['mis_top_asins:SP'].top, ['A1', 'A2']);
+    assert.ok(!/Jane|SECRET-ORDER/.test(JSON.stringify(db.rows('mis_snapshot'))));
+  } finally { f.restore(); }
+});
+
+test('a Shopify token without read_reports: sessions say why, everything else still written', async () => {
+  const db = new FakeDb(), f = fakeFetch(routes({ noReadReports: true }));
+  try {
+    const out = await runMis(db as any, env, NOW);
+    const s = out.find(r => r.job === 'mis_shopify')!;
+    assert.ok(s.ok);
+    assert.match(String((s.details as any).sessions), /read_reports/);
+    assert.ok(db.rows('mis_snapshot').some(r => r.kind === 'shop_customers'));
+  } finally { f.restore(); }
+});
+
+test('Amazon refusing one report only fails that report', async () => {
+  const db = new FakeDb(), base = routes();
+  const f = fakeFetch([(u: URL, i: RequestInit) => u.pathname === '/reports/2021-06-30/reports' && i.method === 'POST' && String(i.body).includes('PERFORMANCE')
+    ? json({ errors: [{ code: 'Unauthorized', message: 'Access to requested resource is denied.' }] }, 403) : null, ...base]);
+  try {
+    const out = await runMis(db as any, env, NOW);
+    const r = out.find(x => x.job === 'mis_reports' && x.brand === 'SP')!;
+    assert.ok(r.ok);
+    assert.match(JSON.stringify(r.details), /health: .*403/);
+  } finally { f.restore(); }
+});
+
+test('parsers on their own', () => {
+  assert.equal(sp.parseTraffic(JSON.stringify(TRAFFIC)).asins[0].asin, 'A1');
+  assert.equal(sp.foldInventory([]).totals.skus, 0);
+  assert.equal(sx.foldFulfilment([], NOW).waiting, 0);
+  assert.equal(ptDay(NOW), '2026-11-30');
+});

@@ -61,7 +61,16 @@ function flowBoardDay(r) {
   if (mo > 12 && d <= 12) { const t = mo; mo = d; d = t; }          // a few order dates are written year-day-month
   return m[1] + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
 }
-const flowBoardOwns = r => !!(r && !r.__t && /^SHP-/i.test(String(r.orderNo || '')) && flowBoardDay(r) >= FLOW_BOARD_FROM);
+/* OLDER ORDERS THE SHIPPING TEAM STILL NEEDS (Ravi, 30 Nov: two pending sheets, "ridhi pending september 2026" and "pending cpc all" —
+ * "inko bhi shp board par lao"). These Shopify orders are dated before FLOW_BOARD_FROM but are the real pendency, so the board owns them too:
+ * they show on it and, while unplanned, are planned there. A line already planned in PPC keeps its plan and simply moves on the board. */
+const FLOW_BOARD_EXTRA = new Set(['SHP-5355', 'SHP-5538', 'SHP-6951', 'SHP-7000', 'SHP-7306', 'SHP-7359', 'SHP-7411', 'SHP-7436', 'SHP-7465', 'SHP-7568',
+  'SHP-7586', 'SHP-7589', 'SHP-7761', 'SHP-7787', 'SHP-7822', 'SHP-7869', 'SHP-7904', 'SHP-7935', 'SHP-7961', 'SHP-7971', 'SHP-7990', 'SHP-8011',
+  'SHP-8016', 'SHP-8018', 'SHP-8055', 'SHP-8101', 'SHP-8105', 'SHP-8123', 'SHP-RBP6478', 'SHP-RBP6556', 'SHP-RBP6613', 'SHP-RBP6685', 'SHP-RBP6688',
+  'SHP-RBP6701', 'SHP-RBP6729', 'SHP-RBP6733', 'SHP-RBP6897', 'SHP-RBP6952', 'SHP-RBP7048', 'SHP-RBP7118', 'SHP-RBP7253', 'SHP-RBP7269',
+  'SHP-RBP7408', 'SHP-RBP7430', 'SHP-RBP7447', 'SHP-RBP7528', 'SHP-RBP7574', 'SHP-RBP7584', 'SHP-RBP7677', 'SHP-RBP7728', 'SHP-RBP7772', 'SHP-RBP7788']);
+const flowBoardOwns = r => !!(r && !r.__t && /^SHP-/i.test(String(r.orderNo || ''))
+  && (flowBoardDay(r) >= FLOW_BOARD_FROM || FLOW_BOARD_EXTRA.has(String(r.orderNo || '').trim().toUpperCase())));
 const FLOW_MTO_LIVE = (() => { try { return localStorage.getItem('flowMto') !== '0'; } catch (e) { return true; } })();
 /** A real line put on the book from FLOW_MTO_FROM on. With FLOW_REAL every such line is new (15 Oct: the open orders were
  * deleted and uploaded again, many with an order date from before flowFrom() — the day they came onto the book is what

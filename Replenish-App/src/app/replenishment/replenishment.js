@@ -396,16 +396,33 @@ loadLead();
     renderRepl();                      // lanes are recomputed each render, so no cache to clear
   });
 });
+// Year-on-year growth per brand (1 Dec) — remembered per browser; the forecast cache is keyed on it (revenue-target.js fcSig).
+['CPC', 'SP'].forEach(k => {
+  const el = $('rGrow' + k); if (!el) return;
+  el.value = GROWTH[k];
+  el.addEventListener('change', () => {
+    const n = Math.round(Number(el.value));
+    if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n;
+    el.value = GROWTH[k];
+    try { localStorage.setItem('repl_growth', JSON.stringify(GROWTH)); } catch (e) {}
+    renderRepl();
+  });
+});
 // Forecast horizon — remembered per browser so it survives a reload.
 try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value = h; } catch (e) {}
 // Season on the Proj columns (22 Nov) — remembered per browser. Declared HERE: this file runs before core/multi-select-filter.js.
 /* WHICH PROJECTION TO LOOK AT (Ravi, 25 Nov: "hath se dale hue projection me 1 option de do — jo hath se add kiya h usko dekhna chahta hu ya nahi, ya only
  * season ke according, ya flat"). One select, four views: '1' typed by hand else season (as before), '0' typed by hand else flat, 's' season only, 'f' flat
  * only. FC_HAND off = the typed numbers are NOT used (they stay saved, nothing is deleted); every screen that reads the forecast follows. */
-var FC_SEASON = true, FC_HAND = true;
-const fcViewSet = v => { FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f'; };
-const fcViewOf = () => (FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
-try { fcViewSet(localStorage.getItem('repl_season') || '1'); } catch (e) { /* default: typed by hand, else season */ }
+/* 'a' (30 Nov): article × colour season, hand-typed hidden (core/multi-select-filter.js acProj). */
+var FC_SEASON = true, FC_HAND = true, FC_ARTCOL = false;
+const fcViewSet = v => { FC_ARTCOL = v === 'a'; FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f' && v !== 'a'; };
+const fcViewOf = () => (FC_ARTCOL ? 'a' : FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
+/* ARTICLE × COLOUR IS THE DEFAULT (Ravi, 30 Nov: "live kar do default bana kar"): every browser moves to it once (repl_season_ac), after that its own pick is kept. */
+try {
+  if (localStorage.getItem('repl_season_ac') !== '1') { localStorage.setItem('repl_season', 'a'); localStorage.setItem('repl_season_ac', '1'); }
+  fcViewSet(localStorage.getItem('repl_season') || 'a');
+} catch (e) { fcViewSet('a'); /* no storage: the default */ }
 $('rSeason').value = fcViewOf();
 $('rSeason').addEventListener('change', () => {
   fcViewSet($('rSeason').value);

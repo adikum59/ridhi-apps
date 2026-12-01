@@ -3224,6 +3224,10 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
             <label title="Days from leaving India to sellable at FBA, by air">air<input id="rLeadAir" type="number" min="0" max="365"></label>
             <label title="Days from leaving India to sellable at FBA, by sea">sea<input id="rLeadSea" type="number" min="0" max="365"></label>
           </span>
+          <span class="leadgrp" title="Year-on-year growth, % a year, added month by month on the article × colour projection (from the month the Avg/day was sold in). Last 3 months on Amazon: CPC +61%, Ridhi +55%. Remembered in this browser.">Growth&nbsp;%/yr
+            <label title="CPC: growth a year, in %">CPC<input id="rGrowCPC" type="number" min="-90" max="500" step="5"></label>
+            <label title="Ridhi: growth a year, in %">Ridhi<input id="rGrowSP" type="number" min="-90" max="500" step="5"></label>
+          </span>
           <select id="rHorizon" style="flex:0 0 165px" title="How many months of forecast columns to show, starting with the current month">
             <option value="1">Forecast 1 month</option>
             <option value="2">Forecast 2 months</option>
@@ -3243,6 +3247,7 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
             <option value="0">Proj: typed by hand, else flat</option>
             <option value="s">Proj: season only (hand-typed hidden)</option>
             <option value="f">Proj: flat only (hand-typed hidden)</option>
+            <option value="a">Proj: article × colour season (hand-typed hidden)</option>
           </select>
           <select id="rSupply" style="flex:0 0 190px" title="Show, inside every forecast month, where that month's shortfall comes from: India stock, a batch already in production, or fresh production. Adds three columns per month.">
             <option value="1" selected>Supply columns: on</option>
@@ -6396,10 +6401,18 @@ let FBA_STOCK = {};   // sku↑ → Total Stock + AWD Available + AWD Transit, b
 // disp = days to actually get ready goods OUT of India (booking, pickup, gate-in). It applies once the
 // goods exist — whether that is India stock on hand today or a production run finishing later.
 let LEAD = { prod: 45, disp: 3, air: 15, sea: 80 };
+/* YEAR-ON-YEAR GROWTH ON THE PROJECTION (Ravi, 1 Dec: "year on year ki growth bhi consider karni padegi"; he chose the last three months' real growth,
+ * Sep–Nov 2026 vs 2025 on Amazon: CPC +61%, Ridhi +55%). Per brand, in % a year; the article × colour projection grows by it month by month from the
+ * month its Avg/day was sold in (acProj). Editable beside the lead days, remembered per browser like them. */
+let GROWTH = { CPC: 60, SP: 55 };
 function loadLead() {
   try {
     const s = JSON.parse(localStorage.getItem('repl_lead') || 'null');
     if (s) ['prod', 'disp', 'air', 'sea'].forEach(k => { const n = Number(s[k]); if (isFinite(n) && n >= 0) LEAD[k] = n; });
+  } catch (e) {}
+  try {
+    const g = JSON.parse(localStorage.getItem('repl_growth') || 'null');
+    if (g) ['CPC', 'SP'].forEach(k => { const n = Number(g[k]); if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n; });
   } catch (e) {}
 }
 
@@ -8454,16 +8467,33 @@ loadLead();
     renderRepl();                      // lanes are recomputed each render, so no cache to clear
   });
 });
+// Year-on-year growth per brand (1 Dec) — remembered per browser; the forecast cache is keyed on it (revenue-target.js fcSig).
+['CPC', 'SP'].forEach(k => {
+  const el = $('rGrow' + k); if (!el) return;
+  el.value = GROWTH[k];
+  el.addEventListener('change', () => {
+    const n = Math.round(Number(el.value));
+    if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n;
+    el.value = GROWTH[k];
+    try { localStorage.setItem('repl_growth', JSON.stringify(GROWTH)); } catch (e) {}
+    renderRepl();
+  });
+});
 // Forecast horizon — remembered per browser so it survives a reload.
 try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value = h; } catch (e) {}
 // Season on the Proj columns (22 Nov) — remembered per browser. Declared HERE: this file runs before core/multi-select-filter.js.
 /* WHICH PROJECTION TO LOOK AT (Ravi, 25 Nov: "hath se dale hue projection me 1 option de do — jo hath se add kiya h usko dekhna chahta hu ya nahi, ya only
  * season ke according, ya flat"). One select, four views: '1' typed by hand else season (as before), '0' typed by hand else flat, 's' season only, 'f' flat
  * only. FC_HAND off = the typed numbers are NOT used (they stay saved, nothing is deleted); every screen that reads the forecast follows. */
-var FC_SEASON = true, FC_HAND = true;
-const fcViewSet = v => { FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f'; };
-const fcViewOf = () => (FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
-try { fcViewSet(localStorage.getItem('repl_season') || '1'); } catch (e) { /* default: typed by hand, else season */ }
+/* 'a' (30 Nov): article × colour season, hand-typed hidden (core/multi-select-filter.js acProj). */
+var FC_SEASON = true, FC_HAND = true, FC_ARTCOL = false;
+const fcViewSet = v => { FC_ARTCOL = v === 'a'; FC_SEASON = v !== '0' && v !== 'f'; FC_HAND = v !== 's' && v !== 'f' && v !== 'a'; };
+const fcViewOf = () => (FC_ARTCOL ? 'a' : FC_HAND ? (FC_SEASON ? '1' : '0') : (FC_SEASON ? 's' : 'f'));
+/* ARTICLE × COLOUR IS THE DEFAULT (Ravi, 30 Nov: "live kar do default bana kar"): every browser moves to it once (repl_season_ac), after that its own pick is kept. */
+try {
+  if (localStorage.getItem('repl_season_ac') !== '1') { localStorage.setItem('repl_season', 'a'); localStorage.setItem('repl_season_ac', '1'); }
+  fcViewSet(localStorage.getItem('repl_season') || 'a');
+} catch (e) { fcViewSet('a'); /* no storage: the default */ }
 $('rSeason').value = fcViewOf();
 $('rSeason').addEventListener('change', () => {
   fcViewSet($('rSeason').value);
@@ -9009,8 +9039,99 @@ function fcSeasonOf(r, p, i, base) {
   const dimLy = new Date(p.y - 1, p.m + 1, 0).getDate(), raw = (ly / dimLy) / base.perDay;
   return { f: Math.round(Math.min(FC_SEASON_MAX, Math.max(FC_SEASON_MIN, raw)) * 100) / 100, raw, ly, dimLy, base };
 }
+/* ARTICLE × COLOUR SEASON (Ravi, 30 Nov: "if the sales of Apatite blue is higher in a specific month then the consideration is to be given for all
+ * the products of that color … if the sales of tablecloth is increasing in a specific month, the entire table cloth category will be increased";
+ * square and rectangular tablecloth are ONE category, ruffle and plain pillow cover too). The view 'a' of the Proj select.
+ *   month factor = article family's month ÷ its year average  ×  colour's month ÷ its year average, over the brand's own month ÷ year
+ *                  (the colour's lift above the brand, so the brand's season is not counted twice); the twelve are scaled so the year averages ×1.
+ *   Only SKUs that sold in at least 11 of last year's 12 months make the indices (a SKU launched mid-year would look like a season).
+ *   A thin family or colour is pulled toward ×1 (weight = its year ÷ (its year + 300 units)); each factor is kept to ×0.4–×2.5.
+ *   Proj = today's Avg/day with the season of the last three months taken out (acBaseOf) × days × the month factor.
+ *   NEW (under 12 units in the last 12 months): base = 70% its own pace + 30% the median Avg/day of the same family + colour (else family);
+ *   no own sales = nothing projected. Discontinued = 0, as everywhere. */
+const AC_SHRINK = 300, AC_MIN = 0.4, AC_MAX = 2.5, AC_FULL_MONTHS = 11;
+const AC_FAMILIES = [['tablecloth', 'Tablecloth'], ['table cloth', 'Tablecloth'], ['pillow cover', 'Pillow Cover'], ['pipping pillow', 'Pillow Cover'], ['sham', 'Pillow Cover'],
+  ['cushion cover', 'Pillow Cover'], ['pillow insert', 'Pillow Insert'], ['napkin', 'Napkin'], ['placemat', 'Placemat'], ['place mat', 'Placemat'], ['runner', 'Table Runner'],
+  ['tissue box', 'Tissue Box Cover'], ['quilt', 'Quilt'], ['curtain', 'Curtain'], ['tree skirt', 'Tree Skirt'], ['lampshade', 'Lampshade'], ['lamp shade', 'Lampshade'],
+  ['towel', 'Towel'], ['seat pad', 'Seat Pad'], ['apron', 'Apron'], ['stocking', 'Christmas Stocking'], ['coaster', 'Coaster']];
+function acFamily(r) {
+  const m = typeof mdbOf === 'function' ? mdbOf(r.sku) : null;
+  const hay = [m && (m.articleType || m.article_type), m && m.subtype, r.subcat].filter(Boolean).join(' ').toLowerCase();
+  const hit = AC_FAMILIES.find(([k]) => hay.indexOf(k) >= 0);
+  return hit ? hit[1] : '';          // '' = no family known: only the colour and the brand count
+}
+const acCol = r => String(r.color || '').trim().toLowerCase();
+let AC = { a: null, b: null, idx: null };
+function acIndex() {
+  const a = REPL.SP && REPL.SP.rows, b = REPL.CPC && REPL.CPC.rows;
+  if (AC.idx && AC.a === a && AC.b === b) return AC.idx;
+  const add = (map, k, lym) => { const t = map.get(k) || new Array(12).fill(0); for (let i = 0; i < 12; i++) t[i] += Number(lym[i]) || 0; map.set(k, t); };
+  const brandOf = new Map(), O = new Map(), F = new Map(), K = new Map(), peers = new Map();
+  [['SP', a], ['CPC', b]].forEach(([br, rows]) => (rows || []).forEach(r => {
+    if (!r || !r.sku) return;
+    brandOf.set(String(r.sku).trim().toUpperCase(), br);
+    const fam = acFamily(r), col = acCol(r), lym = Array.isArray(r.lym) ? r.lym : null;
+    if (lym && lym.filter(v => Number(v) > 0).length >= AC_FULL_MONTHS) { add(O, br, lym); if (fam) add(F, br + '|' + fam, lym); if (col) add(K, br + '|' + col, lym); }
+    if (!isStopped(r) && (r.avgSale || 0) > 0) [br + '|' + fam + '|' + col, br + '|' + fam].forEach(k => { const l = peers.get(k) || []; l.push(r.avgSale); peers.set(k, l); });
+  }));
+  AC = { a, b, idx: { brandOf, O, F, K, peers, comb: new Map() } };
+  return AC.idx;
+}
+/** A month's sales a day over the year's average a day, pulled toward ×1 when the year is thin. m = 0..11 (calendar month). */
+function acIdx(series, m) {
+  if (!series) return 1;
+  const yr = series.reduce((t, v) => t + v, 0); if (!(yr > 0)) return 1;
+  const dim = new Date(2025, m + 1, 0).getDate(), v = (series[m] / dim) / (yr / 365), w = yr / (yr + AC_SHRINK);
+  return 1 + w * (v - 1);
+}
+/** The twelve month factors of a brand + family + colour: { f: [12], art: [12], col: [12] }, the year averaging ×1. */
+function acCombOf(ix, br, fam, col) {
+  const key = br + '|' + fam + '|' + col; let c = ix.comb.get(key); if (c) return c;
+  const O = ix.O.get(br), F = fam ? ix.F.get(br + '|' + fam) : null, K = col ? ix.K.get(br + '|' + col) : null;
+  const art = [], colr = [], raw = [];
+  for (let m = 0; m < 12; m++) {
+    const io = acIdx(O, m); art.push(F ? acIdx(F, m) : io); colr.push(K && io > 0 ? acIdx(K, m) / io : 1);
+    raw.push(Math.min(AC_MAX, Math.max(AC_MIN, art[m] * colr[m])));
+  }
+  const norm = raw.reduce((t, f, m) => t + f * new Date(2025, m + 1, 0).getDate(), 0) / 365 || 1;
+  c = { f: raw.map(f => Math.min(AC_MAX, Math.max(AC_MIN, f / norm))), art, col: colr };
+  ix.comb.set(key, c); return c;
+}
+const acMedian = l => { const s = (l || []).slice().sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
+/** The SKU's base a day (before the month factor), and how it was found. */
+/* THE BASE IS TODAY'S PACE WITH ITS SEASON TAKEN OUT. lym is the last 12 COMPLETE months (mostly this year), so it is not "last year" and
+ * the growth to date is not put on it again: the Avg/day (the same figure every other view uses) is divided by the article × colour factor of
+ * the month it was sold in (today less 15 days) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
+ * gets its own factor back. */
+function acBaseOf(r, ix, c, br, fam, col) {
+  const lym = Array.isArray(r.lym) ? r.lym : [], yr = lym.reduce((t, v) => t + (Number(v) || 0), 0), ads = r.avgSale || 0;
+  if (!(ads > 0)) return { perDay: 0, how: 'no sales pace' };
+  /* THE BASE MONTH IS THE MONTH THE Avg/day WAS SOLD IN (Ravi, 1 Dec: CPC007-04 showed Dec 203 / Jan 248 against his sheet's 149 / 183 — "projection bahut
+   * jyada h"). Avg/day is the last ~30 days, so it is divided by the factor of the month those days sit in (today less 15 days: on 1 Dec, November),
+   * which makes that month ×1.00 as on his sheet. It was the average of the last three months' factors counting the current one, so on 1 Dec the
+   * quiet December (×0.51) pulled the divisor down and every month came out about a third too high. */
+  const bm = new Date(new Date().getTime() - 15 * 864e5).getMonth(), MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const win = (r.avgHist || r.oosYear) ? 1 : (c.f[bm] || 1);
+  const own = ads / win, r2 = n => Math.round(n * 100) / 100;
+  if (yr >= 12) return { perDay: own, how: 'Avg/day ' + r2(ads) + ' ÷ ' + r2(win) + (win === 1 && (r.avgHist || r.oosYear) ? ' (rated on its year)' : ' (the season of ' + MN[bm] + ', the month the Avg/day was sold in)') };
+  /* NEW (under 12 units in the last 12 months): its own pace, steadied by what the same family + colour sells (else the family) */
+  const peer = acMedian(ix.peers.get(br + '|' + fam + '|' + col)) || acMedian(ix.peers.get(br + '|' + fam));
+  const pr = peer ? peer / win : own;
+  return { perDay: 0.7 * own + 0.3 * pr, how: 'new: 70% its Avg/day ' + r2(ads) + ' + 30% the median of the same ' + (fam || 'article') + (col ? ' + colour' : '') + ' ' + r2(peer) + ', ÷ ' + r2(win) + ' (the season of ' + MN[bm] + ')' };
+}
+function acProj(r, p) {
+  const ix = acIndex(), br = ix.brandOf.get(String(r.sku || '').trim().toUpperCase()) || 'SP', fam = acFamily(r), col = acCol(r);
+  const c = acCombOf(ix, br, fam, col), b = acBaseOf(r, ix, c, br, fam, col), m = p.m;
+  /* YEAR-ON-YEAR GROWTH (Ravi, 1 Dec): the base is the pace of the month the Avg/day was sold in, so the growth to date is in it already; what is added is
+   * the growth still to come — (1 + g)^(months ahead of that month / 12): one month on about 1/12 of it, a year on all of it. Per brand (GROWTH, setup.js). */
+  const bd = new Date(new Date().getTime() - 15 * 864e5), ahead = Math.max(0, ((p.y != null ? p.y : bd.getFullYear()) * 12 + m) - (bd.getFullYear() * 12 + bd.getMonth()));
+  const g = typeof GROWTH !== 'undefined' && GROWTH ? (Number(GROWTH[br === 'CPC' ? 'CPC' : 'SP']) || 0) : 0, gf = Math.pow(1 + g / 100, ahead / 12);
+  return { q: Math.round(b.perDay * p.days * c.f[m] * gf), f: Math.round(c.f[m] * 100) / 100, art: Math.round(c.art[m] * 100) / 100, col: Math.round(c.col[m] * 100) / 100,
+    perDay: Math.round(b.perDay * 100) / 100, how: b.how, fam: fam || 'no article family', colour: col || 'no colour', g, gf: Math.round(gf * 100) / 100, ahead };
+}
 /* the hover line of a calculated Proj cell */
 function fcSeasonTip(r, f, p) {
+  if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1)${f.ac.g ? ` × growth ${f.ac.gf.toFixed(2)} (${f.ac.g}% a year, ${f.ac.ahead} month${f.ac.ahead === 1 ? '' : 's'} ahead)` : ''}. Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
   if (f.nl) return `${nf(f.auto)} = new launch: ${f.nl.how}, ${p.label.slice(0, 3)} last year${p.partial ? ' (for the ' + p.days + ' days left)' : ''}. Its own Avg/day gives ${nf(f.flat)}. `;
   const s = f.sea, ads = Math.round((isStopped(r) ? 0 : (r.avgSale || 0)) * 100) / 100;
   if (!s) return FC_SEASON ? `${nf(f.auto)} = ${ads} a day × ${p.days} days (no season: not enough sales history for ${p.label.slice(0, 3)} last year). ` : '';
@@ -9040,11 +9161,12 @@ function replForecast(r, plan) {
     // A manual Proj wins over the calculated one — and because Excess and every later month are
     // carried from it, one override re-flows the whole rest of the forecast for that SKU.
     const ovr = FC_HAND ? projOvrOf(r.sku, p.key) : null;   // "hand-typed hidden" (25 Nov): the typed number is not used
-    const sea = ads ? fcSeasonOf(r, p, i, sBase) : null, flat = Math.round(ads * p.days);
-    const own = sea ? Math.round(ads * p.days * sea.f) : flat;
+    const ac = typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL && !isStopped(r) ? acProj(r, p) : null;
+    const sea = ads && !ac ? fcSeasonOf(r, p, i, sBase) : null, flat = Math.round(ads * p.days);
+    const own = ac ? ac.q : (sea ? Math.round(ads * p.days * sea.f) : flat);
     /* A NEW SKU (replenishment/colour-trend.js nlAutoOf): what the same article + size + colour family sold in this month last
-     * year, unless its own Avg/day already says more. */
-    const nl = FC_SEASON && typeof nlAutoOf === 'function' && !isStopped(r) ? nlAutoOf(r, p) : null;
+     * year, unless its own Avg/day already says more. The article × colour view has its own new-SKU rule. */
+    const nl = !ac && FC_SEASON && typeof nlAutoOf === 'function' && !isStopped(r) ? nlAutoOf(r, p) : null;
     const auto = nl && nl.q > own ? nl.q : own;
     /* A typed Proj is a WHOLE-MONTH number. In the running month only the days still left are sold from here on, so it counts
      * pro rata (Ravi, 22 Nov: RPC72-2020's 316 for November stood against 9 days left, where the pace gives 94). */
@@ -9052,7 +9174,7 @@ function replForecast(r, plan) {
     const proj = man ? (part ? Math.round(ovr * p.days / p.dim) : ovr) : auto;
     const exc = oh - proj;
     carry = exc;
-    return { oh, proj, exc, inc, auto, flat, sea, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
+    return { oh, proj, exc, inc, auto, flat, sea, ac, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
   });
 }
 
@@ -10175,7 +10297,7 @@ function renderRepl() {
   FC_PLAN = buildFcPlan([...new Set(brands.flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
   // Drop the forecast cache only when something it actually depends on changed: the horizon, a manual
   // projection, or the snapshot itself (row count + its timestamp identify a refresh).
-  const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + '|' + brands.map(b =>
+  const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + (typeof GROWTH !== 'undefined' ? 'g' + GROWTH.CPC + '/' + GROWTH.SP : '') + '|' + brands.map(b =>
     b + ':' + ((REPL[b].rows || []).length) + ':' + (REPL[b].at ? REPL[b].at.getTime() : 0) + ':' + (REPL[b].mode || 'full')).join(',');
   if (fcSig !== FC_CACHE_SIG) { FC_CACHE = new Map(); FC_CACHE_SIG = fcSig; }
   // Must come AFTER FC_PLAN — its month need-by timestamps are derived from it.
@@ -35063,7 +35185,16 @@ function flowBoardDay(r) {
   if (mo > 12 && d <= 12) { const t = mo; mo = d; d = t; }          // a few order dates are written year-day-month
   return m[1] + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
 }
-const flowBoardOwns = r => !!(r && !r.__t && /^SHP-/i.test(String(r.orderNo || '')) && flowBoardDay(r) >= FLOW_BOARD_FROM);
+/* OLDER ORDERS THE SHIPPING TEAM STILL NEEDS (Ravi, 30 Nov: two pending sheets, "ridhi pending september 2026" and "pending cpc all" —
+ * "inko bhi shp board par lao"). These Shopify orders are dated before FLOW_BOARD_FROM but are the real pendency, so the board owns them too:
+ * they show on it and, while unplanned, are planned there. A line already planned in PPC keeps its plan and simply moves on the board. */
+const FLOW_BOARD_EXTRA = new Set(['SHP-5355', 'SHP-5538', 'SHP-6951', 'SHP-7000', 'SHP-7306', 'SHP-7359', 'SHP-7411', 'SHP-7436', 'SHP-7465', 'SHP-7568',
+  'SHP-7586', 'SHP-7589', 'SHP-7761', 'SHP-7787', 'SHP-7822', 'SHP-7869', 'SHP-7904', 'SHP-7935', 'SHP-7961', 'SHP-7971', 'SHP-7990', 'SHP-8011',
+  'SHP-8016', 'SHP-8018', 'SHP-8055', 'SHP-8101', 'SHP-8105', 'SHP-8123', 'SHP-RBP6478', 'SHP-RBP6556', 'SHP-RBP6613', 'SHP-RBP6685', 'SHP-RBP6688',
+  'SHP-RBP6701', 'SHP-RBP6729', 'SHP-RBP6733', 'SHP-RBP6897', 'SHP-RBP6952', 'SHP-RBP7048', 'SHP-RBP7118', 'SHP-RBP7253', 'SHP-RBP7269',
+  'SHP-RBP7408', 'SHP-RBP7430', 'SHP-RBP7447', 'SHP-RBP7528', 'SHP-RBP7574', 'SHP-RBP7584', 'SHP-RBP7677', 'SHP-RBP7728', 'SHP-RBP7772', 'SHP-RBP7788']);
+const flowBoardOwns = r => !!(r && !r.__t && /^SHP-/i.test(String(r.orderNo || ''))
+  && (flowBoardDay(r) >= FLOW_BOARD_FROM || FLOW_BOARD_EXTRA.has(String(r.orderNo || '').trim().toUpperCase())));
 const FLOW_MTO_LIVE = (() => { try { return localStorage.getItem('flowMto') !== '0'; } catch (e) { return true; } })();
 /** A real line put on the book from FLOW_MTO_FROM on. With FLOW_REAL every such line is new (15 Oct: the open orders were
  * deleted and uploaded again, many with an order date from before flowFrom() — the day they came onto the book is what
@@ -40197,6 +40328,7 @@ async function flowVpAfterLoad() {
   if (FLOW_VP_AS && flowVpMayLook()) {
     VP.code = FLOW_VP_AS.code; VP.name = FLOW_VP_AS.name; VP.viewAs = true;
     try { VP.rows = ptList(await ptGet('pt_vendorOrders/' + VP.code)); } catch (e) { VP.rows = []; }
+    if (typeof vpPortalRows === 'function') VP.rows = vpPortalRows(VP.rows);   // what the printer does not see, the office's look-as-printer does not either
   }
   if (!VP.code) return;
   VP.rows = flowVpHoldApply(VP.rows, VP.viewAs);
@@ -47009,7 +47141,7 @@ UI.invShow = 'all';
 /* CUSTOM ORDERS: THE SHP BOARD AND THE ONLINE BOARD (Ravi, 28 Nov: "shp/online board ke liye custom orders, jisko dekhkar ham RFD pcs bhej sake"). Beside the fabric table, a list of the
  * made-to-order lines (SHP, ONL, Etsy) waiting on Demand → RFD: the order, the product, the pieces to make, the RFD they need, whether the shelf has it, the printer. The same lines
  * as Demand → RFD (flowShLine), so what is sent from there is what is counted here; "Send to printer" opens Demand → RFD at that fabric. Reads only. */
-UI.invView = 'fab'; UI.invBoard = 'all'; UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; UI.cuSel = {};
+UI.invView = 'fab'; UI.invBoard = 'all'; UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; UI.cuSel = {}; UI.cuRep = false;
 var CU_BOARDS = { shp: 'SHP board', onl: 'Online board' };
 function cuBoardOf(r) {
   var pre = String((r && r.orderNo) || '').split('-')[0].trim().toUpperCase(), src = String((r && r.src) || '').trim().toUpperCase();
@@ -47035,13 +47167,13 @@ var CU_S = { lines: [], tick: new Set(), prn: {}, qty: {}, fabric: '', q: '', ki
 function cuWhyNot(c) {
   if (typeof flowShWhyNot !== 'function' || typeof flowShKind !== 'function') return 'The challan card is not here.';
   if (!c.fabric) return 'No RFD fabric set on its plan in PPC';
-  if (flowShKind(c.ln) === 'cut') return 'Cut pieces: send it from Demand → RFD';
+  /* cut pieces can be ticked too (Ravi, 1 Dec: "kanhi kanhi tick freeze aa rhe h"): Make challan puts them on the cutting list, as Demand → RFD does (cuMake) */
   return flowShWhyNot(CU_S, c.ln);
 }
 /** The lines under the filters on screen: board, date range, printer, search. */
 function cuFiltered(all) {
   return all.filter(function (c) {
-    var d = String(c.ln.x.r.orderDate || '');
+    var d = typeof flowBoardDay === 'function' ? String(flowBoardDay(c.ln.x.r) || '') : String(c.ln.x.r.orderDate || '').slice(0, 10);   // a few dates are written year-day-month
     if (UI.invBoard !== 'all' && c.board !== UI.invBoard) return false;
     if (UI.cuFrom && d < UI.cuFrom) return false;
     if (UI.cuTo && d > UI.cuTo) return false;
@@ -47068,7 +47200,8 @@ function cuHtml() {
     + '<select data-cuf="cuPrn" aria-label="Printer" style="width:auto;height:34px"><option value="">All printers</option>'
     + Object.keys(prs).sort(function (a, b) { return prs[a].localeCompare(prs[b]); }).map(function (k) { return '<option value="' + esc(k) + '"' + (UI.cuPrn === k ? ' selected' : '') + '>' + esc(prs[k]) + '</option>'; }).join('')
     + (nopr ? '<option value="-"' + (UI.cuPrn === '-' ? ' selected' : '') + '>Printer not chosen (' + nopr + ')</option>' : '') + '</select>'
-    + ((UI.cuFrom || UI.cuTo || UI.cuPrn) ? '<button type="button" class="ghost" data-cuclear="1" style="height:34px">Clear filters</button>' : '');
+    + ((UI.cuFrom || UI.cuTo || UI.cuPrn) ? '<button type="button" class="ghost" data-cuclear="1" style="height:34px">Clear filters</button>' : '')
+    + '<button type="button" class="' + (UI.cuRep ? 'jw-btn jw-primary' : 'ghost') + '" data-curep="1" style="height:34px" title="Per printer: pieces and RFD to send for the lines under these filters (view only)">Printer-wise total' + (UI.cuRep ? ' ✓' : '') + '</button>';
   var rows = cuFiltered(all);
   rows.forEach(function (c) { c.why = cuWhyNot(c); });
   var okKeys = {}; rows.forEach(function (c) { if (!c.why) okKeys[c.ln.key] = 1; });
@@ -47091,7 +47224,7 @@ function cuHtml() {
   var head = th(['', 'Order', 'Board', 'Order date', 'SKU', 'RFD fabric', 'Pcs to make', 'RFD needed', 'RFD for it', 'Printer'], [6, 7])
     .replace('<th class="frz"></th>', '<th class="frz"><input type="checkbox" data-cuall="1" aria-label="Select all that can be sent"' + (nOk && sel.length === nOk ? ' checked' : '') + (nOk ? '' : ' disabled') + '></th>');
   var tp = 0, tm = 0; rows.forEach(function (c) { tp += c.ln.pcs; tm += c.ln.metres; });
-  return INV_CSS + tb + '<div class="card"><div class="ff-grid"><table class="xl">' + head
+  return INV_CSS + tb + (UI.cuRep ? cuRepHtml(rows) : '') + '<div class="card"><div class="ff-grid"><table class="xl">' + head
     + '<tbody>' + (body || emptyRow(10, 'No SHP or Online board order matches.')) + '</tbody></table></div></div>'
     + '<div class="lm-why">' + plural(rows.length, 'line') + ' · ' + nf(tp) + ' pcs · ' + m1(tm) + ' m. Tick the lines to send (only lines that can go have a tick) and press Make challan: it shows what goes to which printer, and nothing is saved until you press Yes. A line without a tick says why (no cloth per piece on its master row, no printer from PPC, cut pieces go from Demand → RFD).</div>';
 }
@@ -47102,12 +47235,36 @@ function cuMake() {
   if (!sel.length) { alert('Tick at least one line that can go.'); return; }
   if (typeof flowShReviewOpen !== 'function' || typeof flowShCommit !== 'function') { alert('The challan card is not in this app.'); return; }
   if (typeof flowScreenAllowed === 'function' && !flowScreenAllowed().some(function (b) { return b[0] === 'drfd'; })) { alert('Making an RFD challan needs Demand → RFD access.'); return; }
+  /* CUT PIECES ARE CUT FIRST (as on Demand → RFD, flowShSave): they go on the cutting list (Cut to size), one fabric at a time, and from there to the
+   * printer on the usual challan. Running cloth goes to the printer's challan review. The two kinds go separately. */
+  var cut = sel.filter(function (c) { return flowShKind(c.ln) === 'cut'; });
+  if (cut.length && cut.length !== sel.length) { alert('Cut pieces and running cloth go separately — tick one kind at a time (cut pieces go to the cutting list first).'); return; }
+  if (cut.length) {
+    if (typeof flowCpCardSave !== 'function') { alert('The cutting list is not in this app.'); return; }
+    cuCutGo(cut); return;
+  }
   var fabs = uniq(sel.map(function (c) { return c.fabric; }));
   FLOW_SH = { fabric: fabs[0], lines: sel.map(function (c) { return c.ln; }), tick: new Set(sel.map(function (c) { return c.ln.key; })), prn: {}, qty: {}, q: '', kind: '', show: '', pri: '', note: '',
     review: { note: '' }, after: function () { UI.cuSel = {}; if (UI.tab === 'inv') render(); } };
   flowShReviewOpen();
 }
-/* the filters and ticks of the custom list */
+/** Ticked cut-piece lines onto the cutting list: the card's own allotment (flowCpCardSave — it asks first), fabric by fabric. */
+async function cuCutGo(sel) {
+  var fabs = uniq(sel.map(function (c) { return c.fabric; })), errs = [];
+  for (var i = 0; i < fabs.length; i++) {
+    var f = fabs[i], ls = sel.filter(function (c) { return c.fabric === f; });
+    FLOW_SH = { fabric: f, lines: ls.map(function (c) { return c.ln; }), tick: new Set(ls.map(function (c) { return c.ln.key; })), prn: {}, qty: {}, q: '', kind: 'cut', show: '', pri: '', note: '',
+      after: function () { if (UI.tab === 'inv') render(); } };
+    var er = '';
+    try { er = await flowCpCardSave(FLOW_SH); } catch (e) { er = e.message || String(e); }
+    if (er) { errs.push(f + ': ' + er); if (/No cutting list was made/.test(er)) break; }
+  }
+  UI.cuSel = {}; render();
+  if (errs.length) alert(errs.join('\n'));
+}
+/* the filters and ticks of the custom list. Wired from open() with the rest (wireCustom): `document` here is the desk's shadow root, which exists only
+ * once the desk is mounted — added at load time these listeners went nowhere, so the date / printer filters, the ticks and Make challan did nothing (Ravi, 1 Dec). */
+function wireCustom() {
 document.addEventListener('change', function (ev) {
   var t = ev.target; if (!t || !t.getAttribute || UI.invView !== 'custom') return;
   var f = t.getAttribute('data-cuf');
@@ -47125,6 +47282,35 @@ document.addEventListener('click', function (ev) {
   if (t.getAttribute('data-cuclear')) { UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; render(); return; }
   cuMake();
 });
+document.addEventListener('click', function (ev) {
+  var t = ev.target && ev.target.closest ? ev.target.closest('[data-curep]') : null; if (!t || UI.invView !== 'custom') return;
+  UI.cuRep = !UI.cuRep; render();
+});
+}
+/* PRINTER-WISE TOTAL (Ravi, 1 Dec: "date range ho or usme printer wise total requirement ho ki aaj printer ko total pcs kitne bhejne h … report sirf dekhne
+ * ke liye", then "is tarah se chahiye … jis printer ka select karu with date range usi ka dikhe or kisi ka nahi" — a sheet of SIZE and PIECES). For the printer
+ * picked in the filter and the date range (and board, search) on screen: the pieces to send, size by size, and the total. No printer picked: it asks for one.
+ * Reads only — the challans are still made the way they are made now. */
+function cuSizeOf(r) {
+  var m = null; try { m = typeof cutSkuOf === 'function' ? cutSkuOf(r.sku) : null; } catch (e) { m = null; }
+  return String((r && r.size) || (m && m.size) || '').trim() || 'size not known';
+}
+function cuRepHtml(rows) {
+  var range = (UI.cuFrom || UI.cuTo) ? (UI.cuFrom || 'start') + ' → ' + (UI.cuTo || 'today') : 'all order dates';
+  var head = '<div class="card" style="margin-bottom:12px;max-width:520px"><div style="margin-bottom:8px"><b style="font-size:15px">Printer-wise total to send</b>';
+  if (!UI.cuPrn) return head + '<div class="muted" style="font-size:12.5px;margin-top:6px">Pick a printer in the filter above (and a date range) — its pieces to send, size by size, show here.</div></div></div>';
+  var name = UI.cuPrn === '-' ? 'Printer not chosen' : '', by = {}, total = 0;
+  rows.forEach(function (c) {
+    if (!name && c.ln.printerName) name = c.ln.printerName;
+    var z = cuSizeOf(c.ln.x.r); by[z] = (by[z] || 0) + c.ln.pcs; total += c.ln.pcs;
+  });
+  var sizes = Object.keys(by).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+  return head + '<div class="muted" style="font-size:12px">' + esc(name || UI.cuPrn) + ' · ' + esc(range) + (UI.invBoard !== 'all' ? ' · ' + esc(CU_BOARDS[UI.invBoard]) : '') + ' · view only</div></div>'
+    + '<table class="xl" style="width:auto;min-width:280px"><thead><tr><th class="tl">Size</th><th>Pcs</th></tr></thead><tbody>'
+    + (sizes.map(function (z) { return '<tr><td class="tl">' + esc(z) + '</td><td class="num">' + nf(by[z]) + '</td></tr>'; }).join('') || emptyRow(2, 'Nothing to send under these filters.'))
+    + (sizes.length ? '<tr style="font-weight:700"><td class="tl">Total</td><td class="num" style="font-size:15px">' + nf(total) + '</td></tr>' : '')
+    + '</tbody></table></div>';
+}
 /** What PPC's demand asks of this fabric: 'short' (greige to order), 'ok' (covered, or covered by what is on its way),
  *  or 'none' (PPC does not need it). */
 function invNeedState(r) {
@@ -49405,7 +49591,7 @@ function gdSendToPrinter(fabric) {
     if (GD_STATE !== 'ok') { $('lmPane').innerHTML = '<div class="card" style="color:#b91c1c">The Greige Desk could not be read just now (' + esc(GD_STATE.replace(/^err: /, '')) + '). Nothing was changed. Open it again in a moment.</div>'; return; }
     lmLoad();
     if (typeof gdLinkMasters === 'function') gdLinkMasters();   // the Master Data's fabrics and vendors, read fresh each time
-    if (!GD_WIRED) { GD_WIRED = true; wireShell(); wirePurchaseOrders(); wireInventory(); wireLedger(); wireMasterData(); wireEntry(); wireUsersRfd(); wireCutToSize(); wireDateAsks(); wireGd(); }
+    if (!GD_WIRED) { GD_WIRED = true; wireShell(); wirePurchaseOrders(); wireInventory(); wireLedger(); wireMasterData(); wireEntry(); wireUsersRfd(); wireCutToSize(); wireDateAsks(); wireGd(); wireCustom(); }
     render();
     /* the priorities for the cutting and transit lists; the desk redraws when they are in */
     if (typeof flowPriLoad === 'function') flowPriLoad().then(render);
@@ -60369,6 +60555,9 @@ function vendTabRule(isVendor) {
   return asked ? 'ask' : 'no';
 }
 
+/* OFF THE PRINTER'S PORTAL, NOT OFF THE BOOKS (Ravi, 30 Nov: "sirf printer portal se delete karne the, apne order console se nahi"). A vendor order
+ * marked portalHidden stays everywhere in the office (Order Console, PPC, boards, challans) and is only left out of the printer's own list. */
+const vpPortalRows = rows => (rows || []).filter(o => !(o && o.portalHidden === true));
 async function ensureVp() {
   if (typeof flowVpBar === 'function') flowVpBar();   // Production flow (preview only): view as a printer
   if (VP.rows === null) {
@@ -60412,7 +60601,7 @@ async function ensureVp() {
       VP.code = code;
       VP.name = name;
       // Only this vendor's branch is ever asked for. Reading the node would hand over every vendor.
-      VP.rows = code ? ptList(await ptGet('pt_vendorOrders/' + code)) : [];
+      VP.rows = code ? vpPortalRows(ptList(await ptGet('pt_vendorOrders/' + code))) : [];
       if (typeof flowVpAfterLoad === 'function') { await flowVpAfterLoad(); code = VP.code; }   // Production flow (preview only)
       /* WHAT THIS PRINTER HAS SAID IS ON THEIR FLOOR. Their branch and nobody else's, for the same
        * reason. A failed read leaves the boxes empty and the requirement at its full size, which is
@@ -60451,7 +60640,7 @@ function vpLiveWatch(code) {
     if (VP_LIVE.code !== code) return;
     VP_LIVE.off = m.onValue(m.ref(db, 'pt_vendorOrders/' + code), sn => {
       if (VP.code !== code || VP.busy) return;
-      VP.rows = ptList(sn.val()); VP.at = ptStamp(); vpLiveDraw();
+      VP.rows = vpPortalRows(ptList(sn.val())); VP.at = ptStamp(); vpLiveDraw();
     }, e => console.warn('[vendor portal] live updates off:', e && e.message));
   }).catch(e => console.warn('[vendor portal] live updates off:', e && e.message));
 }
