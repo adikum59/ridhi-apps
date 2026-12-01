@@ -143,20 +143,20 @@ test('landing pages carry orders from the visits and sales from the sales report
   const db = fakeDb();
   const shop = fakeShop(ql => {
     if (/human_or_bot_session = 'human' SINCE/.test(ql)) return [{ sessions: '9' }];       // probe
-    if (/FROM sales SHOW total_sales/.test(ql)) return [{ day: '2026-11-01', order_landing_page_path: 'https://shop.example/products/a?x=1', total_sales: '150.5' }];
+    if (/FROM sales SHOW orders, total_sales/.test(ql)) return [{ day: '2026-11-01', order_landing_page_path: 'https://shop.example/products/a?x=1', orders: '4', total_sales: '150.5' }];
     if (/landing_page_path/.test(ql)) return [
-      { day: '2026-11-01', landing_page_path: '/products/a', landing_page_type: 'product', referrer_source: 'direct', session_device_type: 'mobile', sessions: '100', num_orders: '3' },
-      { day: '2026-11-01', landing_page_path: '/products/a', landing_page_type: 'product', referrer_source: 'direct', session_device_type: 'desktop', sessions: '20', num_orders: '1' }];
+      { day: '2026-11-01', landing_page_path: '/products/a', landing_page_type: 'product', referrer_source: 'direct', session_device_type: 'mobile', sessions: '100' },
+      { day: '2026-11-01', landing_page_path: '/products/a', landing_page_type: 'product', referrer_source: 'direct', session_device_type: 'desktop', sessions: '20' }];
     return [];
   });
   await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_landing_page_daily'));
   const rows = db.saved.flatMap((s: any) => s.rows).filter((x: any) => x.day === '2026-11-01');
   const mobile = rows.find((x: any) => x.device === 'mobile'), desktop = rows.find((x: any) => x.device === 'desktop');
-  assert.equal(mobile.orders, 3);
+  assert.equal(mobile.orders, 4);
   assert.equal(mobile.sales, 150.5);
-  assert.equal(desktop.orders, 1);
-  assert.equal(desktop.sales, 0);                                                         // the page's sales are counted once
-  assert.equal(shop.asked.some((x: string) => /FROM sales SHOW total_sales/.test(x)), true);
+  assert.equal(desktop.orders, 0);                                                        // the page's orders and sales are counted once
+  assert.equal(desktop.sales, 0);
+  assert.equal(shop.asked.some((x: string) => /FROM sales SHOW orders, total_sales/.test(x)), true);
 });
 
 test('a job that is switched off does nothing', async () => {

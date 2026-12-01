@@ -56,17 +56,21 @@ export async function humanValue(shop: Shopify, today: string): Promise<string |
   return null;
 }
 
-// Sales per landing page come from the sales report (by the page the order's visit started on). That report has no device or channel,
-// so each day and page gets its sales on its busiest row; the page total stays right.
+// Orders and sales per landing page come from the sales report (by the page the order's visit started on); the sessions report has no
+// order count. That report has no device or channel, so each day and page gets its orders and sales on its busiest row; the page total stays right.
 async function addLandingSales(shop: Shopify, from: string, to: string, rows: Row[]): Promise<void> {
-  const asked = await shop.shopifyql(`FROM sales SHOW total_sales GROUP BY day, order_landing_page_path SINCE ${from} UNTIL ${to} ORDER BY day LIMIT ${LIMIT}`);
+  const asked = await shop.shopifyql(`FROM sales SHOW orders, total_sales GROUP BY day, order_landing_page_path SINCE ${from} UNTIL ${to} ORDER BY day LIMIT ${LIMIT}`);
   if (asked.length >= LIMIT) throw new Error(`more than ${LIMIT} landing page sales rows in ${from}..${to}`);
-  const sales = new Map<string, number>();
-  for (const r of asked) { const d = dayOf(r.day); if (d) sales.set(`${d}|${pathOf(r.order_landing_page_path)}`, (sales.get(`${d}|${pathOf(r.order_landing_page_path)}`) ?? 0) + (money(r.total_sales) ?? 0)); }
+  const sales = new Map<string, { orders: number; sales: number }>();
+  for (const r of asked) {
+    const d = dayOf(r.day); if (!d) continue;
+    const k = `${d}|${pathOf(r.order_landing_page_path)}`, cur = sales.get(k) ?? { orders: 0, sales: 0 };
+    sales.set(k, { orders: cur.orders + (int(r.orders) ?? 0), sales: cur.sales + (money(r.total_sales) ?? 0) });
+  }
   const busiest = new Map<string, Row>();
   for (const r of rows) { const k = `${r.day}|${r.page_path}`; const b = busiest.get(k); if (!b || (r.sessions ?? 0) > (b.sessions ?? 0)) busiest.set(k, r); }
-  for (const r of rows) r.sales = 0;
-  for (const [k, r] of busiest) r.sales = Math.round((sales.get(k) ?? 0) * 100) / 100;
+  for (const r of rows) { r.sales = 0; r.orders = 0; }
+  for (const [k, r] of busiest) { const s = sales.get(k); r.sales = Math.round((s?.sales ?? 0) * 100) / 100; r.orders = s?.orders ?? 0; }
 }
 const withDay = (r: Row, c: Ctx, extra: Row): Row | null => {
   const day = dayOf(r.day);
@@ -93,9 +97,9 @@ export const TABLES: Def[] = [
 
   { table: 'sq_landing_page_daily', required: true, chunkDays: 3, humanOnly: true, key: ['day', 'page_path', 'page_type', 'channel', 'device'],
     enrich: addLandingSales,
-    ql: (f, t, c) => q('sessions', 'sessions, bounce_rate, conversion_rate, sessions_with_cart_additions, num_orders', 'day, landing_page_path, landing_page_type, referrer_source, session_device_type', f, t, humans(c)),
+    ql: (f, t, c) => q('sessions', 'sessions, bounce_rate, conversion_rate, sessions_with_cart_additions', 'day, landing_page_path, landing_page_type, referrer_source, session_device_type', f, t, humans(c)),
     map: (r, c) => { const s = int(r.sessions); return withDay(r, c, { page_path: pathOf(r.landing_page_path), page_type: txt(r.landing_page_type), channel: txt(r.referrer_source),
-      device: txt(r.session_device_type), sessions: s, orders: int(r.num_orders) ?? 0, bounce_rate: num(r.bounce_rate), conversion_rate: num(r.conversion_rate),
+      device: txt(r.session_device_type), sessions: s, orders: 0, bounce_rate: num(r.bounce_rate), conversion_rate: num(r.conversion_rate),
       add_to_cart_rate: s ? Math.round((int(r.sessions_with_cart_additions) ?? 0) / s * 10000) / 10000 : null, currency: c.currency }); } },
 
   { table: 'sq_product_sales_daily', required: true, chunkDays: 7, key: ['day', 'product_external_id'],
