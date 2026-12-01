@@ -124,6 +124,41 @@ test('mapping: customer type, landing page rate, hour, and rows with the same ke
   assert.ok(by('sq_sales_daily').every((x: any) => x.orders === 9 || x.referrer_source !== 'x'), 'the last of two rows with one key wins');
 });
 
+test('sessions count humans only, with the spelling Shopify answers to, and that spelling is remembered', async () => {
+  const db = fakeDb();
+  const shop = fakeShop(ql => {
+    if (/human_or_bot_session = 'human'/.test(ql)) return [];                              // wrong case: no rows
+    if (/human_or_bot_session = 'Human'/.test(ql)) return [{ day: '2026-11-01', hour: '2026-11-01T10:00:00Z', sessions: '5' }];
+    return [];
+  });
+  await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_sessions_daily', 'sq_sessions_hourly'));
+  const sessionQueries = shop.asked.filter((x: string) => /FROM sessions SHOW sessions(,| WHERE)/.test(x) && !/SINCE 2026-11-2[3-9]/.test(x));
+  assert.ok(shop.asked.some((x: string) => /WHERE human_or_bot_session = 'Human' GROUP BY/.test(x)));
+  assert.ok(!shop.asked.some((x: string) => /WHERE human_or_bot_session = 'human' GROUP BY/.test(x)));
+  assert.equal(db.finished[0].cursor.human, 'Human');
+  assert.ok(sessionQueries.length > 0);
+});
+
+test('landing pages carry orders from the visits and sales from the sales report, on the busiest row of each page and day', async () => {
+  const db = fakeDb();
+  const shop = fakeShop(ql => {
+    if (/human_or_bot_session = 'human' SINCE/.test(ql)) return [{ sessions: '9' }];       // probe
+    if (/FROM sales SHOW total_sales/.test(ql)) return [{ day: '2026-11-01', order_landing_page_path: 'https://shop.example/products/a?x=1', total_sales: '150.5' }];
+    if (/landing_page_path/.test(ql)) return [
+      { day: '2026-11-01', landing_page_path: '/products/a', landing_page_type: 'product', referrer_source: 'direct', session_device_type: 'mobile', sessions: '100', num_orders: '3' },
+      { day: '2026-11-01', landing_page_path: '/products/a', landing_page_type: 'product', referrer_source: 'direct', session_device_type: 'desktop', sessions: '20', num_orders: '1' }];
+    return [];
+  });
+  await runAnalytics(db, shop, 'owner', 120_000, 'schedule', () => NOW, pick('sq_landing_page_daily'));
+  const rows = db.saved.flatMap((s: any) => s.rows).filter((x: any) => x.day === '2026-11-01');
+  const mobile = rows.find((x: any) => x.device === 'mobile'), desktop = rows.find((x: any) => x.device === 'desktop');
+  assert.equal(mobile.orders, 3);
+  assert.equal(mobile.sales, 150.5);
+  assert.equal(desktop.orders, 1);
+  assert.equal(desktop.sales, 0);                                                         // the page's sales are counted once
+  assert.equal(shop.asked.some((x: string) => /FROM sales SHOW total_sales/.test(x)), true);
+});
+
 test('a job that is switched off does nothing', async () => {
   const db = fakeDb(); db.jobStart = async () => ({ ok: false, reason: 'job is switched off' });
   const shop = fakeShop(() => { throw new Error('no'); });

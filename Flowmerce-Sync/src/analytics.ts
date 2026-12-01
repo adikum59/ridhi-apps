@@ -27,20 +27,47 @@ export const txt = (v: unknown): string => (v === null || v === undefined ? '' :
 const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86_400_000).toISOString().slice(0, 10);
 const money = (v: unknown) => { const n = num(v); return n === null ? null : Math.round(n * 100) / 100; };
 
-interface Ctx { currency: string; finalBefore: string }
+interface Ctx { currency: string; finalBefore: string; human: string }   // human: how Shopify spells the human value of human_or_bot_session
 type Row = Record<string, any>;
 
 export interface Def {
   table: string;
   required: boolean;
   chunkDays: number;                      // days per ShopifyQL call while loading history
-  ql: (from: string, to: string) => string;
+  humanOnly?: boolean;                    // the query filters out bots, so it needs ctx.human
+  ql: (from: string, to: string, c: Ctx) => string;
   map: (r: Row, c: Ctx) => Row | null;
   key: string[];                          // the columns that make a row unique (the table's primary key, apart from the store)
+  enrich?: (shop: Shopify, from: string, to: string, rows: Row[]) => Promise<void>;   // a second Shopify read that adds columns to the mapped rows
 }
 
-const q = (dataset: string, show: string, by: string, from: string, to: string) =>
-  `FROM ${dataset} SHOW ${show} GROUP BY ${by} SINCE ${from} UNTIL ${to} ORDER BY day LIMIT ${LIMIT}`;
+const q = (dataset: string, show: string, by: string, from: string, to: string, where = '') =>
+  `FROM ${dataset} SHOW ${show}${where ? ` WHERE ${where}` : ''} GROUP BY ${by} SINCE ${from} UNTIL ${to} ORDER BY day LIMIT ${LIMIT}`;
+const humans = (c: Ctx) => `human_or_bot_session = '${c.human}'`;
+const pathOf = (v: unknown) => txt(v).replace(/^https?:\/\/[^/]+/i, '').split('?')[0] || '/';
+
+// Shopify's documentation and its reports disagree on the case of the value ('human' or 'Human'); a wrong guess would return
+// nothing at all, so ask for the last week both ways and keep the spelling that returns sessions.
+export async function humanValue(shop: Shopify, today: string): Promise<string | null> {
+  for (const v of ['human', 'Human']) {
+    const rows = await shop.shopifyql(`FROM sessions SHOW sessions WHERE human_or_bot_session = '${v}' SINCE ${addDays(today, -7)} UNTIL ${today}`);
+    if (rows.some(r => (int(r.sessions) ?? 0) > 0)) return v;
+  }
+  return null;
+}
+
+// Sales per landing page come from the sales report (by the page the order's visit started on). That report has no device or channel,
+// so each day and page gets its sales on its busiest row; the page total stays right.
+async function addLandingSales(shop: Shopify, from: string, to: string, rows: Row[]): Promise<void> {
+  const asked = await shop.shopifyql(`FROM sales SHOW total_sales GROUP BY day, order_landing_page_path SINCE ${from} UNTIL ${to} ORDER BY day LIMIT ${LIMIT}`);
+  if (asked.length >= LIMIT) throw new Error(`more than ${LIMIT} landing page sales rows in ${from}..${to}`);
+  const sales = new Map<string, number>();
+  for (const r of asked) { const d = dayOf(r.day); if (d) sales.set(`${d}|${pathOf(r.order_landing_page_path)}`, (sales.get(`${d}|${pathOf(r.order_landing_page_path)}`) ?? 0) + (money(r.total_sales) ?? 0)); }
+  const busiest = new Map<string, Row>();
+  for (const r of rows) { const k = `${r.day}|${r.page_path}`; const b = busiest.get(k); if (!b || (r.sessions ?? 0) > (b.sessions ?? 0)) busiest.set(k, r); }
+  for (const r of rows) r.sales = 0;
+  for (const [k, r] of busiest) r.sales = Math.round((sales.get(k) ?? 0) * 100) / 100;
+}
 const withDay = (r: Row, c: Ctx, extra: Row): Row | null => {
   const day = dayOf(r.day);
   return day ? { day, is_final: day < c.finalBefore, ...extra } : null;
@@ -52,22 +79,23 @@ export const TABLES: Def[] = [
     map: (r, c) => withDay(r, c, { referrer_source: txt(r.order_referrer_source), orders: int(r.orders), gross_sales: money(r.gross_sales), discounts: money(r.discounts),
       returns: money(r.returns), net_sales: money(r.net_sales), shipping: money(r.shipping_charges), taxes: money(r.taxes), total_sales: money(r.total_sales), currency: c.currency }) },
 
-  { table: 'sq_sessions_daily', required: true, chunkDays: 7, key: ['day', 'device', 'channel', 'country', 'region'],
-    ql: (f, t) => q('sessions', 'sessions, bounce_rate, sessions_with_cart_additions, sessions_that_reached_checkout, sessions_that_completed_checkout',
-      'day, session_device_type, referrer_source, session_country, session_region', f, t),
+  { table: 'sq_sessions_daily', required: true, chunkDays: 7, humanOnly: true, key: ['day', 'device', 'channel', 'country', 'region'],
+    ql: (f, t, c) => q('sessions', 'sessions, bounce_rate, sessions_with_cart_additions, sessions_that_reached_checkout, sessions_that_completed_checkout',
+      'day, session_device_type, referrer_source, session_country, session_region', f, t, humans(c)),
     map: (r, c) => withDay(r, c, { device: txt(r.session_device_type), channel: txt(r.referrer_source), country: txt(r.session_country), region: txt(r.session_region),
       sessions: int(r.sessions), sessions_with_cart: int(r.sessions_with_cart_additions), sessions_reached_checkout: int(r.sessions_that_reached_checkout),
       sessions_completed_checkout: int(r.sessions_that_completed_checkout), bounce_rate: num(r.bounce_rate) }) },
 
-  { table: 'sq_sessions_hourly', required: true, chunkDays: 14, key: ['hour_start'],
-    ql: (f, t) => `FROM sessions SHOW sessions, sessions_that_completed_checkout GROUP BY hour SINCE ${f} UNTIL ${t} ORDER BY hour LIMIT ${LIMIT}`,
+  { table: 'sq_sessions_hourly', required: true, chunkDays: 14, humanOnly: true, key: ['hour_start'],
+    ql: (f, t, c) => `FROM sessions SHOW sessions, sessions_that_completed_checkout WHERE ${humans(c)} GROUP BY hour SINCE ${f} UNTIL ${t} ORDER BY hour LIMIT ${LIMIT}`,
     map: r => { const t = Date.parse(txt(r.hour)); return Number.isFinite(t) ? { hour_start: new Date(t).toISOString(), sessions: int(r.sessions),
       sessions_completed_checkout: int(r.sessions_that_completed_checkout) } : null; } },
 
-  { table: 'sq_landing_page_daily', required: true, chunkDays: 3, key: ['day', 'page_path', 'page_type', 'channel', 'device'],
-    ql: (f, t) => q('sessions', 'sessions, bounce_rate, conversion_rate, sessions_with_cart_additions', 'day, landing_page_path, landing_page_type, referrer_source, session_device_type', f, t),
-    map: (r, c) => { const s = int(r.sessions); return withDay(r, c, { page_path: txt(r.landing_page_path), page_type: txt(r.landing_page_type), channel: txt(r.referrer_source),
-      device: txt(r.session_device_type), sessions: s, bounce_rate: num(r.bounce_rate), conversion_rate: num(r.conversion_rate),
+  { table: 'sq_landing_page_daily', required: true, chunkDays: 3, humanOnly: true, key: ['day', 'page_path', 'page_type', 'channel', 'device'],
+    enrich: addLandingSales,
+    ql: (f, t, c) => q('sessions', 'sessions, bounce_rate, conversion_rate, sessions_with_cart_additions, num_orders', 'day, landing_page_path, landing_page_type, referrer_source, session_device_type', f, t, humans(c)),
+    map: (r, c) => { const s = int(r.sessions); return withDay(r, c, { page_path: pathOf(r.landing_page_path), page_type: txt(r.landing_page_type), channel: txt(r.referrer_source),
+      device: txt(r.session_device_type), sessions: s, orders: int(r.num_orders) ?? 0, bounce_rate: num(r.bounce_rate), conversion_rate: num(r.conversion_rate),
       add_to_cart_rate: s ? Math.round((int(r.sessions_with_cart_additions) ?? 0) / s * 10000) / 10000 : null, currency: c.currency }); } },
 
   { table: 'sq_product_sales_daily', required: true, chunkDays: 7, key: ['day', 'product_external_id'],
@@ -137,7 +165,7 @@ export async function runAnalytics(db: Db, shop: Shopify, owner: string, budgetM
   cursor.tables = state;
   const today = new Date(t0).toISOString().slice(0, 10);
   const finalEnd = addDays(today, -FINAL_AFTER_DAYS);              // history is read up to here
-  const ctx: Ctx = { currency: 'USD', finalBefore: addDays(today, -FINAL_AFTER_DAYS + 1) };
+  const ctx: Ctx = { currency: 'USD', finalBefore: addDays(today, -FINAL_AFTER_DAYS + 1), human: (cursor.human as string) || '' };
   const errors: string[] = [];
   let pending = 0;
 
@@ -152,18 +180,23 @@ export async function runAnalytics(db: Db, shop: Shopify, owner: string, budgetM
       const wait = /throttled/i.test(st.error || '') ? RETRY_THROTTLED_MS : RETRY_FAILED_MS;
       if (st.failed_at && now() - Date.parse(st.failed_at) < wait) { out.error = st.error; if (d.required) errors.push(`${d.table}: ${st.error}`); continue; }
 
-      const save = async (rows: Row[]) => {
+      const save = async (rows: Row[], from: string, to: string) => {
         const mapped = dedupe(rows.map(r => d.map(r, ctx)).filter((r): r is Row => !!r), d.key);
+        if (mapped.length && d.enrich) await d.enrich(shop, from, to, mapped);
         if (mapped.length) { await db.sqIngest(store, d.table, mapped); res.written += mapped.length; out.rows += mapped.length; }
       };
       try {
+        if (d.humanOnly && !ctx.human) {
+          const v = await humanValue(shop, today);
+          if (v) { ctx.human = v; cursor.human = v; } else ctx.human = 'human';     // nothing in the last week either way: use the documented spelling, remember nothing
+        }
         // HISTORY, oldest first
         let from = st.done ? addDays(st.done, 1) : addDays(today, -HISTORY_DAYS);
         while (from <= finalEnd && left() > 8_000) {
           const to = [addDays(from, d.chunkDays - 1), finalEnd].sort()[0];
-          const rows = await shop.shopifyql(d.ql(from, to));
+          const rows = await shop.shopifyql(d.ql(from, to, ctx));
           if (rows.length >= LIMIT) throw new Error(`more than ${LIMIT} rows in ${from}..${to}: make the chunk smaller`);
-          await save(rows);
+          await save(rows, from, to);
           st.done = to; from = addDays(to, 1);
         }
         if (from <= finalEnd) { pending++; continue; }               // out of time: next run carries on
@@ -171,7 +204,8 @@ export async function runAnalytics(db: Db, shop: Shopify, owner: string, budgetM
         // REFRESH: the last days, until they are final
         if (!st.refreshed_at || now() - Date.parse(st.refreshed_at) >= REFRESH_EVERY_MS) {
           if (left() <= 8_000) { pending++; continue; }
-          await save(await shop.shopifyql(d.ql(addDays(finalEnd, 1), today)));
+          const rf = addDays(finalEnd, 1);
+          await save(await shop.shopifyql(d.ql(rf, today, ctx)), rf, today);
           st.refreshed_at = new Date(now()).toISOString();
         }
         delete st.failed_at; delete st.error;
