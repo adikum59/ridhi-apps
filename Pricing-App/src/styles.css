@@ -1713,4 +1713,8 @@
   .ad-key-spend{background:var(--brand)}
   .ad-key-tacos{width:14px;height:2px;border-radius:2px;background:var(--act);vertical-align:middle}
 
+  /* ===== MODULE: MANAGEMENT · DASHBOARD (the MIS page in a frame) ===== */
+  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:1px solid var(--card-line,var(--line));border-radius:14px;background:#f7f6f2}
+  @media (max-width:860px){ #paneMis iframe{height:calc(100dvh - 70px);border-radius:10px} }
+
   /* ===== MODULE: INVENTORY ===== */

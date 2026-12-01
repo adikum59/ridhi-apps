@@ -12,7 +12,8 @@
  *                                 stranded (twice a day)            stock that cannot sell                       stranded
  *   mis_inbound     6 hours     shipments on their way to Amazon                                               → inbound
  *   mis_bsr         once a day  sales rank of the top 15 ASINs by yesterday's sales                           → bsr
- *   mis_fees        6 hours     Amazon fees and refunds posted in the last 3 days                              → fees
+ *   mis_fees        6 hours     Amazon fees and refunds posted in the last 3 days (hourly, + 4 older days a run,
+ *                               until 31 days are filled in)                                                   → fees
  *   mis_shopify     every hour  new vs returning, refunds by product, orders to ship, abandoned checkouts,    → shop_*
  *                               sessions + conversion (ShopifyQL; needs read_reports)
  *
@@ -51,7 +52,7 @@ const REPORT_EVERY: Record<sp.ReportKind, number> = { traffic: 24 * HOUR, return
 
 export async function misReports(db: Db, cfg: BrandConfig, now: number): Promise<Out> {
   const b = cfg.brand, c = cfg.sales!, key = 'mis_reports:' + b, st = await db.getState<Partial<Record<sp.ReportKind, RepState>>>(key);
-  const today = ptDay(now), yest = shiftDay(today, -1);
+  const today = ptDay(now);
   let rows = 0;
   const done: string[] = [], asked: string[] = [], errors: string[] = [];
   for (const kind of Object.keys(sp.REPORTS) as sp.ReportKind[]) {
@@ -69,10 +70,13 @@ export async function misReports(db: Db, cfg: BrandConfig, now: number): Promise
         if (now - (x.askedMs || 0) < 3 * HOUR) continue;                 // still being built
         x.pending = '';                                                   // never finished: ask again below
       }
-      const needed = kind === 'traffic' ? x.doneFor !== yest : !x.lastMs || now - x.lastMs >= REPORT_EVERY[kind] - 5 * 60000;
+      // Traffic (sessions, page views, per-ASIN) is only complete ~72 h later (1 Dec: yesterday's came back with 0 sessions
+      // and no ASINs), so ask for the day 3 days back.
+      const tDay = shiftDay(today, -3);
+      const needed = kind === 'traffic' ? x.doneFor !== tDay : !x.lastMs || now - x.lastMs >= REPORT_EVERY[kind] - 5 * 60000;
       if (!needed) continue;
       let from: string | undefined, to: string | undefined, forDay = today;
-      if (kind === 'traffic') { from = iso(ptMidnight(yest)); to = iso(ptMidnight(today) - 1000); forDay = yest; }
+      if (kind === 'traffic') { from = iso(ptMidnight(tDay)); to = iso(ptMidnight(shiftDay(tDay, 1)) - 1000); forDay = tDay; }
       if (kind === 'returns') { from = iso(ptMidnight(shiftDay(today, -30))); to = iso(now); }
       x.pending = await sp.createReport(c, kind, from, to); x.askedMs = now; x.doneFor = forDay; asked.push(kind);
     } catch (e) { x.err = msg(e); x.pending = ''; x.lastMs = now; errors.push(kind + ': ' + x.err); }
@@ -83,7 +87,7 @@ export async function misReports(db: Db, cfg: BrandConfig, now: number): Promise
 }
 
 async function writeReport(db: Db, b: Brand, kind: sp.ReportKind, text: string, day: string, now: number): Promise<number> {
-  if (kind === 'traffic') { const t = sp.parseTraffic(text); await rememberTopAsins(db, b, t); return db.upsert('mis_snapshot', [snap(b, 'traffic', day, t, now)], 'brand,kind,day'); }
+  if (kind === 'traffic') { const t = sp.parseTraffic(text); if (t.asins.length) await rememberTopAsins(db, b, t); return db.upsert('mis_snapshot', [snap(b, 'traffic', day, t, now)], 'brand,kind,day'); }
   if (kind === 'health') return db.upsert('mis_snapshot', [snap(b, 'health', day, sp.parseHealth(text), now)], 'brand,kind,day');
   if (kind === 'aged') return db.upsert('mis_snapshot', [snap(b, 'aged', day, sp.parseAged(text), now)], 'brand,kind,day');
   if (kind === 'stranded') return db.upsert('mis_snapshot', [snap(b, 'stranded', day, sp.parseStranded(text), now)], 'brand,kind,day');
@@ -104,11 +108,25 @@ export async function misBsr(db: Db, cfg: BrandConfig, now: number, topAsins: st
   return { rows: await db.upsert('mis_snapshot', [snap(cfg.brand, 'bsr', ptDay(now), x, now)], 'brand,kind,day'), details: { asins: x.items.length } };
 }
 
+/* Fees and refunds by day. Each run reads the last 3 days again (late postings), and — until 31 days are covered — one
+ * older 4-day chunk, walking back (1 Dec: only 4 days were kept, so "Refunds this month" showed 4 days). A whole month
+ * in one run would be ~300 finance pages, too many for one run; 4 days is ~40. */
+const FEES_BACK_DAYS = 31, FEES_CHUNK = 4;
 export async function misFees(db: Db, cfg: BrandConfig, now: number): Promise<Out> {
-  const from = ptMidnight(shiftDay(ptDay(now), -3)), to = now - 3 * 60000;             // Amazon wants PostedBefore ≥ 2 min ago
+  const today = ptDay(now), from = ptMidnight(shiftDay(today, -3)), to = now - 3 * 60000;  // Amazon wants PostedBefore ≥ 2 min ago
   const days = sp.foldFinances(await sp.financialEvents(cfg.sales!, iso(from), iso(to)), ptDay);
   const rows = [...days].filter(([d]) => d >= ptDay(from)).map(([d, v]) => snap(cfg.brand, 'fees', d, v, now));
-  return { rows: await db.upsert('mis_snapshot', rows, 'brand,kind,day'), details: { days: rows.length } };
+  const key = 'mis_fees_back:' + cfg.brand, st = await db.getState<{ back?: string }>(key);
+  let back = st.back && st.back <= ptDay(from) ? st.back : ptDay(from);                // oldest day already read in full
+  const limit = shiftDay(today, -FEES_BACK_DAYS);
+  if (back > limit) {
+    const cFrom = shiftDay(back, -FEES_CHUNK) < limit ? limit : shiftDay(back, -FEES_CHUNK);
+    const older = sp.foldFinances(await sp.financialEvents(cfg.sales!, iso(ptMidnight(cFrom)), iso(ptMidnight(back) - 1000)), ptDay);
+    for (const [d, v] of older) if (d >= cFrom && d < back) rows.push(snap(cfg.brand, 'fees', d, v, now));
+    back = cFrom;
+    await db.setState(key, { back });
+  }
+  return { rows: await db.upsert('mis_snapshot', rows, 'brand,kind,day'), details: { days: rows.length, back } };
 }
 
 /* ---------------- Shopify ---------------- */
@@ -147,7 +165,10 @@ export async function runMis(db: Db, env: Env, now = Date.now()): Promise<StepRe
       await step('mis_inventory', brand, HOUR, () => misInventory(db, cfg, now));
       await step('mis_reports', brand, HOUR, () => misReports(db, cfg, now));
       await step('mis_inbound', brand, 6 * HOUR, () => misInbound(db, cfg, now));
-      await step('mis_fees', brand, 6 * HOUR, () => misFees(db, cfg, now));
+      // hourly until the 31 days of fees / refunds are filled in, then every 6 hours
+      const fb = await db.getState<{ back?: string }>('mis_fees_back:' + brand);
+      const feesFull = !!fb.back && fb.back <= shiftDay(ptDay(now), -FEES_BACK_DAYS);
+      await step('mis_fees', brand, feesFull ? 6 * HOUR : HOUR, () => misFees(db, cfg, now));
       await step('mis_bsr', brand, 24 * HOUR, async () => {
         const st = await db.getState<{ top?: string[] }>('mis_top_asins:' + brand);
         return misBsr(db, cfg, now, st.top || []);

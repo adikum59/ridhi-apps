@@ -1741,6 +1741,10 @@
   .ad-key-spend{background:var(--brand)}
   .ad-key-tacos{width:14px;height:2px;border-radius:2px;background:var(--act);vertical-align:middle}
 
+  /* ===== MODULE: MANAGEMENT · DASHBOARD (the MIS page in a frame) ===== */
+  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:1px solid var(--card-line,var(--line));border-radius:14px;background:#f7f6f2}
+  @media (max-width:860px){ #paneMis iframe{height:calc(100dvh - 70px);border-radius:10px} }
+
   /* ===== MODULE: INVENTORY ===== */</style>
 </head>
 <body>
@@ -1847,6 +1851,14 @@
     <div class="navsec" id="secSocial">
       <button id="tabTiktok" class="nav">TikTok Toolkit</button>
       <button id="tabCarousel" class="nav">Carousel Builder</button>
+    </div></div>
+
+    <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (public/mis.html) — goals, months, ads, stock, customers, operations
+         for both brands. Comes with Sales Dashboard (TAB_INHERIT), so nobody's access changes. -->
+    <div class="navwrap"><button class="navgrp" id="grpMgmt" type="button" aria-controls="secMgmt" data-grp="mgmt" data-tabs="mis">
+      <span class="caret">&#9656;</span> Management</button>
+    <div class="navsec" id="secMgmt">
+      <button id="tabMis" class="nav">Dashboard</button>
     </div></div>
 
     <div class="sidefoot">
@@ -2758,6 +2770,13 @@
       <table id="tTable" class="xl"></table>
     </div>
   </div><!-- /paneTrends -->
+
+  <!-- ============ Management · Dashboard (MIS) ============
+       The MIS page (public/mis.html) in a frame, loaded the first time the tab opens (ensureMis, core/nav.js). It reads
+       the same read-only data as Live vs Last Year (sellora.page_data) plus sellora.mis_data. -->
+  <div id="paneMis" class="hide">
+    <iframe id="misFrame" title="Management dashboard" referrerpolicy="same-origin"></iframe>
+  </div>
 
   <!-- ============ Live vs Last Year (sales/live-yoy.js) ============
        The Prime Day tracker made general: any day, by the hour, against the matching day last year — live from
@@ -6593,7 +6612,7 @@ $('search').addEventListener('input', () => {
 // for which tab opens first: the first one the account is allowed.
 const TABS = ['link', 'new', 'pr', 'sales', 'yoy', 'profit', 'sa', 'plaudit', 'shop', 'adj', 'kw', 'ba', 'age', 'health',
   'lrules', 'audit', 'bsr', 'weekly', 'ppcn', 'trends', 'st', 'plc', 'deals', 'tiktok', 'carousel', 'opt', 'img',
-  'lerr', 'basket'];
+  'lerr', 'basket', 'mis'];
 // 'health' → 'Health': a tab key as it appears inside element ids.
 const capId = t => t[0].toUpperCase() + t.slice(1);
 // The title shown at the top of the page for each tab.
@@ -6603,7 +6622,7 @@ const TAB_TITLE = { link: 'By Amazon Link', new: 'New Product', pr: 'Product Res
   trends: 'Ad Console', st: 'Search Terms', plc: 'Placement', deals: 'Deal Calendar', sales: 'Sales Dashboard', yoy: 'Live vs Last Year',
   profit: 'Profit & Margin', sa: 'Sales Analysis', plaudit: 'Parent Listing Review', shop: 'Shopify Orders',
   adj: 'Adjustments', tiktok: 'TikTok Toolkit', carousel: 'Carousel Builder', opt: 'Listing Optimiser',
-  img: 'Image Manager', lerr: 'Listing Errors', basket: 'Bought Together' };
+  img: 'Image Manager', lerr: 'Listing Errors', basket: 'Bought Together', mis: 'Management Dashboard' };
 
 // Tabs hidden from the sidebar. Everything (panes, JS, backend) stays wired up — take a name out of
 // this list and that tab is back, no other change needed.
@@ -6615,7 +6634,8 @@ HIDDEN_TABS.forEach(t => $('tab' + capId(t)).classList.add('hide'));
 // new tab by itself would only ever open an empty screen. Kept out of the Access form for that reason.
 // A list means any one of those tabs brings it. Live vs Last Year (Ravi, 19 Nov: "everyone with PPC access gets it"):
 // with PPC & Organic, and still with Sales Dashboard, so nobody who had it loses it.
-const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'] };
+// Management · Dashboard (Umesh, 1 Dec): the MIS page shows the same sales figures as Sales Dashboard, so it comes with it.
+const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'], mis: 'sales' };
 
 /* ---------- sidebar: collapsible groups + the 3-line menu button ---------- */
 // Read straight off the markup, so adding a group is an HTML edit and nothing here changes.
@@ -6754,6 +6774,12 @@ function showTab(which) {
   if (which === 'basket') ensureBasket();
   if (which === 'tiktok') ensureTiktok();
   if (which === 'carousel') ensureCarousel();
+  if (which === 'mis') ensureMis();
+}
+// Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
+function ensureMis() {
+  const f = $('misFrame');
+  if (f && !f.getAttribute('src')) f.src = '/mis.html?embed=1';
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *

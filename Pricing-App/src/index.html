@@ -128,6 +128,14 @@
       <button id="tabCarousel" class="nav">Carousel Builder</button>
     </div></div>
 
+    <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (public/mis.html) — goals, months, ads, stock, customers, operations
+         for both brands. Comes with Sales Dashboard (TAB_INHERIT), so nobody's access changes. -->
+    <div class="navwrap"><button class="navgrp" id="grpMgmt" type="button" aria-controls="secMgmt" data-grp="mgmt" data-tabs="mis">
+      <span class="caret">&#9656;</span> Management</button>
+    <div class="navsec" id="secMgmt">
+      <button id="tabMis" class="nav">Dashboard</button>
+    </div></div>
+
     <div class="sidefoot">
       <!-- Light / dark. Wired by app/core/theme.js, which keeps aria-pressed (dark = pressed) in step. -->
       <button id="themeBtn" class="themesw" type="button" aria-label="Dark theme" aria-pressed="false" title="Switch to dark theme">
@@ -1037,6 +1045,13 @@
       <table id="tTable" class="xl"></table>
     </div>
   </div><!-- /paneTrends -->
+
+  <!-- ============ Management · Dashboard (MIS) ============
+       The MIS page (public/mis.html) in a frame, loaded the first time the tab opens (ensureMis, core/nav.js). It reads
+       the same read-only data as Live vs Last Year (sellora.page_data) plus sellora.mis_data. -->
+  <div id="paneMis" class="hide">
+    <iframe id="misFrame" title="Management dashboard" referrerpolicy="same-origin"></iframe>
+  </div>
 
   <!-- ============ Live vs Last Year (sales/live-yoy.js) ============
        The Prime Day tracker made general: any day, by the hour, against the matching day last year — live from

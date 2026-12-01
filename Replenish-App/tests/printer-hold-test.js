@@ -56,6 +56,30 @@ console.log('Placing a plan');
   const withCh = sync(load({ ls: { printerHold: '1' }, ch: { [K1]: { no: 'RFD-1' } } }), po);
   ok('switch on, but the line already has a challan: visible', !runningLines(withCh)[0].awaitRfd);
 }
+console.log('Older SHP board orders are not held (Ravi, 1 Dec)');
+{
+  /* the board's own rule, as in flow-core.js: SHP- and dated from 28 Oct; the date as written */
+  const board = { flowBoardOwns: r => /^SHP-/.test(r.orderNo) && String(r.orderDate) >= '2026-10-28', flowBoardDay: r => String(r.orderDate || '') };
+  const runFor = (no, date) => {
+    const k = no + '__S1', po = { no: 'PRN-9', orderNo: no, printer: { code: 'P1', name: 'Sanganer Prints' }, items: { [k]: item('S1', 'RB1-H', 10) } };
+    const ctxSrc = FLOW_SRC;
+    const ls = { printerHold: '1' };
+    const ctx = { FLOW: { po: {}, ppc: {}, ch: {} }, FLOW_ON: true, FLOW_COMPANY: 'Ridhi', VO: { rows: [] }, VP: {}, ME: { email: 'ppc@x', admin: false },
+      localStorage: { getItem: x => (x in ls ? ls[x] : null), setItem: () => {}, removeItem: () => {} },
+      flowChIndex: () => ({}), flowRows: () => [{ r: { orderNo: no, sku: 'S1', orderDate: date, qty: 5 }, s: { key: k } }], flowR2: n => Math.round((+n || 0) * 100) / 100,
+      obUC: s => String(s == null ? '' : s).trim().toUpperCase(), fabKey: v => String(v || '').trim().toUpperCase(), cutSkuOf: () => ({ brand: 'B', color: 'Red', fabric: 'Cotton' }),
+      ptImgOf: () => '', voFabricCatalogue: () => new Map(), voLines: o => (Array.isArray(o.lines) ? o.lines : Object.values(o.lines || {})).filter(Boolean),
+      voNewOrderNo: () => 'VPO-X', voTodayDMY: () => '01/12/2026', vpRawCtx: () => ({}), vpLineRaw: () => ({ raw: 0 }), ptList: x => x || [], ptGet: async () => null,
+      flowTestsOn: () => false, flowMay: () => false, nf: v => String(v), $: () => null, flowBoardOwns: board.flowBoardOwns, flowBoardDay: board.flowBoardDay };
+    const A2 = new Function(...Object.keys(ctx), ctxSrc + '\n;return { flowVoSync };')(...Object.values(ctx));
+    const local = { [po.no]: po }, patch = {}; const res = A2.flowVoSync(local, [po.no], patch, planOf);
+    return runningLines({ placed: res.placed })[0] || {};
+  };
+  const old = runFor('SHP-8110', '2026-11-03'), d28 = runFor('SHP-9200', '2026-11-28'), d30 = runFor('SHP-9300', '2026-11-30'), amz = runFor('AMZ-01112026-01', '2026-11-01');
+  ok('a SHP board order dated 3 Nov: shown to the printer at once, no hold, no "given so far" gate', !old.awaitRfd && !old.rfdGate, JSON.stringify(old));
+  ok('dated 28 Nov and 30 Nov: held until the RFD challan, with the gate', d28.awaitRfd === true && d28.rfdGate === true && d30.awaitRfd === true);
+  ok('an Amazon order keeps the hold whatever its date', amz.awaitRfd === true);
+}
 
 console.log('Orders already placed');
 {
