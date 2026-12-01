@@ -307,15 +307,20 @@ const acMedian = l => { const s = (l || []).slice().sort((x, y) => x - y); retur
  * sold in (the last three, this one included) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
  * gets its own factor back. */
 function acBaseOf(r, ix, c, br, fam, col) {
-  const lym = Array.isArray(r.lym) ? r.lym : [], yr = lym.reduce((t, v) => t + (Number(v) || 0), 0), ads = r.avgSale || 0, now = new Date().getMonth();
+  const lym = Array.isArray(r.lym) ? r.lym : [], yr = lym.reduce((t, v) => t + (Number(v) || 0), 0), ads = r.avgSale || 0;
   if (!(ads > 0)) return { perDay: 0, how: 'no sales pace' };
-  const win = (r.avgHist || r.oosYear) ? 1 : ([now - 2, now - 1, now].map(m => c.f[(m + 12) % 12]).reduce((t, f) => t + f, 0) / 3 || 1);
+  /* THE BASE MONTH IS THE MONTH THE Avg/day WAS SOLD IN (Ravi, 1 Dec: CPC007-04 showed Dec 203 / Jan 248 against his sheet's 149 / 183 — "projection bahut
+   * jyada h"). Avg/day is the last ~30 days, so it is divided by the factor of the month those days sit in (today less 15 days: on 1 Dec, November),
+   * which makes that month ×1.00 as on his sheet. It was the average of the last three months' factors counting the current one, so on 1 Dec the
+   * quiet December (×0.51) pulled the divisor down and every month came out about a third too high. */
+  const bm = new Date(new Date().getTime() - 15 * 864e5).getMonth(), MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const win = (r.avgHist || r.oosYear) ? 1 : (c.f[bm] || 1);
   const own = ads / win, r2 = n => Math.round(n * 100) / 100;
-  if (yr >= 12) return { perDay: own, how: 'Avg/day ' + r2(ads) + ' ÷ ' + r2(win) + (win === 1 ? ' (rated on its year)' : ' (the season of the last 3 months)') };
+  if (yr >= 12) return { perDay: own, how: 'Avg/day ' + r2(ads) + ' ÷ ' + r2(win) + (win === 1 && (r.avgHist || r.oosYear) ? ' (rated on its year)' : ' (the season of ' + MN[bm] + ', the month the Avg/day was sold in)') };
   /* NEW (under 12 units in the last 12 months): its own pace, steadied by what the same family + colour sells (else the family) */
   const peer = acMedian(ix.peers.get(br + '|' + fam + '|' + col)) || acMedian(ix.peers.get(br + '|' + fam));
   const pr = peer ? peer / win : own;
-  return { perDay: 0.7 * own + 0.3 * pr, how: 'new: 70% its Avg/day ' + r2(ads) + ' + 30% the median of the same ' + (fam || 'article') + (col ? ' + colour' : '') + ' ' + r2(peer) + ', ÷ ' + r2(win) + ' (the season of the last 3 months)' };
+  return { perDay: 0.7 * own + 0.3 * pr, how: 'new: 70% its Avg/day ' + r2(ads) + ' + 30% the median of the same ' + (fam || 'article') + (col ? ' + colour' : '') + ' ' + r2(peer) + ', ÷ ' + r2(win) + ' (the season of ' + MN[bm] + ')' };
 }
 function acProj(r, p) {
   const ix = acIndex(), br = ix.brandOf.get(String(r.sku || '').trim().toUpperCase()) || 'SP', fam = acFamily(r), col = acCol(r);

@@ -52,5 +52,11 @@ ok('a stopped SKU gets no projection', res.out.GONE.every(x => x.proj === 0));
 ok('the select offers the view', IX.includes('<option value="a">Proj: article × colour season (hand-typed hidden)</option>'));
 ok('the forecast cache is rebuilt when the view changes to or from "a"', /FC_ARTCOL \? 'a' : ''/.test(RT));
 ok('it is the default: every browser moves to it once (repl_season_ac), then its own pick is kept', RP.includes("localStorage.getItem('repl_season_ac') !== '1'") && RP.includes("localStorage.setItem('repl_season', 'a')"));
+/* 1 Dec (Ravi: "projection bahut jyada h"): on 1 Dec the base month is NOVEMBER — Avg/day ÷ November's factor — never an average that counts December */
+global.Date = class extends RealDate { constructor(...a) { if (!a.length) super(2026, 11, 1); else super(...a); } };
+const resD = run(REPL, r => !!r.stopped, plan, v => String(v), () => null);
+global.Date = RealDate;
+const sqD = resD.out['TSQ-BLUE'][0].ac, fNov = resD.comb.f[10];
+ok('on 1 Dec the base is Avg/day ÷ the November factor (the month the Avg/day was sold in)', Math.abs(sqD.perDay - Math.round(10 / fNov * 100) / 100) < 0.011 && /season of Nov/.test(sqD.how), JSON.stringify(sqD) + ' fNov ' + fNov);
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) process.exit(1);
