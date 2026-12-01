@@ -1742,8 +1742,13 @@
   .ad-key-tacos{width:14px;height:2px;border-radius:2px;background:var(--act);vertical-align:middle}
 
   /* ===== MODULE: MANAGEMENT · DASHBOARD (the MIS page in a frame) ===== */
-  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:1px solid var(--card-line,var(--line));border-radius:14px;background:#f7f6f2}
-  @media (max-width:860px){ #paneMis iframe{height:calc(100dvh - 70px);border-radius:10px} }
+  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:0;border-radius:16px;background:#f7f6f2;overflow:hidden}
+  #paneMis iframe.fit{min-height:0}
+  /* the dashboard has its own heading: no "Management Dashboard" title row above it, and less padding around it */
+  body[data-tab="mis"] .pagehead{display:none}
+  @media (min-width:861px){ body[data-tab="mis"] .topbar{display:none} }
+  body[data-tab="mis"] .main{padding:14px 18px}
+  @media (max-width:860px){ body[data-tab="mis"] .main{padding:8px 6px} #paneMis iframe{border-radius:12px} }
 
   /* ===== MODULE: INVENTORY ===== */</style>
 </head>
@@ -6739,6 +6744,7 @@ function showTab(which) {
   $('toggleSettings').classList.remove('on');
   if ($('setMenu')) $('setMenu').classList.remove('open');
   $('pageTitle').textContent = TAB_TITLE[which] || '';
+  document.body.dataset.tab = which;      // CSS hook: the Management Dashboard drops the page title (styles.css)
   // --- the menu ---
   // Never leave the open tab sitting inside a collapsed group, and on a phone get the drawer out of
   // the way now that a choice has been made.
@@ -6777,9 +6783,19 @@ function showTab(which) {
   if (which === 'mis') ensureMis();
 }
 // Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
+// The frame grows to the dashboard's full height (same site, so it can be measured), so the page has ONE scrollbar —
+// Sellora's — on a phone as on a laptop. If measuring fails, the frame keeps its fixed height and scrolls inside.
 function ensureMis() {
   const f = $('misFrame');
-  if (f && !f.getAttribute('src')) f.src = '/mis.html?embed=1';
+  if (!f || f.getAttribute('src')) return;
+  f.addEventListener('load', () => {
+    try {
+      const doc = f.contentDocument, fit = () => { const h = doc.documentElement.scrollHeight; if (h > 200) f.style.height = h + 'px'; };
+      f.classList.add('fit'); fit();
+      new ResizeObserver(fit).observe(doc.body);
+    } catch (e) { f.classList.remove('fit'); }
+  });
+  f.src = '/mis.html?embed=1';
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *

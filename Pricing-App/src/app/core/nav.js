@@ -138,6 +138,7 @@ function showTab(which) {
   $('toggleSettings').classList.remove('on');
   if ($('setMenu')) $('setMenu').classList.remove('open');
   $('pageTitle').textContent = TAB_TITLE[which] || '';
+  document.body.dataset.tab = which;      // CSS hook: the Management Dashboard drops the page title (styles.css)
   // --- the menu ---
   // Never leave the open tab sitting inside a collapsed group, and on a phone get the drawer out of
   // the way now that a choice has been made.
@@ -176,9 +177,19 @@ function showTab(which) {
   if (which === 'mis') ensureMis();
 }
 // Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
+// The frame grows to the dashboard's full height (same site, so it can be measured), so the page has ONE scrollbar —
+// Sellora's — on a phone as on a laptop. If measuring fails, the frame keeps its fixed height and scrolls inside.
 function ensureMis() {
   const f = $('misFrame');
-  if (f && !f.getAttribute('src')) f.src = '/mis.html?embed=1';
+  if (!f || f.getAttribute('src')) return;
+  f.addEventListener('load', () => {
+    try {
+      const doc = f.contentDocument, fit = () => { const h = doc.documentElement.scrollHeight; if (h > 200) f.style.height = h + 'px'; };
+      f.classList.add('fit'); fit();
+      new ResizeObserver(fit).observe(doc.body);
+    } catch (e) { f.classList.remove('fit'); }
+  });
+  f.src = '/mis.html?embed=1';
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *
