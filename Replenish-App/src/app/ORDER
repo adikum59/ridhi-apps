@@ -20,7 +20,7 @@ replenishment/colour-trend.js
 replenishment/purchase-orders.js
 replenishment/follow-ups.js
 replenishment/top-asin.js
-replenishment/projection-excel.js
+replenishment/projection-method.js
 replenishment/shared-lookups.js
 replenishment/shopify-stock.js
 replenishment/india-stock.js
