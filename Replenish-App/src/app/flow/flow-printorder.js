@@ -281,6 +281,9 @@ function flowVoHeld(part, prevParts) {
   if (!prevParts || !flowHoldOn() || flowChIndex()[flowVoPartKey(part)]) return false;
   return prevParts.has(part) ? !!prevParts.get(part) : true;
 }
+/** A SHP board order dated before FLOW_HOLD_FROM is not held back from its printer (Ravi, 1 Dec). */
+const FLOW_HOLD_FROM = '2026-11-28';
+const flowHoldExempt = r => !!(r && typeof flowBoardOwns === 'function' && flowBoardOwns(r) && typeof flowBoardDay === 'function' && String(flowBoardDay(r) || '') < FLOW_HOLD_FROM);
 /** The parts an existing Vendor Order stands for, each with whether it is still held (a merged line stands for several). */
 function flowVoPartsOf(order) {
   const m = new Map();
@@ -292,7 +295,10 @@ function flowVoLines(o, planOf, prevParts) {
   const out = { running: [], cut: [], channel: '' };
   /* rfdGate stays on the line for good (flowVoRelease lifts only awaitRfd): the printer is shown only what the RFD challans gave
    * (flow-vendor.js flowVpHoldApply) — 400 ordered, 100 given → 100 (Ravi, 24 Nov). */
-  const hold = part => (flowVoHeld(part, prevParts) ? { awaitRfd: true, rfdGate: true } : {});
+  /* OLDER SHOPIFY ORDERS ARE NOT HELD (Ravi, 1 Dec: "vendor portal par 28-30 nov ke order chhodkar sare dikhne chahiye jo printer receiving me — 28-30
+   * november ke order vendor ko tab dikhenge jab rfd wala fabric bhej dega with new rule"): a SHP board order dated before FLOW_HOLD_FROM goes to the
+   * printer at once, the whole quantity, as before the hold; from that day on the hold (and showing only what was given) applies. */
+  const hold = (r, part) => (flowVoHeld(part, prevParts) && !flowHoldExempt(r) ? { awaitRfd: true, rfdGate: true } : {});
   Object.entries(o.items || {}).forEach(([key, it]) => {
     if (!it) return;
     const lk0 = key.endsWith(FLOW_RUF) ? key.slice(0, -FLOW_RUF.length) : key;
@@ -306,15 +312,15 @@ function flowVoLines(o, planOf, prevParts) {
       picSku: obUC(it.sku) };   // the product made from the cloth: its photo is the swatch the printer sees (17 Oct)
     if (it.ruffle) { /* the ruffle cloth alone — its lines below */ } else if (w.kind === 'sku') {
       if (it.pcs > 0) out.cut.push(Object.assign({}, base, { kind: 'cut', sku: it.sku, qty: it.pcs, articleType: m.articleType || '',
-        articleSubtype: m.subtype || m.articleSubtype || '', size: m.size || '', flowPart: key + '|sku', ...hold(key + '|sku') }));
+        articleSubtype: m.subtype || m.articleSubtype || '', size: m.size || '', flowPart: key + '|sku', ...hold(r, key + '|sku') }));
     } else {
       const fab = String((p.fabric && p.fabric.name) || m.fabric || '').trim(), dir = (p.print && p.print.dir) || String(w.label || '').split(' · ')[2] || '';
       const parts = w.sides && w.sides.length ? w.sides.map(sd => ({ sku: sd.code, meters: flowR2(it.metres / w.sides.length), part: sd.side }))
         : [{ sku: w.code, meters: it.metres, part: 'body' }];
-      parts.forEach(pt => { if (pt.meters > 0) out.running.push(Object.assign({}, base, { kind: 'running', sku: pt.sku, fabricType: fab, printDirection: dir, meters: pt.meters, flowPart: key + '|' + pt.part, img: flowSwatchOf(it.sku, pt.sku), ...hold(key + '|' + pt.part) })); });
+      parts.forEach(pt => { if (pt.meters > 0) out.running.push(Object.assign({}, base, { kind: 'running', sku: pt.sku, fabricType: fab, printDirection: dir, meters: pt.meters, flowPart: key + '|' + pt.part, img: flowSwatchOf(it.sku, pt.sku), ...hold(r, key + '|' + pt.part) })); });
     }
     (it.extras || []).forEach(x => { if (+x.metres > 0) out.running.push(Object.assign({}, base, { kind: 'running', sku: x.code, fabricType: String(x.label || '').split(' · ')[1] || '',
-      printDirection: String(x.label || '').split(' · ')[2] || '', meters: flowR2(+x.metres), notes: base.notes + ' · ruffle', flowPart: lk + '|ruffle', img: flowSwatchOf(it.sku, x.code), ...hold(lk + '|ruffle') })); });
+      printDirection: String(x.label || '').split(' · ')[2] || '', meters: flowR2(+x.metres), notes: base.notes + ' · ruffle', flowPart: lk + '|ruffle', img: flowSwatchOf(it.sku, x.code), ...hold(r, lk + '|ruffle') })); });
   });
   /* COMBINED (Ravi, 11 Oct): one vendor-order line per printed fabric (fabric, colour, direction) and per printed SKU, across
    * the order's lines — the printer prints RBPSF9-H-82 once, for both pillow sizes. flowPart names every part it stands for. */
