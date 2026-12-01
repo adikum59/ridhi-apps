@@ -1,0 +1,8 @@
+# Keep secrets and anything the container doesn't run out of the image build.
+.env
+.env.*
+node_modules/
+lib/
+test/
+tools/
+.parity/
