@@ -699,6 +699,19 @@ function soRenderMcfBox() {
     $('soMcfPreview').classList.add('hide');   // the box above already says it went
     return;
   }
+  /* Shopify says Amazon shipped it, though this ERP holds no send record (1 Dec: 29 records wiped on 28 Nov).
+   * No Send at all: the parcel has left. */
+  if (soAmazonShipped(o)) {
+    $('soMcfBox').innerHTML = '<span class="st st-approved" style="font-weight:700">MCF done</span>'
+      + '<div class="muted" style="margin-top:4px">' + esc(soAmazonShippedWhy(o)) + '</div>';
+    soRenderMcfSeg(o);
+    $('soMcfPreview').disabled = true; $('soMcfPreview').classList.add('hide');
+    return;
+  }
+  /* A person wrote "MCF done". Their word, not Amazon's, so Send stays, under a warning (a repeat of the same order
+   * number is refused by Amazon anyway). */
+  const marked = soFlags(o, meta).mcfMarked
+    ? '<div class="fu fu-amber" style="margin-bottom:6px">“MCF done” is written on this order. Check Seller Central before sending again.</div>' : '';
   /* WHAT GOES, AND WHAT STAYS — before anything is clicked. The lines this account can ship are sent
    * as one parcel; the others are named, with the reason, and stay for India or production. */
   const brand = $('soMcfBrand').value;
@@ -709,7 +722,7 @@ function soRenderMcfBox() {
   btn.disabled = !p.send.length;
   btn.classList.toggle('hide', !p.send.length);
   btn.textContent = p.send.length ? 'Check speeds & cost · ' + p.send.length + ' line' + (p.send.length === 1 ? '' : 's') : 'Nothing this account can ship';
-  $('soMcfBox').innerHTML = '<div class="mcf-plan">'
+  $('soMcfBox').innerHTML = marked + '<div class="mcf-plan">'
     + '<div class="mcf-h ' + (p.send.length ? 'ok' : 'bad') + '">'
       + (p.send.length ? p.acct + ' FBA can ship ' + p.send.length + ' of ' + all + ' line' + (all === 1 ? '' : 's')
                        : p.acct + ' FBA holds none of these lines — nothing to send to Amazon')
@@ -815,6 +828,16 @@ async function soMcfSend(speed, fee) {
   const who = $('soMcfBrand').selectedOptions[0].textContent;
   const plan = soMcfPlan(o, $('soMcfBrand').value);
   if (!plan.send.length) return;
+  /* ANOTHER PC MAY HAVE SENT IT SINCE THIS PAGE OPENED (1 Dec: two copies of this screen were both sending on 28 Nov).
+   * The saved record is read again first; if it already holds an Amazon send, this page takes it and stops. */
+  const fresh = await soMcfFreshMark(o.id);
+  if (fresh.mcfId) {
+    soMetaTakeFresh(o.id, fresh);
+    soRenderMcfBox();
+    // No name: the saved "by" is whoever last changed anything on the order, not who sent it.
+    soMsg(`${o.no} was already sent to Amazon as ${fresh.mcfId}${fresh.mcfAt ? ' (' + fresh.mcfAt + ')' : ''} from another screen — nothing was sent.`, true);
+    return;
+  }
   // The last gate, and it names the money and the address. A confirm that only says "are you sure"
   // is one nobody reads.
   if (!confirm(`Ship ${o.no} from ${who} FBA?\n\n`

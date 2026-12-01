@@ -102,7 +102,7 @@ function soMsg(t, bad) { const m = $('soMsg'); m.textContent = t || ''; m.classN
 async function loadShopMeta() {
   try {
     const s = await getDoc(doc(db, 'audit', 'shoporders'));
-    SHOP_META = s.exists() ? (s.data().m || {}) : {};
+    SHOP_META = soMetaWithoutBlanks(s.exists() ? (s.data().m || {}) : {});
     SHOP_META_LAST = JSON.stringify(SHOP_META);   // what is stored now: saving it unchanged is skipped
   } catch (e) { /* nothing saved yet, or no read access */ }
 }
@@ -119,11 +119,103 @@ function saveShopMeta() {
   }
   const text = JSON.stringify(SHOP_META);
   if (text === SHOP_META_LAST) return Promise.resolve();
-  SHOP_META_RUN = Promise.resolve(fsSetDoc(doc(db, 'audit', 'shoporders'),
-    { m: SHOP_META, n: Object.keys(SHOP_META).length, by: ME.email, saved: serverTimestamp() }))
+  const ref = doc(db, 'audit', 'shoporders');
+  const write = soMetaMergeOn()
+    ? fsSetDoc(ref, { m: soMetaPatch(JSON.parse(SHOP_META_LAST || '{}'), JSON.parse(text)), by: ME.email, saved: serverTimestamp() }, { merge: true })
+    : fsSetDoc(ref, { m: SHOP_META, n: Object.keys(SHOP_META).length, by: ME.email, saved: serverTimestamp() });
+  SHOP_META_RUN = Promise.resolve(write)
     .then(() => { SHOP_META_LAST = text; })
     .finally(() => { SHOP_META_RUN = null; });
   return SHOP_META_RUN;
+}
+
+/** One order's saved marks as the database holds them NOW, not as this page opened with them. Quiet on failure
+ *  (an empty answer, a console line): Amazon itself still refuses a second send of the same order number. */
+async function soMcfFreshMark(orderId) {
+  try {
+    const s = await getDoc(doc(db, 'audit', 'shoporders'));
+    return soMetaWithoutBlanks((s.exists() && ((s.data().m || {})[orderId])) || {});
+  } catch (e) {
+    console.warn('[Shopify orders] could not re-read the saved marks of order ' + orderId + ' before sending:', e && e.message);
+    return {};
+  }
+}
+/** Take another PC's Amazon send of one order into this page, as already saved (so this page never saves it back). */
+function soMetaTakeFresh(orderId, fresh) {
+  const base = JSON.parse(SHOP_META_LAST || '{}');
+  const e = SHOP_META[orderId] || (SHOP_META[orderId] = {});
+  const b = base[orderId] || (base[orderId] = {});
+  SO_META_KEEP.forEach(k => { if (fresh[k] != null) { e[k] = fresh[k]; b[k] = fresh[k]; } });
+  SHOP_META_LAST = JSON.stringify(base);
+}
+
+/* ==== SHOPIFY ORDER MARKS: SAVE ONLY WHAT CHANGED ====
+ * Ravi, 1 Dec 2026. On 28 Nov two open copies of Shopify Orders (one sending CPC orders to Amazon, one sending Ridhi
+ * orders) each saved the WHOLE list from the copy it opened with. The 11:35 am save took the Amazon mark off 29 CPC
+ * orders (#9039–#9092), so they read "MCF ready" again although Amazon had shipped them.
+ * With the switch on, a save sends only the boxes this page changed, per order (the way Figma saves one property of one
+ * object): another PC's marks on other orders, or on other boxes of the same order, are never touched.
+ * THE AMAZON MARK IS NEVER TAKEN OFF by a save (SO_META_KEEP): it records a parcel Amazon is already shipping.
+ * Errors: a refused save throws to the screen that saved, exactly as before (saves fail loudly). The switch itself is
+ * quiet: no storage = off = today's whole-list save.
+ * Switch: localStorage shopMetaMerge '0' = off on this device, '1' = on, otherwise the last answer of the flag
+ * config/flags.shopMetaMerge (read in core/auth.js's one flag read at sign-in, kept in smmFlagLast; asked at every save,
+ * so it applies from the first save after sign-in). Turn it on for everybody at once: a page still saving the whole
+ * list can still wipe marks. The order count `n` is written by the whole-list save only; nothing reads it. */
+const SO_META_KEEP = ['mcfId', 'mcfAt', 'mcfSpeed', 'mcfSkus', 'mcfBrand', 'mcfStatus', 'mcfTrk'];
+
+function soMetaMergeOn() {
+  try {
+    const s = localStorage.getItem('shopMetaMerge');
+    if (s === '0') return false;
+    if (s === '1') return true;
+    return localStorage.getItem('smmFlagLast') === '1';
+  } catch (e) { return false; }
+}
+/** Keep the flag's last answer for the next page load. */
+function smmSaveFlag(on) {
+  try { if (on) localStorage.setItem('smmFlagLast', '1'); else localStorage.removeItem('smmFlagLast'); } catch (e) { /* no storage: stays off */ }
+}
+
+/** What changed between the marks as last saved (was) and now, per order: changed boxes with their new value, removed
+ *  boxes as deleteField(). Never removes an Amazon mark. Plain data in, plain data out; neither list is changed. */
+function soMetaPatch(was, now) {
+  const patch = {};
+  new Set([...Object.keys(was || {}), ...Object.keys(now || {})]).forEach(id => {
+    const one = soMetaDiff((was || {})[id], (now || {})[id], SO_META_KEEP);
+    if (Object.keys(one).length) patch[id] = one;
+  });
+  return patch;
+}
+const soIsMap = v => !!v && typeof v === 'object' && !Array.isArray(v);
+/** The merge save changes maps inside maps box by box, so a box taken out of a map (a line's log entry, a return)
+ *  has to be named as removed; anything that is not a map (text, number, list) is one value. `keep` = boxes never removed.
+ *  A NEW map is sent box by box too, never whole: a merge save of a whole map replaces it, which would wipe what another
+ *  PC added to the same order's lines (review, 1 Dec). An empty new map sends nothing. */
+function soMetaDiff(was, now, keep) {
+  const a = soIsMap(was) ? was : {}, b = soIsMap(now) ? now : {};
+  const out = {};
+  new Set([...Object.keys(a), ...Object.keys(b)]).forEach(k => {
+    if (b[k] === undefined) {
+      if (!(keep || []).includes(k)) out[k] = deleteField();
+      return;
+    }
+    if (soIsMap(b[k]) && (a[k] === undefined || soIsMap(a[k]))) {
+      const inner = soMetaDiff(a[k], b[k]);
+      if (Object.keys(inner).length) out[k] = inner;
+      return;
+    }
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out[k] = b[k];
+  });
+  return out;
+}
+/** The marks with every empty box taken out, at every depth. The live ERP data stores a removed box as an empty one
+ *  (null), and screens read a line as an object (1 Dec: an emptied line would have stopped the adjustment window). */
+function soMetaWithoutBlanks(v) {
+  if (!soIsMap(v)) return v;
+  const out = {};
+  Object.keys(v).forEach(k => { if (v[k] !== null && v[k] !== undefined) out[k] = soMetaWithoutBlanks(v[k]); });
+  return out;
 }
 
 /**
@@ -1016,6 +1108,7 @@ function soLineState(order, item) {
   const sentId = (SHOP_META[order.id] || {}).mcfId || '';
   /* Only the lines that were IN the parcel. A part-order leaves the rest open, where they belong. */
   if (sentId && soMcfHas(order.id, item.sku)) return { v: 'sent', label: 'MCF done', why: `Sent to Amazon as ${sentId}` + back };
+  if (!sentId && soAmazonShipped(order)) return { v: 'sent', label: 'MCF done', why: soAmazonShippedWhy(order) + back };
 
   const gone = soRemovedQty(item);
   if (q > 0 && live === 0) {
@@ -1151,6 +1244,11 @@ const SO_LINE_TAG = {
 function soRoute(r) {
   if (r.mcf === 'sent') return 'MCF done';
   if (r.cancelled) return 'Cancelled';
+  /* A person wrote "MCF done" as a whole line (1 Dec). Said apart from Amazon's own MCF done: it is somebody's word. */
+  if (r.mcfMarked) return 'Marked MCF done';
+  /* Gone, but not by Amazon. Never "MCF ready" for an order that has left (1 Dec: #9082 read MCF ready after delivery).
+   * No tracking at all is said, so a hand-marked "fulfilled" that never left can still be spotted. */
+  if (r.shipped) return (r.trk || []).length ? 'Shipped' : 'Shipped, no tracking';
   /* Somebody has written DONE on it. That is a decision, and it outranks what the stock maps say —
    * this is the same string the pending count, the filter and the export all read, so the screen
    * and the production order can never disagree about it. */
@@ -1218,7 +1316,7 @@ const soFfTag = v => SO_FF_TAG[String(v || 'unfulfilled').toLowerCase()]
  * status box, because it gets written in whichever one is to hand.
  */
 const SO_CB_RE = /charge\s*-?\s*back|dispute/i;
-const SO_MCFDONE_RE = /mcf\s*-?\s*done/i;
+const SO_MCFDONE_RE = /mcf\s*[-/]?\s*done/i;   // "MCF/DONE" too (Ravi, 1 Dec: #9082's Shopify note)
 
 /* WORDS THAT MEAN "THIS ONE IS DEALT WITH", written on the order.
  *
@@ -1234,10 +1332,29 @@ const SO_MCFDONE_RE = /mcf\s*-?\s*done/i;
  * Read from the same four places as the MCF-done convention: Shopify's own note, our note, the
  * status box and the tags — because it gets written in whichever one is to hand. */
 const SO_HANDLED_RE = /^(done|ready|ready\s*to\s*ship)$/i;
-function soHandledIn(txt) {
+function soHandledIn(txt) { return soSegmentIs(txt, SO_HANDLED_RE); }
+/* "MCF DONE" AS A WHOLE LINE moves the order to MCF done (Ravi, 1 Dec). Only the whole segment counts, the same rule as
+ * DONE / READY above: "MCF done for 2 of 3" or "MCF done?" is a remark, not a decision. Anywhere in the text it still
+ * shows the small "Done" pill and the MCF done filter, as before. */
+const SO_MCFDONE_LINE_RE = /^mcf\s*[-/]?\s*done$/i;
+const soMcfDoneIn = txt => soSegmentIs(txt, SO_MCFDONE_LINE_RE);
+/** Does one segment of this text (split on line breaks, commas, semicolons) read exactly as `re`? */
+function soSegmentIs(txt, re) {
   return String(txt || '').split(/[\n\r,;§|]+/)
-    .some(seg => SO_HANDLED_RE.test(seg.trim().replace(/^[\s"'“”\-–—:.]+|[\s"'“”\-–—:.!]+$/g, '')));
+    .some(seg => re.test(seg.trim().replace(/^[\s"'“”\-–—:.]+|[\s"'“”\-–—:.!]+$/g, '')));
 }
+/** Shipped by Amazon, read off Shopify's own fulfilment: the whole order fulfilled, and MCF's own carrier name ("Amazon
+ *  Logistics", exactly — not any carrier with Amazon in its name, such as an India courier) or an Amazon tracking number
+ *  (TBA…) on it. The order then IS with Amazon, whether or not this ERP still holds its send record (28 Nov: 29 records
+ *  were wiped while the parcels were on their way). */
+const SO_AMZ_TRK_RE = /^TBA\d{6,}$/i;
+const SO_AMZ_CARRIER_RE = /^amazon logistics$/i;
+function soAmazonShipped(o) {
+  if (!/^ful/i.test(String((o && o.ff) || ''))) return false;
+  return SO_AMZ_CARRIER_RE.test(String(o.trkCo || '').trim()) || (o.trk || []).some(t => SO_AMZ_TRK_RE.test(String(t).trim()));
+}
+const soAmazonShippedWhy = o => 'Shipped by Amazon — Shopify says Shipped'
+  + ((o.trk || []).length ? ', tracking ' + o.trk.join(', ') : '') + '. Nothing to send.';
 function soFlags(o, meta) {
   const written = [o.tags, o.note, meta.note, meta.s].filter(Boolean).join(' § ');
   const cbHit = written.match(SO_CB_RE);
@@ -1265,6 +1382,7 @@ function soFlags(o, meta) {
     chargeback: !!cbHit,
     cbWhy: cbHit ? `Read from the order text: “${String(written).slice(0, 120)}”` : '',
     mcfDone: SO_MCFDONE_RE.test(written),
+    mcfMarked: [o.tags, o.note, meta.note, meta.s].some(soMcfDoneIn),
     handled: soHandledIn(o.note) || soHandledIn(meta.note) || soHandledIn(meta.s) || soHandledIn(o.tags),
     handledWhy: [['the Shopify note', o.note], ['our note', meta.note], ['the status box', meta.s], ['the tags', o.tags]]
       .filter(([, v]) => soHandledIn(v)).map(([w, v]) => w + ' says “' + String(v).trim().slice(0, 40) + '”').join(', '),
@@ -1584,13 +1702,17 @@ function soRows() {
      * Kept SEPARATE from the typed "MCF done" convention (flags.mcfDone, matched out of the notes).
      * That one is somebody's word; this one is Amazon's. */
     const sentId = meta.mcfId || '';
+    /* Shopify's own word that Amazon shipped it counts as sent too (1 Dec): it is a fact about the parcel, and it holds
+     * even when this ERP's send record is missing. */
+    const amzShipped = !sentId && soAmazonShipped(o);
     const ind = soIndia(o);
     return {
       ...o, india: ind.v, indiaWhy: ind.why,
-      mcf: sentId ? 'sent' : m.v, mcfSent: sentId,
+      mcf: sentId || amzShipped ? 'sent' : m.v, mcfSent: sentId,
       mcfWhy: sentId
         ? `Sent to Amazon as ${sentId}${Array.isArray(meta.mcfSkus) ? ' (' + meta.mcfSkus.length + ' of ' + o.items.filter(i => soLive(i) > 0).length + ' lines)' : ''}${meta.mcfAt ? ' on ' + meta.mcfAt : ''}`
           + `${meta.mcfSpeed ? ' (' + meta.mcfSpeed + ')' : ''}${meta.mcfStatus ? ' — ' + meta.mcfStatus : ''}`
+        : amzShipped ? soAmazonShippedWhy(o)
         : m.why,
       units, shipUnits, kg: grams / 1000,
       // TWO different notes, and the spread above meant ours quietly replaced Shopify's. The
@@ -1854,12 +1976,16 @@ function soShipFrom(r, esc) {
   const pill = p ? `<span class="st ${p.tone === 'done' ? 'st-approved' : 'st-pending'}" title="From the Order Console">${esc(p.txt)}</span>`
     : route === 'Need from production' ? `<span class="st st-rejected"${inBucket ? ' title="In the production bucket — open it from there"' : ''}>${inBucket ? 'Needs production · in bucket' : 'Needs production'}</span>`
     : route === 'Ship from India' ? '<span class="st st-pending">Ship from India</span>'
+    : route === 'Marked MCF done' ? '<span class="st st-approved" title="“MCF done” is written on this order — not confirmed by Amazon">Marked MCF done</span>'
+    : route === 'Shipped' ? '<span class="st st-approved">Shipped</span>'
+    : route === 'Shipped, no tracking' ? '<span class="st st-pending" title="Shopify says fulfilled, but there is no tracking number">Shipped · no tracking</span>'
     : /MCF done/i.test(route) ? '<span class="st st-approved" style="font-weight:700">MCF done</span>'
     : /MCF ready/i.test(route) ? '<span class="st st-approved">MCF ready</span>'
     : `<span class="muted">${esc(route || '—')}</span>`;
   const bits = [];
-  if (!/MCF/i.test(route)) { const w = soWord(soMcfTag(r.mcf)); if (w) bits.push('MCF ' + w); }
-  if (route !== 'Ship from India') { const w = soWord(SO_INDIA_TAG[r.india] || SO_MCF_TAG[r.india]); if (w) bits.push('India ' + w); }
+  const gone = !!r.shipped;   // a shipped order's stock facts say nothing useful
+  if (!gone && !/MCF/i.test(route)) { const w = soWord(soMcfTag(r.mcf)); if (w) bits.push('MCF ' + w); }
+  if (!gone && route !== 'Ship from India') { const w = soWord(SO_INDIA_TAG[r.india] || SO_MCF_TAG[r.india]); if (w) bits.push('India ' + w); }
   const warn = (r.noSku || []).length ? `<span class="sub" style="color:var(--bad);font-weight:700">${nf(r.noSku.length)} line(s) have no SKU — cannot open</span>`
     : (r.titleSku || []).length ? `<span class="sub" style="color:var(--warn-ink)" title="${esc(r.titleSku.map(x => x.name + ' → ' + x.sku).join(' · '))}">SKU from the title: ${esc(r.titleSku.map(x => x.sku).join(', '))}</span>` : '';
   return pill + (bits.length ? `<span class="sub">${bits.join(' · ')}</span>` : '') + warn;

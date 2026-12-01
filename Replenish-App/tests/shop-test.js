@@ -75,9 +75,32 @@ const fetch = async (url, opts) => {
 const DOCS = {};
 const SETS = [];
 const doc = (_db, ...p) => ({ path: p.join('/') });
-const getDoc = async ref => ({ exists: () => Object.prototype.hasOwnProperty.call(DOCS, ref.path),
-  data: () => DOCS[ref.path] });
-const setDoc = async (ref, data) => { SETS.push({ path: ref.path, data }); DOCS[ref.path] = data; };
+/* A read hands back a COPY, as a real database does: two pages never share one object (1 Dec: the two-copies test). */
+let GET_FAIL = 0, SET_FAIL = 0;   // the next N reads / saves are refused (1 Dec: refused-save tests)
+const getDoc = async ref => { if (GET_FAIL > 0) { GET_FAIL--; throw new Error('network down'); } return ({ exists: () => Object.prototype.hasOwnProperty.call(DOCS, ref.path),
+  data: () => JSON.parse(JSON.stringify(DOCS[ref.path])) }); };
+/* A merge save behaves as Firestore's (and the live ERP data layer's): maps inside maps are changed box by box, a
+ * deleteField() takes that one box out, everything else in the document stays (1 Dec: Shopify order marks). */
+const DELETE = { _methodName: 'deleteField' };
+const deleteField = () => DELETE;
+const mergeInto = (into, patch) => {
+  const out = Object.assign({}, into);
+  Object.keys(patch).forEach(k => {
+    const v = patch[k];
+    if (v === DELETE) delete out[k];
+    else if (v && typeof v === 'object' && !Array.isArray(v)) out[k] = mergeInto(out[k] && typeof out[k] === 'object' && !Array.isArray(out[k]) ? out[k] : {}, v);
+    else out[k] = v;
+  });
+  return out;
+};
+const setDoc = async (ref, data, opts) => {
+  if (SET_FAIL > 0) { SET_FAIL--; throw new Error('save refused'); }
+  SETS.push({ path: ref.path, data, merge: !!(opts && opts.merge) });
+  DOCS[ref.path] = opts && opts.merge ? mergeInto(DOCS[ref.path] || {}, data) : data;
+};
+/* Each page has its own browser storage (the switch lives there). */
+const mkStorage = () => { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; };
+let localStorage = mkStorage();
 /* The screen saves through the app's own fsSetDoc (core/mirror.js, 13 Nov), which is Firestore's setDoc plus a copy to the
  * live mirror. The mirror is not part of this suite, so the save lands in the same place as setDoc (24 Nov: the suite had
  * stopped at "fsSetDoc is not defined" in the bulk update). */
@@ -183,7 +206,7 @@ function ordLines() {
 }
 const dToday = () => new Date().toISOString().slice(0, 10);   // the page's own helper, outside this slice
 const ctx = { AUDIT_OFF: true, BASE_SPLIT_OFF: true,
-  $, esc, nf, csvCell, parseCsv, colIdx, doc, getDoc, setDoc, fsSetDoc, serverTimestamp, db: dbx, dToday,
+  $, esc, nf, csvCell, parseCsv, colIdx, doc, getDoc, setDoc, fsSetDoc, serverTimestamp, deleteField, localStorage, db: dbx, dToday,
   PRAPI, API, prGet, apiGet, REPL, ME, INDIA_LOADED, INDIA_ROWS, confirm, alert,
   indiaFromFg,
   MS, msInit, msFill, msVals, msHas, msSet, msClearAll, msPaint, msToggle, msChanged,
@@ -214,6 +237,7 @@ const EXPORT = '\n;return {'
   + ', soIndexNames, soPackFit, shpSkuFromTitle, shpWords, shpSyncSoon, SHP_BUSY:()=>SHP_BUSY, SHP_AGAIN:()=>SHP_AGAIN, setSyncAll:v=>{shpSyncAll=v}'
   + ', soBulkPlan, soBulkApply, soBulkSheet, SO_LOC_OPTIONS, soLine, soLocOf, soBulkXlsx, soBinList, soCrc32'
   + ', soAllocIndia, soIndiaOwed, SO_INDIA_TAKEN:()=>SO_INDIA_TAKEN'
+  + ', loadShopMeta, saveShopMeta, soMetaPatch, soMetaMergeOn, smmSaveFlag, soAmazonShipped, soRoute, soMcfFreshMark, soMetaTakeFresh, soRenderMcfBox, soMcfSend, SHOP_META_LAST:()=>SHOP_META_LAST, soIsPending, soMetaWithoutBlanks'
   + '};';
 const fn = new Function(...Object.keys(ctx), block + EXPORT);
 const A = fn(...Object.values(ctx));
@@ -2118,6 +2142,199 @@ console.log('\n== shipped orders hold no India stock ==');
   ok('a line Shopify has shipped owes the shelf nothing; a part-shipped one only what is left', r.owedShipped === 0 && r.owedPart === 1, JSON.stringify(r));
   ok('...so the shipped order takes none of the 7, the part-shipped one takes 1, and the new order gets its piece',
     !r.T.o1 && r.T.o2 && r.T.o2['RQL510-Q'].got === 1 && r.T.o3 && r.T.o3['RQL510-Q'].got === 1 && r.T.o3['RQL510-Q'].before === 1, JSON.stringify(r.T));
+}
+console.log('\n== SHOPIFY ORDER MARKS: two open copies never wipe each other (1 Dec, #9082) ==');
+{
+  /* 28 Nov: one copy of Shopify Orders sent CPC orders to Amazon, another sent Ridhi orders. Each saved the whole list
+   * from the copy it opened with; the 11:35 am save took the Amazon mark off 29 CPC orders. */
+  const page = () => fn(...Object.values(Object.assign({}, ctx, { localStorage: mkStorage() })));
+  const MARKS = 'audit/shoporders';
+  const start = () => { DOCS[MARKS] = { m: { cpc: { note: 'gift wrap' }, rid: { s: 'Packed' } } }; };
+  const marks = () => DOCS[MARKS].m;
+  const mcf = id => ({ mcfId: id, mcfAt: '2026-11-27 21:10', mcfSpeed: 'Standard', mcfSkus: ['CPC038-121'], mcfBrand: 'CPC', by: 'a@x' });
+
+  const P = page();
+  ok('the switch is off unless turned on', P.soMetaMergeOn() === false);
+  P.smmSaveFlag(true);
+  ok('…the flag turns it on from the next save', P.soMetaMergeOn() === true);
+  P.smmSaveFlag(false);
+  ok('…and off again', P.soMetaMergeOn() === false);
+
+  const twoCopies = async on => {
+    start();
+    const A1 = page(), A2 = page();
+    if (on) { A1.smmSaveFlag(true); A2.smmSaveFlag(true); }
+    await A1.loadShopMeta(); await A2.loadShopMeta();             // both pages open on the same list
+    A1.SHOP_META().cpc = Object.assign({}, A1.SHOP_META().cpc, mcf('SHOP-9082'));
+    await A1.saveShopMeta();                                      // copy A sends #9082 (CPC)
+    A2.SHOP_META().rid = Object.assign({}, A2.SHOP_META().rid, mcf('SHOP-RBP9326'));
+    await A2.saveShopMeta();                                      // copy B sends a Ridhi order, from its old list
+    return { A1, A2 };
+  };
+  await twoCopies(false);
+  ok('TODAY (switch off) the second copy wipes #9082\'s Amazon mark — the 28 Nov fault, reproduced',
+    !marks().cpc.mcfId && marks().rid.mcfId === 'SHOP-RBP9326', JSON.stringify(marks()));
+  const { A2 } = await twoCopies(true);
+  ok('switch on: both Amazon marks stay, #9082\'s and the Ridhi order\'s',
+    marks().cpc.mcfId === 'SHOP-9082' && marks().rid.mcfId === 'SHOP-RBP9326', JSON.stringify(marks()));
+  ok('…and nothing else on either order moved', marks().cpc.note === 'gift wrap' && marks().rid.s === 'Packed');
+  ok('…each save sent only its own order', SETS.slice(-2).every(x => x.merge) && Object.keys(SETS[SETS.length - 1].data.m).join() === 'rid',
+    JSON.stringify(SETS.slice(-2).map(x => Object.keys(x.data.m))));
+
+  A2.SHOP_META().cpc = Object.assign({}, A2.SHOP_META().cpc, { note: 'gift wrap, blue paper' });
+  await A2.saveShopMeta();
+  ok('the old copy changes #9082\'s note: only the note is written, the Amazon mark stays',
+    marks().cpc.note === 'gift wrap, blue paper' && marks().cpc.mcfId === 'SHOP-9082', JSON.stringify(marks().cpc));
+  delete A2.SHOP_META().cpc;
+  await A2.saveShopMeta();
+  ok('a page that drops the whole order still cannot take the Amazon mark off',
+    marks().cpc.mcfId === 'SHOP-9082' && marks().cpc.mcfSkus[0] === 'CPC038-121' && marks().cpc.note === undefined, JSON.stringify(marks().cpc));
+  const n = SETS.length;
+  await A2.saveShopMeta();
+  ok('nothing changed since the last save: nothing is sent', SETS.length === n);
+
+  /* soMetaPatch on its own: the business rule in plain data. */
+  const was = { o: { note: 'a', mcfId: 'SHOP-1', lines: { X: { adjQty: 1 }, Y: { adjQty: 2 } }, skus: ['A'] } };
+  const now = { o: { note: 'b', lines: { X: { adjQty: 1 } }, skus: ['A', 'B'] } };
+  const before = JSON.stringify([was, now]);
+  const pt = P.soMetaPatch(was, now);
+  ok('a changed box is sent with its new value; a list is one value', pt.o.note === 'b' && pt.o.skus.join() === 'A,B', JSON.stringify(pt));
+  ok('a box taken out of a map is named as removed, and only that box', pt.o.lines.Y === DELETE && !('X' in pt.o.lines), JSON.stringify(pt.o.lines));
+  ok('an Amazon mark missing from the page is never sent as removed', !('mcfId' in pt.o));
+  ok('neither list handed in is changed', JSON.stringify([was, now]) === before);
+  ok('no change, no patch', Object.keys(P.soMetaPatch(was, JSON.parse(JSON.stringify(was)))).length === 0);
+}
+console.log('\n== order marks: the review\'s cases (1 Dec) ==');
+{
+  const page = () => { const P = fn(...Object.values(Object.assign({}, ctx, { localStorage: mkStorage() }))); P.smmSaveFlag(true); return P; };
+  const MARKS = 'audit/shoporders';
+  const marks = () => DOCS[MARKS].m;
+
+  /* The live ERP data stores a removed box as an empty one (null). */
+  DOCS[MARKS] = { m: { o: { note: null, lines: { X: null, Y: { adjSend: 'L' } } } } };
+  const P = page();
+  await P.loadShopMeta();
+  ok('empty boxes are dropped when the marks are read', JSON.stringify(P.SHOP_META()) === '{"o":{"lines":{"Y":{"adjSend":"L"}}}}', JSON.stringify(P.SHOP_META()));
+  let threw = '';
+  try { Object.values(P.SHOP_META()).forEach(m => Object.values((m && m.lines) || {}).forEach(l => { if (l.adjSend) {} })); } catch (e) { threw = e.message; }
+  ok('…so the adjustment window\'s reading of every line does not stop on an emptied one', threw === '', threw);
+
+  /* A new, empty map sends nothing; a new map with boxes goes box by box. */
+  ok('a new empty map on an order sends nothing', Object.keys(P.soMetaPatch({ o: {} }, { o: { lines: {} } })).length === 0);
+  DOCS[MARKS] = { m: { o: { s: 'x' } } };
+  const A1 = page(), A2 = page();
+  await A1.loadShopMeta(); await A2.loadShopMeta();
+  A2.SHOP_META().o.lines = { SKU2: { adjQty: 1, adj: 'ADJ-2' } };
+  await A2.saveShopMeta();                                  // another PC asks production for SKU2
+  A1.SHOP_META().o.lines = {};                              // this page made the lines box, then emptied it
+  await A1.saveShopMeta();
+  A1.SHOP_META().o.lines.SKU1 = { adjQty: 3 };
+  await A1.saveShopMeta();
+  ok('another PC\'s line on the same order survives this page making and filling its own lines box',
+    marks().o.lines.SKU2 && marks().o.lines.SKU2.adj === 'ADJ-2' && marks().o.lines.SKU1.adjQty === 3, JSON.stringify(marks().o));
+
+  /* (a) two saves in a row, the second asked while the first is still going */
+  DOCS[MARKS] = { m: { o: {} } };
+  const Q = page();
+  await Q.loadShopMeta();
+  Q.SHOP_META().o.note = 'first';
+  const s1 = Q.saveShopMeta();
+  Q.SHOP_META().o.s = 'Packed';
+  const s2 = Q.saveShopMeta();
+  const nBefore = SETS.length;
+  await s1; await s2;
+  ok('two saves in a row: both changes are stored', marks().o.note === 'first' && marks().o.s === 'Packed', JSON.stringify(marks().o));
+  ok('…the second save carried only the second change', JSON.stringify(SETS[SETS.length - 1].data.m) === '{"o":{"s":"Packed"}}' && SETS.length - nBefore <= 2,
+    JSON.stringify(SETS.slice(nBefore).map(x => x.data.m)));
+
+  /* (b) a refused save keeps the change for the next one */
+  const lastWas = Q.SHOP_META_LAST();
+  Q.SHOP_META().o.note = 'second';
+  SET_FAIL = 1;
+  let refused = '';
+  try { await Q.saveShopMeta(); } catch (e) { refused = e.message; }
+  ok('a refused save says so to the screen that saved', refused === 'save refused', refused);
+  ok('…and is not counted as saved', Q.SHOP_META_LAST() === lastWas);
+  await Q.saveShopMeta();
+  ok('…so the next save still carries the change', marks().o.note === 'second');
+
+  /* (c) an order taken out and put back sends only its new boxes */
+  delete Q.SHOP_META().o;
+  await Q.saveShopMeta();
+  Q.SHOP_META().o = { note: 'again' };
+  await Q.saveShopMeta();
+  ok('an order taken out, then put back: only its new box goes', JSON.stringify(SETS[SETS.length - 1].data.m) === '{"o":{"note":"again"}}' && marks().o.note === 'again',
+    JSON.stringify(SETS[SETS.length - 1].data.m));
+}
+console.log('\n== Send to Amazon reads the saved marks again first (1 Dec) ==');
+{
+  A.setSTOCK({}); A.setSTOCKCASE({}); A.setMETA({}); A.setSKU({});
+  await A.loadShopStock();
+  const items = [{ sku: 'RCNBMIX', name: 'Napkins', qty: 2 }];
+  const cpc = { id: 'gid-S1', no: '#S1', at: '2026-11-27', ship: { name: 'K', country: 'US' }, ff: 'unfulfilled', trk: [], shopBrand: 'CPC', items };
+  A.setSHOP({ orders: [cpc], from: '', to: '', tz: 'America/Los_Angeles', at: '' });
+  DOCS['audit/shoporders'] = { m: {} };
+  await A.loadShopMeta();
+  A.openShopOrder('gid-S1');
+  ok('this page thinks it can still send', !els.soMcfPreview.classList.contains('hide'));
+  DOCS['audit/shoporders'] = { m: { 'gid-S1': { mcfId: 'SHOP-S1', mcfAt: '2026-11-28 10:40', by: 'mukul@x', mcfBrand: 'CPC' } } };   // another PC sent it meanwhile
+  FETCHES = []; CONFIRM = true; els.soMcfBrand.selectedOptions = [{ textContent: 'CPC' }];
+  await A.soMcfSend('Standard', '$5.00');
+  ok('…but another PC already sent it: nothing goes to Amazon', !FETCHES.some(f => f.body && f.body.mcf === 'create'), JSON.stringify(FETCHES.map(f => f.body && f.body.mcf)));
+  ok('…the screen says it was sent, and when, without naming the wrong person', /already sent to Amazon as SHOP-S1 \(2026-11-28 10:40\) from another screen/.test(els.soMsg.textContent) && !/mukul/.test(els.soMsg.textContent), els.soMsg.textContent);
+  ok('…and the window now reads Sent to Amazon, no Send button', /Sent to Amazon/.test(els.soMcfBox.innerHTML) && els.soMcfPreview.classList.contains('hide'));
+  ok('…taken as already saved, so this page never writes it back', JSON.parse(A.SHOP_META_LAST())['gid-S1'].mcfId === 'SHOP-S1');
+
+  /* (d) the re-read fails: Amazon's own refusal of a repeat is still there, so sending goes ahead, with a console line */
+  A.setMETA({});
+  DOCS['audit/shoporders'] = { m: {} };
+  await A.loadShopMeta();
+  A.openShopOrder('gid-S1');
+  FETCHES = []; FETCH_REPLY = () => ({ ok: true, mcfId: 'SHOP-S1', shop: {} });
+  const warnWas = console.warn, warns = [];
+  console.warn = m => warns.push(String(m));
+  GET_FAIL = 1;
+  try { await A.soMcfSend('Standard', '$5.00'); } finally { console.warn = warnWas; GET_FAIL = 0; }
+  ok('the re-read fails: the send still goes to Amazon', FETCHES.some(f => f.body && f.body.mcf === 'create'), JSON.stringify(FETCHES.map(f => f.body && f.body.mcf)));
+  ok('…and a console line says the check could not be made', warns.some(w => /could not re-read the saved marks of order gid-S1/.test(w)), JSON.stringify(warns));
+  A.setMETA({});
+}
+console.log('\n== a shipped order never reads MCF ready (1 Dec, #9082) ==');
+{
+  A.setSTOCK({}); A.setSTOCKCASE({}); A.setMETA({}); A.setSKU({});
+  await A.loadShopStock();
+  const it = () => [{ sku: 'RCNBMIX', name: 'Napkins', qty: 1, ffl: 'fulfilled', rq: 0 }];
+  const base = { at: '2026-11-27', ship: { name: 'K', country: 'US' }, total: 127, cur: 'USD', shopBrand: 'CPC' };
+  const orders = [
+    Object.assign({ id: 'z1', no: '#9082', ff: 'fulfilled', trk: ['TBA336927613890'], trkCo: 'Amazon Logistics', note: 'MCF/DONE', items: it() }, base),
+    Object.assign({ id: 'z2', no: '#Z2', ff: 'fulfilled', trk: ['1Z999AA10123456784'], trkCo: 'UPS', items: it() }, base),
+    Object.assign({ id: 'z3', no: '#Z3', ff: 'fulfilled', trk: [], items: it() }, base),
+    Object.assign({ id: 'z4', no: '#Z4', ff: 'unfulfilled', trk: [], note: 'MCF/DONE', items: [{ sku: 'RCNBMIX', name: 'N', qty: 1, ffl: 'unfulfilled', rq: 0 }] }, base),
+    Object.assign({ id: 'z5', no: '#Z5', ff: 'unfulfilled', trk: [], note: 'MCF done for 2 of 3', items: [{ sku: 'RCNBMIX', name: 'N', qty: 1, ffl: 'unfulfilled', rq: 0 }] }, base),
+  ];
+  A.setSHOP({ orders, from: '', to: '', tz: '', at: 'x' });
+  A.renderShop();
+  const R = id => A.SO_ALL_ROWS().find(r => r.id === id) || {};
+  ok('shipped with Amazon tracking and no ERP send record: MCF done, not MCF ready', R('z1').route === 'MCF done', R('z1').route);
+  ok('…and the reason names the Amazon tracking', /Shipped by Amazon/.test(R('z1').mcfWhy) && /TBA336927613890/.test(R('z1').mcfWhy), R('z1').mcfWhy);
+  ok('…its line reads MCF done too', A.soLineState(orders[0], orders[0].items[0]).v === 'sent');
+  ok('shipped by another carrier: Shipped', R('z2').route === 'Shipped', R('z2').route);
+  ok('Shopify says fulfilled but there is no tracking: said, not hidden', R('z3').route === 'Shipped, no tracking', R('z3').route);
+  ok('"MCF/DONE" as the whole note: Marked MCF done', R('z4').route === 'Marked MCF done' && R('z4').mcfDone === true, R('z4').route);
+  ok('"MCF done for 2 of 3" is a remark: the route is untouched, the Done pill still shows', R('z5').route !== 'Marked MCF done' && R('z5').mcfDone === true, R('z5').route);
+  ok('an Amazon number is read only as a whole TBA number', A.soAmazonShipped({ ff: 'fulfilled', trk: ['XTBA1234567'] }) === false
+    && A.soAmazonShipped({ ff: 'unfulfilled', trk: ['TBA336927613890'] }) === false);
+  A.openShopOrder('z1');
+  ok('#9082\'s window: MCF done with the tracking, and no Send button', /MCF done/.test(els.soMcfBox.innerHTML) && /TBA336927613890/.test(els.soMcfBox.innerHTML)
+    && els.soMcfPreview.classList.contains('hide'), els.soMcfBox.innerHTML);
+  A.openShopOrder('z4');
+  ok('an order only marked "MCF done" by a person warns', /“MCF done” is written on this order/.test(els.soMcfBox.innerHTML), els.soMcfBox.innerHTML);
+  ok('…and its Send stays (a person\'s word, not Amazon\'s)', !els.soMcfPreview.classList.contains('hide'));
+  ok('Marked MCF done, Shipped and Shipped-no-tracking orders are not pending production',
+    ['z1', 'z2', 'z3', 'z4'].every(id => !A.soIsPending(R(id))), ['z1', 'z2', 'z3', 'z4'].map(id => R(id).route).join(' | '));
+  ok('a carrier merely named Amazon-something is not read as MCF', A.soAmazonShipped({ ff: 'fulfilled', trkCo: 'Amazon Shipping India', trk: ['AS123'] }) === false
+    && A.soAmazonShipped({ ff: 'fulfilled', trkCo: 'Amazon Logistics', trk: [] }) === true);
+  A.setMETA({});
 }
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exitCode = fail ? 1 : 0;
