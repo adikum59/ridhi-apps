@@ -1,0 +1,21 @@
+# Secrets (never commit real credentials)
+.env
+.env.*
+!.env.example
+Flowmerce/secrets/
+
+# Local data, backups, build output
+Flowmerce/data/
+Flowmerce/backups/
+**/node_modules/
+**/.next/
+**/.venv/
+__pycache__/
+.pytest_cache/
+*.log
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vercel/

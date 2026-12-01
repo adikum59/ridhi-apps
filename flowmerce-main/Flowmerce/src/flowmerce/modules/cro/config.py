@@ -1,0 +1,150 @@
+"""CRO settings and the store/brand mapping.
+
+Supabase uses the same URL and service-role key as Shipping (server only); CRO's tables are in
+schema `cro`. Shopify uses each brand's existing app keys (RIDHI_SHOPIFY_* / CPC_SHOPIFY_*): one app
+per store for every module.
+
+New database (SHIPPING_SCHEMA=flowmerce, 2026-11-27): CRO reads and writes the `flowmerce` tables
+instead (shop_order, order_line, sync_job, setting, cro_*); see data.py. Any other SHIPPING_SCHEMA
+keeps the old `cro` schema, so the same code runs on the live app until it moves.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+from dataclasses import dataclass
+
+import httpx
+
+from ..shipping.config import shipping_config
+from ..shipping.supabase import SupabaseClient
+
+# ops.stores id -> SEO brand id (whose Shopify keys are used). Same mapping as Shipping. In the new
+# database these are flowmerce.store.code values (the store's row id there is a uuid).
+STORE_BRAND: dict[str, str] = {"RBP": "ridhi", "CPC": "cpc"}
+BRAND_STORE: dict[str, str] = {b: s for s, b in STORE_BRAND.items()}
+
+OLD_SCHEMA = "cro"
+NEW_DB_SCHEMA = "flowmerce"  # SHIPPING_SCHEMA of the new database: CRO uses its tables too
+
+
+def cro_schema() -> str:
+    """The schema CRO's client targets: `flowmerce` on the new database, else the old `cro`."""
+    return NEW_DB_SCHEMA if shipping_config().schema == NEW_DB_SCHEMA else OLD_SCHEMA
+
+
+def is_new_db(c: SupabaseClient) -> bool:
+    """Whether this client talks to the new database's `flowmerce` schema."""
+    return getattr(getattr(c, "cfg", None), "schema", None) == NEW_DB_SCHEMA
+
+
+# "Too early to compare" limits from the manager's checklist (about 70 orders and 2,800 sessions a
+# day,
+# 19 Nov 2026): below these a % change is mostly noise, so the page says so instead of printing it.
+MIN_ORDERS_FOR_COMPARISON = 20
+MIN_SESSIONS_FOR_COMPARISON = 500
+
+# How many days of orders the page keeps in memory. Covers the 4-week same-weekday average, 14 + 14
+# day
+# trends and 60-day product reports. Shopify lets the app read 60 days without the read_all_orders
+# scope.
+SNAPSHOT_DAYS = 63
+FIRST_RUN_DAYS = 60
+
+
+def _int_env(key: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int((os.environ.get(key) or "").strip() or default)
+    except ValueError:
+        return default
+    return max(low, min(high, value))
+
+
+@dataclass(frozen=True)
+class CroConfig:
+    """Tunable CRO settings (all optional in .env)."""
+
+    sync_minutes: int  # order sync + alarm check interval; 0 turns the background job off
+    cache_seconds: int  # how long ShopifyQL answers are reused
+    snapshot_seconds: int  # how long the in-memory order snapshot is reused between syncs
+    warm_views: bool  # the background job reads the CRO pages' default views after each round
+    cache_max: int  # ShopifyQL answers kept in memory at most
+    read_workers: int  # ShopifyQL queries one report runs at the same time (traffic.run_many)
+
+
+def cro_config() -> CroConfig:
+    """Read the CRO settings from the environment."""
+    return CroConfig(
+        sync_minutes=_int_env("CRO_SYNC_MINUTES", 15, 0, 1440),
+        cache_seconds=_int_env("CRO_CACHE_SECONDS", 600, 0, 86_400),
+        snapshot_seconds=_int_env("CRO_SNAPSHOT_SECONDS", 120, 0, 3600),
+        # The hosted copy (512 MB on Render's free plan) turns the warm-up off and keeps fewer
+        # answers: with both on it crashed four times on 2026-11-23 (see the Dockerfile).
+        warm_views=(os.environ.get("CRO_WARM_VIEWS") or "true").strip().lower()
+        not in ("false", "0", "no"),
+        cache_max=_int_env("CRO_CACHE_MAX", 4000, 50, 20_000),
+        # The deep recommendations and the landing page deep dive (2026-11-23) run more reports at
+        # once; the hosted copy runs 3 queries at a time per report instead of 8 to keep its memory
+        # and threads down (see the Dockerfile).
+        read_workers=_int_env("CRO_READ_WORKERS", 8, 1, 16),
+    )
+
+
+def free_shipping_threshold(store: str) -> float | None:
+    """The store's free-shipping amount (CRO_FREE_SHIPPING_RBP / CRO_FREE_SHIPPING_CPC in .env),
+    used to mark orders just under it on the order-value chart. None when not set."""
+    raw = (os.environ.get(f"CRO_FREE_SHIPPING_{store}") or "").strip()
+    try:
+        value = float(raw) if raw else 0.0
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def store_for(brand: str) -> str:
+    """The ops.stores id for a brand id ('ridhi' -> 'RBP'). Raises ValueError for an unknown
+    brand.
+    """
+    store = BRAND_STORE.get(brand)
+    if store is None:
+        raise ValueError(
+            f"Unknown brand {brand!r}; expected one of {', '.join(sorted(BRAND_STORE))}."
+        )
+    return store
+
+
+_cro: SupabaseClient | None = None
+# Supabase is far away: a request takes about 0.4 s on an open connection and about 1 s when a new
+# secure connection must be opened first (measured 2026-11-21). httpx closes idle connections after
+# 5 s by default, so every CRO page opened after a short pause paid that again for each of its
+# reads. Idle connections are kept for SUPABASE_KEEPALIVE seconds instead: below the usual 60 s idle
+# limit on the server side, so a write (which is not retried) never meets a connection the server
+# has already closed.
+SUPABASE_KEEPALIVE = 55.0
+
+
+def cro_client() -> SupabaseClient:
+    """One shared Supabase client for schema `cro` (or `flowmerce` on the new database; Shipping's
+    client class, Shipping's keys), its connections kept open between page loads."""
+    global _cro
+    if _cro is None:
+        transport = httpx.HTTPTransport(
+            limits=httpx.Limits(
+                max_connections=40,
+                max_keepalive_connections=20,
+                keepalive_expiry=SUPABASE_KEEPALIVE,
+            )
+        )
+        _cro = SupabaseClient(
+            dataclasses.replace(shipping_config(), schema=cro_schema()), transport
+        )
+    return _cro
+
+
+def set_cro_client(client: SupabaseClient | None) -> None:
+    """Tests swap in a client with a fake transport."""
+    global _cro
+    if _cro is not None and _cro is not client:
+        _cro.close()
+    _cro = client
