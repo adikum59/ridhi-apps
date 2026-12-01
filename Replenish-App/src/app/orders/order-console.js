@@ -197,7 +197,8 @@ const SP_NO_ASSIGN = 'Giving a line to a printer needs permission. Ask an admin 
  * account up, and an admin may open it. Asking the wrong question made every Shopify line disappear
  * for Ravi the moment he had visited the portal once.
  */
-const spIsVendor = () => !!(!ME.admin && VP && VP.code);
+/* Looking at the portal "as printer" (VP.viewAs) is not being a printer (test cycle 1 Dec, F8: Send for approval then said "A vendor cannot raise an order"). */
+const spIsVendor = () => !!(!ME.admin && VP && VP.code && !VP.viewAs);
 
 /**
  * Record what has happened to one Shopify line.

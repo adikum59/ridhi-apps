@@ -120,6 +120,11 @@ function vlFind(r) {
  * inside its lines, and a targeted write into an array that may be stored as an object is the kind
  * of path that works until the day it does not.
  */
+/** '' when every order may still take goods; else what to say about the first Cancelled one. */
+function vlCancelledStop(orders) {
+  const o = (orders || []).find(x => x && String(x.status || '') === 'Cancelled');
+  return o ? `Not accepted — ${o.orderNo || o.id} is Cancelled, so it takes no more goods. Ask whoever cancelled it, or press "Didn't arrive" if the goods never came. Nothing was saved.` : '';
+}
 async function vlAcceptWrite(rows, qtyFor, note, rejFor, ordersFor) {
   if (!vlCanAccept()) return VLOG_NO_ACCEPT;
   /* Page registers on: the list opens on the master alone, but accepting puts the pieces against the sales orders they were for, which
@@ -133,6 +138,10 @@ async function vlAcceptWrite(rows, qtyFor, note, rejFor, ordersFor) {
   const byOrder = new Map();
   rows.forEach(r => { const k = r.vendorCode + '/' + r.id; if (!byOrder.has(k)) byOrder.set(k, []); byOrder.get(k).push(r); });
 
+  /* A CANCELLED ORDER TAKES NO MORE GOODS (test cycle 1 Dec, F17: 10 pcs were accepted against a cancelled VPO). Checked for every order
+   * before the first write, so a bulk accept never half-saves. "Didn't arrive" (vlNoWrite) still answers such a delivery. */
+  const stop = vlCancelledStop([...byOrder.values()].map(list => (vlFind(list[0]) || {}).o).filter(Boolean));
+  if (stop) return stop;
   for (const [key, list] of byOrder) {
     const found = vlFind(list[0]);
     if (!found) return 'That delivery is no longer there — press Refresh.';
@@ -299,7 +308,9 @@ function vlAcceptOne(rowKey) {
       $('vlMsg').textContent = `${nf(Math.min(q, roomOnOrder))} ${r.unit} kept against ${r.orderNo}`
         + (beyondN > 0 ? ` (the order had room for no more — ${nf(beyondN)} ${r.unit} recorded as delivered beyond it, not credited)` : '')
         + (rj ? `, ${nf(rj)} returned` : '')
-        + (over > 0 ? `, ${nf(over)} MORE than the ${nf(claimed)} the printer recorded — ${r.vendor} is credited for it.`
+        /* F14 (1 Dec): only what the order had room for is credited — say that figure, not the typed one */
+        + (over > 0 ? `, ${nf(over)} MORE than the ${nf(claimed)} the printer recorded — ` + (Math.max(0, Math.min(q, roomOnOrder) - claimed) > 0
+          ? `${r.vendor} is credited for ${nf(Math.max(0, Math.min(q, roomOnOrder) - claimed))} of it.` : q > roomOnOrder ? `${r.vendor} is not credited for it (the order was full).` : 'it is in the returned pieces, so nothing more is credited.')
           : shortBy > 0 ? `, ${nf(shortBy)} short of the ${nf(claimed)} the printer recorded.` : '.')
         + (overOrder > 0 ? ` This line is now ${nf(overOrder)} ${r.unit} over the ${nf(lineOrdered)} `
           + 'that were ordered.' : '')
@@ -713,7 +724,7 @@ function renderVo() {
   VO.shown = rows;
 
   const tot = run => rows.filter(({ o }) => voRunning(o) === run)
-    .reduce((a, { s }) => ({ o: a.o + s.ordered, d: a.d + s.done }), { o: 0, d: 0 });
+    .reduce((a, { s }) => ({ o: a.o + s.ordered, d: a.d + s.done, w: a.w + s.owed }), { o: 0, d: 0, w: 0 });   // w: each order's own owed (a cancelled one owes nothing, F18)
   const pcs = tot(false), mtr = tot(true);
   const stale = rows.reduce((n, { s }) => n + s.stale, 0);
   const unknown = [...new Set(rows.map(x => x.o.vendorCode).filter(c => !voKnown(c)))];
@@ -783,12 +794,12 @@ function renderVo() {
    * a first read and printed on every one after it. */
   /* What the cards below cannot tell you: the total across all of them, and how many vendors that
    * is. Pieces and metres stay apart — added together they would be a number of nothing. */
-  const sum = (o, d, u) => o ? ` · ${nf(o)} ${u} ordered, ${nf(d)} delivered, ${nf(Math.max(0, o - d))} owed` : '';
+  const sum = (o, d, u, w) => o ? ` · ${nf(o)} ${u} ordered, ${nf(d)} delivered, ${nf(w != null ? w : Math.max(0, o - d))} owed` : '';
   const vend = new Set(rows.map(x => x.o.vendorCode)).size;
   $('voMsg').textContent = `${nf(rows.length)} of ${nf(all.length)} order(s) · `
     + `${nf(rows.reduce((n, x) => n + x.s.lines, 0))} line(s)`
     + (rows.length > 1 ? ` · ${nf(vend)} vendor(s)` : '')
-    + sum(pcs.o, pcs.d, 'pcs') + sum(mtr.o, mtr.d, 'm')
+    + sum(pcs.o, pcs.d, 'pcs', pcs.w) + sum(mtr.o, mtr.d, 'm', mtr.w)
     + (stale ? ` · on ${nf(stale)} line(s) the stored figure disagrees with the deliveries, and the deliveries are trusted` : '')
     + (unknown.length ? ` · vendor code(s) ${unknown.join(', ')} are not in the vendor list, so only the code can be shown` : '');
 }

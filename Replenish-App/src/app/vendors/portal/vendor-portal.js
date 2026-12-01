@@ -1501,6 +1501,12 @@ async function vpFlow(id) {
  *
  * The typed map is { lineIndex: quantity }. Returns a message, empty when it went through.
  */
+/** The first typed quantity on a cut (pieces) order that is not a whole number, or null. A rounding speck (3.0000001) is a whole number. */
+function vpFractionOfPiece(o, typed) {
+  if (!o || o.orderType === 'running') return null;
+  for (const v of Object.values(typed || {})) { const n = parseFloat(v); if (isFinite(n) && n > 0 && Math.abs(n - Math.round(n)) > 1e-6) return n; }
+  return null;
+}
 async function vpDeliverWith(o, typed, iso) {
   if (!o) return 'That order is no longer here.';
   if (!iso) return 'Put the date you are sending on.';
@@ -1509,6 +1515,10 @@ async function vpDeliverWith(o, typed, iso) {
   const date = m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 
   const lines = voLines(o).map(l => Object.assign({}, l));
+  /* PIECES ARE WHOLE (test cycle 1 Dec, F11): the box's step="1" was the only guard, so a typed or pasted 2.5 reached the save. Checked before anything
+   * is written; running metres keep their decimals. */
+  const frac = vpFractionOfPiece(o, typed);
+  if (frac != null) return `Pieces must be whole numbers — ${frac} is not. Nothing was saved.`;
   let any = false, capped = 0;
   const now = new Date().toISOString();
   lines.forEach((l, i) => {
@@ -1545,7 +1555,14 @@ async function vpDeliverWith(o, typed, iso) {
  * EVERYTHING IS READ FIRST. The first write re-renders the table, and anything not yet read would be
  * gone — so the plan is built from the screen in one pass, and only then written, order by order.
  */
+/* ONE SAVE AT A TIME (test cycle 1 Dec, F12): a double-click on "Record what I am sending" ran the save twice on the same stale copy. */
+let VP_RECORDING = false;
 async function vpRecordAll() {
+  if (VP_RECORDING) return;
+  VP_RECORDING = true;
+  try { return await vpRecordAllRun(); } finally { VP_RECORDING = false; }
+}
+async function vpRecordAllRun() {
   const say = (t, bad) => { const el = $('vpActMsg');
     if (el) { el.className = bad ? 'err' : 'muted'; el.textContent = t; } };
   const iso = String(($('vpSendDate') || {}).value || '').trim();

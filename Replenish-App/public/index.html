@@ -28049,7 +28049,8 @@ const SP_NO_ASSIGN = 'Giving a line to a printer needs permission. Ask an admin 
  * account up, and an admin may open it. Asking the wrong question made every Shopify line disappear
  * for Ravi the moment he had visited the portal once.
  */
-const spIsVendor = () => !!(!ME.admin && VP && VP.code);
+/* Looking at the portal "as printer" (VP.viewAs) is not being a printer (test cycle 1 Dec, F8: Send for approval then said "A vendor cannot raise an order"). */
+const spIsVendor = () => !!(!ME.admin && VP && VP.code && !VP.viewAs);
 
 /**
  * Record what has happened to one Shopify line.
@@ -40118,7 +40119,10 @@ function flowVoSync(local, nos, patch, planOf) {
         return;
       }
       const prev = {}; if (existing) voLines(existing).forEach(l => { if (l.flowPart) prev[l.flowPart] = l; });
-      const ln = lines.map(l => Object.assign({ lineId: (prev[l.flowPart] || {}).lineId || 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) }, l));
+      /* A LINE KEEPS ITS DUE DATE (test cycle 1 Dec: re-planning one line of VPO-261030-KH4 / -261102-T2A blanked the due date of the other line, whose plan
+       * was no longer to hand): when the plan gives none, the date the line already had stays. */
+      const ln = lines.map(l => { const pv = prev[l.flowPart] || {}; const x = Object.assign({ lineId: pv.lineId || 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) }, l);
+        if (!x.deliveryDate && pv.deliveryDate) x.deliveryDate = pv.deliveryDate; return x; });
       const order = existing
         ? Object.assign({}, existing, { lines: ln, status: existing.status === 'Cancelled' ? 'Placed' : existing.status, staffUpdatedAt: now })
         : { id: 'vpo_flow_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), orderNo: voNewOrderNo(), vendorCode: o.printer.code, vendorName: o.printer.name,
@@ -55940,10 +55944,13 @@ function voSummary(o) {
   const done = live.reduce((s, l) => s + voDone(l), 0);
   /* Unanswered lines are not late and not on time — nobody has said anything about them. They are
    * counted separately because chasing a promise and chasing a delivery are different jobs. */
-  const owing = live.filter(l => voDueOf(o, l) != null);
+  /* A CANCELLED ORDER OWES NOTHING (test cycle 1 Dec, F18: 185 cancelled orders showed 59,341 pcs "owed" that nobody waits for): no balance,
+   * no late or unpromised lines; what was delivered on it still shows. */
+  const dead0 = String((o && o.status) || '') === 'Cancelled';
+  const owing = dead0 ? [] : live.filter(l => voDueOf(o, l) != null);
   return { lines: all.length, live: live.length, cancelled: dead.length,
     cancelledQty: dead.reduce((s, l) => s + voQty(o, l), 0),
-    ordered, done, owed: Math.max(0, ordered - done),
+    ordered, done, owed: dead0 ? 0 : Math.max(0, ordered - done),
     stale: all.filter(voStale).length,
     unpromised: owing.filter(l => !voProm(l)).length,
     late: owing.filter(l => voLateBy(o, l) != null).length,
@@ -56723,6 +56730,11 @@ function vlFind(r) {
  * inside its lines, and a targeted write into an array that may be stored as an object is the kind
  * of path that works until the day it does not.
  */
+/** '' when every order may still take goods; else what to say about the first Cancelled one. */
+function vlCancelledStop(orders) {
+  const o = (orders || []).find(x => x && String(x.status || '') === 'Cancelled');
+  return o ? `Not accepted — ${o.orderNo || o.id} is Cancelled, so it takes no more goods. Ask whoever cancelled it, or press "Didn't arrive" if the goods never came. Nothing was saved.` : '';
+}
 async function vlAcceptWrite(rows, qtyFor, note, rejFor, ordersFor) {
   if (!vlCanAccept()) return VLOG_NO_ACCEPT;
   /* Page registers on: the list opens on the master alone, but accepting puts the pieces against the sales orders they were for, which
@@ -56736,6 +56748,10 @@ async function vlAcceptWrite(rows, qtyFor, note, rejFor, ordersFor) {
   const byOrder = new Map();
   rows.forEach(r => { const k = r.vendorCode + '/' + r.id; if (!byOrder.has(k)) byOrder.set(k, []); byOrder.get(k).push(r); });
 
+  /* A CANCELLED ORDER TAKES NO MORE GOODS (test cycle 1 Dec, F17: 10 pcs were accepted against a cancelled VPO). Checked for every order
+   * before the first write, so a bulk accept never half-saves. "Didn't arrive" (vlNoWrite) still answers such a delivery. */
+  const stop = vlCancelledStop([...byOrder.values()].map(list => (vlFind(list[0]) || {}).o).filter(Boolean));
+  if (stop) return stop;
   for (const [key, list] of byOrder) {
     const found = vlFind(list[0]);
     if (!found) return 'That delivery is no longer there — press Refresh.';
@@ -56902,7 +56918,9 @@ function vlAcceptOne(rowKey) {
       $('vlMsg').textContent = `${nf(Math.min(q, roomOnOrder))} ${r.unit} kept against ${r.orderNo}`
         + (beyondN > 0 ? ` (the order had room for no more — ${nf(beyondN)} ${r.unit} recorded as delivered beyond it, not credited)` : '')
         + (rj ? `, ${nf(rj)} returned` : '')
-        + (over > 0 ? `, ${nf(over)} MORE than the ${nf(claimed)} the printer recorded — ${r.vendor} is credited for it.`
+        /* F14 (1 Dec): only what the order had room for is credited — say that figure, not the typed one */
+        + (over > 0 ? `, ${nf(over)} MORE than the ${nf(claimed)} the printer recorded — ` + (Math.max(0, Math.min(q, roomOnOrder) - claimed) > 0
+          ? `${r.vendor} is credited for ${nf(Math.max(0, Math.min(q, roomOnOrder) - claimed))} of it.` : q > roomOnOrder ? `${r.vendor} is not credited for it (the order was full).` : 'it is in the returned pieces, so nothing more is credited.')
           : shortBy > 0 ? `, ${nf(shortBy)} short of the ${nf(claimed)} the printer recorded.` : '.')
         + (overOrder > 0 ? ` This line is now ${nf(overOrder)} ${r.unit} over the ${nf(lineOrdered)} `
           + 'that were ordered.' : '')
@@ -57316,7 +57334,7 @@ function renderVo() {
   VO.shown = rows;
 
   const tot = run => rows.filter(({ o }) => voRunning(o) === run)
-    .reduce((a, { s }) => ({ o: a.o + s.ordered, d: a.d + s.done }), { o: 0, d: 0 });
+    .reduce((a, { s }) => ({ o: a.o + s.ordered, d: a.d + s.done, w: a.w + s.owed }), { o: 0, d: 0, w: 0 });   // w: each order's own owed (a cancelled one owes nothing, F18)
   const pcs = tot(false), mtr = tot(true);
   const stale = rows.reduce((n, { s }) => n + s.stale, 0);
   const unknown = [...new Set(rows.map(x => x.o.vendorCode).filter(c => !voKnown(c)))];
@@ -57386,12 +57404,12 @@ function renderVo() {
    * a first read and printed on every one after it. */
   /* What the cards below cannot tell you: the total across all of them, and how many vendors that
    * is. Pieces and metres stay apart — added together they would be a number of nothing. */
-  const sum = (o, d, u) => o ? ` · ${nf(o)} ${u} ordered, ${nf(d)} delivered, ${nf(Math.max(0, o - d))} owed` : '';
+  const sum = (o, d, u, w) => o ? ` · ${nf(o)} ${u} ordered, ${nf(d)} delivered, ${nf(w != null ? w : Math.max(0, o - d))} owed` : '';
   const vend = new Set(rows.map(x => x.o.vendorCode)).size;
   $('voMsg').textContent = `${nf(rows.length)} of ${nf(all.length)} order(s) · `
     + `${nf(rows.reduce((n, x) => n + x.s.lines, 0))} line(s)`
     + (rows.length > 1 ? ` · ${nf(vend)} vendor(s)` : '')
-    + sum(pcs.o, pcs.d, 'pcs') + sum(mtr.o, mtr.d, 'm')
+    + sum(pcs.o, pcs.d, 'pcs', pcs.w) + sum(mtr.o, mtr.d, 'm', mtr.w)
     + (stale ? ` · on ${nf(stale)} line(s) the stored figure disagrees with the deliveries, and the deliveries are trusted` : '')
     + (unknown.length ? ` · vendor code(s) ${unknown.join(', ')} are not in the vendor list, so only the code can be shown` : '');
 }
@@ -61956,6 +61974,12 @@ async function vpFlow(id) {
  *
  * The typed map is { lineIndex: quantity }. Returns a message, empty when it went through.
  */
+/** The first typed quantity on a cut (pieces) order that is not a whole number, or null. A rounding speck (3.0000001) is a whole number. */
+function vpFractionOfPiece(o, typed) {
+  if (!o || o.orderType === 'running') return null;
+  for (const v of Object.values(typed || {})) { const n = parseFloat(v); if (isFinite(n) && n > 0 && Math.abs(n - Math.round(n)) > 1e-6) return n; }
+  return null;
+}
 async function vpDeliverWith(o, typed, iso) {
   if (!o) return 'That order is no longer here.';
   if (!iso) return 'Put the date you are sending on.';
@@ -61964,6 +61988,10 @@ async function vpDeliverWith(o, typed, iso) {
   const date = m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
 
   const lines = voLines(o).map(l => Object.assign({}, l));
+  /* PIECES ARE WHOLE (test cycle 1 Dec, F11): the box's step="1" was the only guard, so a typed or pasted 2.5 reached the save. Checked before anything
+   * is written; running metres keep their decimals. */
+  const frac = vpFractionOfPiece(o, typed);
+  if (frac != null) return `Pieces must be whole numbers — ${frac} is not. Nothing was saved.`;
   let any = false, capped = 0;
   const now = new Date().toISOString();
   lines.forEach((l, i) => {
@@ -62000,7 +62028,14 @@ async function vpDeliverWith(o, typed, iso) {
  * EVERYTHING IS READ FIRST. The first write re-renders the table, and anything not yet read would be
  * gone — so the plan is built from the screen in one pass, and only then written, order by order.
  */
+/* ONE SAVE AT A TIME (test cycle 1 Dec, F12): a double-click on "Record what I am sending" ran the save twice on the same stale copy. */
+let VP_RECORDING = false;
 async function vpRecordAll() {
+  if (VP_RECORDING) return;
+  VP_RECORDING = true;
+  try { return await vpRecordAllRun(); } finally { VP_RECORDING = false; }
+}
+async function vpRecordAllRun() {
   const say = (t, bad) => { const el = $('vpActMsg');
     if (el) { el.className = bad ? 'err' : 'muted'; el.textContent = t; } };
   const iso = String(($('vpSendDate') || {}).value || '').trim();

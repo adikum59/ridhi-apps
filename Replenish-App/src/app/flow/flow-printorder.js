@@ -364,7 +364,10 @@ function flowVoSync(local, nos, patch, planOf) {
         return;
       }
       const prev = {}; if (existing) voLines(existing).forEach(l => { if (l.flowPart) prev[l.flowPart] = l; });
-      const ln = lines.map(l => Object.assign({ lineId: (prev[l.flowPart] || {}).lineId || 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) }, l));
+      /* A LINE KEEPS ITS DUE DATE (test cycle 1 Dec: re-planning one line of VPO-261030-KH4 / -261102-T2A blanked the due date of the other line, whose plan
+       * was no longer to hand): when the plan gives none, the date the line already had stays. */
+      const ln = lines.map(l => { const pv = prev[l.flowPart] || {}; const x = Object.assign({ lineId: pv.lineId || 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) }, l);
+        if (!x.deliveryDate && pv.deliveryDate) x.deliveryDate = pv.deliveryDate; return x; });
       const order = existing
         ? Object.assign({}, existing, { lines: ln, status: existing.status === 'Cancelled' ? 'Placed' : existing.status, staffUpdatedAt: now })
         : { id: 'vpo_flow_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), orderNo: voNewOrderNo(), vendorCode: o.printer.code, vendorName: o.printer.name,

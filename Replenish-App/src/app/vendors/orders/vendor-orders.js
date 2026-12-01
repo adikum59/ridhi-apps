@@ -228,10 +228,13 @@ function voSummary(o) {
   const done = live.reduce((s, l) => s + voDone(l), 0);
   /* Unanswered lines are not late and not on time — nobody has said anything about them. They are
    * counted separately because chasing a promise and chasing a delivery are different jobs. */
-  const owing = live.filter(l => voDueOf(o, l) != null);
+  /* A CANCELLED ORDER OWES NOTHING (test cycle 1 Dec, F18: 185 cancelled orders showed 59,341 pcs "owed" that nobody waits for): no balance,
+   * no late or unpromised lines; what was delivered on it still shows. */
+  const dead0 = String((o && o.status) || '') === 'Cancelled';
+  const owing = dead0 ? [] : live.filter(l => voDueOf(o, l) != null);
   return { lines: all.length, live: live.length, cancelled: dead.length,
     cancelledQty: dead.reduce((s, l) => s + voQty(o, l), 0),
-    ordered, done, owed: Math.max(0, ordered - done),
+    ordered, done, owed: dead0 ? 0 : Math.max(0, ordered - done),
     stale: all.filter(voStale).length,
     unpromised: owing.filter(l => !voProm(l)).length,
     late: owing.filter(l => voLateBy(o, l) != null).length,
