@@ -39,14 +39,17 @@ function routes(opts: { reportsReady?: boolean; noReadReports?: boolean } = {}) 
     },
     (u: URL) => u.pathname === '/fba/inbound/v0/shipments' ? json({ payload: { ShipmentData: [{ ShipmentId: 'FBA1', ShipmentName: 'Nov restock', ShipmentStatus: 'IN_TRANSIT', DestinationFulfillmentCenterId: 'ONT8' }] } }) : null,
     (u: URL) => u.pathname === '/finances/v0/financialEvents' ? json({ payload: { FinancialEvents: {
-      ShipmentEventList: [{ PostedDate: '2026-11-29T12:00:00Z', ShipmentItemList: [{ ItemChargeList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyAmount: 50 } }], ItemFeeList: [{ FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyAmount: -6.5 } }, { FeeType: 'Commission', FeeAmount: { CurrencyAmount: -7.5 } }] }] }],
+      ShipmentEventList: [
+        // one sale on the first day asked for, so the older 4-day chunks have something to keep
+        { PostedDate: new Date(Date.parse(u.searchParams.get('PostedAfter') || '') + 12 * 3600000).toISOString(), ShipmentItemList: [{ ItemChargeList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyAmount: 10 } }] }] },
+        { PostedDate: '2026-11-29T12:00:00Z', ShipmentItemList: [{ ItemChargeList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyAmount: 50 } }], ItemFeeList: [{ FeeType: 'FBAPerUnitFulfillmentFee', FeeAmount: { CurrencyAmount: -6.5 } }, { FeeType: 'Commission', FeeAmount: { CurrencyAmount: -7.5 } }] }] }],
       RefundEventList: [{ PostedDate: '2026-11-29T15:00:00Z', ShipmentItemAdjustmentList: [{ QuantityShipped: 1, ItemChargeAdjustmentList: [{ ChargeType: 'Principal', ChargeAmount: { CurrencyAmount: -25 } }] }] }] } } }) : null,
     (u: URL) => u.pathname.startsWith('/catalog/2022-04-01/items/') ? json({ salesRanks: [{ classificationRanks: [{ rank: 1234, title: 'Sheet Sets' }] }], summaries: [{ itemName: 'Queen sheet set' }] }) : null,
     (u: URL, i: RequestInit) => {
       if (!u.pathname.endsWith('/graphql.json')) return null;
       const q = String(JSON.parse(String(i.body)).query);
       if (q.includes('shopifyqlQuery')) return opts.noReadReports ? json({ errors: [{ message: 'Access denied for shopifyqlQuery field. Required access: `read_reports`' }] })
-        : json({ data: { shopifyqlQuery: { tableData: { columns: [{ name: 'day' }, { name: 'sessions' }, { name: 'conversion_rate' }], rowData: [['2026-11-29', 500, 0.032]] }, parseErrors: [] } } });
+        : json({ data: { shopifyqlQuery: { tableData: { columns: [{ name: 'day' }, { name: 'sessions' }, { name: 'conversion_rate' }], rows: [{ day: '2026-11-29', sessions: 500, conversion_rate: 0.032 }] }, parseErrors: [] } } });
       return json({ data: { orders: { pageInfo: { hasNextPage: false }, nodes: [
         { createdAt: '2026-11-29T18:00:00Z', test: false, displayFulfillmentStatus: 'FULFILLED', totalPriceSet: { shopMoney: { amount: '100' } }, customer: { createdAt: '2026-11-29T17:59:00Z', numberOfOrders: 1, email: 'never@kept.com' }, refunds: [] },
         { createdAt: '2026-11-29T19:00:00Z', test: false, displayFulfillmentStatus: 'UNFULFILLED', totalPriceSet: { shopMoney: { amount: '80' } }, customer: { createdAt: '2025-01-01T00:00:00Z', numberOfOrders: 5 },
@@ -96,9 +99,11 @@ test('next hour: reports collected and parsed; paced steps do not run again', as
   try {
     const out = await runMis(db as any, env, NOW + 3600000);
     assert.ok(out.every(r => r.ok), JSON.stringify(out.filter(r => !r.ok)));
-    assert.ok(!out.some(r => r.job === 'mis_inbound' || r.job === 'mis_fees'), 'six-hourly steps wait');
+    assert.ok(!out.some(r => r.job === 'mis_inbound'), 'six-hourly steps wait');
+    assert.ok(out.some(r => r.job === 'mis_fees'), 'fees run hourly while the 31 days are still being filled in');
+    assert.ok(db.rows('mis_snapshot').some(r => r.kind === 'fees' && r.day < '2026-11-20'), 'an older 4-day chunk of fees was read');
     const tr = db.rows('mis_snapshot').find(r => r.kind === 'traffic' && r.brand === 'SP');
-    assert.equal(tr.day, '2026-11-29');
+    assert.equal(tr.day, '2026-11-27');                                       // 3 days back: Amazon's traffic is complete by then
     assert.deepEqual([tr.data.sessions, tr.data.buyBox, tr.data.conversion], [300, 97.5, 10]);
     const ret = db.rows('mis_snapshot').filter(r => r.kind === 'returns' && r.brand === 'SP');
     assert.equal(ret.length, 31);

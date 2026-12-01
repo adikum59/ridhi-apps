@@ -11,7 +11,7 @@
 // for which tab opens first: the first one the account is allowed.
 const TABS = ['link', 'new', 'pr', 'sales', 'yoy', 'profit', 'sa', 'plaudit', 'shop', 'adj', 'kw', 'ba', 'age', 'health',
   'lrules', 'audit', 'bsr', 'weekly', 'ppcn', 'trends', 'st', 'plc', 'deals', 'tiktok', 'carousel', 'opt', 'img',
-  'lerr', 'basket'];
+  'lerr', 'basket', 'mis'];
 // 'health' → 'Health': a tab key as it appears inside element ids.
 const capId = t => t[0].toUpperCase() + t.slice(1);
 // The title shown at the top of the page for each tab.
@@ -21,7 +21,7 @@ const TAB_TITLE = { link: 'By Amazon Link', new: 'New Product', pr: 'Product Res
   trends: 'Ad Console', st: 'Search Terms', plc: 'Placement', deals: 'Deal Calendar', sales: 'Sales Dashboard', yoy: 'Live vs Last Year',
   profit: 'Profit & Margin', sa: 'Sales Analysis', plaudit: 'Parent Listing Review', shop: 'Shopify Orders',
   adj: 'Adjustments', tiktok: 'TikTok Toolkit', carousel: 'Carousel Builder', opt: 'Listing Optimiser',
-  img: 'Image Manager', lerr: 'Listing Errors', basket: 'Bought Together' };
+  img: 'Image Manager', lerr: 'Listing Errors', basket: 'Bought Together', mis: 'Management Dashboard' };
 
 // Tabs hidden from the sidebar. Everything (panes, JS, backend) stays wired up — take a name out of
 // this list and that tab is back, no other change needed.
@@ -33,7 +33,8 @@ HIDDEN_TABS.forEach(t => $('tab' + capId(t)).classList.add('hide'));
 // new tab by itself would only ever open an empty screen. Kept out of the Access form for that reason.
 // A list means any one of those tabs brings it. Live vs Last Year (Ravi, 19 Nov: "everyone with PPC access gets it"):
 // with PPC & Organic, and still with Sales Dashboard, so nobody who had it loses it.
-const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'] };
+// Management · Dashboard (Umesh, 1 Dec): the MIS page shows the same sales figures as Sales Dashboard, so it comes with it.
+const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'], mis: 'sales' };
 
 /* ---------- sidebar: collapsible groups + the 3-line menu button ---------- */
 // Read straight off the markup, so adding a group is an HTML edit and nothing here changes.
@@ -172,6 +173,12 @@ function showTab(which) {
   if (which === 'basket') ensureBasket();
   if (which === 'tiktok') ensureTiktok();
   if (which === 'carousel') ensureCarousel();
+  if (which === 'mis') ensureMis();
+}
+// Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
+function ensureMis() {
+  const f = $('misFrame');
+  if (f && !f.getAttribute('src')) f.src = '/mis.html?embed=1';
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *

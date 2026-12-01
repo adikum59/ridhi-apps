@@ -8,8 +8,8 @@ import { storeHost, SHOP_API_VERSION } from './shopify.ts';
 const r2 = (v: unknown) => Math.round((Number(v) || 0) * 100) / 100;
 const num = (v: unknown) => Number(v) || 0;
 
-async function gql<T = any>(store: string, token: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
-  const j = await callJson<any>('Shopify GraphQL', `https://${storeHost(store)}/admin/api/${SHOP_API_VERSION}/graphql.json`, {
+async function gql<T = any>(store: string, token: string, query: string, variables: Record<string, unknown> = {}, version = SHOP_API_VERSION): Promise<T> {
+  const j = await callJson<any>('Shopify GraphQL', `https://${storeHost(store)}/admin/api/${version}/graphql.json`, {
     method: 'POST', headers: { 'X-Shopify-Access-Token': token.trim(), 'Content-Type': 'application/json' }, body: JSON.stringify({ query, variables }),
   }, 5, 2500);
   if (j && j.errors && !j.data) throw new Error('Shopify GraphQL: ' + JSON.stringify(j.errors).slice(0, 300));
@@ -102,18 +102,25 @@ export async function abandonedCheckouts(store: string, token: string, fromIso: 
   return out;
 }
 
-/** Sessions and conversion per day through ShopifyQL (needs the read_reports scope; fails clearly without it). */
+/** Sessions and conversion per day through ShopifyQL (needs the read_reports scope; fails clearly without it).
+ * ShopifyQL came back in Admin API 2025-10 with a new shape (tableData.rows, parseErrors as strings); 2024-10's old
+ * TableResponse fragment is refused (1 Dec), so this one call uses 2025-10. Rows may be objects or arrays: read both. */
+export const SHOPIFYQL_VERSION = '2025-10';
 export async function sessionsByDay(store: string, token: string, days = 30) {
-  const q = `{shopifyqlQuery(query:"FROM sessions SHOW sessions, conversion_rate SINCE -${days}d UNTIL today TIMESERIES day"){
-    __typename ... on TableResponse{tableData{columns{name} rowData}} parseErrors{code message}}}`;
-  const d: any = await gql(store, token, q);
+  const q = `{shopifyqlQuery(query:"FROM sessions SHOW sessions, conversion_rate TIMESERIES day SINCE -${days}d UNTIL today"){
+    tableData{columns{name} rows} parseErrors}}`;
+  const d: any = await gql(store, token, q, {}, SHOPIFYQL_VERSION);
   const r = d && d.shopifyqlQuery;
   if (!r) throw new Error('ShopifyQL: no answer');
-  if (r.parseErrors && r.parseErrors.length) throw new Error('ShopifyQL: ' + r.parseErrors.map((e: any) => e.message).join('; '));
-  const cols = (r.tableData.columns || []).map((c: any) => String(c.name));
+  if (r.parseErrors && r.parseErrors.length) throw new Error('ShopifyQL: ' + r.parseErrors.map((e: any) => typeof e === 'string' ? e : e.message).join('; '));
+  const td = r.tableData || {};
+  const cols = (td.columns || []).map((c: any) => String(c.name));
+  let rows: any = td.rows ?? td.rowData ?? [];
+  if (typeof rows === 'string') { try { rows = JSON.parse(rows); } catch { rows = []; } }
   const out = new Map<string, { sessions: number; conversion: number }>();
-  for (const row of r.tableData.rowData || []) {
-    const o: Record<string, any> = {}; cols.forEach((c: string, i: number) => { o[c] = row[i]; });
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const o: Record<string, any> = Array.isArray(row) ? {} : { ...row };
+    if (Array.isArray(row)) cols.forEach((c: string, i: number) => { o[c] = row[i]; });
     const day = String(o.day || o.date || '').slice(0, 10);
     if (day) out.set(day, { sessions: num(o.sessions), conversion: r2(num(o.conversion_rate) * (num(o.conversion_rate) <= 1 ? 100 : 1)) });
   }
