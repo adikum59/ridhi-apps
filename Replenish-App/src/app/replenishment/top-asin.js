@@ -41,6 +41,8 @@ async function fetchProd() {
       const pv = await getDoc(doc(db, 'repl', 'projoverride'));
       if (pv.exists()) PROJ_OVR = Object.assign({}, PROJ_OVR, pv.data().map || {});
     } catch (e) { /* no access / not created yet → the legacy field stands */ }
+    /* Ravi's projection Excel (1 Dec, replenishment/projection-excel.js): the Proj of the default view where it has a number */
+    if (typeof pxlLoad === 'function') await pxlLoad();
   } catch (e) { PROD = {}; REMARK = {}; DISC = {}; STATUS_OVR = {}; HIDDEN = {}; PRIO_OVR = {}; MOM = {}; PROJ_OVR = {}; REQ_QTY = {}; }
   PROD_LOADED = true;
 }

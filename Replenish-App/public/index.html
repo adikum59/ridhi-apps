@@ -1,6 +1,6 @@
 <meta charset="utf-8">
 <!-- ================================================================================================
-     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 211 files of src/ joined into one page.
+     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 212 files of src/ joined into one page.
      The real, grouped source: Replenish-App/src/   (map and workflow: src/README.md)
        src/index.html   page markup        src/styles.css   stylesheet        src/app/ORDER   join order
        src/app/<group>/ the code, by group: core, replenishment, masters, production, vendors, orders, shopify, flow, dashboard, people-pay, inventory, reports, shared, meera
@@ -3249,6 +3249,8 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
             <option value="f">Proj: flat only (hand-typed hidden)</option>
             <option value="a">Proj: article × colour season (hand-typed hidden)</option>
           </select>
+          <button type="button" id="rProjXl" class="ghost" style="flex:0 0 auto" title="Upload the SKU-wise projection workbook(s) (sheet with SKU + month columns, e.g. Dec-26 … Jun-27). In the article × colour view those SKU-months take the Excel's number; uploading one brand's file replaces only its SKUs. Needs “Edit projections”.">Projection Excel ⤒</button>
+          <input type="file" id="rProjXlFile" accept=".xlsx" multiple style="display:none">
           <select id="rSupply" style="flex:0 0 190px" title="Show, inside every forecast month, where that month's shortfall comes from: India stock, a batch already in production, or fresh production. Adds three columns per month.">
             <option value="1" selected>Supply columns: on</option>
             <option value="">Supply columns: off</option>
@@ -9137,6 +9139,8 @@ function acProj(r, p) {
 }
 /* the hover line of a calculated Proj cell */
 function fcSeasonTip(r, f, p) {
+  if (f.xl) return `${nf(f.auto)} = from the projection Excel: ${nf(f.xl.whole)} for the whole month${f.xl.q !== f.xl.whole ? `, ${nf(f.xl.q)} for the ${p.days} days left` : ''}`
+    + `${typeof PROJ_XL_INFO !== 'undefined' && PROJ_XL_INFO ? ' (uploaded ' + String(PROJ_XL_INFO.when).slice(0, 10) + ')' : ''}. The app's own article × colour figure would be ${f.ac ? nf(f.ac.q) : '—'}. Flat would be ${nf(f.flat)}. `;
   if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1)${f.ac.g ? ` × growth ${f.ac.gf.toFixed(2)} (${f.ac.g}% a year, ${f.ac.ahead} month${f.ac.ahead === 1 ? '' : 's'} ahead)` : ''}. Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
   if (f.nl) return `${nf(f.auto)} = new launch: ${f.nl.how}, ${p.label.slice(0, 3)} last year${p.partial ? ' (for the ' + p.days + ' days left)' : ''}. Its own Avg/day gives ${nf(f.flat)}. `;
   const s = f.sea, ads = Math.round((isStopped(r) ? 0 : (r.avgSale || 0)) * 100) / 100;
@@ -9169,7 +9173,11 @@ function replForecast(r, plan) {
     const ovr = FC_HAND ? projOvrOf(r.sku, p.key) : null;   // "hand-typed hidden" (25 Nov): the typed number is not used
     const ac = typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL && !isStopped(r) ? acProj(r, p) : null;
     const sea = ads && !ac ? fcSeasonOf(r, p, i, sBase) : null, flat = Math.round(ads * p.days);
-    const own = ac ? ac.q : (sea ? Math.round(ads * p.days * sea.f) : flat);
+    /* RAVI'S PROJECTION EXCEL (1 Dec, replenishment/projection-excel.js): in the article × colour view a SKU-month with a number from the Excel takes it —
+     * a whole-month number, pro rata in the running month like a typed one; the rest stays the app's own article × colour figure. */
+    const xw = ac && typeof pxlOf === 'function' ? pxlOf(r.sku, p.key) : null;
+    const xl = xw == null ? null : { whole: xw, q: p.partial && p.dim && p.days < p.dim ? Math.round(xw * p.days / p.dim) : xw };
+    const own = ac ? (xl ? xl.q : ac.q) : (sea ? Math.round(ads * p.days * sea.f) : flat);
     /* A NEW SKU (replenishment/colour-trend.js nlAutoOf): what the same article + size + colour family sold in this month last
      * year, unless its own Avg/day already says more. The article × colour view has its own new-SKU rule. */
     const nl = !ac && FC_SEASON && typeof nlAutoOf === 'function' && !isStopped(r) ? nlAutoOf(r, p) : null;
@@ -9180,7 +9188,7 @@ function replForecast(r, plan) {
     const proj = man ? (part ? Math.round(ovr * p.days / p.dim) : ovr) : auto;
     const exc = oh - proj;
     carry = exc;
-    return { oh, proj, exc, inc, auto, flat, sea, ac, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
+    return { oh, proj, exc, inc, auto, flat, sea, ac, xl, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
   });
 }
 
@@ -10303,7 +10311,7 @@ function renderRepl() {
   FC_PLAN = buildFcPlan([...new Set(brands.flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
   // Drop the forecast cache only when something it actually depends on changed: the horizon, a manual
   // projection, or the snapshot itself (row count + its timestamp identify a refresh).
-  const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + (typeof GROWTH !== 'undefined' ? 'g' + GROWTH.CPC + '/' + GROWTH.SP : '') + '|' + brands.map(b =>
+  const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + (typeof GROWTH !== 'undefined' ? 'g' + GROWTH.CPC + '/' + GROWTH.SP : '') + (typeof PROJ_XL_INFO !== 'undefined' && PROJ_XL_INFO ? 'x' + PROJ_XL_INFO.n + PROJ_XL_INFO.when : '') + '|' + brands.map(b =>
     b + ':' + ((REPL[b].rows || []).length) + ':' + (REPL[b].at ? REPL[b].at.getTime() : 0) + ':' + (REPL[b].mode || 'full')).join(',');
   if (fcSig !== FC_CACHE_SIG) { FC_CACHE = new Map(); FC_CACHE_SIG = fcSig; }
   // Must come AFTER FC_PLAN — its month need-by timestamps are derived from it.
@@ -11771,6 +11779,8 @@ async function fetchProd() {
       const pv = await getDoc(doc(db, 'repl', 'projoverride'));
       if (pv.exists()) PROJ_OVR = Object.assign({}, PROJ_OVR, pv.data().map || {});
     } catch (e) { /* no access / not created yet → the legacy field stands */ }
+    /* Ravi's projection Excel (1 Dec, replenishment/projection-excel.js): the Proj of the default view where it has a number */
+    if (typeof pxlLoad === 'function') await pxlLoad();
   } catch (e) { PROD = {}; REMARK = {}; DISC = {}; STATUS_OVR = {}; HIDDEN = {}; PRIO_OVR = {}; MOM = {}; PROJ_OVR = {}; REQ_QTY = {}; }
   PROD_LOADED = true;
 }
@@ -12037,6 +12047,119 @@ $('topTable').addEventListener('click', e => {
   openProdModal(btn.dataset.sku);
 });
 
+/* ============================== FILE: src/app/replenishment/projection-excel.js ============================== */
+/* ================= PROJECTION FROM RAVI'S EXCEL (Ravi, 1 Dec 2026: "replenishment app me jo projection mene excel me bheja h usko seasonal
+ * man kar iske according app me sahi karlo") =================
+ * The SKU-wise Amazon projection workbooks (RIDHI_… / CPC_Amazon_SKU_Projection_Dec26-Jun27.xlsx, sheet "SKU Projection": SKU, …, Dec-26 … Jun-27)
+ * are uploaded here and kept in ONE document, repl/projexcel = { map: { "SKU|YYYY-MM": units }, when, by, files }. In the default Proj view
+ * (article × colour, FC_ARTCOL) a SKU-month that has a number from the Excel takes it — a whole-month number, pro rata in the running month like a
+ * typed Proj — and everything else stays the app's own article × colour figure (core/multi-select-filter.js replForecast). Hand-typed numbers stay
+ * hidden in that view, as before. Uploading one brand's file replaces that file's SKUs only; the other brand's stay.
+ * Who: anybody with "Edit projections" (ME.projEdit), the right every other projection change asks for. */
+let PROJ_XL = {}, PROJ_XL_INFO = null;
+const PXL_MON = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
+/** "Dec-26" / "Dec 2026" → "2026-12"; anything else ''. */
+function pxlMonthKey(h) {
+  const m = String(h || '').trim().match(/^([A-Za-z]{3})[\s\-']*(\d{2}|\d{4})$/);
+  if (!m || !PXL_MON[m[1].charAt(0).toUpperCase() + m[1].slice(1, 3).toLowerCase()]) return '';
+  const y = m[2].length === 2 ? '20' + m[2] : m[2];
+  return y + '-' + PXL_MON[m[1].charAt(0).toUpperCase() + m[1].slice(1, 3).toLowerCase()];
+}
+/**
+ * The SKU × month numbers of one workbook: the first sheet (of all of them) with a header row that starts "SKU" and has month columns
+ * ("Dec-26" …) before any "Total" column. A row named "Total" and rows with no SKU are left out; blank cells are not numbers.
+ * rows: [[cells]] per sheet; month columns before fromMonth (default: this month) are history and left out. Returns { map, sheet, skus, months } or { err }.
+ */
+function pxlParse(sheets, fromMonth) {
+  for (const s of sheets) {
+    const rows = s.rows || [];
+    for (let hi = 0; hi < Math.min(rows.length, 15); hi++) {
+      const h = rows[hi] || [];
+      if (String(h[0] || '').trim().toUpperCase() !== 'SKU') continue;
+      const cols = [];
+      /* only this month on: the workbook also carries the months already sold (Sep-26 … Nov-26), which are history, not a projection */
+      const from = (fromMonth || new Date().toISOString().slice(0, 7));
+      for (let j = 1; j < h.length; j++) { if (/^total/i.test(String(h[j] || '').trim())) break; const k = pxlMonthKey(h[j]); if (k && k >= from) cols.push([j, k]); }
+      if (!cols.length) continue;
+      const map = {}, skus = new Set();
+      rows.slice(hi + 1).forEach(r => {
+        const sku = String((r && r[0]) || '').trim().toUpperCase();
+        if (!sku || sku === 'TOTAL') return;
+        cols.forEach(([j, k]) => { const v = String(r[j] == null ? '' : r[j]).trim(); if (v === '' || !isFinite(Number(v))) return; map[sku + '|' + k] = Math.max(0, Math.round(Number(v))); skus.add(sku); });
+      });
+      if (skus.size) return { map, sheet: s.name, skus: skus.size, months: cols.map(c => c[1]) };
+    }
+  }
+  return { err: 'No sheet in it starts with a "SKU" column followed by month columns (Dec-26, Jan-27 …).' };
+}
+/** Every worksheet of a workbook as { name, rows }, names from the workbook (the reader of packing-list-labels.js, all sheets). */
+async function pxlReadSheets(bytes) {
+  const files = await pkUnzip(bytes, n => n === 'xl/sharedStrings.xml' || n === 'xl/workbook.xml' || n === 'xl/_rels/workbook.xml.rels' || /^xl\/worksheets\/sheet\d+\.xml$/.test(n));
+  const sx = files['xl/sharedStrings.xml'] ? PK_TD.decode(files['xl/sharedStrings.xml']) : '';
+  const shared = sx.split('<si>').slice(1).map(si => { let s = ''; for (const m of si.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)) s += m[1]; return pkUnesc(s); });
+  const wb = files['xl/workbook.xml'] ? PK_TD.decode(files['xl/workbook.xml']) : '', rels = files['xl/_rels/workbook.xml.rels'] ? PK_TD.decode(files['xl/_rels/workbook.xml.rels']) : '';
+  const target = {}; for (const m of rels.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) target[m[1]] = 'xl/' + m[2].replace(/^\/?xl\//, '');
+  const order = []; for (const m of wb.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)) order.push({ name: pkUnesc(m[1]), file: target[m[2]] });
+  const list = order.length ? order : Object.keys(files).filter(n => n.startsWith('xl/worksheets/')).sort().map(f => ({ name: f, file: f }));
+  return list.filter(s => files[s.file]).map(s => {
+    const xml = PK_TD.decode(files[s.file]), rows = [];
+    for (const rm of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+      const cells = [];
+      for (const cm of rm[1].matchAll(/<c([^>]*)>([\s\S]*?)<\/c>|<c([^>]*)\/>/g)) {
+        const attrs = cm[1] ?? cm[3] ?? '', body = cm[2] ?? '', ref = (attrs.match(/r="([A-Z]+)\d+"/) || [])[1], type = (attrs.match(/t="([^"]+)"/) || [])[1] || 'n';
+        let v = '';
+        if (type === 'inlineStr') { for (const t of body.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)) v += t[1]; v = pkUnesc(v); }
+        else { const vm = body.match(/<v>([\s\S]*?)<\/v>/); v = vm ? pkUnesc(vm[1]) : ''; if (type === 's') v = shared[Number(v)] ?? ''; }
+        const at = ref ? pkColIx(ref) : cells.length; while (cells.length < at) cells.push(''); cells[at] = v;
+      }
+      rows.push(cells);
+    }
+    return { name: s.name, rows };
+  });
+}
+/** Reads repl/projexcel (from loadProd, top-asin.js). Never throws: no document → no Excel numbers, the app's own stand. */
+async function pxlLoad() {
+  try {
+    const s = await getDoc(doc(db, 'repl', 'projexcel'));
+    if (!s.exists()) return;
+    const d = s.data() || {};
+    PROJ_XL = d.map || {};
+    PROJ_XL_INFO = { when: String(d.when || ''), by: d.by || '', files: d.files || [], n: Object.keys(PROJ_XL).length };
+  } catch (e) { console.warn('Projection Excel: could not be read, the app\'s own projection stands.', e); }
+}
+/** The Excel number of one SKU-month, or null. */
+const pxlOf = (sku, monthKey) => { const v = PROJ_XL[String(sku || '').trim().toUpperCase() + '|' + monthKey]; return v == null || v === '' || !isFinite(Number(v)) ? null : Number(v); };
+
+/** Upload: one or more workbooks; each replaces the SKUs it holds. */
+async function pxlUpload(fileList) {
+  const say = (t, bad) => (typeof rMsg === 'function' ? rMsg(t, bad) : alert(t));
+  if (!ME.projEdit) return say('You do not have permission to change projections — ask an admin for “Edit projections”.', true);
+  const got = [], errs = [];
+  for (const f of Array.from(fileList || [])) {
+    try { const p = pxlParse(await pxlReadSheets(new Uint8Array(await f.arrayBuffer()))); if (p.err) errs.push(f.name + ': ' + p.err); else got.push(Object.assign({ file: f.name }, p)); }
+    catch (e) { errs.push(f.name + ': ' + (e.message || e)); }
+  }
+  if (!got.length) return say('Nothing read. ' + errs.join(' '), true);
+  const skus = new Set(), next = {};
+  got.forEach(g => Object.keys(g.map).forEach(k => skus.add(k.split('|')[0])));
+  Object.entries(PROJ_XL).forEach(([k, v]) => { if (!skus.has(k.split('|')[0])) next[k] = v; });   // the other brand's numbers stay
+  got.forEach(g => Object.assign(next, g.map));
+  const months = [...new Set(got.flatMap(g => g.months))].sort();
+  if (!confirm(got.map(g => `${g.file}: ${nf(g.skus)} SKUs, ${g.months[0]} … ${g.months[g.months.length - 1]} (sheet "${g.sheet}")`).join('\n')
+    + `\n\nThese become the Proj of those SKUs in "article × colour" (the default view). ${nf(Object.keys(next).length)} SKU-months in all. Go ahead?`)) return say('Not uploaded.');
+  const files = [...new Set((PROJ_XL_INFO && PROJ_XL_INFO.files || []).filter(x => !got.some(g => g.file === x)).concat(got.map(g => g.file)))];
+  const body = { map: next, when: new Date().toISOString(), by: ME.email || '', files, months };
+  try { await setDoc(doc(db, 'repl', 'projexcel'), body); }
+  catch (e) { return say('Not saved: ' + (e.message || e), true); }
+  PROJ_XL = next; PROJ_XL_INFO = { when: body.when, by: body.by, files, n: Object.keys(next).length };
+  if (typeof FC_CACHE !== 'undefined') FC_CACHE = new Map();
+  if (typeof renderRepl === 'function') renderRepl();
+  say(`Projection Excel saved: ${got.map(g => nf(g.skus) + ' SKUs from ' + g.file).join(', ')}.` + (errs.length ? ' Not read: ' + errs.join(' ') : ''));
+}
+if (typeof document !== 'undefined' && document.getElementById && document.getElementById('rProjXl')) {
+  document.getElementById('rProjXl').addEventListener('click', () => { const i = document.getElementById('rProjXlFile'); if (i) { i.value = ''; i.click(); } });
+  document.getElementById('rProjXlFile').addEventListener('change', e => { pxlUpload(e.target.files); });
+}
 /* ============================== FILE: src/app/replenishment/shared-lookups.js ============================== */
 /* ================= SHARED LOOKUPS (India Stock + In Production tabs) ================= */
 // Product details (brand / sub-cat / colour / size) + the backend's Air/Sea/AWD requirement for a SKU,

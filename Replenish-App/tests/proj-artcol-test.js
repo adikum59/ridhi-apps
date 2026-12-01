@@ -68,5 +68,21 @@ ok('growth: Jan 2027 is 2 months on from November → ×1.55^(2/12) on the SP SK
 ok('growth: June is 7 months on → ×1.55^(7/12), and more than without growth', g1.ac.ahead === 7 && Math.abs(g1.proj - Math.round(g1.ac.perDay * 30 * res.comb.f[5] * gJun)) <= 1 && g1.proj > sq[1].proj, g1.proj + ' vs ' + sq[1].proj);
 ok('no growth set: the projection is as before', resD.out['TSQ-BLUE'][0].ac.gf === 1 && sq[1].ac.gf === 1);
 ok('the growth boxes are beside the lead days, CPC and Ridhi', IX.includes('id="rGrowCPC"') && IX.includes('id="rGrowSP"') && /GROWTH\.CPC/.test(RT));
+/* 1 Dec (Ravi: "projection mene excel me bheja h usko seasonal man kar … app me sahi karlo"): a SKU-month with a number in the projection Excel takes it */
+global.pxlOf = (sku, mk) => ({ 'TSQ-BLUE|2027-01': 777, 'TSQ-BLUE|2027-06': 50 })[String(sku).toUpperCase() + '|' + mk] ?? null;
+global.Date = class extends RealDate { constructor(...a) { if (!a.length) super(2026, 10, 27); else super(...a); } };
+const resX = run(REPL, r => !!r.stopped, plan, v => String(v), () => null);
+global.Date = RealDate; delete global.pxlOf;
+const x0 = resX.out['TSQ-BLUE'][0], x1 = resX.out['TSQ-BLUE'][1], x2 = resX.out['TSQ-BLUE'][2];
+ok('Excel: Jan takes 777, Jun takes 50 (whole months), and says it came from the Excel', x0.proj === 777 && x0.xl && x0.xl.whole === 777 && x1.proj === 50, JSON.stringify([x0.proj, x1.proj]));
+ok('Excel: a month the Excel has no number for keeps the app\'s own figure (July)', x2.xl === null && x2.proj === sq[2].proj, x2.proj + ' vs ' + sq[2].proj);
+ok('Excel: another SKU is untouched', resX.out['PC-RED'][0].proj === res.out['PC-RED'][0].proj);
+{ const P = rd('src/app/replenishment/projection-excel.js');
+  const pxl = new Function(P.slice(0, P.indexOf('/** Every worksheet of a workbook')) + '\nreturn { pxlParse, pxlMonthKey };')();
+  ok('Excel parse: "Dec-26" is 2026-12, "Jun 2027" is 2027-06, a word is nothing', pxl.pxlMonthKey('Dec-26') === '2026-12' && pxl.pxlMonthKey('Jun 2027') === '2027-06' && pxl.pxlMonthKey('Type') === '');
+  const sheets = [{ name: 'Summary', rows: [['RIDHI'], ['x']] }, { name: 'SKU Projection', rows: [['title'], [], ['SKU', 'ASIN', 'Nov-26', 'Base', 'Dec-26', 'Jan-27', 'Total units'], ['rcne508', 'B0', '649', '378', '390', '341', '731'], ['Total', '', '1', '', '9', '9', '18'], ['', '', '', '', '', '', ''], ['RX-1', '', '', '', '', '5.6', '']] }];
+  const p = pxl.pxlParse(sheets, '2026-12');
+  ok('Excel parse: the SKU sheet is found, history months (Nov-26) and the Total row are left out, blanks are not zero', p.sheet === 'SKU Projection' && p.map['RCNE508|2026-12'] === 390 && p.map['RCNE508|2027-01'] === 341
+    && !('RCNE508|2026-11' in p.map) && !Object.keys(p.map).some(k => k.startsWith('TOTAL')) && !('RX-1|2026-12' in p.map) && p.map['RX-1|2027-01'] === 6, JSON.stringify(p.map)); }
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) process.exit(1);

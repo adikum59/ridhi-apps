@@ -334,6 +334,8 @@ function acProj(r, p) {
 }
 /* the hover line of a calculated Proj cell */
 function fcSeasonTip(r, f, p) {
+  if (f.xl) return `${nf(f.auto)} = from the projection Excel: ${nf(f.xl.whole)} for the whole month${f.xl.q !== f.xl.whole ? `, ${nf(f.xl.q)} for the ${p.days} days left` : ''}`
+    + `${typeof PROJ_XL_INFO !== 'undefined' && PROJ_XL_INFO ? ' (uploaded ' + String(PROJ_XL_INFO.when).slice(0, 10) + ')' : ''}. The app's own article × colour figure would be ${f.ac ? nf(f.ac.q) : '—'}. Flat would be ${nf(f.flat)}. `;
   if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1)${f.ac.g ? ` × growth ${f.ac.gf.toFixed(2)} (${f.ac.g}% a year, ${f.ac.ahead} month${f.ac.ahead === 1 ? '' : 's'} ahead)` : ''}. Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
   if (f.nl) return `${nf(f.auto)} = new launch: ${f.nl.how}, ${p.label.slice(0, 3)} last year${p.partial ? ' (for the ' + p.days + ' days left)' : ''}. Its own Avg/day gives ${nf(f.flat)}. `;
   const s = f.sea, ads = Math.round((isStopped(r) ? 0 : (r.avgSale || 0)) * 100) / 100;
@@ -366,7 +368,11 @@ function replForecast(r, plan) {
     const ovr = FC_HAND ? projOvrOf(r.sku, p.key) : null;   // "hand-typed hidden" (25 Nov): the typed number is not used
     const ac = typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL && !isStopped(r) ? acProj(r, p) : null;
     const sea = ads && !ac ? fcSeasonOf(r, p, i, sBase) : null, flat = Math.round(ads * p.days);
-    const own = ac ? ac.q : (sea ? Math.round(ads * p.days * sea.f) : flat);
+    /* RAVI'S PROJECTION EXCEL (1 Dec, replenishment/projection-excel.js): in the article × colour view a SKU-month with a number from the Excel takes it —
+     * a whole-month number, pro rata in the running month like a typed one; the rest stays the app's own article × colour figure. */
+    const xw = ac && typeof pxlOf === 'function' ? pxlOf(r.sku, p.key) : null;
+    const xl = xw == null ? null : { whole: xw, q: p.partial && p.dim && p.days < p.dim ? Math.round(xw * p.days / p.dim) : xw };
+    const own = ac ? (xl ? xl.q : ac.q) : (sea ? Math.round(ads * p.days * sea.f) : flat);
     /* A NEW SKU (replenishment/colour-trend.js nlAutoOf): what the same article + size + colour family sold in this month last
      * year, unless its own Avg/day already says more. The article × colour view has its own new-SKU rule. */
     const nl = !ac && FC_SEASON && typeof nlAutoOf === 'function' && !isStopped(r) ? nlAutoOf(r, p) : null;
@@ -377,7 +383,7 @@ function replForecast(r, plan) {
     const proj = man ? (part ? Math.round(ovr * p.days / p.dim) : ovr) : auto;
     const exc = oh - proj;
     carry = exc;
-    return { oh, proj, exc, inc, auto, flat, sea, ac, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
+    return { oh, proj, exc, inc, auto, flat, sea, ac, xl, nl: nl && nl.q > own ? nl : null, manual: man, typed: man ? ovr : null, awd: i === awdIdx ? awdQty : 0 };
   });
 }
 
