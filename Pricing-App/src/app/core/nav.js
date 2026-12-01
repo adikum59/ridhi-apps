@@ -33,8 +33,9 @@ HIDDEN_TABS.forEach(t => $('tab' + capId(t)).classList.add('hide'));
 // new tab by itself would only ever open an empty screen. Kept out of the Access form for that reason.
 // A list means any one of those tabs brings it. Live vs Last Year (Ravi, 19 Nov: "everyone with PPC access gets it"):
 // with PPC & Organic, and still with Sales Dashboard, so nobody who had it loses it.
-// Management · Dashboard (Umesh, 1 Dec): the MIS page shows the same sales figures as Sales Dashboard, so it comes with it.
-const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'], mis: 'sales' };
+// Management · Dashboard (mis) is granted on its own from the Access page (Umesh, 1 Dec: "add this page in access page");
+// it no longer comes with Sales Dashboard.
+const TAB_INHERIT = { ppcn: 'weekly', yoy: ['weekly', 'sales'] };
 
 /* ---------- sidebar: collapsible groups + the 3-line menu button ---------- */
 // Read straight off the markup, so adding a group is an HTML edit and nothing here changes.

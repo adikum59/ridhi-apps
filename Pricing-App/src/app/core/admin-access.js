@@ -190,7 +190,7 @@ const ACCESS_GROUPS = [
   { key: 'vendors', repl: ['vreq', 'vord', 'rfd', 'vend', 'vlog', 'palloc'] },
   { key: 'people', repl: ['att', 'hr'] },
   { key: 'reports', repl: ['rep', 'pa', 'ka'] },
-  { key: 'sales', sellora: ['sales', 'profit', 'sa', 'plaudit'] },
+  { key: 'sales', sellora: ['sales', 'profit', 'sa', 'plaudit', 'mis'] },   // mis = Management Dashboard
   { key: 'listing', sellora: ['opt', 'img', 'lerr', 'basket', 'health', 'lrules', 'audit', 'bsr'] },
   { key: 'ads', sellora: ['trends', 'weekly', 'st', 'plc', 'deals'] },
   { key: 'research', sellora: ['new', 'pr', 'link', 'kw'] },
