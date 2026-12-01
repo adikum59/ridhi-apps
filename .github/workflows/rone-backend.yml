@@ -1,11 +1,19 @@
 # R-ONE BACKEND (Backend/): the new backend that replaces Apps Script, one route at a time.
 #
 #   every push / pull request touching Backend/   build + tests (no keys: every outside service is faked)
-#   Run workflow by hand on main                  then deployed to Firebase (price-research-48ff3, codebase "rone-backend"
-#                                                 only — sellora-live and rone-capture are never touched from here)
+#   Run workflow by hand on main                  then, after a person approves in the rone-production environment,
+#                                                 the image is built and the DigitalOcean Droplet switches to it
 #
-# Deploying is by hand until the first routes are proven with tools/parity.ts. Same deploy key as Sellora's backend
-# (FIREBASE_SERVICE_ACCOUNT, with the extra roles listed in sellora-backend.yml).
+# Deploying is by hand until the first routes are proven with tools/parity.ts. The Droplet replaced the Firebase deploy
+# (Ravi, 1 Dec 2026); only one of the two may ever deploy, because the timers live inside the backend.
+#
+# What the deploy needs (GitHub → Settings → Environments → rone-production, with a required reviewer):
+#   DEPLOY_HOST          the Droplet's address
+#   DEPLOY_SSH_KEY       the private rone_deploy key. It can only run /opt/rone/deploy.sh <tag> as user deploy-rone
+#   DEPLOY_KNOWN_HOSTS   the Droplet's ssh host key line, so the deploy can't be sent to a stranger
+# Without them the tests still run and nothing is deployed. The image goes to ghcr.io/ravikumar7357/rone (private);
+# the Droplet reads it with its own read-only token. The app's own secrets never pass through GitHub: they live in
+# /opt/rone/.env on the Droplet.
 name: R-one backend — test, deploy
 
 on:
@@ -46,27 +54,42 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: rone-production
+    permissions:
+      contents: read
+      packages: write
     env:
-      HAS_KEY: ${{ (secrets.SELLORA_BACKEND_DEPLOY_KEY || secrets.FIREBASE_SERVICE_ACCOUNT) != '' }}
-    defaults:
-      run:
-        working-directory: Backend
+      IMAGE: ghcr.io/ravikumar7357/rone
+      HAS_KEYS: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_KNOWN_HOSTS != '' }}
     steps:
+      - name: No deploy keys
+        if: env.HAS_KEYS != 'true'
+        run: echo "::warning::DEPLOY_HOST, DEPLOY_SSH_KEY or DEPLOY_KNOWN_HOSTS is missing in rone-production — tests passed, nothing was deployed."
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        if: env.HAS_KEYS == 'true'
+      - name: Sign in to GitHub's image store
+        if: env.HAS_KEYS == 'true'
+        uses: docker/login-action@v3
         with:
-          node-version: 24
-      - name: Install
-        run: npm install --no-audit --no-fund
-      - name: No deploy key
-        if: env.HAS_KEY != 'true'
-        run: echo "::warning::No deploy key (FIREBASE_SERVICE_ACCOUNT) — tests passed, nothing was deployed."
-      - name: Deploy to Firebase (codebase rone-backend only)
-        if: env.HAS_KEY == 'true'
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and store the image (tagged with this commit)
+        if: env.HAS_KEYS == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: Backend
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+      - name: Switch the Droplet to this image (rolls back by itself if it isn't healthy)
+        if: env.HAS_KEYS == 'true'
         env:
-          DEPLOY_KEY: ${{ secrets.SELLORA_BACKEND_DEPLOY_KEY || secrets.FIREBASE_SERVICE_ACCOUNT }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
-          printf '%s' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy-key.json"
-          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/deploy-key.json"
-          npx --yes firebase-tools@14 deploy --only functions:rone-backend --project price-research-48ff3 --non-interactive --force
-          rm -f "$RUNNER_TEMP/deploy-key.json"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/rone_deploy && chmod 600 ~/.ssh/rone_deploy
+          printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -i ~/.ssh/rone_deploy deploy-rone@"$HOST" "${{ github.sha }}"
+          rm -f ~/.ssh/rone_deploy
