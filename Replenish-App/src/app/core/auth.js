@@ -309,6 +309,8 @@ onAuthStateChanged(auth, async user => {
         if (typeof smlSaveFlag === 'function') smlSaveFlag(!!d && (d.mcfAmazonList === true || d.mcfAmazonList === 1 || d.mcfAmazonList === '1' || d.mcfAmazonList === 'on'));
         /* ...and the printer's hold switch (flow/flow-printorder.js: a new plan's Vendor Order waits for its RFD challan), also from the next page load. */
         if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(!(d && (d.printerHold === false || d.printerHold === 0 || d.printerHold === '0' || d.printerHold === 'off')));   // on unless switched off (24 Nov)
+        /* ...and the new Finished Goods page with its stock rules (inventory/fg-shop-hold.js), also from the next page load. */
+        if (typeof fgNewPageSaveFlag === 'function') fgNewPageSaveFlag(!(d && (d.fgNewPage === false || d.fgNewPage === 0 || d.fgNewPage === '0' || d.fgNewPage === 'off')));   // on unless switched off (1 Dec)
       })
         .catch(() => { dmSaveFlag(false, dmKind); if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(true); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); if (typeof smmSaveFlag === 'function') smmSaveFlag(false); if (typeof smlSaveFlag === 'function') smlSaveFlag(false); });
     }

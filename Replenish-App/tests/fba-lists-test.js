@@ -89,11 +89,12 @@ const release = (left, over) => ({ R1: Object.assign({ sku: 'A', pcs: left, left
   {
     const on = o => lists(Object.assign({ switch: null }, o)).run('fblOn()');
     const withLs = (v, testSite) => lists({ testSite, switch: v }).run('fblOn()');
-    ok('off by default away from the test website', on({}) === false);
+    ok('on by default for everybody (1 Dec)', on({}) === true);
+    ok('config/flags.fgNewPage off: off away from the test website', on({ flag: '0' }) === false && on({ flag: '0', testSite: true }) === true);
     ok('on by default on the test website', on({ testSite: true }) === true);
     ok("'1' turns it on, '0' off", withLs('1') === true && withLs('0', true) === false);
     ok('needs the store shares', on({ testSite: true, ls: '0' }) === false);
-    const off = lists({ switch: null });
+    const off = lists({ switch: '0' });
     ok('off: nothing is made', /switched off/.test(await off.make(2)) && Object.keys(off.open()).length === 0);
   }
 
@@ -134,7 +135,9 @@ const release = (left, over) => ({ R1: Object.assign({ sku: 'A', pcs: left, left
     T.db._fbaLists = { X: { status: 'open', store: 'CPC', lane: 'awd', lines: { A: { sku: 'A', qty: 18 } } } };
     ok('never more than the stock other lists have not kept', /has 2 piece/.test(await T.make(3)));
     const old = lists({ age: 30 });
-    ok('old figures: refused before any release is looked at', /over 24 hours old/.test(await old.make(1)) && !old.wants.length);
+    ok('old figures: the list is still made (1 Dec)', await old.make(1) === '' && Object.keys(old.open()).length === 1);
+    const none = lists({ noNeed: true });
+    ok('no FBA need noted: refused before any release is looked at', /not noted yet/.test(await none.make(1)) && !none.wants.length);
     const bad = lists();
     ok('a part piece is refused', /whole number/.test(await bad.make(1.5)));
     ok('a lane and an account are needed', /lane/.test(await bad.make(1, { lane: 'road' })) && /account/.test(await bad.make(1, { account: 'x' })));

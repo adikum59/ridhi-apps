@@ -4,7 +4,7 @@ const fs = require('fs'), os = require('os'), path = require('path'), { spawnSyn
 const APP = path.join(__dirname, '..', '..', 'src', 'app');
 const L = 'inventory/fba-lists.js', D = 'inventory/fg-change-remove.js', A = 'inventory/fg-store-alloc.js', N = 'inventory/fg-store-newdev.js';
 const breaks = {
-  'on everywhere': ["return typeof window !== 'undefined' && !!window.__TEST_ERP;", 'return true;'],
+  'off everywhere': ['  return shpNewPageOn();\n}', '  return false;\n}'],
   'no store shares needed': ['if (!fgaOn()) return false;', ''],
   "'0' ignored": ["if (v === '0') return false;", ''],
   'switch not asked': ['!fblOn() ? FBL_OFF :', 'false ? FBL_OFF :'],

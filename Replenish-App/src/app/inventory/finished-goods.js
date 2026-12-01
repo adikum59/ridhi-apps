@@ -309,7 +309,7 @@ function fgiStockNote(rows, onlyStock, alloc) {
   if (old) { $('fgMsg').className = 'err'; $('fgMsg').textContent += ' · The FBA and Excess figures cannot be relied on: ' + old; }
   const unread = alloc ? fgaSalesWhy() : '';
   if (unread) { $('fgMsg').className = 'err'; $('fgMsg').textContent += ' · ' + unread; }
-  const copy = typeof shpHoldOn === 'function' && shpHoldOn() ? fgiHoldOldWarning() : '';
+  const copy = typeof shpHoldOn === 'function' && shpHoldOn() ? [fgiHoldOldWarning(), alloc ? fgaNeedOldWarning() : ''].filter(Boolean).join(' · ') : '';
   if (copy) { $('fgMsg').className = 'err'; $('fgMsg').textContent += ' · ' + copy; }
 }
 

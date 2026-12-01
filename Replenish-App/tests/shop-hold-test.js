@@ -40,12 +40,13 @@ function database(start, o) {
 function load(o) {
   o = o || {};
   const db = database(o.db || {}, o), warns = [];
-  const ctx = { localStorage: { getItem: () => { if (o.lsBlocked) throw new Error('blocked'); return o.ls === undefined ? null : o.ls; } },
+  const ctx = { localStorage: { getItem: k => { if (o.lsBlocked) throw new Error('blocked'); if (o.flag !== undefined && k === 'fgNewPageLast') return o.flag; return o.ls === undefined ? null : o.ls; },
+    setItem: (k, v) => { if (o.lsBlocked) throw new Error('blocked'); (o.kept = o.kept || {})[k] = v; } },
     console: { warn: (...a) => warns.push(a.join(' ')) }, ptGetFresh: db.ptGetFresh, ptCas: db.ptCas,
     ME: { email: 'admin@example.com', admin: o.admin !== false }, FGI: { set: o.set || {} }, fgiOf: () => ({ current: 10 }),
     window: o.testSite ? { __TEST_ERP: {} } : {}, location: { hostname: 'localhost' }, nf: String };
   const keys = Object.keys(ctx);
-  const api = new Function(...keys, HELPERS + HOLD + '\n;return { shpHoldOn, shpHoldBuild, shpHoldNeed,shpHoldPublish, fgiHoldState, fgiHeld, fgiFbaFree, fgiReleaseCreate, fgiReleasePlan, fgiReleaseSpend, fgiHoldAgeWhy, fgiHoldOldWarning };')(...keys.map(k => ctx[k]));
+  const api = new Function(...keys, HELPERS + HOLD + '\n;return { shpHoldOn, fgNewPageSaveFlag, shpHoldBuild, shpHoldNeed,shpHoldPublish, fgiHoldState, fgiHeld, fgiFbaFree, fgiReleaseCreate, fgiReleasePlan, fgiReleaseSpend, fgiHoldAgeWhy, fgiHoldOldWarning };')(...keys.map(k => ctx[k]));
   return Object.assign(api, { db, warns });
 }
 
@@ -103,7 +104,7 @@ function screen(o) {
   const box = id => boxes[id] || (boxes[id] = { value: '', textContent: '', innerHTML: '', className: '', checked: false, dataset: {}, classList: { toggle: nothing, add: nothing, remove: nothing } });
   let swaps = 0;
   const write = async p => { if (o.writeFails) throw new Error('offline'); writes.push(p); };
-  const ctx = { console: { warn: nothing }, localStorage: { getItem: k => (k === 'shopHold' && !o.off ? '1' : null) }, $: box, nf: String, esc: String,
+  const ctx = { console: { warn: nothing }, localStorage: { getItem: k => (k === 'shopHold' ? (o.off ? '0' : '1') : null) }, $: box, nf: String, esc: String,
     obUC: s => String(s || '').trim().toUpperCase(), lstKey: s => String(s).toUpperCase(), ME: { email: 'store@test', admin: o.admin !== false },
     ptGetFresh: async p => { if (o.unread) throw new Error('no signal'); return db.ptGetFresh(p); },
     ptCas: async (...a) => { if (o.giveBackFails && swaps++) throw new Error('no signal'); return db.ptCas(...a); },
@@ -180,7 +181,9 @@ async function waysToFba() {
     const c = await way({ released: 2 }, 7);
     ok(name + ': a release lets it go, and 1 of it is used', c.said === '' && c.S.writes.length === 1 && c.S.left() === 1, c.said + ' ' + c.S.left());
     const d = await way({ age: 7, released: 9 }, 1);
-    ok(name + ': an old figure refuses, release or not', /6 hours/.test(d.said) && d.S.writes.length === 0 && d.S.left() === 9, d.said);
+    ok(name + ': an old figure still lets the free pieces go, and no release is used', d.said === '' && d.S.writes.length === 1 && d.S.left() === 9, d.said);
+    const d2 = await way({ age: 7 }, 7);
+    ok(name + ': …but held pieces stay held on an old figure', /free for FBA/.test(d2.said) && d2.S.writes.length === 0, d2.said);
     const e = await way({ noFigure: true }, 1);
     ok(name + ': no figure refuses', /Shopify Orders/.test(e.said) && e.S.writes.length === 0, e.said);
     const f = await way({ writeFails: true, released: 2 }, 7);
@@ -277,7 +280,8 @@ async function waysToFba() {
   };
   for (const [name, said] of Object.entries(scanSaid)) {
     ok(name + ': says the pieces are held', /held for website orders/.test(await said({}, { 'OC-1': 4, 'OC-2': 2 })));
-    ok(name + ': says the figure is old', /6 hours/.test(await said({ age: 7 }, {})));
+    const old = await said({ age: 7 }, { 'OC-1': 4, 'OC-2': 2 });
+    ok(name + ': an old figure is not a refusal (1 Dec): the pieces are still held', /held for website orders/.test(old) && !/6 hours/.test(old), old);
     ok(name + ': store short for the order, not the hold: the old words', /India Store holds no more/.test(await said({ need: 0, store: [4, 2] }, { 'OC-1': 4, 'OC-2': 2 })));
     ok(name + ': switch off, the old words', /India Store holds no more/.test(await said({ off: true, store: [4, 2] }, { 'OC-1': 4, 'OC-2': 2 })));
   }
@@ -448,7 +452,10 @@ async function testWebsite() {
   ok('test website, old: accepted', words(true, aged(7)) === '', words(true, aged(7)));
   ok('…with a warning', /TEST ONLY.*over 6 hours old/.test(warn(true, aged(7))), warn(true, aged(7)));
   ok('…and none while the figure is fresh', warn(true, aged(1)) === '');
-  ok('live, old: still refused, no test warning', /6 hours/.test(words(false, aged(7))) && warn(false, aged(7)) === '');
+  ok('live, old: accepted too (1 Dec)', words(false, aged(7)) === '', words(false, aged(7)));
+  ok('…with a warning that says to fetch orders, not a test one', /over 6 hours old.*Shopify Orders.*Fetch orders/.test(warn(false, aged(7))) && !/TEST/.test(warn(false, aged(7))), warn(false, aged(7)));
+  ok('…and none while the figure is fresh', warn(false, aged(1)) === '' && warn(false, aged(5.9)) === '');
+  ok('a clock ahead gets no old-figure warning: it is refused instead', warn(false, noted(1, 0, {}, Date.now() + HOUR)) === '');
   for (const [name, hold] of [['not known', {}], ['clock ahead', noted(1, 0, {}, Date.now() + HOUR)]]) {
     ok('test website, ' + name + ': says UAT mode and the shared copy', /UAT mode on.*Shopify Orders.*shared copy/.test(words(true, hold)), words(true, hold));
     ok('live, ' + name + ': the words as before', /open the Shopify Orders tab and press Fetch orders, then try again/.test(words(false, hold)) && !/UAT|shared copy/.test(words(false, hold)));
@@ -457,15 +464,28 @@ async function testWebsite() {
 }
 
 (async () => {
-  console.log('== the switch: on by itself on the test website only ==');
+  console.log('== the switch: on for everybody from 1 Dec, unless config/flags.fgNewPage is off ==');
   {
-    ok('off by default away from the test website', load().shpHoldOn() === false);
+    ok('on by default away from the test website', load().shpHoldOn() === true);
+    ok('the flag switched off: off on the next page load', load({ flag: '0' }).shpHoldOn() === false);
+    ok('the flag on: on', load({ flag: '1' }).shpHoldOn() === true);
+    ok('the flag off does not reach the test website', load({ flag: '0', testSite: true }).shpHoldOn() === true);
+    ok('one computer can still turn it on with the flag off', load({ flag: '0', ls: '1' }).shpHoldOn() === true);
+    const kept = o => { load(o).fgNewPageSaveFlag(o.on); return o.kept || {}; };
+    ok('the flag answer is kept for the next page load', kept({ on: false }).fgNewPageLast === '0' && kept({ on: true }).fgNewPageLast === '1');
+    const KB = load({ lsBlocked: true });
+    KB.fgNewPageSaveFlag(false);
+    ok('…a blocked browser cannot keep it, and the console says so', KB.warns.length === 1);
+    /* the sign-in's own reading of config/flags (core/auth.js): off only when fgNewPage says so */
+    const signIn = d => { let got; new Function('d', 'fgNewPageSaveFlag', line('core/auth.js', "        if (typeof fgNewPageSaveFlag"))(d, v => { got = v; }); return got; };
+    ok('sign-in: no flags document, or no fgNewPage in it: on', signIn(null) === true && signIn({}) === true && signIn({ fgNewPage: true }) === true);
+    ok('sign-in: false, 0, "0" or "off": off', [false, 0, '0', 'off'].every(v => signIn({ fgNewPage: v }) === false));
     ok('on by itself on the test website', load({ testSite: true }).shpHoldOn() === true);
     ok('can still be turned off on the test website', load({ testSite: true, ls: '0' }).shpHoldOn() === false);
     ok('turned on for one computer', load({ ls: '1' }).shpHoldOn() === true);
     ok('turned off', load({ ls: '0' }).shpHoldOn() === false);
     const B = load({ lsBlocked: true });
-    ok('saved settings blocked: off, and the console says why', B.shpHoldOn() === false && B.warns.length === 1);
+    ok('saved settings blocked: on, and the console says why', B.shpHoldOn() === true && B.warns.length === 2);
   }
 
   console.log('== the need of one store, in pieces ==');
@@ -507,7 +527,7 @@ async function testWebsite() {
     ok('missing when one store is not noted', S(at(NOW, 0), NOW).state === 'missing' && S(at(0, NOW), NOW).state === 'missing');
     ok('ok at exactly 6 hours', S(at(NOW, NOW - 6 * HOUR), NOW).state === 'ok');
     const st = S(at(NOW - 7 * HOUR, NOW), NOW);
-    ok('stale beyond 6 hours, judged on the older store', st.state === 'stale' && st.ageMs === 7 * HOUR);
+    ok('still ok beyond 6 hours (warned, 1 Dec), its age judged on the older store', st.state === 'ok' && st.ageMs === 7 * HOUR);
     const MIN = 60000;
     ok('a clock 10 minutes ahead is allowed', S(at(NOW + 10 * MIN, NOW), NOW).state === 'ok');
     ok('further ahead, in either store, is not trusted', S(at(NOW + 10 * MIN + 1, NOW), NOW).state === 'stale' && S(at(NOW, NOW + HOUR), NOW).state === 'stale');
@@ -583,7 +603,7 @@ async function testWebsite() {
     ok('spent once: the same pieces cannot be sent again', /held for website orders/.test((await a.S.fgiReleaseSpend([{ sku: 'A', qty: 2, current: 2 }])).err));
     const b = await spend({ before: set => set('pt_fgiSettings/_shopHold/releases/r/left', 0) });
     ok('somebody else used it in between: refused, not spent twice', b.err !== '' && same(b.used, {}) && b.S.db.writes.length === 0);
-    ok('an old figure refuses the save', /6 hours/.test((await spend({ db: noted(4, 0, {}, Date.now() - 7 * HOUR) })).err));
+    ok('an old figure does not stop the save of free pieces', (await spend({ db: noted(4, 0, {}, Date.now() - 7 * HOUR) }, [{ sku: 'A', qty: 6, current: 10 }])).err === '');
     ok('an unreadable database refuses the save', /could not be checked/.test((await spend({ offline: true })).err));
   }
 

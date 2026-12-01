@@ -27,13 +27,16 @@
  * reads them. Figures over 24 hours old: their ERP asks for a fresh round by itself, at most once an hour.
  *
  * WHEN SOMETHING GOES WRONG:
- *   loud, to the user — figures missing, unreadable or old: FBA and issues not for an order are refused, with what to do.
+ *   loud, to the user — figures missing or unreadable: FBA and issues not for an order are refused, with what to do. A need
+ *   over 24 hours old is used, with a warning on the screens (Ravi, 1 Dec: the store must not stop sending to FBA because
+ *   nobody opened Replenishment); it also asks for fresh Amazon figures.
  *   An issue for an order may still take that order's Custom pieces. A ledger or order book that cannot be read just before
  *   a save: nothing is saved.
- *   quiet, with a console line — the switch (storage blocked: off), noting the need, and asking for fresh Amazon figures.
+ *   quiet, with a console line — the switch (storage blocked: its default), noting the need, and asking for fresh Amazon figures.
  *
- * BEHIND SWITCH storeAlloc, which needs shopHold on. On by itself on the test website only, OFF everywhere else.
- * localStorage storeAlloc = '1' turns it on for one computer, '0' off. The way back is that same '0'. */
+ * BEHIND SWITCH storeAlloc, which needs shopHold on; part of the new Finished Goods page (shpNewPageOn in fg-shop-hold.js),
+ * ON for everybody from 1 Dec unless config/flags.fgNewPage is switched off. localStorage storeAlloc = '1' turns it on for
+ * one computer, '0' off. */
 const FGA_PATH = 'pt_fgiSettings/_fbaNeed';
 const FGA_STORE_OF = { 'Ridhi FBA': 'SP', 'CPC FBA': 'CPC' };
 const FGA_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -49,7 +52,7 @@ function fgaOn() {
   if (!shpHoldOn()) return false;
   try { const v = localStorage.getItem('storeAlloc'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('India store shares: this browser blocks saved settings, so the switch uses its default.'); }
-  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
+  return shpNewPageOn();
 }
 
 const FGA_NO_LIST = { packed: 0, lanes: [0, 0, 0] };   // a SKU on no FBA list
@@ -66,14 +69,17 @@ function fgaNeedState(need = fgaNeedNode(), nowMs = Date.now()) {
   return { state: nowMs - snapAt > FGA_MAX_AGE_MS ? 'stale' : 'ok', snapAt };
 }
 
-/** Why the noted FBA need cannot be trusted, or ''. */
+const FGA_ASK_PLANNER = ' — ask a planner or an admin to open Replenishment (fresh Amazon figures take a few minutes)';
+
+/** Why the noted FBA need cannot be used, or ''. Only a missing need: with nothing noted there is no FBA share to count. */
 function fgaNeedWhy(need = fgaNeedNode()) {
-  const { state } = fgaNeedState(need);
-  if (state === 'ok') return '';
-  return (state === 'missing' ? 'The FBA need from Replenishment is not noted yet' : 'The FBA need from Replenishment is over 24 hours old')
-    + ' — ask a planner or an admin to open Replenishment (fresh Amazon figures take a few minutes), then press Refresh and try again.'
+  if (fgaNeedState(need).state !== 'missing') return '';
+  return 'The FBA need from Replenishment is not noted yet' + FGA_ASK_PLANNER + ', then press Refresh and try again.'
     + ' A release does not help until then.';
 }
+/** The warning shown while FBA works from a need over 24 hours old, or ''. */
+const fgaNeedOldWarning = (need = fgaNeedNode()) => fgaNeedState(need).state === 'stale'
+  ? 'The FBA need from Replenishment is over 24 hours old, so the FBA shares may be out of date' + FGA_ASK_PLANNER + '.' : '';
 
 /** Read the noted need as it is now. Throws when it cannot be read. An old figure also asks for a fresh round; a missing one
  *  does not, as fresh Amazon figures would not note it. */

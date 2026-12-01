@@ -63,7 +63,8 @@ const OLD_CONTROLS = ['fgBrand', 'fgFilters', 'fgaView', 'fgQ', 'fgD1', 'fgD2', 
 console.log('== the switch ==');
 {
   const on = o => screen(o).run('fgtOn()');
-  ok('live: off by default', on({ tabs: null }) === false);
+  ok('live: on by default for everybody (1 Dec)', on({ tabs: null }) === true);
+  ok('live: config/flags.fgNewPage off takes it away', on({ tabs: null, flag: '0' }) === false);
   ok('test website: on by itself', on({ tabs: null, testSite: true }) === true);
   ok("'0' wins on the test website", on({ tabs: '0', testSite: true }) === false);
   ok("'1' turns it on for one live computer", on({ tabs: '1' }) === true);
@@ -251,7 +252,7 @@ function teeth() {
   const broken = [
     [TABS, 'if (!fgaOn()) return false;', ''],
     [TABS, "if (v === '0') return false;", ''],
-    [TABS, "return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');\n}", 'return true;\n}'],
+    [TABS, '  return shpNewPageOn();\n}', '  return false;\n}'],
     [TABS, 'const fgtShown = () => fgtOn() && !ME.fgAccOnly;', 'const fgtShown = () => fgtOn();'],
     [TABS, "el.classList.toggle('fgt-off', on && !fgtKeeps(tab, id));", "el.classList.toggle('fgt-off', !fgtKeeps(tab, id));"],
     [TABS, "if (id === 'fgEntry' && tab.key === 'send' && fblOn()) return false;", ''],

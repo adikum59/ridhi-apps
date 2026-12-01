@@ -22,17 +22,17 @@
  *
  * WHEN SOMETHING GOES WRONG:
  *   loud, to the user — a release that cannot be saved, used up or given back (it is stock), and a figure that is missing,
- *   unreadable or over 6 hours old: FBA is refused. The sentence shown says what to do. On the test website only (asked
- *   28 Nov: its shared copy of the orders is not kept up to date) an old figure is accepted, with a warning on the screens.
- *   quiet, with a console line — the switch (storage blocked: off), noting the figure after the Shopify tab reads orders, and
- *   reading it when a packing screen opens or the store list refreshes (every save reads it again, loudly).
+ *   unreadable or noted by a PC whose clock is ahead: FBA is refused. The sentence shown says what to do. A figure over
+ *   6 hours old is accepted, with a warning on the screens (test website from 28 Nov; everybody from 1 Dec, Ravi: the store
+ *   must not stop sending to FBA because nobody opened Shopify Orders).
+ *   quiet, with a console line — the switch (storage blocked: its default), noting the figure after the Shopify tab reads
+ *   orders, and reading it when a packing screen opens or the store list refreshes (every save reads it again, loudly).
  *
- * BEHIND SWITCH shopHold. On by itself on the test website only (asked 27 Nov; saving is off there), OFF everywhere else,
- * branch test links too (a device with it on there writes live data). localStorage shopHold = '1' turns it on for one
- * computer, '0' off. The way back is that same '0'. */
+ * BEHIND SWITCH shopHold, part of the new Finished Goods page (shpNewPageOn). ON for everybody from 1 Dec (Ravi), unless
+ * config/flags.fgNewPage is switched off. localStorage shopHold = '1' turns it on for one computer, '0' off. */
 const SHP_HOLD_PATH = 'pt_fgiSettings/_shopHold';
 const SHP_HOLD_STORES = ['SP', 'CPC'];
-const SHP_HOLD_MAX_AGE_MS = 6 * 60 * 60 * 1000;   // older than this, FBA is refused
+const SHP_HOLD_MAX_AGE_MS = 6 * 60 * 60 * 1000;   // older than this, the screens warn that newer website orders are missing
 const SHP_HOLD_CLOCK_SLACK_MS = 10 * 60 * 1000;   // noted further ahead than this: that PC's clock is wrong, the figure is not trusted
 const SHP_HOLD_REWRITE_MS = 60 * 60 * 1000;       // an unchanged figure is noted again after this, so it does not look old
 const SHP_HOLD_TRIES = 3;
@@ -41,12 +41,26 @@ const FGI_FBA_BY_LIST = 'FBA lists are on: tick the SKUs on Finished Goods and p
 /** Is this the test website? */
 const shpOnTestSite = () => (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
 
-/** Is the hold on for this PC? localStorage wins ('1' on, '0' off), else the default:
- *  on for the test website, off elsewhere. */
+/** THE NEW FINISHED GOODS PAGE FOR EVERYBODY (Ravi, 1 Dec): the four switches the test website shows it with — shopHold,
+ *  storeAlloc, fbaList and fgTabs — default to this one answer. On unless config/flags.fgNewPage is switched off (false,
+ *  0, '0' or 'off'), read once at sign-in by core/auth.js and kept in fgNewPageLast for the NEXT page load. That flag is
+ *  the way back for everybody; each switch's own localStorage '0' is the way back for one computer. The test website
+ *  keeps the page whatever the flag says. */
+function shpNewPageOn() {
+  if (shpOnTestSite()) return true;
+  try { return localStorage.getItem('fgNewPageLast') !== '0'; }
+  catch (e) { console.warn('New Finished Goods page: this browser blocks saved settings, so it stays on.'); return true; }
+}
+function fgNewPageSaveFlag(on) {
+  try { localStorage.setItem('fgNewPageLast', on ? '1' : '0'); }
+  catch (e) { console.warn('New Finished Goods page: the switch could not be kept for the next page load; it stays on.'); }
+}
+
+/** Is the hold on for this PC? localStorage wins ('1' on, '0' off), else the new page's switch. */
 function shpHoldOn() {
   try { const v = localStorage.getItem('shopHold'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('India store hold: this browser blocks saved settings, so the switch uses its default.'); }
-  return shpOnTestSite();
+  return shpNewPageOn();
 }
 
 /** Is stock also shared between Custom, FBA and Excess (fg-store-alloc.js)? */
@@ -163,8 +177,8 @@ function fgiHoldState(hold = fgiHoldNode(), nowMs = Date.now()) {
   const times = SHP_HOLD_STORES.map(s => Number(((hold || {})[s] || {}).at) || 0);
   if (times.some(t => !t)) return { state: 'missing', at: 0, ageMs: 0 };
   const at = Math.min(...times), ageMs = Math.max(0, nowMs - at);
-  const stale = (ageMs > SHP_HOLD_MAX_AGE_MS && !shpOnTestSite()) || times.some(t => shpHoldAhead(t, nowMs));
-  return { state: stale ? 'stale' : 'ok', at, ageMs };
+  /* Old is still 'ok' (warned by fgiHoldOldWarning); only a clock running ahead is not trusted. */
+  return { state: times.some(t => shpHoldAhead(t, nowMs)) ? 'stale' : 'ok', at, ageMs };
 }
 
 /** Pieces of a SKU the two stores' orders need. */
@@ -185,11 +199,12 @@ function fgiFbaFree(sku, current = fgiOf(sku).current, hold = fgiHoldNode(), boo
   return Math.min(have, Math.max(0, have - fgiHeld(sku, hold)) + fgiReleased(sku, hold));
 }
 
-/** The warning the test website shows while it works from a figure the live ERP would refuse, or ''. */
+/** The warning shown while FBA works from a website-order figure over 6 hours old, or ''. */
 function fgiHoldOldWarning(hold = fgiHoldNode(), nowMs = Date.now()) {
   const { state, ageMs } = fgiHoldState(hold, nowMs);
-  return shpOnTestSite() && state === 'ok' && ageMs > SHP_HOLD_MAX_AGE_MS
-    ? 'TEST ONLY: website orders are counted from a copy over 6 hours old, so newer orders are missing.' : '';
+  if (state !== 'ok' || ageMs <= SHP_HOLD_MAX_AGE_MS) return '';
+  return shpOnTestSite() ? 'TEST ONLY: website orders are counted from a copy over 6 hours old, so newer orders are missing.'
+    : 'Website orders are counted from a figure over 6 hours old, so newer orders are missing — open Shopify Orders and press Fetch orders.';
 }
 
 /* ---- refusing ---- */
@@ -200,7 +215,7 @@ function fgiHoldAgeWhy(hold = fgiHoldNode()) {
   if (shpOnTestSite()) return shpHoldTestAgeWhy(state);
   return state === 'missing'
     ? 'The pieces held for website orders are not known yet — open the Shopify Orders tab and press Fetch orders, then try again.'
-    : 'The pieces held for website orders are over 6 hours old (or were noted by a PC whose clock is ahead) — open the Shopify Orders tab and press Fetch orders, then try again. A release does not help while the figure is old.';
+    : 'The pieces held for website orders were noted by a PC whose clock is ahead — open the Shopify Orders tab and press Fetch orders, then try again. A release does not help until then.';
 }
 /** The same on the test website, where the figure comes from the shared copy and can be noted only in UAT mode. A missing figure
  *  has already been tried from the shared copy (shpHoldNoteIfMissing): what stopped that is said, not a tab to open. */
@@ -208,10 +223,10 @@ function shpHoldTestAgeWhy(state) {
   if (state === 'missing' && SHP_HOLD_AUTO_WHY) return 'The pieces held for website orders are not known yet, and could not be noted from the shared copy of the orders: '
     + SHP_HOLD_AUTO_WHY.replace(/^Pieces held for website orders were not noted: /, '') + ' Press Refresh and try again.';
   return (state === 'missing' ? 'The pieces held for website orders are not known yet'
-    : 'The pieces held for website orders are over 6 hours old (or carry a time ahead of this PC\'s clock)')
+    : 'The pieces held for website orders carry a time ahead of this PC\'s clock')
     + ' — on the test website, turn UAT mode on, open the Shopify Orders tab and press Fetch orders. They are counted from the'
     + ' shared copy of the orders: the line there says how old it is, or why it could not be noted.'
-    + (state === 'missing' ? '' : ' A release does not help while the figure is old.');
+    + (state === 'missing' ? '' : ' A release does not help until then.');
 }
 /** Why the noted figures cannot be trusted just now, or '': the website hold, and the FBA need when stock is shared. */
 const fgiFbaAgeWhy = hold => fgiHoldAgeWhy(hold) || (shpAllocOn() ? fgaNeedWhy() : '');

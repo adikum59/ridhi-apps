@@ -34,9 +34,9 @@
  *   moving a cancelled list out of the open ones (it keeps no pieces either way), removing old records, and an Amazon listing
  *   alert that could not be raised after a shipment.
  *
- * BEHIND SWITCH fbaList, which needs storeAlloc on. On by itself on the test website only, OFF everywhere else.
- * localStorage fbaList = '1' turns it on for one computer, '0' off. The way back is that same '0'; a shipment a list made
- * can still be undone with it off, from its row on FBA Dispatch. */
+ * BEHIND SWITCH fbaList, which needs storeAlloc on; part of the new Finished Goods page (shpNewPageOn in fg-shop-hold.js),
+ * ON for everybody from 1 Dec unless config/flags.fgNewPage is switched off. localStorage fbaList = '1' turns it on for one
+ * computer, '0' off. With it off again, a shipment a list made can still be undone from its row on FBA Dispatch. */
 const FBL_PATH = 'pt_fgiSettings/_fbaLists';
 const FBL_DONE_PATH = 'pt_fgiSettings/_fbaListsDone';
 const FBL_LANES = ['air', 'sea', 'awd'];
@@ -59,7 +59,7 @@ function fblOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('fbaList'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('FBA lists: this browser blocks saved settings, so the switch uses its default.'); }
-  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
+  return shpNewPageOn();
 }
 /** Why this person cannot work on FBA lists here, or ''. */
 const fblBlocked = () => (!fblOn() ? FBL_OFF : (fbaCan() ? '' : FBL_NOT_TEAM));

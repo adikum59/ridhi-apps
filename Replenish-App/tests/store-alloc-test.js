@@ -8,7 +8,9 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
   console.log('== the switch ==');
   {
     const on = o => store(o).run('fgaOn()');
-    ok('off by default away from the test website', on({ ls: null }) === false);
+    ok('on by default for everybody (1 Dec)', on({ ls: null, hold: null }) === true);
+    ok('config/flags.fgNewPage off: off for everybody on the next page load', on({ ls: null, hold: null, flag: '0' }) === false);
+    ok('…but not on the test website', on({ ls: null, hold: null, flag: '0', testSite: true }) === true);
     ok('on by itself on the test website', on({ ls: null, hold: null, testSite: true }) === true);
     ok('turned off on the test website', on({ ls: '0', testSite: true }) === false);
     ok('turned on for one computer', on({}) === true);
@@ -70,7 +72,10 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
   console.log('== how old the figures are ==');
   {
     ok('24 hours old is still good', store({ age: 23.9 }).run('fgaNeedWhy()') === '');
-    ok('over 24 hours is old', /over 24 hours old.*Replenishment/.test(store({ age: 25 }).run('fgaNeedWhy()')));
+    ok('over 24 hours is no refusal (1 Dec)', store({ age: 25 }).run('fgaNeedWhy()') === '');
+    ok('…but a warning that says to open Replenishment', /over 24 hours old.*Replenishment/.test(store({ age: 25 }).run('fgaNeedOldWarning()')));
+    ok('…and no warning while it is fresh, or when it is missing', store({ age: 23.9 }).run('fgaNeedOldWarning()') === '' && store({ noNeed: true }).run('fgaNeedOldWarning()') === '');
+    ok('missing is still refused', /not noted yet.*Replenishment/.test(store({ noNeed: true }).run('fgaNeedWhy()')));
     ok('one store missing is missing', store().run('fgaNeedState({ SP: { snapAt: Date.now() } }).state') === 'missing');
     ok('the older store decides', store().run('fgaNeedState({ SP: { snapAt: Date.now() }, CPC: { snapAt: 5 } }).state') === 'stale');
   }
@@ -87,10 +92,14 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
       && issueWhy(store({ lines: [ordLine('SHP-1', 2, { shopOrderId: '9' })] }), 12, forOrder('SHP-1', 12)) !== '');
     ok('two rows of one SKU are judged together', S.run('fgaIssueRefusal([{ sku: "A", qty: 3 }, { sku: "a", qty: 3 }])') !== '');
     ok('two rows on one order cannot each use its pending', S.run('fgaIssueRefusal([{ sku: "A", qty: 4, orders: [{ orderNo: "B2B-1", qty: 4 }] }, { sku: "A", qty: 6, orders: [{ orderNo: "B2B-1", qty: 6 }] }])') !== '');
-    for (const [name, o] of [['old', { age: 25 }], ['missing', { noNeed: true }], ['website figure old', { holdAt: NOW - 7 * HOUR }]]) {
+    {
+      const T = store({ noNeed: true });
+      ok('figures missing: an issue not for an order is refused with what to do', /then (try|press)|try again/.test(issueWhy(T, 1)), issueWhy(T, 1));
+      ok('figures missing: an order may still take its own pieces, and no Excess', issueWhy(T, 4, forOrder('B2B-1', 4)) === '' && issueWhy(T, 5, forOrder('B2B-1', 5)) !== '');
+    }
+    for (const [name, o] of [['old', { age: 25 }], ['website figure old', { holdAt: NOW - 7 * HOUR }]]) {
       const T = store(o);
-      ok(`figures ${name}: an issue not for an order is refused with what to do`, /then (try|press)|try again/.test(issueWhy(T, 1)), issueWhy(T, 1));
-      ok(`figures ${name}: an order may still take its own pieces, and no Excess`, issueWhy(T, 4, forOrder('B2B-1', 4)) === '' && issueWhy(T, 5, forOrder('B2B-1', 5)) !== '');
+      ok(`figures ${name}: still used (1 Dec) — Excess goes, no more`, issueWhy(T, 5) === '' && /5 piece\(s\) free/.test(issueWhy(T, 6)), issueWhy(T, 6));
     }
   }
 
@@ -99,7 +108,9 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
     const S = store();
     ok('Air + Sea + AWD only', S.free() === 9);
     ok('never Excess or Custom', /9 piece\(s\) free for FBA, not 10/.test(S.run('fgiHoldRefusal([{ sku: "A", qty: 10, current: 20 }])')));
-    ok('old need: refused', /24 hours/.test(store({ age: 25 }).run('fgiHoldRefusal([{ sku: "A", qty: 1, current: 20 }])')));
+    const old = q => store({ age: 25 }).run(`fgiHoldRefusal([{ sku: "A", qty: ${q}, current: 20 }])`);
+    ok('old need: FBA still goes within its share (1 Dec)', old(9) === '' && /9 piece\(s\) free for FBA, not 10/.test(old(10)), old(10));
+    ok('missing need: refused', /not noted yet/.test(store({ noNeed: true }).run('fgiHoldRefusal([{ sku: "A", qty: 1, current: 20 }])')));
     const rel = { r: { sku: 'A', pcs: 3, left: 3, reason: 'x', at: 't' } };
     const R = store({ releases: rel });
     ok('a release allows that many more', R.free() === 12);
@@ -249,7 +260,10 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
     ok('the export follows them', same([...S.run('fgaExportRow(FGI.shown[0])')].slice(6), [0, 20, 0, 6, 3, 4, 2, 5]) && S.run('fgaExportHead()').length === 14);
     S.box('fgaView').value = 'CPC'; S.run('fgiRenderStock(new Map([["A", { sku: "A", current: 20, pending: 0 }]]))');
     ok('the view picker changes the FBA columns', S.ctx.FGI.shown[0].alloc.air === 0 && S.ctx.FGI.shown[0].alloc.awd === 2);
-    ok('old figures are said above the list', /cannot be relied on.*24 hours/.test(table({ age: 25 }).S.box('fgMsg').textContent));
+    const above = o => table(o).S.box('fgMsg').textContent;
+    ok('an old need is warned above the list, not called unreliable', /over 24 hours old.*Replenishment/.test(above({ age: 25 })) && !/cannot be relied on/.test(above({ age: 25 })), above({ age: 25 }));
+    ok('a missing need is still said to be unreliable', /cannot be relied on.*not noted yet/.test(above({ noNeed: true })), above({ noNeed: true }));
+    ok('both old figures are warned together', /over 6 hours old.*over 24 hours old/.test(above({ age: 25, holdAt: NOW - 7 * HOUR })), above({ age: 25, holdAt: NOW - 7 * HOUR }));
     const phone = table({}, true).html;
     ok('the phone card shows the same figures', /In Stock|in stock/i.test(phone) && ['Photoshoot <b>0', 'Custom <b>6', 'FBA Air <b>3', 'FBA Sea <b>4', 'FBA AWD <b>2', 'Excess <b>5'].every(x => phone.includes(x)) && !phone.includes('Out <b>'));
     const off = table({ ls: '0' }).html;

@@ -10,9 +10,9 @@
  *   loud, to the user — saves are made by the old page's own forms, which say why a save was refused.
  *   quiet, with a console line — the switch (storage blocked: the default; the choice of page cannot be kept).
  *
- * BEHIND SWITCH fgTabs, which needs storeAlloc on. On by itself on the test website only, OFF everywhere else.
- * localStorage fgTabs = '1' turns it on for one computer, '0' off. The test website shows an "Old page / New page"
- * choice that sets it. The way back is that same '0'. */
+ * BEHIND SWITCH fgTabs, which needs storeAlloc on; part of the new Finished Goods page (shpNewPageOn in fg-shop-hold.js),
+ * ON for everybody from 1 Dec unless config/flags.fgNewPage is switched off. localStorage fgTabs = '1' turns it on for one
+ * computer, '0' off. The test website shows an "Old page / New page" choice that sets it. */
 const FGT_MOVES = 10;   // the article panel shows this many of the latest movements
 
 /** The tabs. views: the old page's views (the fgView choices) a tab holds. controls: the ids of the old page's controls it
@@ -41,7 +41,7 @@ function fgtOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('fgTabs'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Finished Goods tabs: this browser blocks saved settings, so the switch uses its default.'); }
-  return (typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live');
+  return shpNewPageOn();
 }
 const fgtShown = () => fgtOn() && !ME.fgAccOnly;
 const fgtStockTab = () => fgtShown() && FGTAB.tab === 'stock';

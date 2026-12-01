@@ -49,6 +49,7 @@ function store(o) {
   const copy = v => (v === undefined || v === null ? null : JSON.parse(JSON.stringify(v)));
   const box = id => boxes[id] || (boxes[id] = { value: '', textContent: '', innerHTML: '', className: '', checked: false, dataset: {}, classList: { toggle: nothing, add: nothing, remove: nothing } });
   const saved = { 'storeAlloc': o.ls === undefined ? '1' : o.ls, 'shopHold': o.hold === undefined ? '1' : o.hold };
+  if (o.flag !== undefined) saved.fgNewPageLast = o.flag;   // config/flags.fgNewPage as kept for this page load
   const ledger = o.rows || [row('O', 'OPENING', 20)];
   const lines = o.lines || [ordLine('B2B-1', 4)];
   const write = async p => { if (o.writeFails) throw new Error('offline'); writes.push(p); patches.push(p); Object.entries(p).forEach(([k, v]) => { if (k.startsWith('pt_fgiSettings/')) set(k, copy(v)); }); };
