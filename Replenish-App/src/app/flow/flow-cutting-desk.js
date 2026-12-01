@@ -17,10 +17,9 @@
  *   loud, on the desk — the print window blocked by the browser.
  *   quiet, with a console line — the switch (storage blocked: the old list shows) and the earlier-entries note.
  *
- * BEHIND A SWITCH, OFF: a branch's test link, the TEST ERP and this PC's localhost show the desk; localStorage cuttingDesk = '1'
- * turns it on for one computer, '0' off. Everybody else keeps the old "To cut" list. The way back is that same '0', or
- * CDK_DEFAULT = false. A branch's test link saves for real: a cutting entry made there is a real entry. */
-const CDK_DEFAULT = false;
+ * LIVE FOR EVERYONE from 1 Dec 2026 (Ravi, tested on dev/the test link, then "check and go live"): CDK_DEFAULT = true. A
+ * computer can still be sent back to the old "To cut" list with localStorage cuttingDesk = '0' ('1' turns it back on there). */
+const CDK_DEFAULT = true;
 const CDK_NAME = 'Cutting Desk';
 const CDK_PAGE = 50;
 const CDK_PICKS = [['', 'All'], ['none', 'Not started'], ['part', 'Part cut']];

@@ -1,6 +1,7 @@
-/* THE CUTTING DESK (Ravi, 25 Nov: the "To cut" list redesigned — what is left to cut on each line, and the cutting entry in a pop-up card).
+/* THE CUTTING DESK (Ravi, 25 Nov: the "To cut" list redesigned — what is left to cut on each line, and the cutting entry in a pop-up card;
+ * live for everybody from 1 Dec, CDK_DEFAULT = true).
  *   node tests/cutting-desk-test.js      (CDK_SRC=<file> to test another copy — teeth/teeth-cutting-desk.js does)
- * Loads src/app/flow/flow-cutting-desk.js alone with its neighbours stubbed. What must hold: the desk shows only where its switch is on;
+ * Loads src/app/flow/flow-cutting-desk.js alone with its neighbours stubbed. What must hold: the desk shows everywhere now, still turns off
  * a line's Left to cut is the order less what is cut; the tiles, quick filters and pages count the same lines; the list carries the picture,
  * SKU, article, size and fabric in one cell and nothing about waiting, status or issue; and the pop-up saves through Cutting Data's own form
  * with the pieces, date, fabric, cloth, waste and remarks it was given, and stays open with the form's message when the form refuses. */
@@ -49,16 +50,16 @@ const NOFAB = line('PO-7', 'NF', 5, 0, { s: { plan: null } });
 const click = (S, name, val) => S.cdkClick({ target: { closest: sel => (sel === '[data-' + name + ']' ? { dataset: { [name]: val } } : null) } });
 
 (async () => {
-  console.log('== the switch: off for everybody, on for the test link, this PC and whoever turns it on ==');
+  console.log('== the switch: on for everybody, and a computer can still turn it off ==');
   {
-    ok('off on the live address', load().cdkSwitchOn() === false);
+    ok('on on the live address', load().cdkSwitchOn() === true);
     ok('on on the TEST ERP', load({ testLink: true }).cdkSwitchOn() === true);
     ok('on on a branch\'s test link', load({ host: 'erp-site--cutting-desk-ab12.web.app' }).cdkSwitchOn() === true);
     ok('on on this PC (localhost)', load({ host: 'localhost' }).cdkSwitchOn() === true);
     ok('turned on for one computer', load({ ls: '1' }).cdkSwitchOn() === true);
-    ok('turned off on the test link', load({ ls: '0', testLink: true }).cdkSwitchOn() === false);
+    ok('turned off for one computer, even on the test link', load({ ls: '0', testLink: true }).cdkSwitchOn() === false);
     const B = load({ lsBlocked: true });
-    ok('saved settings blocked: the old list stays, and the console says why', B.cdkSwitchOn() === false && B.warns.length === 1);
+    ok('saved settings blocked: the default (on) is used, and the console says why', B.cdkSwitchOn() === true && B.warns.length === 1);
   }
 
   console.log('== one page with a switch: it opens on the lines waiting to be cut ==');
@@ -67,8 +68,8 @@ const click = (S, name, val) => S.cdkClick({ target: { closest: sel => (sel === 
     ok('the first time the Cutting page opens, it shows To cut', S.ctx.FLOW_EMB.pcut === 'cut' && S.ctx.__redraws === 1);
     S.ctx.FLOW_EMB.pcut = ''; S.cdkOpenFirst();
     ok('after that it stays on the list somebody picked', S.ctx.FLOW_EMB.pcut === '' && S.ctx.__redraws === 1);
-    const O = load(); O.cdkOpenFirst();
-    ok('with the Cutting Desk off, the page opens as it always did', O.ctx.FLOW_EMB.pcut === '' && !O.ctx.__redraws);
+    const O = load({ ls: '0' }); O.cdkOpenFirst();
+    ok('with the Cutting Desk turned off for this computer, the page opens as it always did', O.ctx.FLOW_EMB.pcut === '' && !O.ctx.__redraws);
     const N = load({ testLink: true, noCutTab: true }); N.cdkOpenFirst();
     ok('somebody without the To cut right is not sent there', N.ctx.FLOW_EMB.pcut === '' && !N.ctx.__redraws);
   }
