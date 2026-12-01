@@ -20,6 +20,8 @@ import { SECRET_NAMES, STORES, SUPABASE_URL, WEBHOOK_URL, amazonCred, appCred, p
 import { SpApi } from './amazon.ts';
 import { runMcf } from './mcf.ts';
 import { runAnalytics } from './analytics.ts';
+import { runCatalog, runRefunds } from './catalog.ts';
+import { runFba } from './fba.ts';
 import { resolveCred } from './auth.ts';
 import { Db } from './db.ts';
 import { Shopify } from './shopify.ts';
@@ -79,21 +81,31 @@ export const flowmerceShopifyOrders = onSchedule(
 async function runFeeds(budgetMs: number) {
   const d = db();
   const out: unknown[] = [];
-  const tStart = Date.now(), mcfBudget = budgetMs * 0.65;
+  const tStart = Date.now(), deadline = tStart + budgetMs, mcfBudget = budgetMs * 0.4;
+  const tag = (n: string) => `${n}:${process.env.K_REVISION || 'local'}:${Date.now()}`;
+  const slice = (ms: number) => Math.max(0, Math.min(ms, deadline - Date.now() - 10_000));     // never past the end of this run
+  const fail = (feed: string, store: string, e: unknown) => ({ feed, store, ok: false, error: String((e as Error).message).slice(0, 300) });
   for (const [i, code] of STORES.entries()) {
     const cred = amazonCred(processEnv, code);
     if (!cred) { out.push({ feed: 'amazon.mcf', store: code, skipped: 'no Amazon login set' }); continue; }
     // each store gets an equal share of the time that is LEFT, so a store with nothing to do gives its time to the next
     const share = Math.max(15_000, (mcfBudget - (Date.now() - tStart)) / (STORES.length - i));
-    try { out.push(await runMcf(d, new SpApi(cred), code, `mcf:${process.env.K_REVISION || 'local'}:${Date.now()}`, share)); }
-    catch (e) { out.push({ feed: 'amazon.mcf', store: code, ok: false, error: String((e as Error).message).slice(0, 300) }); }
+    const amazon = new SpApi(cred);
+    try { out.push(await runMcf(d, amazon, code, tag('mcf'), slice(share))); } catch (e) { out.push(fail('amazon.mcf', code, e)); }
+    if (slice(10_000) >= 10_000) { try { out.push(await runFba(d, amazon, code, tag('fba'), slice(40_000))); } catch (e) { out.push(fail('amazon.fba', code, e)); } }
   }
-  // Shopify analytics (ShopifyQL) needs the store's own app (read_reports); the Sellora token is not used for it
+  // Shopify feeds need the store's own app (read_reports, read_products ...); the Sellora token is not used for them
   const { list, notes } = await creds(d);
-  for (const c of list) {
-    if (c.via !== 'app') { out.push({ feed: 'shopify.analytics', store: c.code, skipped: 'the Flowmerce app cannot log in: ' + (notes[c.code] || '') }); continue; }
-    try { out.push(await runAnalytics(d, new Shopify(c), `analytics:${process.env.K_REVISION || 'local'}:${Date.now()}`, budgetMs * 0.35 / list.length)); }
-    catch (e) { out.push({ feed: 'shopify.analytics', store: c.code, ok: false, error: String((e as Error).message).slice(0, 300) }); }
+  const mine = list.filter(c => { if (c.via === 'app') return true; out.push({ feed: 'shopify', store: c.code, skipped: 'the Flowmerce app cannot log in: ' + (notes[c.code] || '') }); return false; });
+  for (const c of mine) {
+    const shop = new Shopify(c);
+    if (slice(10_000) >= 10_000) { try { out.push(await runCatalog(d, shop, tag('catalog'), slice(60_000))); } catch (e) { out.push(fail('shopify.catalog', c.code, e)); } }
+    if (slice(10_000) >= 10_000) { try { out.push(await runRefunds(d, shop, tag('refunds'), slice(30_000))); } catch (e) { out.push(fail('shopify.refunds', c.code, e)); } }
+  }
+  for (const c of mine) {
+    const share = slice((deadline - Date.now()) / Math.max(1, mine.length));
+    if (share < 10_000) continue;
+    try { out.push(await runAnalytics(d, new Shopify(c), tag('analytics'), share)); } catch (e) { out.push(fail('shopify.analytics', c.code, e)); }
   }
   logger.info('flowmerce feeds', { results: out });
 }

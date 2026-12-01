@@ -119,6 +119,78 @@ export class Shopify {
     return (td.rows || []).map((row: any) => Array.isArray(row) ? Object.fromEntries(names.map((n, i) => [n, row[i]])) : row);
   }
 
+  // ---- catalog, stock, refunds (READS ONLY; used by catalog.ts) --------------------------------------------------------
+  catalogParts = { levels: true, cost: true, returnTracking: true };
+
+  async shopInfo(): Promise<any> {
+    const d = await this.gql('{ shop { id name myshopifyDomain primaryDomain { host } ianaTimezone currencyCode plan { displayName } } }', {});
+    return d.shop;
+  }
+
+  async locations(): Promise<any[]> {
+    const d = await this.gql('{ locations(first: 100, includeInactive: true) { nodes { id name isActive address { countryCode } } } }', {});
+    return d.locations.nodes;
+  }
+
+  async collectionsPage(after: string | null) {
+    const d = await this.gql(`query($after: String) { collections(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor } nodes { id handle title seo { title description } ruleSet { appliedDisjunctively } } } }`, { after });
+    return d.collections as { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: any[] };
+  }
+
+  /** One page of products with variants, pictures, collections and stock. Too expensive → fewer products per page; a field the app may not read → left out. */
+  async productsPage(search: string | null, after: string | null) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const p = this.catalogParts;
+      const q = `query($n: Int!, $after: String, $q: String) {
+        products(first: $n, after: $after, query: $q, sortKey: UPDATED_AT) {
+          pageInfo { hasNextPage endCursor }
+          nodes { id handle title productType vendor tags status onlineStoreUrl createdAt updatedAt seo { title description }
+            featuredMedia { preview { image { url } } }
+            media(first: 20) { nodes { ... on MediaImage { id alt image { url } } } }
+            collections(first: 40) { nodes { id } }
+            variants(first: 100) { nodes { id sku barcode title price compareAtPrice
+              inventoryItem { id ${p.cost ? 'unitCost { amount currencyCode }' : ''} measurement { weight { value unit } }
+                ${p.levels ? 'inventoryLevels(first: 20) { nodes { location { id } quantities(names: ["available", "on_hand", "committed", "incoming"]) { name quantity } } }' : ''} } } } } } }`;
+      try {
+        const d = await this.gql(q, { n: this.pageSize, after, q: search });
+        return d.products as { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: any[] };
+      } catch (e) {
+        const msg = String((e as Error).message), codes = (e as any).codes || [];
+        if ((codes.includes('MAX_COST_EXCEEDED') || /max.?cost|too complex/i.test(msg)) && this.pageSize > 1) { this.pageSize = Math.max(1, Math.floor(this.pageSize / 2)); continue; }
+        if (p.levels && /inventoryLevels|quantities|read_inventory|read_locations/i.test(msg)) { p.levels = false; continue; }
+        if (p.cost && /unitCost|read_inventory/i.test(msg)) { p.cost = false; continue; }
+        throw e;
+      }
+    }
+    throw new Error('Shopify: the products query could not be made to work');
+  }
+
+  /** One page of orders that have a refund or a return, oldest change first. */
+  async refundsPage(search: string, after: string | null) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const p = this.catalogParts;
+      const q = `query($n: Int!, $after: String, $q: String!) {
+        orders(first: $n, after: $after, query: $q, sortKey: UPDATED_AT) {
+          pageInfo { hasNextPage endCursor }
+          nodes { id updatedAt
+            refunds { id createdAt totalRefundedSet { shopMoney { amount currencyCode } }
+              refundLineItems(first: 50) { nodes { quantity restockType subtotalSet { shopMoney { amount } } lineItem { id } } } }
+            returns(first: 10) { nodes { id status closedAt returnLineItems(first: 3) { nodes { ... on ReturnLineItem { returnReason } } }
+              ${p.returnTracking ? 'reverseFulfillmentOrders(first: 3) { nodes { reverseDeliveries(first: 3) { nodes { deliverable { ... on ReverseDeliveryShippingDeliverable { tracking { number carrierName } } } } } } }' : ''} } } } } }`;
+      try {
+        const d = await this.gql(q, { n: Math.min(this.pageSize, 25), after, q: search });
+        return d.orders as { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: any[] };
+      } catch (e) {
+        const msg = String((e as Error).message), codes = (e as any).codes || [];
+        if ((codes.includes('MAX_COST_EXCEEDED') || /max.?cost|too complex/i.test(msg)) && this.pageSize > 1) { this.pageSize = Math.max(1, Math.floor(this.pageSize / 2)); continue; }
+        if (p.returnTracking && /reverse|deliverable|tracking/i.test(msg)) { p.returnTracking = false; continue; }
+        throw e;
+      }
+    }
+    throw new Error('Shopify: the refunds query could not be made to work');
+  }
+
   /** One page of orders matching a Shopify search (e.g. "updated_at:>='…'"). */
   async ordersPage(search: string, sortKey: 'UPDATED_AT' | 'CREATED_AT', reverse: boolean, after: string | null) {
     const data = await this.gqlAdaptive(

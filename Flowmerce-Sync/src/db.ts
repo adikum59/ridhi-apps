@@ -73,6 +73,9 @@ export class Db {
   // Shopify analytics (migration 20)
   sqIngest(store: string, table: string, rows: unknown[]) { return this.rpc<number>('sq_ingest', { p_store: store, p_table: table, p_rows: rows }); }
 
+  // Shopify catalog, stock, refunds, attribution and Amazon FBA stock (migration 23)
+  catIngest(store: string, kind: string, rows: unknown[]) { return this.rpc<number>('cat_ingest', { p_store: store, p_kind: kind, p_rows: rows }); }
+
   appUninstalled(store: string) { return this.rpc<void>('store_app_uninstalled', { p_store: store }); }
   appOk(store: string) { return this.rpc<void>('store_app_ok', { p_store: store }); }
 }
