@@ -237,7 +237,7 @@ const EXPORT = '\n;return {'
   + ', soIndexNames, soPackFit, shpSkuFromTitle, shpWords, shpSyncSoon, SHP_BUSY:()=>SHP_BUSY, SHP_AGAIN:()=>SHP_AGAIN, setSyncAll:v=>{shpSyncAll=v}'
   + ', soBulkPlan, soBulkApply, soBulkSheet, SO_LOC_OPTIONS, soLine, soLocOf, soBulkXlsx, soBinList, soCrc32'
   + ', soAllocIndia, soIndiaOwed, SO_INDIA_TAKEN:()=>SO_INDIA_TAKEN'
-  + ', loadShopMeta, saveShopMeta, soMetaPatch, soMetaMergeOn, smmSaveFlag, soAmazonShipped, soRoute, soMcfFreshMark, soMetaTakeFresh, soRenderMcfBox, soMcfSend, SHOP_META_LAST:()=>SHOP_META_LAST, soIsPending, soMetaWithoutBlanks'
+  + ', loadShopMeta, saveShopMeta, soMetaPatch, soMetaMergeOn, smmSaveFlag, soAmazonShipped, soRoute, soMcfFreshMark, soMetaTakeFresh, soRenderMcfBox, soMcfSend, SHOP_META_LAST:()=>SHOP_META_LAST, soIsPending, soMetaWithoutBlanks, soLoadAmazonMcf, soAmazonListOn, smlSaveFlag'
   + '};';
 const fn = new Function(...Object.keys(ctx), block + EXPORT);
 const A = fn(...Object.values(ctx));
@@ -2265,6 +2265,39 @@ console.log('\n== order marks: the review\'s cases (1 Dec) ==');
   await Q.saveShopMeta();
   ok('an order taken out, then put back: only its new box goes', JSON.stringify(SETS[SETS.length - 1].data.m) === '{"o":{"note":"again"}}' && marks().o.note === 'again',
     JSON.stringify(SETS[SETS.length - 1].data.m));
+}
+console.log('\n== Amazon\'s own MCF list is the final word (1 Dec) ==');
+{
+  const ls = mkStorage();
+  const P = fn(...Object.values(Object.assign({}, ctx, { localStorage: ls })));
+  const open = (id, no) => ({ id, no, at: '2026-11-27', ship: { name: 'K', country: 'US' }, ff: 'unfulfilled', trk: [], total: 50, cur: 'USD', shopBrand: 'CPC',
+    items: [{ sku: 'RCNBMIX', name: 'Napkins', qty: 1, ffl: 'unfulfilled', rq: 0 }] });
+  const orders = [open('a1', '#9082'), open('a2', '#9200'), open('a3', '#RBP9326'), open('a4', '#9300')];
+  P.setSHOP({ orders, from: '', to: '', tz: '', at: 'x' }); P.setMETA({});
+  FETCHES = [];
+  ok('switch off: Amazon is not asked', (await P.soLoadAmazonMcf()) === false && !FETCHES.some(f => f.body && f.body.mcf === 'recent'));
+  ls.setItem('mcfAmazonList', '1');
+  FETCH_REPLY = () => ({ ok: true, at: 'x', days: 30, orders: [
+    { id: 'SHOP-9082', no: '9082', st: 'COMPLETE', at: '2026-11-28', brand: 'CPC' },
+    { id: 'SHOP-9200', no: '9200', st: 'CANCELLED', at: '2026-11-28', brand: 'CPC' },
+    { id: 'MANUAL-77', no: 'RBP9326', st: 'PROCESSING', at: '2026-11-28', brand: 'SP' }] });
+  ok('switch on: the list is read once', (await P.soLoadAmazonMcf()) === true && FETCHES.filter(f => f.body && f.body.mcf === 'recent').length === 1);
+  ok('…and not again on the same page', (await P.soLoadAmazonMcf()) === false && FETCHES.filter(f => f.body && f.body.mcf === 'recent').length === 1);
+  P.renderShop();
+  const R = id => P.SO_ALL_ROWS().find(r => r.id === id) || {};
+  ok('an order Amazon holds reads MCF done though this ERP has no record of it', R('a1').route === 'MCF done' && /Amazon has MCF order SHOP-9082/.test(R('a1').mcfWhy), R('a1').route + ' | ' + R('a1').mcfWhy);
+  ok('…matched on the order number Amazon shows too (sent from Seller Central)', R('a3').route === 'MCF done', R('a3').route);
+  ok('an order Amazon cancelled is not MCF done', R('a2').route !== 'MCF done', R('a2').route);
+  ok('an order Amazon does not hold is judged as before', R('a4').route !== 'MCF done', R('a4').route);
+
+  const P2 = fn(...Object.values(Object.assign({}, ctx, { localStorage: mkStorage() })));
+  P2.smlSaveFlag && P2.smlSaveFlag(true);
+  const warnWas = console.warn, warns = [];
+  console.warn = m => warns.push(String(m));
+  FETCH_REPLY = () => { throw new Error('Amazon is busy'); };
+  let got;
+  try { got = await P2.soLoadAmazonMcf(); } finally { console.warn = warnWas; FETCH_REPLY = () => ({ ok: true }); }
+  ok('Amazon does not answer: quiet, today\'s behaviour, one console line', got === false && warns.some(w => /Amazon's MCF list could not be read/.test(w)), JSON.stringify(warns));
 }
 console.log('\n== Send to Amazon reads the saved marks again first (1 Dec) ==');
 {

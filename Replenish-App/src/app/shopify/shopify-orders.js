@@ -1108,7 +1108,8 @@ function soLineState(order, item) {
   const sentId = (SHOP_META[order.id] || {}).mcfId || '';
   /* Only the lines that were IN the parcel. A part-order leaves the rest open, where they belong. */
   if (sentId && soMcfHas(order.id, item.sku)) return { v: 'sent', label: 'MCF done', why: `Sent to Amazon as ${sentId}` + back };
-  if (!sentId && soAmazonShipped(order)) return { v: 'sent', label: 'MCF done', why: soAmazonShippedWhy(order) + back };
+  const elsewhere = sentId ? '' : soSentElsewhereWhy(order);
+  if (elsewhere) return { v: 'sent', label: 'MCF done', why: elsewhere + back };
 
   const gone = soRemovedQty(item);
   if (q > 0 && live === 0) {
@@ -1353,7 +1354,57 @@ function soAmazonShipped(o) {
   if (!/^ful/i.test(String((o && o.ff) || ''))) return false;
   return SO_AMZ_CARRIER_RE.test(String(o.trkCo || '').trim()) || (o.trk || []).some(t => SO_AMZ_TRK_RE.test(String(t).trim()));
 }
-const soAmazonShippedWhy = o => 'Shipped by Amazon — Shopify says Shipped'
+/* ==== AMAZON'S OWN MCF LIST ====
+ * Ravi, 1 Dec 2026: Amazon is the final word on "was this order sent". The backend lists every MCF order Amazon holds
+ * for both brands over the last 30 days (sent from here, Seller Central or the Shopify Amazon app) and keeps one shared
+ * copy for 20 minutes, so however many pages open this screen, Amazon is asked about three times an hour.
+ * An order Amazon holds and has not cancelled reads MCF done even when this ERP's own record of the send is missing.
+ * Matched on the id this ERP gives a send (SHOP-<order no>) or on the order number Amazon shows (displayable id).
+ * Errors: quiet. No answer, a refusal or the switch off = today's behaviour, with one console line saying why.
+ * Switch: localStorage mcfAmazonList '0' / '1' on one device, otherwise config/flags.mcfAmazonList (core/auth.js). */
+let SO_AMZ_MCF = null;   // Map: order key → { id, no, st, at, brand }, or null until read
+const SO_AMZ_MCF_GONE_RE = /cancel|unfulfillable|invalid/i;
+
+function soAmazonListOn() {
+  try {
+    const s = localStorage.getItem('mcfAmazonList');
+    if (s === '0') return false;
+    if (s === '1') return true;
+    return localStorage.getItem('smlFlagLast') === '1';
+  } catch (e) { return false; }
+}
+function smlSaveFlag(on) {
+  try { if (on) localStorage.setItem('smlFlagLast', '1'); else localStorage.removeItem('smlFlagLast'); } catch (e) { /* no storage: stays off */ }
+}
+/** The order number the way both ids are written: letters and digits only, upper case (as the backend's mcfIdOf_). */
+const soMcfKey = no => String(no || '').replace(/^SHOP-/i, '').replace(/[^A-Za-z0-9]+/g, '').toUpperCase();
+/** Read Amazon's list once per page open. True when it came in. */
+async function soLoadAmazonMcf() {
+  if (!soAmazonListOn() || SO_AMZ_MCF) return false;
+  try {
+    const d = await apiPost({ mcf: 'recent' });
+    const map = new Map();
+    (d.orders || []).forEach(x => {
+      if (SO_AMZ_MCF_GONE_RE.test(x.st || '')) return;
+      [x.id, x.no].forEach(k => { const key = soMcfKey(k); if (key) map.set(key, x); });
+    });
+    SO_AMZ_MCF = map;
+    return true;
+  } catch (e) {
+    console.warn('[Shopify orders] Amazon\'s MCF list could not be read; MCF done comes from this ERP only:', e && e.message);
+    return false;
+  }
+}
+/** Amazon's MCF order for this Shopify order, or null. */
+const soAmazonMcfOf = o => (SO_AMZ_MCF && o && SO_AMZ_MCF.get(soMcfKey(o.no))) || null;
+/** Why this order is with Amazon although this ERP holds no record of sending it ('' when it is not). */
+function soSentElsewhereWhy(o) {
+  if (soAmazonShipped(o)) return soAmazonShippedWhy(o);
+  const a = soAmazonMcfOf(o);
+  return a ? 'Amazon has MCF order ' + a.id + ' (' + (a.st || 'status unknown') + (a.at ? ', received ' + a.at : '') + '). Nothing to send.' : '';
+}
+
+const soAmazonShippedWhy = o =>'Shipped by Amazon — Shopify says Shipped'
   + ((o.trk || []).length ? ', tracking ' + o.trk.join(', ') : '') + '. Nothing to send.';
 function soFlags(o, meta) {
   const written = [o.tags, o.note, meta.note, meta.s].filter(Boolean).join(' § ');
@@ -1551,6 +1602,7 @@ async function ensureShop_() {
    * every order reads as pending, which is exactly why the sync refuses to run until it is in. */
   loadShopIndia().then(() => { renderShop(); shpSyncSoon(); soHoldPublish(); }).catch(() => {});
   loadShopImported().then(() => renderShop()).catch(() => {});
+  soLoadAmazonMcf().then(got => { if (got) renderShop(); });
   // Re-fetched on the way back in, not only the first time. This is a queue of what has to ship
   // today: showing what Shopify said twenty minutes ago is the same as showing nothing.
   if (!SHOP.orders.length || Date.now() - SHOP_FETCHED_AT > SHOP_STALE_MS) {
@@ -1704,15 +1756,15 @@ function soRows() {
     const sentId = meta.mcfId || '';
     /* Shopify's own word that Amazon shipped it counts as sent too (1 Dec): it is a fact about the parcel, and it holds
      * even when this ERP's send record is missing. */
-    const amzShipped = !sentId && soAmazonShipped(o);
+    const elsewhere = sentId ? '' : soSentElsewhereWhy(o);
     const ind = soIndia(o);
     return {
       ...o, india: ind.v, indiaWhy: ind.why,
-      mcf: sentId || amzShipped ? 'sent' : m.v, mcfSent: sentId,
+      mcf: sentId || elsewhere ? 'sent' : m.v, mcfSent: sentId,
       mcfWhy: sentId
         ? `Sent to Amazon as ${sentId}${Array.isArray(meta.mcfSkus) ? ' (' + meta.mcfSkus.length + ' of ' + o.items.filter(i => soLive(i) > 0).length + ' lines)' : ''}${meta.mcfAt ? ' on ' + meta.mcfAt : ''}`
           + `${meta.mcfSpeed ? ' (' + meta.mcfSpeed + ')' : ''}${meta.mcfStatus ? ' — ' + meta.mcfStatus : ''}`
-        : amzShipped ? soAmazonShippedWhy(o)
+        : elsewhere ? elsewhere
         : m.why,
       units, shipUnits, kg: grams / 1000,
       // TWO different notes, and the spread above meant ours quietly replaced Shopify's. The

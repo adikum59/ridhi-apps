@@ -169,6 +169,37 @@ function mcfListSince_(fromIso) {
 }
 function mcfList_(days) { return mcfListSince_(new Date(Date.now() - (days || 3) * 86400000).toISOString()); }
 
+/* AMAZON'S MCF ORDERS FOR THE SHOPIFY ORDERS SCREEN (Ravi, 1 Dec 2026). Every MCF order both brands hold from the last
+ * MCF_RECENT_DAYS days, however it was sent, so the screen never reads "MCF ready" for an order Amazon already has
+ * (28 Nov: 29 send records were wiped in the ERP while Amazon shipped them). One shared copy for MCF_RECENT_CACHE_S
+ * seconds: every page that opens the screen reads the same copy, so Amazon is asked about three times an hour.
+ * Read only. Throws when Amazon does not answer; the screen then keeps today's behaviour. */
+var MCF_RECENT_DAYS = 30;
+var MCF_RECENT_CACHE_S = 1200;
+function mcfRecent_() {
+  var cache = CacheService.getScriptCache(), hit = cache.get('mcfRecent');
+  if (hit) return JSON.parse(hit);
+  var out = { ok: true, at: new Date().toISOString(), days: MCF_RECENT_DAYS, orders: [] };
+  MCF_BRANDS.forEach(function (b) {
+    setBrand_(b);
+    mcfList_(MCF_RECENT_DAYS).forEach(function (o) {
+      out.orders.push({ id: String(o.sellerFulfillmentOrderId || ''), no: String(o.displayableOrderId || ''),
+        st: String(o.fulfillmentOrderStatus || ''), at: String(o.receivedDate || '').slice(0, 10), brand: b });
+    });
+  });
+  try { cache.put('mcfRecent', JSON.stringify(out), MCF_RECENT_CACHE_S); }
+  catch (e) { Logger.log('mcfRecent_: list not kept (' + e.message + '); the next page asks Amazon again'); }
+  return out;
+}
+/** Run from the editor: how many MCF orders the screen would see, per brand, and the first few. */
+function mcfRecentTest() {
+  CacheService.getScriptCache().remove('mcfRecent');
+  var r = mcfRecent_();
+  Logger.log(r.orders.length + ' MCF orders in ' + r.days + ' days — SP ' + r.orders.filter(function (x) { return x.brand === 'SP'; }).length
+    + ', CPC ' + r.orders.filter(function (x) { return x.brand === 'CPC'; }).length);
+  Logger.log(JSON.stringify(r.orders.slice(0, 5)));
+}
+
 /** The MCF id for what was typed: as given, as Sellora makes it (SHOP-…), or found by the customer's order number. */
 function mcfFindId_(asked) {
   if (mcfExists_(asked)) return asked;

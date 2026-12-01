@@ -699,11 +699,12 @@ function soRenderMcfBox() {
     $('soMcfPreview').classList.add('hide');   // the box above already says it went
     return;
   }
-  /* Shopify says Amazon shipped it, though this ERP holds no send record (1 Dec: 29 records wiped on 28 Nov).
-   * No Send at all: the parcel has left. */
-  if (soAmazonShipped(o)) {
+  /* Shopify says Amazon shipped it, or Amazon's own MCF list holds it, though this ERP has no record of the send
+   * (1 Dec: 29 records wiped on 28 Nov). No Send at all: the order is with Amazon. */
+  const elsewhere = soSentElsewhereWhy(o);
+  if (elsewhere) {
     $('soMcfBox').innerHTML = '<span class="st st-approved" style="font-weight:700">MCF done</span>'
-      + '<div class="muted" style="margin-top:4px">' + esc(soAmazonShippedWhy(o)) + '</div>';
+      + '<div class="muted" style="margin-top:4px">' + esc(elsewhere) + '</div>';
     soRenderMcfSeg(o);
     $('soMcfPreview').disabled = true; $('soMcfPreview').classList.add('hide');
     return;

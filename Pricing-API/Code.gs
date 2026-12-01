@@ -380,6 +380,7 @@ function doPost(e) {
     if (p.mcf === 'preview') return json_(mcfPreview_(p.order || {}));
     if (p.mcf === 'create')  return json_(mcfCreate_(p.order || {}));
     if (p.mcf === 'status')  return json_(mcfStatus_(p.mcfId, p.brand));
+    if (p.mcf === 'recent')  return json_(mcfRecent_());   // read only (McfTrack.gs), 1 Dec
     /* This doPost has no signed-in "who" (17 Nov 2026): without the guard every status report failed with "who is not defined". */
     if (p.creator === 'report') return json_(coReport_(p, typeof who === 'undefined' ? null : who));
     if (p.shopify === 'fulfil') {

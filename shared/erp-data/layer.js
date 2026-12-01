@@ -346,7 +346,7 @@
       if (method === 'GET' && /[?&]shopify=/.test(url)) return 'shopify-quiet';
       if (method !== 'GET' || BACKEND_GET_WRITES.test(url)) {
         try { var b = JSON.parse(String((init && init.body) || '')), only = function (re) { return Object.keys(b).every(function (k) { return re.test(k); }); };
-          if (b && (b.mcf === 'preview' || b.mcf === 'status') && only(/^(mcf|order|mcfId|brand|key|idToken)$/)) return ''; } catch (e) {}
+          if (b && (b.mcf === 'preview' || b.mcf === 'status' || b.mcf === 'recent') && only(/^(mcf|order|mcfId|brand|key|idToken)$/)) return ''; } catch (e) {}
         return 'backend ' + method;
       }
     }
