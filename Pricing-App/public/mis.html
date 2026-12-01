@@ -100,6 +100,8 @@ svg text{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif!importa
 .bseg button.on{background:#1c2434;color:#fff}
 select.cb{font:inherit;font-size:12px;font-weight:600;color:#1c2434;border:1px solid #e3e8f0;border-radius:8px;padding:4px 24px 4px 9px;background:#f6f7fb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 8px center;-webkit-appearance:none;appearance:none;cursor:pointer;flex:none}
 select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
+[data-br]::before{content:attr(data-br) " · ";color:var(--mut);font-weight:600}[data-br].brx::before{color:var(--acc)}
+#kpiH{margin:0 2px 8px}
 /* responsive: big screen 3 across · laptop 2 across · tablet 2 · phone 1, side menu becomes a top bar */
 @media(max-width:1400px){.c4{grid-column:span 6}}
 @media(max-width:1200px){.c3{grid-column:span 6}.take{grid-template-columns:1fr}.c5,.c6,.c7,.c8{grid-column:span 12}}
@@ -194,6 +196,7 @@ select.cb{border-color:var(--line);background-color:#faf9f6}select.cb.own{backgr
  <div class="stripw" id="stripW"><div class="sth"><b id="stT">Last 14 days</b><span class="stl"><span class="k ok">On goal</span><span class="k mid">Close</span><span class="k low">Below</span></span></div><div class="strip" id="strip"></div></div>
  <div class="err" id="err"></div>
 
+ <div class="sth" id="kpiH"><b>Headline numbers</b><select class="cb" data-k="kpi"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div>
  <div class="grid" id="tiles" style="margin-bottom:16px"></div>
 
  <div class="grid hide" id="evs"></div>
@@ -240,7 +243,10 @@ const fyQ=mo=>Math.floor(((mo-4+12)%12)/3)+1;
 // Each card can show its own brand (Total / Ridhi / CPC); until it is changed it follows the page's switch.
 const CB={};
 function as(k,f){const s=BR;BR=CB[k]||BR;try{f()}finally{BR=s}}
-function syncCB(){document.querySelectorAll('select.cb').forEach(x=>{x.value=CB[x.dataset.k]||BR;x.classList.toggle('own',!!CB[x.dataset.k]&&CB[x.dataset.k]!=BR)})}
+const BNAME={all:'Total',SP:'Ridhi',CPC:'CPC'};
+// each card with a dropdown says whose numbers it shows in front of its title: "Ridhi · Goals", "CPC · Daily sales"
+function syncCB(){document.querySelectorAll('select.cb').forEach(x=>{const v=CB[x.dataset.k]||BR;x.value=v;x.classList.toggle('own',!!CB[x.dataset.k]&&CB[x.dataset.k]!=BR);
+ const h=x.parentElement.querySelector('h2,b');if(h){h.dataset.br=BNAME[v];h.classList.toggle('brx',v!='all')}})}
 const key=(b,ch)=>ch=='amazon'?b:(b=='SP'?'SHOP':'SHOP_CPC'),ly=d=>sh(d,-364);
 function dayVal(b,ch,d){if(d===PD.day){const L=(((PD.hours||{})[b]||{})[ch]||{}).now||[];return L.reduce((t,x)=>({s:t.s+(+x[3]||0),u:t.u+(+x[2]||0),o:t.o+(+x[1]||0)}),{s:0,u:0,o:0})}
  const a=(HI.d[key(b,ch)]||{})[d];let r=a?{s:+a[0]||0,u:+a[1]||0,o:+a[2]||0}:{s:0,u:0,o:0};if(ch=='shopify'){const bd=((HI.bd||{})[b]||{})[d];if(bd)r.s=+bd[6]||r.s}return r}
@@ -358,6 +364,9 @@ function draw(){
   ['t-slate','bag','Shopify total sales',m(sb.t),'',sb.g?'discounts '+pc(sb.d/sb.g)+' of gross':'yesterday',L30.map(d=>BRS().reduce((t,b)=>{const x=((HI.bd||{})[b]||{})[d];return t+(x?+x[6]:0)},0)),'#5b6573']];
  // only 4 headline cards (Power BI style): the rest of these numbers live in the cards below or the tabs
  // 4 headline cards for the chosen period: the number, its change vs the same days last year, and how far it is to the goal
+ const gS=yl.s*2;   // the page brand's goal, used by the takeaways below
+ // the 4 headline cards have their own brand dropdown too (Total / Ridhi / CPC)
+ as('kpi',()=>{ const y=sum(PA,PE),yl=lySum(PA,PE),a=ads(PA,PE),spend=a.sp+a.meta,s30=L30.map(d=>sum(d,d)),a30=L30.map(d=>ads(d,d));
  const gS=yl.s*2,gO=yl.o*2,tac=y.s?spend/y.s:NaN,tacL=R.label.replace(/^./,c=>c.toUpperCase());
  const K=[[['','cart','Sales · '+R.label,m(y.s),chg(gr(y.s,yl.s)),gS?`goal ${m(gS)} · <b style="color:${y.s>=gS?'#3a8a61':'#a8701f'}">${pc(y.s/gS)}</b>`:'no last-year sales, so no goal yet',s30.map(v=>v.s)],'#4867b5'],
   [['','box','Orders · '+R.label,nn(y.o),chg(gr(y.o,yl.o)),`${nn(y.u)} units · last year ${nn(yl.o)}`,s30.map(v=>v.o)],'#3f9a6b'],
@@ -366,7 +375,7 @@ function draw(){
   CH=='shopify'?[['','pct','ROAS · '+R.label,a.meta?(a.mv/a.meta).toFixed(2)+'×':'—','',a.meta?`Meta sales ${m(a.mv)} ÷ Meta spend ${m(a.meta)}${PER=='day'?' · so far today':''}`:'no Meta spend for these days',
    s30.map((v,i)=>a30[i].meta?a30[i].mv/a30[i].meta:0)],'#d0923a']:
   [['','pct','TACoS · '+R.label,PER=='day'?'—':pc(tac),'',PER=='day'?`too early to judge · ads so far ${m(spend)} · see Yesterday`:a.sp+a.meta?`ads ${m(spend)} · Amazon ${m(a.sp)} · Meta ${m(a.meta)}`:'no ad figures for these days yet',s30.map((v,i)=>v.s?(a30[i].sp+a30[i].meta)/v.s:0)],'#d0923a']];
- $('tiles').innerHTML=K.map(([t,col],i)=>`<div class="kc c3" style="animation-delay:${i*60}ms"><div class="ri" style="background:${col}">${icon(t[1])}</div><div style="min-width:0"><div class="lb">${t[2]}</div><div class="v">${t[3]}</div><div class="s">${t[4]?t[4]+' <span style="color:var(--mut)">vs last year</span>':''}</div><div class="s" style="color:var(--mut)">${t[5]}</div></div>${spark(t[6],col)}</div>`).join('');
+ $('tiles').innerHTML=K.map(([t,col],i)=>`<div class="kc c3" style="animation-delay:${i*60}ms"><div class="ri" style="background:${col}">${icon(t[1])}</div><div style="min-width:0"><div class="lb">${t[2]}</div><div class="v">${t[3]}</div><div class="s">${t[4]?t[4]+' <span style="color:var(--mut)">vs last year</span>':''}</div><div class="s" style="color:var(--mut)">${t[5]}</div></div>${spark(t[6],col)}</div>`).join('');});
  // ---- hello + summary ----
  const h=hourPT();$('hello').textContent=(h<12?'Good morning':h<17?'Good afternoon':'Good evening')+' — here is Ridhi Home';
  const lt=lyToday(),tNow=sum(T,T).s,mg=sumLY(mon,T).s*2,mpace=mg?mtd/mg:NaN;
@@ -483,7 +492,7 @@ function draw(){
 }
 // Overview = 4 cards + 6 charts + takeaways; the extra charts (funnel, heatmap, Shopify) show only on their own tab.
 function applyTab(){const ev=PER=='events';document.querySelectorAll('#mainG [data-tab]').forEach(c=>c.classList.toggle('hide',!c.dataset.tab.split(' ').includes(TAB)));
- $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
+ $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('kpiH').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
  $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year'}
 $('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();applyTab()}else draw()}});
 try{const p=localStorage.getItem('mis.per');if(p){PER=p;$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p==p))}}catch(e){}
