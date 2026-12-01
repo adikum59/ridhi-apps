@@ -19,7 +19,10 @@ const mk = (rows, ready) => {
   const dm = fs.readFileSync(__dirname + '/../src/app/flow/flow-demand.js', 'utf8');
   vm.runInContext(dm.slice(dm.indexOf('const flowIsShpOrder'), dm.indexOf('function flowRfdCover(')), ctx);
   vm.runInContext("var UI_ = UI; function render() { calls.rendered = (calls.rendered || 0) + 1; }", ctx);
-  vm.runInContext(src.slice(src.indexOf('var CU_BOARDS'), b), ctx); return ctx;
+  vm.runInContext(src.slice(src.indexOf('var CU_BOARDS'), b), ctx);
+  /* 1 Dec: `document` is the desk's shadow root, there only once mounted — nothing may be wired at load; open() wires it */
+  ctx.wiredAtLoad = Object.keys(listeners).length;
+  vm.runInContext('wireCustom()', ctx); return ctx;
 };
 const R = (no, key, qty, o) => ({ r: Object.assign({ orderNo: no, sku: 'S-' + key, qty, orderDate: '2026-11-2' + key.slice(1), prn: 'p1', prnName: 'RBP-Bagru' }, o || {}), s: { key, route: 'print', plan: { fabric: { name: key === 'k5' ? 'Percale' : 'Sheeting 62' } } } });
 let ok = 0; const t = (c, m) => { assert(c, m); ok++; };
@@ -47,5 +50,21 @@ t(c.calls.review === 1, 'the review opens');
 const S = vm.runInContext('FLOW_SH', c);
 t(S.lines.length === 2 && S.tick.has('k1') && S.tick.has('k2') && S.review && typeof S.after === 'function', 'the card state carries the ticked lines');
 vm.runInContext("UI.cuSel={}", c); vm.runInContext('cuMake()', c); t(c.calls.alerts.length === 1 && c.calls.review === 1, 'nothing ticked: no review');
+t(c.wiredAtLoad === 0 && typeof c.listeners.change === 'function', 'no listener is added at load (the shadow root is not there yet); wireCustom adds them');
+t(/data-cuf="cuPrn"/.test(src) && /wireCustom\(\); \}/.test(src), 'open() calls wireCustom with the other wire functions');
+// the printer filter through the change listener (what the screen does)
+vm.runInContext("UI.cuSel={}; UI.cuPrn=''; UI.cuRep=false", c);
+c.listeners.change({ target: { getAttribute: k => (k === 'data-cuf' ? 'cuPrn' : null), value: 'p2' } });
+t(vm.runInContext('UI.cuPrn', c) === 'p2' && !/data-cusel="k1"/.test(vm.runInContext('cuHtml()', c)), 'choosing a printer filters the list');
+vm.runInContext("UI.cuPrn=''", c);
+// PRINTER-WISE TOTAL (1 Dec): per printer, under the filters, view only
+h = vm.runInContext('cuHtml()', c); t(/data-curep="1"/.test(h) && !/Printer-wise total to send/.test(h), 'the Printer-wise total button, report off by default');
+c.listeners.click({ target: { closest: s => (s === '[data-curep]' ? { getAttribute: () => '1' } : null) } });
+h = vm.runInContext('cuHtml()', c);
+t(/Printer-wise total to send/.test(h) && /<td class="tl b">RBP-Bagru<\/td><td class="num">2<\/td><td class="num">2<\/td><td class="num b"[^>]*>6<\/td>/.test(h), 'RBP-Bagru: 2 orders, 2 lines, 6 pcs');
+t(/<td class="tl b">Bhavya<\/td><td class="num">1<\/td><td class="num">1<\/td><td class="num b"[^>]*>3<\/td>/.test(h) && /Total<\/td><td class="num">3<\/td><td class="num">3<\/td><td class="num"[^>]*>9<\/td>/.test(h), 'Bhavya 3 pcs; total 9 pcs');
+t(/RFD short[\s\S]*12\.5 m/.test(h) && /Needs another way/.test(h), 'RFD short and lines that need another way are shown');
+vm.runInContext("UI.cuTo='2026-11-21'", c); h = vm.runInContext('cuHtml()', c);
+t(/orders dated start → 2026-11-21/.test(h) && !/<td class="tl b">Bhavya<\/td>/.test(h), 'the report follows the date range');
 t(/Loading the custom orders/.test(vm.runInContext('cuHtml()', mk([], false))), 'loading state');
 console.log(ok + ' passed, 0 failed');

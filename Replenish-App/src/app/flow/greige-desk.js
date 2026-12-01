@@ -3956,7 +3956,7 @@ UI.invShow = 'all';
 /* CUSTOM ORDERS: THE SHP BOARD AND THE ONLINE BOARD (Ravi, 28 Nov: "shp/online board ke liye custom orders, jisko dekhkar ham RFD pcs bhej sake"). Beside the fabric table, a list of the
  * made-to-order lines (SHP, ONL, Etsy) waiting on Demand → RFD: the order, the product, the pieces to make, the RFD they need, whether the shelf has it, the printer. The same lines
  * as Demand → RFD (flowShLine), so what is sent from there is what is counted here; "Send to printer" opens Demand → RFD at that fabric. Reads only. */
-UI.invView = 'fab'; UI.invBoard = 'all'; UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; UI.cuSel = {};
+UI.invView = 'fab'; UI.invBoard = 'all'; UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; UI.cuSel = {}; UI.cuRep = false;
 var CU_BOARDS = { shp: 'SHP board', onl: 'Online board' };
 function cuBoardOf(r) {
   var pre = String((r && r.orderNo) || '').split('-')[0].trim().toUpperCase(), src = String((r && r.src) || '').trim().toUpperCase();
@@ -3988,7 +3988,7 @@ function cuWhyNot(c) {
 /** The lines under the filters on screen: board, date range, printer, search. */
 function cuFiltered(all) {
   return all.filter(function (c) {
-    var d = String(c.ln.x.r.orderDate || '');
+    var d = typeof flowBoardDay === 'function' ? String(flowBoardDay(c.ln.x.r) || '') : String(c.ln.x.r.orderDate || '').slice(0, 10);   // a few dates are written year-day-month
     if (UI.invBoard !== 'all' && c.board !== UI.invBoard) return false;
     if (UI.cuFrom && d < UI.cuFrom) return false;
     if (UI.cuTo && d > UI.cuTo) return false;
@@ -4015,7 +4015,8 @@ function cuHtml() {
     + '<select data-cuf="cuPrn" aria-label="Printer" style="width:auto;height:34px"><option value="">All printers</option>'
     + Object.keys(prs).sort(function (a, b) { return prs[a].localeCompare(prs[b]); }).map(function (k) { return '<option value="' + esc(k) + '"' + (UI.cuPrn === k ? ' selected' : '') + '>' + esc(prs[k]) + '</option>'; }).join('')
     + (nopr ? '<option value="-"' + (UI.cuPrn === '-' ? ' selected' : '') + '>Printer not chosen (' + nopr + ')</option>' : '') + '</select>'
-    + ((UI.cuFrom || UI.cuTo || UI.cuPrn) ? '<button type="button" class="ghost" data-cuclear="1" style="height:34px">Clear filters</button>' : '');
+    + ((UI.cuFrom || UI.cuTo || UI.cuPrn) ? '<button type="button" class="ghost" data-cuclear="1" style="height:34px">Clear filters</button>' : '')
+    + '<button type="button" class="' + (UI.cuRep ? 'jw-btn jw-primary' : 'ghost') + '" data-curep="1" style="height:34px" title="Per printer: pieces and RFD to send for the lines under these filters (view only)">Printer-wise total' + (UI.cuRep ? ' ✓' : '') + '</button>';
   var rows = cuFiltered(all);
   rows.forEach(function (c) { c.why = cuWhyNot(c); });
   var okKeys = {}; rows.forEach(function (c) { if (!c.why) okKeys[c.ln.key] = 1; });
@@ -4038,7 +4039,7 @@ function cuHtml() {
   var head = th(['', 'Order', 'Board', 'Order date', 'SKU', 'RFD fabric', 'Pcs to make', 'RFD needed', 'RFD for it', 'Printer'], [6, 7])
     .replace('<th class="frz"></th>', '<th class="frz"><input type="checkbox" data-cuall="1" aria-label="Select all that can be sent"' + (nOk && sel.length === nOk ? ' checked' : '') + (nOk ? '' : ' disabled') + '></th>');
   var tp = 0, tm = 0; rows.forEach(function (c) { tp += c.ln.pcs; tm += c.ln.metres; });
-  return INV_CSS + tb + '<div class="card"><div class="ff-grid"><table class="xl">' + head
+  return INV_CSS + tb + (UI.cuRep ? cuRepHtml(rows) : '') + '<div class="card"><div class="ff-grid"><table class="xl">' + head
     + '<tbody>' + (body || emptyRow(10, 'No SHP or Online board order matches.')) + '</tbody></table></div></div>'
     + '<div class="lm-why">' + plural(rows.length, 'line') + ' · ' + nf(tp) + ' pcs · ' + m1(tm) + ' m. Tick the lines to send (only lines that can go have a tick) and press Make challan: it shows what goes to which printer, and nothing is saved until you press Yes. A line without a tick says why (no cloth per piece on its master row, no printer from PPC, cut pieces go from Demand → RFD).</div>';
 }
@@ -4054,7 +4055,9 @@ function cuMake() {
     review: { note: '' }, after: function () { UI.cuSel = {}; if (UI.tab === 'inv') render(); } };
   flowShReviewOpen();
 }
-/* the filters and ticks of the custom list */
+/* the filters and ticks of the custom list. Wired from open() with the rest (wireCustom): `document` here is the desk's shadow root, which exists only
+ * once the desk is mounted — added at load time these listeners went nowhere, so the date / printer filters, the ticks and Make challan did nothing (Ravi, 1 Dec). */
+function wireCustom() {
 document.addEventListener('change', function (ev) {
   var t = ev.target; if (!t || !t.getAttribute || UI.invView !== 'custom') return;
   var f = t.getAttribute('data-cuf');
@@ -4072,6 +4075,47 @@ document.addEventListener('click', function (ev) {
   if (t.getAttribute('data-cuclear')) { UI.cuFrom = ''; UI.cuTo = ''; UI.cuPrn = ''; render(); return; }
   cuMake();
 });
+document.addEventListener('click', function (ev) {
+  var t = ev.target && ev.target.closest ? ev.target.closest('[data-curep]') : null; if (!t || UI.invView !== 'custom') return;
+  UI.cuRep = !UI.cuRep; render();
+});
+}
+/* PRINTER-WISE TOTAL (Ravi, 1 Dec: "date range ho or usme printer wise total requirement ho ki aaj printer ko total pcs kitne bhejne h … report sirf dekhne
+ * ke liye"). The lines under the filters on screen (board, date range, printer, search), added up per printer: pieces and RFD metres to send, how much of it
+ * the RFD shelf covers now, how much is short, and how much can go from this list now (a tick) vs. what needs another way (cut pieces → Demand → RFD, no
+ * printer, …). Reads only — the challans are still made the way they are made now (tick + Make challan, or Demand → RFD). */
+function cuRepHtml(rows) {
+  var by = {}, order = [];
+  rows.forEach(function (c) {
+    var l = c.ln, k = l.printer || '-', e = by[k];
+    if (!e) { e = by[k] = { name: l.printerName || (l.printer ? l.printer : 'Printer not chosen'), orders: {}, lines: 0, pcs: 0, m: 0, readyPcs: 0, readyM: 0, shortM: 0, canPcs: 0, otherPcs: 0, oldest: '' }; order.push(k); }
+    var cv = c.cover, short = cv ? Math.max(0, +cv.short || 0) : l.metres, ready = !!(c.fabric && cv && cv.short <= 0.05 && cv.name), d = String(l.x.r.orderDate || '');
+    e.orders[l.x.r.orderNo] = 1; e.lines++; e.pcs += l.pcs; e.m += l.metres;
+    if (ready) { e.readyPcs += l.pcs; e.readyM += l.metres; } else e.shortM += c.fabric ? short : l.metres;
+    if (c.why) e.otherPcs += l.pcs; else e.canPcs += l.pcs;
+    if (d && (!e.oldest || d < e.oldest)) e.oldest = d;
+  });
+  order.sort(function (a, b) { return (a === '-') - (b === '-') || by[b].pcs - by[a].pcs; });
+  var T = { o: 0, lines: 0, pcs: 0, m: 0, readyPcs: 0, shortM: 0, canPcs: 0, otherPcs: 0 };
+  var body = order.map(function (k) {
+    var e = by[k], no = Object.keys(e.orders).length;
+    T.o += no; T.lines += e.lines; T.pcs += e.pcs; T.m += e.m; T.readyPcs += e.readyPcs; T.shortM += e.shortM; T.canPcs += e.canPcs; T.otherPcs += e.otherPcs;
+    return '<tr><td class="tl b">' + esc(e.name) + '</td><td class="num">' + nf(no) + '</td><td class="num">' + nf(e.lines) + '</td>'
+      + '<td class="num b" style="font-size:15px">' + nf(e.pcs) + '</td><td class="num">' + m1(e.m) + ' m</td>'
+      + '<td class="num">' + (e.readyPcs ? '<span class="pill pill-ok">' + nf(e.readyPcs) + ' pcs</span>' : '<span class="muted">0</span>') + '</td>'
+      + '<td class="num">' + (e.shortM > 0.05 ? '<span style="color:var(--bad);font-weight:700">' + m1(e.shortM) + ' m</span>' : '<span class="muted">—</span>') + '</td>'
+      + '<td class="num">' + nf(e.canPcs) + '</td><td class="num">' + (e.otherPcs ? nf(e.otherPcs) : '<span class="muted">0</span>') + '</td>'
+      + '<td class="tl" style="white-space:nowrap">' + esc(e.oldest || '') + '</td></tr>';
+  }).join('');
+  var range = (UI.cuFrom || UI.cuTo) ? 'orders dated ' + (UI.cuFrom || 'start') + ' → ' + (UI.cuTo || 'today') : 'all order dates';
+  return '<div class="card" style="margin-bottom:12px"><div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px"><b style="font-size:15px">Printer-wise total to send</b>'
+    + '<span class="muted" style="font-size:12px">' + esc(range) + (UI.invBoard !== 'all' ? ' · ' + esc(CU_BOARDS[UI.invBoard]) : ' · both boards') + ' · view only — challans are made as now (tick + Make challan, or Demand → RFD)</span></div>'
+    + '<div class="ff-grid"><table class="xl"><thead><tr><th class="tl">Printer</th><th>Orders</th><th>Lines</th><th>Pcs to send</th><th>RFD needed</th><th>RFD on shelf for</th><th>RFD short</th>'
+    + '<th title="Lines with a tick in the list below: Make challan sends them">Can go from here</th><th title="Cut pieces (Demand → RFD), no printer from PPC, waiting for approval…">Needs another way</th><th class="tl">Oldest order</th></tr></thead><tbody>'
+    + (body || emptyRow(10, 'Nothing to send under these filters.'))
+    + (order.length > 1 ? '<tr style="font-weight:700;background:var(--soft,#f8fafc)"><td class="tl">Total</td><td class="num">' + nf(T.o) + '</td><td class="num">' + nf(T.lines) + '</td><td class="num" style="font-size:15px">' + nf(T.pcs) + '</td><td class="num">' + m1(T.m) + ' m</td><td class="num">' + nf(T.readyPcs) + ' pcs</td><td class="num">' + m1(T.shortM) + ' m</td><td class="num">' + nf(T.canPcs) + '</td><td class="num">' + nf(T.otherPcs) + '</td><td></td></tr>' : '')
+    + '</tbody></table></div></div>';
+}
 /** What PPC's demand asks of this fabric: 'short' (greige to order), 'ok' (covered, or covered by what is on its way),
  *  or 'none' (PPC does not need it). */
 function invNeedState(r) {
@@ -6352,7 +6396,7 @@ function gdSendToPrinter(fabric) {
     if (GD_STATE !== 'ok') { $('lmPane').innerHTML = '<div class="card" style="color:#b91c1c">The Greige Desk could not be read just now (' + esc(GD_STATE.replace(/^err: /, '')) + '). Nothing was changed. Open it again in a moment.</div>'; return; }
     lmLoad();
     if (typeof gdLinkMasters === 'function') gdLinkMasters();   // the Master Data's fabrics and vendors, read fresh each time
-    if (!GD_WIRED) { GD_WIRED = true; wireShell(); wirePurchaseOrders(); wireInventory(); wireLedger(); wireMasterData(); wireEntry(); wireUsersRfd(); wireCutToSize(); wireDateAsks(); wireGd(); }
+    if (!GD_WIRED) { GD_WIRED = true; wireShell(); wirePurchaseOrders(); wireInventory(); wireLedger(); wireMasterData(); wireEntry(); wireUsersRfd(); wireCutToSize(); wireDateAsks(); wireGd(); wireCustom(); }
     render();
     /* the priorities for the cutting and transit lists; the desk redraws when they are in */
     if (typeof flowPriLoad === 'function') flowPriLoad().then(render);
