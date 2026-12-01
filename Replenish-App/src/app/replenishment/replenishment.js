@@ -396,6 +396,18 @@ loadLead();
     renderRepl();                      // lanes are recomputed each render, so no cache to clear
   });
 });
+// Year-on-year growth per brand (1 Dec) — remembered per browser; the forecast cache is keyed on it (revenue-target.js fcSig).
+['CPC', 'SP'].forEach(k => {
+  const el = $('rGrow' + k); if (!el) return;
+  el.value = GROWTH[k];
+  el.addEventListener('change', () => {
+    const n = Math.round(Number(el.value));
+    if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n;
+    el.value = GROWTH[k];
+    try { localStorage.setItem('repl_growth', JSON.stringify(GROWTH)); } catch (e) {}
+    renderRepl();
+  });
+});
 // Forecast horizon — remembered per browser so it survives a reload.
 try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value = h; } catch (e) {}
 // Season on the Proj columns (22 Nov) — remembered per browser. Declared HERE: this file runs before core/multi-select-filter.js.

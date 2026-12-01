@@ -35,10 +35,18 @@ let FBA_STOCK = {};   // sku↑ → Total Stock + AWD Available + AWD Transit, b
 // disp = days to actually get ready goods OUT of India (booking, pickup, gate-in). It applies once the
 // goods exist — whether that is India stock on hand today or a production run finishing later.
 let LEAD = { prod: 45, disp: 3, air: 15, sea: 80 };
+/* YEAR-ON-YEAR GROWTH ON THE PROJECTION (Ravi, 1 Dec: "year on year ki growth bhi consider karni padegi"; he chose the last three months' real growth,
+ * Sep–Nov 2026 vs 2025 on Amazon: CPC +61%, Ridhi +55%). Per brand, in % a year; the article × colour projection grows by it month by month from the
+ * month its Avg/day was sold in (acProj). Editable beside the lead days, remembered per browser like them. */
+let GROWTH = { CPC: 60, SP: 55 };
 function loadLead() {
   try {
     const s = JSON.parse(localStorage.getItem('repl_lead') || 'null');
     if (s) ['prod', 'disp', 'air', 'sea'].forEach(k => { const n = Number(s[k]); if (isFinite(n) && n >= 0) LEAD[k] = n; });
+  } catch (e) {}
+  try {
+    const g = JSON.parse(localStorage.getItem('repl_growth') || 'null');
+    if (g) ['CPC', 'SP'].forEach(k => { const n = Number(g[k]); if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n; });
   } catch (e) {}
 }
 

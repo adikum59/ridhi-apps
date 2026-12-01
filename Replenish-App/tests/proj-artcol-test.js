@@ -58,5 +58,15 @@ const resD = run(REPL, r => !!r.stopped, plan, v => String(v), () => null);
 global.Date = RealDate;
 const sqD = resD.out['TSQ-BLUE'][0].ac, fNov = resD.comb.f[10];
 ok('on 1 Dec the base is Avg/day ÷ the November factor (the month the Avg/day was sold in)', Math.abs(sqD.perDay - Math.round(10 / fNov * 100) / 100) < 0.011 && /season of Nov/.test(sqD.how), JSON.stringify(sqD) + ' fNov ' + fNov);
+/* 1 Dec (Ravi: "year on year ki growth bhi consider karni padegi" — the last three months' real growth, CPC 60% / Ridhi 55%): month by month from the base month */
+global.GROWTH = { CPC: 60, SP: 55 };
+global.Date = class extends RealDate { constructor(...a) { if (!a.length) super(2026, 10, 27); else super(...a); } };
+const resG = run(REPL, r => !!r.stopped, plan, v => String(v), () => null);
+global.Date = RealDate; delete global.GROWTH;
+const g0 = resG.out['TSQ-BLUE'][0], g1 = resG.out['TSQ-BLUE'][1], gJan = Math.pow(1.55, 2 / 12), gJun = Math.pow(1.55, 7 / 12);
+ok('growth: Jan 2027 is 2 months on from November → ×1.55^(2/12) on the SP SKU', g0.ac.ahead === 2 && Math.abs(g0.proj - Math.round(g0.ac.perDay * 31 * res.comb.f[0] * gJan)) <= 1 && g0.ac.g === 55, JSON.stringify(g0.ac) + ' ' + g0.proj);
+ok('growth: June is 7 months on → ×1.55^(7/12), and more than without growth', g1.ac.ahead === 7 && Math.abs(g1.proj - Math.round(g1.ac.perDay * 30 * res.comb.f[5] * gJun)) <= 1 && g1.proj > sq[1].proj, g1.proj + ' vs ' + sq[1].proj);
+ok('no growth set: the projection is as before', resD.out['TSQ-BLUE'][0].ac.gf === 1 && sq[1].ac.gf === 1);
+ok('the growth boxes are beside the lead days, CPC and Ridhi', IX.includes('id="rGrowCPC"') && IX.includes('id="rGrowSP"') && /GROWTH\.CPC/.test(RT));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) process.exit(1);

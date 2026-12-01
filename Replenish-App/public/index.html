@@ -3224,6 +3224,10 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
             <label title="Days from leaving India to sellable at FBA, by air">air<input id="rLeadAir" type="number" min="0" max="365"></label>
             <label title="Days from leaving India to sellable at FBA, by sea">sea<input id="rLeadSea" type="number" min="0" max="365"></label>
           </span>
+          <span class="leadgrp" title="Year-on-year growth, % a year, added month by month on the article × colour projection (from the month the Avg/day was sold in). Last 3 months on Amazon: CPC +61%, Ridhi +55%. Remembered in this browser.">Growth&nbsp;%/yr
+            <label title="CPC: growth a year, in %">CPC<input id="rGrowCPC" type="number" min="-90" max="500" step="5"></label>
+            <label title="Ridhi: growth a year, in %">Ridhi<input id="rGrowSP" type="number" min="-90" max="500" step="5"></label>
+          </span>
           <select id="rHorizon" style="flex:0 0 165px" title="How many months of forecast columns to show, starting with the current month">
             <option value="1">Forecast 1 month</option>
             <option value="2">Forecast 2 months</option>
@@ -6397,10 +6401,18 @@ let FBA_STOCK = {};   // sku↑ → Total Stock + AWD Available + AWD Transit, b
 // disp = days to actually get ready goods OUT of India (booking, pickup, gate-in). It applies once the
 // goods exist — whether that is India stock on hand today or a production run finishing later.
 let LEAD = { prod: 45, disp: 3, air: 15, sea: 80 };
+/* YEAR-ON-YEAR GROWTH ON THE PROJECTION (Ravi, 1 Dec: "year on year ki growth bhi consider karni padegi"; he chose the last three months' real growth,
+ * Sep–Nov 2026 vs 2025 on Amazon: CPC +61%, Ridhi +55%). Per brand, in % a year; the article × colour projection grows by it month by month from the
+ * month its Avg/day was sold in (acProj). Editable beside the lead days, remembered per browser like them. */
+let GROWTH = { CPC: 60, SP: 55 };
 function loadLead() {
   try {
     const s = JSON.parse(localStorage.getItem('repl_lead') || 'null');
     if (s) ['prod', 'disp', 'air', 'sea'].forEach(k => { const n = Number(s[k]); if (isFinite(n) && n >= 0) LEAD[k] = n; });
+  } catch (e) {}
+  try {
+    const g = JSON.parse(localStorage.getItem('repl_growth') || 'null');
+    if (g) ['CPC', 'SP'].forEach(k => { const n = Number(g[k]); if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n; });
   } catch (e) {}
 }
 
@@ -8455,6 +8467,18 @@ loadLead();
     renderRepl();                      // lanes are recomputed each render, so no cache to clear
   });
 });
+// Year-on-year growth per brand (1 Dec) — remembered per browser; the forecast cache is keyed on it (revenue-target.js fcSig).
+['CPC', 'SP'].forEach(k => {
+  const el = $('rGrow' + k); if (!el) return;
+  el.value = GROWTH[k];
+  el.addEventListener('change', () => {
+    const n = Math.round(Number(el.value));
+    if (isFinite(n) && n > -100 && n <= 500) GROWTH[k] = n;
+    el.value = GROWTH[k];
+    try { localStorage.setItem('repl_growth', JSON.stringify(GROWTH)); } catch (e) {}
+    renderRepl();
+  });
+});
 // Forecast horizon — remembered per browser so it survives a reload.
 try { const h = localStorage.getItem('repl_horizon'); if (h) $('rHorizon').value = h; } catch (e) {}
 // Season on the Proj columns (22 Nov) — remembered per browser. Declared HERE: this file runs before core/multi-select-filter.js.
@@ -9076,8 +9100,8 @@ function acCombOf(ix, br, fam, col) {
 const acMedian = l => { const s = (l || []).slice().sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
 /** The SKU's base a day (before the month factor), and how it was found. */
 /* THE BASE IS TODAY'S PACE WITH ITS SEASON TAKEN OUT. lym is the last 12 COMPLETE months (mostly this year), so it is not "last year" and
- * no growth is put on it: the Avg/day (the same figure every other view uses) is divided by the article × colour factor of the months it was
- * sold in (the last three, this one included) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
+ * the growth to date is not put on it again: the Avg/day (the same figure every other view uses) is divided by the article × colour factor of
+ * the month it was sold in (today less 15 days) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
  * gets its own factor back. */
 function acBaseOf(r, ix, c, br, fam, col) {
   const lym = Array.isArray(r.lym) ? r.lym : [], yr = lym.reduce((t, v) => t + (Number(v) || 0), 0), ads = r.avgSale || 0;
@@ -9098,12 +9122,16 @@ function acBaseOf(r, ix, c, br, fam, col) {
 function acProj(r, p) {
   const ix = acIndex(), br = ix.brandOf.get(String(r.sku || '').trim().toUpperCase()) || 'SP', fam = acFamily(r), col = acCol(r);
   const c = acCombOf(ix, br, fam, col), b = acBaseOf(r, ix, c, br, fam, col), m = p.m;
-  return { q: Math.round(b.perDay * p.days * c.f[m]), f: Math.round(c.f[m] * 100) / 100, art: Math.round(c.art[m] * 100) / 100, col: Math.round(c.col[m] * 100) / 100,
-    perDay: Math.round(b.perDay * 100) / 100, how: b.how, fam: fam || 'no article family', colour: col || 'no colour' };
+  /* YEAR-ON-YEAR GROWTH (Ravi, 1 Dec): the base is the pace of the month the Avg/day was sold in, so the growth to date is in it already; what is added is
+   * the growth still to come — (1 + g)^(months ahead of that month / 12): one month on about 1/12 of it, a year on all of it. Per brand (GROWTH, setup.js). */
+  const bd = new Date(new Date().getTime() - 15 * 864e5), ahead = Math.max(0, ((p.y != null ? p.y : bd.getFullYear()) * 12 + m) - (bd.getFullYear() * 12 + bd.getMonth()));
+  const g = typeof GROWTH !== 'undefined' && GROWTH ? (Number(GROWTH[br === 'CPC' ? 'CPC' : 'SP']) || 0) : 0, gf = Math.pow(1 + g / 100, ahead / 12);
+  return { q: Math.round(b.perDay * p.days * c.f[m] * gf), f: Math.round(c.f[m] * 100) / 100, art: Math.round(c.art[m] * 100) / 100, col: Math.round(c.col[m] * 100) / 100,
+    perDay: Math.round(b.perDay * 100) / 100, how: b.how, fam: fam || 'no article family', colour: col || 'no colour', g, gf: Math.round(gf * 100) / 100, ahead };
 }
 /* the hover line of a calculated Proj cell */
 function fcSeasonTip(r, f, p) {
-  if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1). Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
+  if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1)${f.ac.g ? ` × growth ${f.ac.gf.toFixed(2)} (${f.ac.g}% a year, ${f.ac.ahead} month${f.ac.ahead === 1 ? '' : 's'} ahead)` : ''}. Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
   if (f.nl) return `${nf(f.auto)} = new launch: ${f.nl.how}, ${p.label.slice(0, 3)} last year${p.partial ? ' (for the ' + p.days + ' days left)' : ''}. Its own Avg/day gives ${nf(f.flat)}. `;
   const s = f.sea, ads = Math.round((isStopped(r) ? 0 : (r.avgSale || 0)) * 100) / 100;
   if (!s) return FC_SEASON ? `${nf(f.auto)} = ${ads} a day × ${p.days} days (no season: not enough sales history for ${p.label.slice(0, 3)} last year). ` : '';
@@ -10269,7 +10297,7 @@ function renderRepl() {
   FC_PLAN = buildFcPlan([...new Set(brands.flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
   // Drop the forecast cache only when something it actually depends on changed: the horizon, a manual
   // projection, or the snapshot itself (row count + its timestamp identify a refresh).
-  const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + '|' + brands.map(b =>
+  const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + (typeof GROWTH !== 'undefined' ? 'g' + GROWTH.CPC + '/' + GROWTH.SP : '') + '|' + brands.map(b =>
     b + ':' + ((REPL[b].rows || []).length) + ':' + (REPL[b].at ? REPL[b].at.getTime() : 0) + ':' + (REPL[b].mode || 'full')).join(',');
   if (fcSig !== FC_CACHE_SIG) { FC_CACHE = new Map(); FC_CACHE_SIG = fcSig; }
   // Must come AFTER FC_PLAN — its month need-by timestamps are derived from it.

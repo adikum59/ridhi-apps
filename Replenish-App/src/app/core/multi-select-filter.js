@@ -303,8 +303,8 @@ function acCombOf(ix, br, fam, col) {
 const acMedian = l => { const s = (l || []).slice().sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
 /** The SKU's base a day (before the month factor), and how it was found. */
 /* THE BASE IS TODAY'S PACE WITH ITS SEASON TAKEN OUT. lym is the last 12 COMPLETE months (mostly this year), so it is not "last year" and
- * no growth is put on it: the Avg/day (the same figure every other view uses) is divided by the article × colour factor of the months it was
- * sold in (the last three, this one included) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
+ * the growth to date is not put on it again: the Avg/day (the same figure every other view uses) is divided by the article × colour factor of
+ * the month it was sold in (today less 15 days) — a SKU rated on its year (avgHist / oosYear) is already a year average. Then each month
  * gets its own factor back. */
 function acBaseOf(r, ix, c, br, fam, col) {
   const lym = Array.isArray(r.lym) ? r.lym : [], yr = lym.reduce((t, v) => t + (Number(v) || 0), 0), ads = r.avgSale || 0;
@@ -325,12 +325,16 @@ function acBaseOf(r, ix, c, br, fam, col) {
 function acProj(r, p) {
   const ix = acIndex(), br = ix.brandOf.get(String(r.sku || '').trim().toUpperCase()) || 'SP', fam = acFamily(r), col = acCol(r);
   const c = acCombOf(ix, br, fam, col), b = acBaseOf(r, ix, c, br, fam, col), m = p.m;
-  return { q: Math.round(b.perDay * p.days * c.f[m]), f: Math.round(c.f[m] * 100) / 100, art: Math.round(c.art[m] * 100) / 100, col: Math.round(c.col[m] * 100) / 100,
-    perDay: Math.round(b.perDay * 100) / 100, how: b.how, fam: fam || 'no article family', colour: col || 'no colour' };
+  /* YEAR-ON-YEAR GROWTH (Ravi, 1 Dec): the base is the pace of the month the Avg/day was sold in, so the growth to date is in it already; what is added is
+   * the growth still to come — (1 + g)^(months ahead of that month / 12): one month on about 1/12 of it, a year on all of it. Per brand (GROWTH, setup.js). */
+  const bd = new Date(new Date().getTime() - 15 * 864e5), ahead = Math.max(0, ((p.y != null ? p.y : bd.getFullYear()) * 12 + m) - (bd.getFullYear() * 12 + bd.getMonth()));
+  const g = typeof GROWTH !== 'undefined' && GROWTH ? (Number(GROWTH[br === 'CPC' ? 'CPC' : 'SP']) || 0) : 0, gf = Math.pow(1 + g / 100, ahead / 12);
+  return { q: Math.round(b.perDay * p.days * c.f[m] * gf), f: Math.round(c.f[m] * 100) / 100, art: Math.round(c.art[m] * 100) / 100, col: Math.round(c.col[m] * 100) / 100,
+    perDay: Math.round(b.perDay * 100) / 100, how: b.how, fam: fam || 'no article family', colour: col || 'no colour', g, gf: Math.round(gf * 100) / 100, ahead };
 }
 /* the hover line of a calculated Proj cell */
 function fcSeasonTip(r, f, p) {
-  if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1). Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
+  if (f.ac) return `${nf(f.auto)} = ${f.ac.perDay} a day × ${p.days} days × ${f.ac.f.toFixed(2)} (article ${f.ac.fam} ×${f.ac.art.toFixed(2)} · colour ${f.ac.colour} ×${f.ac.col.toFixed(2)}, the year averaging ×1)${f.ac.g ? ` × growth ${f.ac.gf.toFixed(2)} (${f.ac.g}% a year, ${f.ac.ahead} month${f.ac.ahead === 1 ? '' : 's'} ahead)` : ''}. Base: ${f.ac.how}. Flat would be ${nf(f.flat)}. `;
   if (f.nl) return `${nf(f.auto)} = new launch: ${f.nl.how}, ${p.label.slice(0, 3)} last year${p.partial ? ' (for the ' + p.days + ' days left)' : ''}. Its own Avg/day gives ${nf(f.flat)}. `;
   const s = f.sea, ads = Math.round((isStopped(r) ? 0 : (r.avgSale || 0)) * 100) / 100;
   if (!s) return FC_SEASON ? `${nf(f.auto)} = ${ads} a day × ${p.days} days (no season: not enough sales history for ${p.label.slice(0, 3)} last year). ` : '';
