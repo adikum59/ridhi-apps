@@ -33612,6 +33612,22 @@ if ($('odKpis') && $('odKpis').addEventListener) $('odKpis').addEventListener('c
  * Share: a phone that can share files (Android Chrome) opens its share sheet with the PDF — pick WhatsApp. Elsewhere the PDF downloads
  * and WhatsApp (web) opens with the summary text; attach the PDF there. */
 
+/* ARTICLE-WISE (Ravi, 2 Dec: "is report me article wise report bhi add krdo like embroider wale orders ki 1 report same for others"): one section
+ * per SUBTYPE (e.g. "Embroidery Pillow Cover", "Embroidery Napkin" each their own — but every embroidery order still reaches someone as ONE list,
+ * the same way Printer receive already reaches each printer as one list), holding EVERY pending piece of that subtype whatever step it is
+ * at — not one step. A line's own pending is the sum of every stage's waiting count (shpbStages gives each stage separately; a single order can
+ * have part of its pieces waiting at one stage and part at another, so they are added, never just the first nonzero one). */
+const BR_W_KEYS = ['planW', 'prcW', 'cutW', 'issW', 'recW', 'qcW', 'prsW', 'handW'];
+const brLinePend = r => BR_W_KEYS.reduce((t, k) => t + (+shpbStages([r])[k] || 0), 0);
+function brArticleSections(pend) {
+  const by = new Map();
+  pend.forEach(r => {
+    const pcs = brLinePend(r); if (!(pcs > 0)) return;
+    const key = String(r.articleSubtype || r.articleType || '').trim() || '(no subtype)';
+    (by.get(key) || by.set(key, []).get(key)).push({ r, pcs });
+  });
+  return [...by.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, ls]) => ({ id: 'art:' + key, step: key, who: '', title: key, lines: ls }));
+}
 /** The sections of the report: To plan, Printer receive one per printer, Cut, Issue, Receive, QC pass, Press, Shipping to accept. */
 function brSections(pend, done) {
   const out = [], stOf = r => shpbStages([r]);
@@ -33731,10 +33747,11 @@ const BR_MAIL_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden
  * made, shared or mailed from here. */
 const brMay = () => !!(typeof ME !== 'undefined' && ME && (ME.admin || ME.bdReport));
 function renderShpBoardReport(pend, done) {
-  const secs = brSections(pend, done); BR_LAST = secs;
+  const by = SHPB.reportBy === 'article' ? 'article' : 'step';
+  const secs = by === 'article' ? brArticleSections(pend) : brSections(pend, done); BR_LAST = secs;
   const btn = 'height:32px;padding:0 12px;border-radius:8px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:none;transform:none;width:auto;';
   const ic = 'width:34px;height:32px;padding:0;border-radius:8px;cursor:pointer;box-shadow:none;transform:none;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;';
-  const mode = brMode(), seg = (v, t) => `<button type="button" data-br-mode="${v}" style="${btn}${mode === v ? 'background:#1D4ED8;color:#fff;border:1px solid #1D4ED8' : 'background:#fff;color:#17202B;border:1px solid #D5DCE5'}">${t}</button>`;
+  const mode = brMode(), bySeg = (v, t) => `<button type="button" data-br-by="${v}" style="${btn}${by === v ? 'background:#1D4ED8;color:#fff;border:1px solid #1D4ED8' : 'background:#fff;color:#17202B;border:1px solid #D5DCE5'}">${t}</button>`;
   const row = (s, i) => { const rows = brRows(s), t = brTot(rows);
     return `<tr><td style="${SHPB_PAD}text-align:left"><b>${esc(s.step)}</b>${s.who ? ` · ${esc(s.who)}` : ''}</td>`
       + `<td style="${SHPB_PAD}text-align:center">${nf(t.orders)}</td><td style="${SHPB_PAD}text-align:center">${nf(t.skus)}</td><td style="${SHPB_PAD}text-align:center"><b>${nf(t.pcs)}</b>${t.late ? ` <span style="color:#b91c1c;font-weight:700;font-size:12px">· ${nf(t.late)} late</span>` : ''}</td>`
@@ -33747,9 +33764,12 @@ function renderShpBoardReport(pend, done) {
    * counts 14 / 14 / 16% centred, Send 22% */
   $('odTable').style.width = '';
   const W = ['34%', '14%', '14%', '16%', '22%'], th = (i, t, al) => `<th style="${SHPB_PAD}width:${W[i]};text-align:${al || 'center'};white-space:nowrap">${t}</th>`;
-  const m = $('odMsg'); if (m && !SHPB.err) { m.className = 'muted'; m.textContent = 'PDF = what is pending at that step (colour, SKU, subtype, size, pieces; the filters above apply). WhatsApp: on a phone the share sheet opens with the PDF; on a computer the PDF downloads and WhatsApp opens — attach it there. Mail: from the company mailbox, PDF attached.'; }
-  $('odTable').innerHTML = `<thead><tr>${th(0, 'Step · who has it', 'left')}${th(1, 'Orders')}${th(2, mode === 'order' ? 'Rows' : 'SKUs')}${th(3, 'Pieces pending')}${th(4, 'Send', 'left')}</tr></thead><tbody>`
-    + secs.map(row).join('') + '</tbody>';
+  const m = $('odMsg'); if (m && !SHPB.err) { m.className = 'muted'; m.textContent = by === 'article'
+    ? 'By article: every pending piece of that article/subtype in one list, whatever step it is at - good for sending one report to whoever makes that article (the embroidery department, say), rather than one per step. PDF, WhatsApp and Mail work the same way.'
+    : 'PDF = what is pending at that step (colour, SKU, subtype, size, pieces; the filters above apply). WhatsApp: on a phone the share sheet opens with the PDF; on a computer the PDF downloads and WhatsApp opens — attach it there. Mail: from the company mailbox, PDF attached.'; }
+  const byBar = `<tr><td colspan="5" style="${SHPB_PAD}text-align:left;border-bottom:1px solid #E6EBF1">${bySeg('step', 'By step')} ${bySeg('article', 'By article')}</td></tr>`;
+  $('odTable').innerHTML = `<thead>${byBar}<tr>${th(0, by === 'article' ? 'Article' : 'Step · who has it', 'left')}${th(1, 'Orders')}${th(2, mode === 'order' ? 'Rows' : 'SKUs')}${th(3, 'Pieces pending')}${th(4, 'Send', 'left')}</tr></thead><tbody>`
+    + (secs.length ? secs.map(row).join('') : `<tr><td colspan="5" style="${SHPB_PAD}text-align:center" class="muted">Nothing pending.</td></tr>`) + '</tbody>';
 }
 /* THE PRINTER'S OWN CHAT AND A LINK TO THE PDF (Ravi, 23 Nov: "web whatsapp par bhi on hona chahiye" → both). WhatsApp Web lets no page attach a
  * file, so on a computer: the PDF is put in ERP data's private 'board-reports' store (staff only) and a 30-day link to it goes in the message,
@@ -33843,6 +33863,7 @@ function brMail(i) {
 if ($('odTable') && $('odTable').addEventListener) $('odTable').addEventListener('click', e => {
   if (!brMay()) return;
   const md = e.target.closest && e.target.closest('[data-br-mode]'); if (md) { SHPB.brMode = md.getAttribute('data-br-mode'); renderShpBoard(); return; }
+  const by = e.target.closest && e.target.closest('[data-br-by]'); if (by) { SHPB.reportBy = by.getAttribute('data-br-by'); renderShpBoard(); return; }
   const ml = e.target.closest && e.target.closest('[data-br-mail]'); if (ml) { brMail(+ml.getAttribute('data-br-mail')); return; }
   const b = e.target.closest && e.target.closest('[data-br-pdf],[data-br-wa]'); if (!b) return;
   brAct(+(b.getAttribute('data-br-pdf') ?? b.getAttribute('data-br-wa')), b.hasAttribute('data-br-wa'));
