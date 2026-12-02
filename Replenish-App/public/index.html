@@ -32903,6 +32903,14 @@ function shpbItem(r) {
     + '<div style="line-height:1.25;min-width:180px;overflow-wrap:break-word"><div style="font-weight:600;font-size:12.5px">' + esc(r.articleSubtype || r.articleType || r.itemName || '—') + '</div>'
     + '<div class="muted" style="font-size:11px">' + esc(what) + ' · <span style="font-family:ui-monospace,monospace">' + esc(r.sku) + '</span></div></div></div></td>';
 }
+/** PRINTED FABRIC THE LINE NEEDS (Ravi, 2 Dec: metres per piece from the master data × the line's pieces): the same
+ *  figure the PPC plan raises (flowFabricFor). No metres known: a red "fabric not set", so the master gets filled. */
+function shpbFabric(r) {
+  const f = flowFabricFor(cutSkuOf(r.sku) || {}, +r.qty || 0);
+  if (!(f.perPc > 0)) return `<td style="${SHPB_PAD}text-align:left;white-space:nowrap" title="${esc(f.why || '')}"><span style="color:#b91c1c;font-size:11.5px;font-weight:600">fabric not set</span></td>`;
+  return `<td class="num" style="${SHPB_PAD}white-space:nowrap" title="${esc([f.name, 'from ' + f.how].filter(Boolean).join(' · '))}"><b>${nf(f.metres)} m</b>`
+    + `<div class="muted" style="font-size:10.5px">${nf(f.perPc)} m/pc</div></td>`;
+}
 /** THE LINE'S WHOLE WAY, as a strip: done (green), here now (orange), partly done (amber), still ahead (grey). */
 function shpbFlowSpans(r, s) {
   const qf = +r.qty || 0, q = qf - shpbStockOf(r), plan = shpbPlanOf(r), fl = shpbFlowOf(r);
@@ -32931,6 +32939,7 @@ function shpbRow(r) {
     + '<td style="' + SHPB_PAD + 'text-align:left;white-space:nowrap;line-height:1.25">' + shpbOrderLink(r) + '</td>'
     + shpbItem(r)
     + `<td class="num" style="${SHPB_PAD}"><b>${nf(r.qty)}</b></td>`
+    + shpbFabric(r)
     + `<td style="${SHPB_PAD}text-align:left;font-size:11.5px;white-space:nowrap;line-height:1.25">${prn ? '<b>' + esc(prn) + '</b>' : (shpbPlanOf(r) ? '<span class="muted">no printer</span>' : '<b style="color:#b91c1c">not planned</b>')}`
     + (!shpbMay('print') ? '' : `<div><button type="button" class="ghost" data-shpb-act="print" data-key="${esc(k)}" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="${shpbIsShp() ? 'The plan of this line: printer, fabric, accessories, dates — planned here, not in PPC' : 'The plan of this line — the same plan PPC raises; the line stays in PPC too'}">${shpbPlanOf(r) ? (prn ? 'Change' : 'Plan') : 'Plan'}</button></div>`) + '</td>'
     + shpbCell(s.prcA, s.prcW, s.prcD, 'prcv', 'Receive', k, tips.prcv)
@@ -33124,16 +33133,16 @@ function renderShpBoard() {
   const rows = ordNewest(list.slice().sort((a, b) => shpbDateOf(a).localeCompare(shpbDateOf(b)) || a.orderNo.localeCompare(b.orderNo) || a.sku.localeCompare(b.sku)));
   const th = (t, c) => `<th class="${c || ''}" style="${SHPB_PAD}${c === 'num' ? SHPB_STAGE_BG : ''}">${t}</th>`;
   const head = '<thead><tr><th class="frz" style="' + SHPB_PAD + 'text-align:left">Date</th><th style="' + SHPB_PAD + 'text-align:left">Order ID</th><th style="' + SHPB_PAD + 'text-align:left">Item</th>'
-    + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
+    + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th class="num" style="' + SHPB_PAD + '" title="Metres per piece from the master data × the pieces">Printed fabric</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
     + ['Printer receive', 'Cut', 'Issued', 'Received', 'QC passed'].concat(SHPB_FILLCOL ? ['Filler', 'Qty', 'Rec'] : [], ['Press']).map(h => th(h, 'num')).join('') + '<th style="' + SHPB_PAD + 'text-align:left">Status · ready by</th></tr></thead>';
   /* 100 AT A TIME (20 Nov, "order console bahut hang"): 300 rows were ~1.1 MB of table on every redraw. Show more adds 100. */
-  const cap = Math.max(SHPB_SHOW_STEP, SHPB.show || 0);
+  const cap = Math.max(SHPB_SHOW_STEP, SHPB.show || 0), cols = SHPB_FILLCOL ? 15 : 12;
   /* GROUP BY SKU: the SKU's lines one under another (the oldest SKU first), each SKU with a line of its own — total pieces, orders, the
    * pieces waiting at the bucket picked. Every line keeps its own buttons: work is still entered against an order. */
   let body;
   if (SHPB.group) {
     const g = new Map(); rows.forEach(r => { const k = obUC(r.sku); (g.get(k) || g.set(k, []).get(k)).push(r); });
-    const stg = SHPB_STAGES.find(x => x[0] === SHPB.stage), cols = SHPB_FILLCOL ? 14 : 11;
+    const stg = SHPB_STAGES.find(x => x[0] === SHPB.stage);
     const groups = [...g.values()].sort((a, b) => b.length - a.length || shpbDateOf(a[0]).localeCompare(shpbDateOf(b[0])));
     const flat = []; groups.forEach(ls => { flat.push({ head: ls }); ls.forEach(r => flat.push({ r })); });
     let n = 0; const out = [];
@@ -33149,7 +33158,7 @@ function renderShpBoard() {
     body = out.join('');
   } else body = rows.slice(0, cap).map(shpbRow).join('');
   $('odTable').innerHTML = head + '<tbody>' + body + '</tbody>'
-    + (rows.length > cap ? '<tfoot><tr><td colspan="' + (SHPB_FILLCOL ? 14 : 11) + '" class="muted" style="padding:10px;text-align:left">Showing the first ' + nf(cap) + ' of ' + nf(rows.length) + ' lines '
+    + (rows.length > cap ? '<tfoot><tr><td colspan="' + cols + '" class="muted" style="padding:10px;text-align:left">Showing the first ' + nf(cap) + ' of ' + nf(rows.length) + ' lines '
       + '<button type="button" class="ghost" data-shpb-more="1" style="margin:0 8px;padding:3px 12px">Show ' + nf(Math.min(SHPB_SHOW_STEP, rows.length - cap)) + ' more</button> or search / filter to narrow them. Export has all of them.</td></tr></tfoot>' : '');
 }
 
@@ -35830,24 +35839,27 @@ function flowRows() {
 const flowR2 = n => Math.round((+n || 0) * 100) / 100;
 const flowAddDays = (iso, n) => { const d = new Date((iso || dToday()) + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 
+/** The printed cloth `qty` pieces of this master row need: { name, perPc, metres, how }, plus `why` when no metres are known.
+ *  THE MASTER ROW first (Ravi, 10 Oct: "fetch the data correctly from the master data"), its fabric and its consumption.
+ *  Only where the master row leaves them blank: cloth per piece (widths, panels), then the recipe. The PPC plan and the
+ *  Order Console's Printed fabric column (Ravi, 2 Dec) both read it, so the two always show the same metres. */
+function flowFabricFor(m, qty) {
+  const mFab = String(m.fabric || '').trim(), mCons = +m.consumption || 0;
+  if (mFab && mCons > 0) return { name: mFab, perPc: flowR2(mCons), metres: flowR2(mCons * qty), how: 'master data' };
+  let cons = null;
+  try { cons = ptConsPlan(m); } catch (e) { cons = null; /* no widths loaded: the recipe is asked next */ }
+  if (cons && cons.metres > 0) return { name: mFab || cons.fabric || '', perPc: flowR2(cons.metres), metres: flowR2(cons.metres * qty), how: 'cloth per piece (no consumption on the master row)' };
+  const per = +(recipeValue(m, 'consumption') || 0), name = recipeValue(m, 'fabric') || m.fabric || '';
+  const fabric = { name, perPc: flowR2(per), metres: flowR2(per * qty), how: per ? 'recipe consumption' : '' };
+  return per ? fabric : { ...fabric, why: 'no cloth per piece or consumption for this SKU' + (cons && cons.why ? ' (' + cons.why + ')' : '') };
+}
+
 /** The plan the app would raise for this line, from the recipe and the rules. Nothing invented: what is not known is
  *  left blank and named in `gaps`. */
 function flowSuggest(r) {
   const m = cutSkuOf(r.sku) || {}, qty = +r.qty || 0, gaps = [];
-  /* Fabric: THE MASTER ROW first (Ravi, 10 Oct: "fetch the data correctly from the master data") — its fabric and its
-   * consumption. Only where the master row leaves them blank: cloth per piece (widths, panels), then the recipe. */
-  let fabric = { name: '', perPc: 0, metres: 0, how: '' };
-  let cons = null;
-  const mFab = String(m.fabric || '').trim(), mCons = +m.consumption || 0;
-  if (mFab && mCons > 0) fabric = { name: mFab, perPc: flowR2(mCons), metres: flowR2(mCons * qty), how: 'master data' };
-  else { try { cons = ptConsPlan(m); } catch (e) { cons = null; } }
-  if (fabric.how) { /* from the master row */ }
-  else if (cons && cons.metres > 0) fabric = { name: mFab || cons.fabric || '', perPc: flowR2(cons.metres), metres: flowR2(cons.metres * qty), how: 'cloth per piece (no consumption on the master row)' };
-  else {
-    const per = +(recipeValue(m, 'consumption') || 0), name = recipeValue(m, 'fabric') || m.fabric || '';
-    fabric = { name, perPc: flowR2(per), metres: flowR2(per * qty), how: per ? 'recipe consumption' : '' };
-    if (!per) gaps.push('no cloth per piece or consumption for this SKU' + (cons && cons.why ? ' (' + cons.why + ')' : ''));
-  }
+  const { why, ...fabric } = flowFabricFor(m, qty);
+  if (why) gaps.push(why);
   /* Accessories that come off the accessories shelf (zippers, by code) — and other materials, which do not. */
   const acc = [], extra = [];
   (bdMaterialsFor(r.sku, qty) || []).forEach(x => {
