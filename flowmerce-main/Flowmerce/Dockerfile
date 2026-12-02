@@ -11,6 +11,10 @@ COPY frontend/ ./
 # The /api forwarding target is fixed at build time: the API listens inside the container on 18787.
 # FLOWMERCE_HOSTED=1 at build time keeps the local-only /login -> Home redirect out of this build.
 ENV FLOWMERCE_API_ORIGIN=http://127.0.0.1:18787 NEXT_TELEMETRY_DISABLED=1 FLOWMERCE_HOSTED=1
+# The sub-path the app is served under, fixed at build time. Empty (the default) = served at the root of its own address,
+# exactly as on Render and App Platform. The shared Droplet builds it with --build-arg NEXT_PUBLIC_BASE_PATH=/flowmerce.
+ARG NEXT_PUBLIC_BASE_PATH=""
+ENV NEXT_PUBLIC_BASE_PATH=${NEXT_PUBLIC_BASE_PATH}
 RUN npm run build && npm prune --omit=dev
 
 # ---- 2. Runtime ----

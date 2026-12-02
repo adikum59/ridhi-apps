@@ -18,6 +18,7 @@ import {
   HOSTED_COOKIE, LONG_SESSION_SECONDS, SESSION_COOKIE, SHORT_SESSION_SECONDS, createToken, same, verifyToken,
 } from './lib/session.mjs';
 import { clientAddress } from './lib/clientIp.mjs';
+import { BASE } from './lib/base.js';
 
 export const config = {
   matcher: ['/((?!_next/static|_next/image|favicon.svg|brand/).*)'],
@@ -57,12 +58,17 @@ function isHttps(request) {
 }
 
 /** Next.js needs an absolute address. The Host header is the address the browser used (also behind Render's
- *  proxy, with X-Forwarded-Proto https); request.url is not (it shows the bind address, e.g. 0.0.0.0). */
+ *  proxy, with X-Forwarded-Proto https); request.url is not (it shows the bind address, e.g. 0.0.0.0).
+ *  `path` is the app's own path ("/login"); the base path (e.g. "/flowmerce") is added here, because request.nextUrl
+ *  and the paths this gate works with never include it. */
 function redirectTo(request, path, status = 303) {
   const proto = request.headers.get('x-forwarded-proto') || request.nextUrl.protocol.replace(':', '');
   const host = request.headers.get('host') || request.nextUrl.host;
-  return NextResponse.redirect(new URL(path, `${proto}://${host}`), status);
+  return NextResponse.redirect(new URL(BASE + path, `${proto}://${host}`), status);
 }
+
+/** The cookies belong to this app's own path only, so on a shared address they are never sent to anything else. */
+const COOKIE_PATH = BASE || '/';
 
 function noStore(response) {
   response.headers.set('Cache-Control', 'no-store');
@@ -88,7 +94,7 @@ async function handleLogin(request, user, password) {
   const remember = form.get('remember') === 'on';
   const seconds = remember ? LONG_SESSION_SECONDS : SHORT_SESSION_SECONDS;
   const response = redirectTo(request, next);
-  const common = { path: '/', sameSite: 'lax', secure: isHttps(request), ...(remember ? { maxAge: seconds } : {}) };
+  const common = { path: COOKIE_PATH, sameSite: 'lax', secure: isHttps(request), ...(remember ? { maxAge: seconds } : {}) };
   response.cookies.set(SESSION_COOKIE, await createToken(user, password, seconds), { ...common, httpOnly: true });
   response.cookies.set(HOSTED_COOKIE, user, { ...common, httpOnly: false });
   return noStore(response);
@@ -112,8 +118,8 @@ export async function middleware(request) {
   if (pathname === '/auth/login' && request.method === 'POST') return handleLogin(request, user, password);
   if (pathname === '/auth/logout') {
     const response = redirectTo(request, '/login?signed_out=1');
-    response.cookies.delete(SESSION_COOKIE);
-    response.cookies.delete(HOSTED_COOKIE);
+    response.cookies.delete({ name: SESSION_COOKIE, path: COOKIE_PATH });
+    response.cookies.delete({ name: HOSTED_COOKIE, path: COOKIE_PATH });
     return noStore(response);
   }
 
