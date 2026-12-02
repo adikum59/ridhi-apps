@@ -1,0 +1,79 @@
+# FLOWMERCE ON THE DIGITALOCEAN DROPLET, at https://erp.ridhiblockprint.info/flowmerce (same IP as R-one and RidhiHR360).
+# Source: flowmerce-main/Flowmerce/. Server files: flowmerce-main/droplet/ (README.md has the order of work).
+#
+# STARTED BY HAND ONLY (Run workflow on main). It does not watch any folder and never runs by itself, so a push to flowmerce-main/
+# deploys nothing. The Render and App Platform copies are not touched by it.
+#   1. build   builds the image with NEXT_PUBLIC_BASE_PATH=/flowmerce and stores it privately at ghcr.io/ravikumar7357/flowmerce,
+#              tagged with this commit. Nothing is sent to the Droplet.
+#   2. deploy  waits for a person to approve in the flowmerce-production environment, then makes the Droplet switch to that image
+#              (it goes back by itself if the app isn't healthy in time).
+#
+# What the deploy needs (GitHub -> Settings -> Environments -> flowmerce-production, with a required reviewer, branch main only):
+#   DEPLOY_HOST         the Droplet's address
+#   DEPLOY_SSH_KEY      the private flowmerce_deploy key. It can only run /opt/flowmerce/deploy-flowmerce.sh <tag> as user deploy-flowmerce
+#   DEPLOY_KNOWN_HOSTS  the Droplet's ssh host key line, so the deploy can't be sent to a stranger
+# Without them the image is still built and nothing is deployed. The app's own keys (Shopify, Google, Supabase, ...) never pass
+# through GitHub: they live in /opt/flowmerce/.env on the Droplet. The image holds no secrets (Flowmerce/.dockerignore).
+name: Flowmerce on the Droplet — build, deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: flowmerce-droplet
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/ravikumar7357/flowmerce
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sign in to GitHub's image store
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and store the image (tagged with this commit, built to live under /flowmerce)
+        uses: docker/build-push-action@v6
+        with:
+          context: flowmerce-main/Flowmerce
+          push: true
+          build-args: |
+            NEXT_PUBLIC_BASE_PATH=/flowmerce
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: flowmerce-production
+    env:
+      HAS_KEYS: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_KNOWN_HOSTS != '' }}
+    steps:
+      - name: No deploy keys
+        if: env.HAS_KEYS != 'true'
+        run: echo "::warning::DEPLOY_HOST, DEPLOY_SSH_KEY or DEPLOY_KNOWN_HOSTS is missing in flowmerce-production — the image was built, nothing was deployed."
+      - name: Switch the Droplet to this image (it goes back by itself if the app isn't healthy)
+        if: env.HAS_KEYS == 'true'
+        shell: bash
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/flowmerce_deploy && chmod 600 ~/.ssh/flowmerce_deploy
+          printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -i ~/.ssh/flowmerce_deploy deploy-flowmerce@"$HOST" "${{ github.sha }}"
+          rm -f ~/.ssh/flowmerce_deploy
