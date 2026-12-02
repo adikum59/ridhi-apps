@@ -134,7 +134,7 @@ const ST_MANUAL_ONLY = (() => { try { return localStorage.getItem('storeAuto') !
  *        (no printing) is cut from RFD, not from here.
  * Built, never stored. Pieces received on a challan go to Raw cutting in store (the flow), not here. */
 /* FROM 1 DEC 2026 (Ravi, 1 Dec, after the full clean-up: "printed fabric me bhi entry pending h … aaj se shuru"): the store's flow count starts
-   * again from the clean-up; what moved before it is left out (it stays in the data: challans, plans, cutting). It was 2026-10-16T08:15:00Z. */
+   * again from the clean-up; what moved before it is left out (it stays in the data: challans, plans, cutting). It was 2026-10-16T08:15:00Z. */
 const ST_AUTO_FROM = '2026-12-01T14:45:00Z';
 /* THE ACCEPTANCE RULE — the only method (Ravi, 30 Nov: "old method ko off hi kardo, only yahi method rakho"; "fabric accept karte hi printed fabric me move hoga").
  *   A printer's receipt dated ON OR AFTER the cutover day makes no IN by itself: it waits on the Acceptance tab, and only the ACCEPTED metres / pieces count
@@ -655,7 +655,7 @@ function renderStoreHand() {
       <div class="metric"><div class="v"${sum(met, 'qty') < 0 ? ' style="color:var(--bad)"' : ''}>${nf(sum(met, 'qty'))}</div><div class="l">Printed cloth in store (m)</div><div class="l muted">${nf(met.length)} fabric &amp; colour</div></div>
       <div class="metric"><div class="v"${sum(pcs, 'qty') < 0 ? ' style="color:var(--bad)"' : ''}>${nf(sum(pcs, 'qty'))}</div><div class="l">Printed pieces in store</div><div class="l muted">${nf(pcs.length)} SKU(s)</div></div>
       <div class="metric"><div class="v"${back ? ' style="color:#b45309"' : ''}>${back || '—'}</div><div class="l">Returned to printers</div></div>
-      <div class="metric" title="Printed cloth on the shelf that no open order needs: no open order line is for a SKU whose master row uses that fabric and colour."><div class="v"${noOrd && noOrd.n ? ' style="color:#b45309"' : ''}>${noOrd ? nf(noOrd.metres) + ' m' : '…'}</div><div class="l">Cloth with no open order</div><div class="l muted">${noOrd ? nf(noOrd.n) + ' fabric &amp; colour' : 'order book not read yet'}</div></div>
+      <div class="metric" data-st-pick="noord" style="cursor:pointer" title="Printed cloth on the shelf that no open order needs: no open order line is for a SKU whose master row uses that fabric and colour. Click to show only these."><div class="v"${noOrd && noOrd.n ? ' style="color:#b45309"' : ''}>${noOrd ? nf(noOrd.metres) + ' m' : '…'}</div><div class="l">Cloth with no open order</div><div class="l muted">${noOrd ? nf(noOrd.n) + ' fabric &amp; colour' : 'order book not read yet'}</div></div>
       <div class="metric"><div class="v">${nf(moves.length)}</div><div class="l">Entries</div></div>
     </div>
     <div class="seg" style="margin-top:10px;flex-wrap:wrap" role="group" aria-label="Show which items">${ST_PICKS.map(p =>
