@@ -119,7 +119,7 @@ select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
  [style*="grid-template-columns:110px 1fr 130px"]{grid-template-columns:78px 1fr 88px!important}
  .mr{grid-template-columns:36px 1fr 66px 50px;gap:7px;font-size:12px}.take .card{flex-direction:column}
  .tabintro{font-size:12.5px}.heat{gap:3px}.heat div{height:16px}}
-@media(max-width:380px){.kc svg.sp{display:none}.mr{grid-template-columns:32px 1fr 60px}.mr .mp{display:none}}
+@media(max-width:380px){.kc svg.sp{display:none}.mr{grid-template-columns:30px 1fr 54px 44px;gap:5px}.mr .mp{font-size:10px;padding:2px 4px}}
 @media(max-width:1400px) and (min-width:641px){.kc svg.sp{width:54px}.kc{gap:11px;padding:14px}.kc .ri{width:42px;height:42px}}
 /* breakdown tiles: sales on one line, orders under it — never cut off */
 .strip{grid-auto-columns:minmax(108px,1fr)}.st .c{white-space:normal;line-height:1.35}
@@ -139,6 +139,36 @@ select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
 .embed .fresh{display:block;margin:0 0 0 auto;padding:5px 10px;white-space:nowrap;flex:none;font-size:11px}.embed .fresh br{display:none}
 .embed .main{padding:16px 18px 18px}.embed .hi h1{font-size:22px}
 @media(max-width:640px){.embed .fresh{display:none}.embed .main{padding:10px 8px}}
+/* ===== responsive v3 (Umesh, 2 Dec: "make the phone and laptop fabulous") =====
+   No sideways scrolling anywhere: the menu is an icon grid on a phone, the breakdown tiles a grid, scrollbars hidden. */
+.strip{scrollbar-width:none;scroll-snap-type:x proximity}.strip::-webkit-scrollbar{display:none}.st{scroll-snap-align:start}
+.side{scrollbar-width:none}
+/* wide screens: keep lines readable, centre the page */
+@media(min-width:1700px){.main{max-width:1640px;margin:0 auto;width:100%}}
+/* laptop: a calmer header row */
+@media(min-width:901px){.perbar{gap:10px}#perNote{flex-basis:100%;margin-top:-4px}}
+@media(max-width:640px){
+ /* menu: channel on its own line, the 7 sections as an icon grid (4 + 3), nothing hidden off-screen */
+ .side,.embed .side{position:static;flex-wrap:wrap;overflow:visible;gap:8px;padding:10px}
+ .brandbox,.embed .brandbox{width:100%}.brandbox select{width:100%;padding:8px 10px;font-size:13px}
+ .nav,.embed .nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;width:100%}
+ .nav button,.embed .nav button{flex-direction:column;justify-content:center;gap:3px;padding:8px 2px;font-size:11px;text-align:center;border-radius:10px;width:100%}
+ .nav button svg{width:19px;height:19px}
+ .logo{display:none}
+ /* header */
+ .hi{margin-bottom:10px}.hi h1,.embed .hi h1{font-size:19px;line-height:1.25}.hi .s{font-size:11.5px}
+ /* breakdown tiles: a grid, every tile visible, sales only (orders on hover / tap of the period) */
+ .strip{grid-auto-flow:row;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:6px}
+ .st{padding:7px 7px 6px;border-radius:10px;min-width:0}.st .a{font-size:9.5px;letter-spacing:.02em}.st .b{font-size:14px!important;line-height:1.15}
+ .st .c{font-size:11px}.st .co{display:none}.st .u{margin-top:5px}.sth{margin-bottom:6px}.sth b{font-size:13px}
+ .stripw{margin-bottom:12px}
+ /* cards breathe less, titles and dropdowns on one line */
+ .card .hd{flex-wrap:nowrap}.card .hd>div{min-width:0}.card h2{font-size:14px}.card .s{font-size:11.5px}
+ select.cb{padding:4px 20px 4px 8px;font-size:11.5px;background-position:right 6px center}
+ .grid{gap:10px}#tiles{margin-bottom:12px!important}
+ .take{gap:10px;margin-top:10px}.take ul{font-size:12.5px;line-height:1.6}
+}
+@media(max-width:380px){.st .b{font-size:13px!important}.nav button,.embed .nav button{font-size:10.5px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 
 /* ===== soft-colour layer (make-soft.js) ===== */
@@ -193,6 +223,7 @@ select.cb{border-color:var(--line);background-color:#faf9f6}select.cb.own{backgr
 .embed .side{background:#fbfaf7;border-right:0;border-bottom:1px solid var(--line);border-radius:16px 16px 0 0}
 .embed .brandbox,.embed .fresh{background:#fff;border:1px solid var(--line)}.embed .brandbox select{border:0}
 .embed .hi h1{font-size:25px}
+@media(max-width:640px){.hi h1,.embed .hi h1{font-size:21px}.st .b{font-size:14px}.side,.embed .side{border-radius:14px;border:1px solid var(--line)}.brandbox{border:0;background:none}.brandbox select{border:1px solid var(--line);border-radius:10px;background:#fff}}
 </style></head><body>
 <div class="lay">
 <aside class="side">
@@ -307,9 +338,11 @@ function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stri
  const R=rangeOf(T);
  $('strip').innerHTML=S.tiles.map((t,i)=>{const fut=t.a>T,e=t.e>T?T:t.e;if(fut)return`<button class="st fut" style="--i:${i}" disabled><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c">not yet</div><div class="u"></div></button>`;
   const v=sum(t.a,e),l=lySum(t.a,e),g=l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
-  return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c">${m(v.s)} · ${nn(v.o)} orders</div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
+  return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c"><span class="cs">${m(v.s)}</span><span class="co"> · ${nn(v.o)} orders</span></div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
  requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
- const on=$('strip').querySelector('.st.on');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'});
+ // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
+ { const n=S.tiles.length;$('strip').style.setProperty('--cols',n<=4?n:n<=6?3:n<=12?4:5) }
+ const on=$('strip').querySelector('.st.on');if(on&&getComputedStyle($('strip')).gridAutoFlow.startsWith('column'))on.scrollIntoView({block:'nearest',inline:'nearest'});
  $('strip').querySelectorAll('.st[data-a]').forEach(b=>b.onclick=()=>{if(PER!='custom')STRIP_FROM=PER;PER='custom';CUSTOM={a:b.dataset.a,e:b.dataset.e,label:b.dataset.l};
   $('per').querySelectorAll('button').forEach(x=>x.classList.remove('on'));draw()})}
 // Amazon's US shopping events (the same list as the live page). [first day, last day], Pacific dates.
