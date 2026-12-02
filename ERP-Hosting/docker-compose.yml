@@ -1,0 +1,27 @@
+# The ERP pages (the frontend) on the Droplet: ONE small web server that only hands out files.
+# No "ports:" line: it is reached only through the shared front door ("edge" network), never directly.
+# Lives at /opt/erp-site/docker-compose.yml next to site.conf, releases/ and current (a link to the live release).
+name: erpsite
+
+services:
+  site:
+    image: nginx:1.27-alpine
+    container_name: erp-site
+    restart: unless-stopped
+    volumes:
+      # The whole folder, read-only. "current" is a relative link to releases/<commit>, so a new release goes live by
+      # moving that one link, and going back is moving it back. Nothing is copied or restarted.
+      - /opt/erp-site:/srv:ro
+      - /opt/erp-site/site.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [edge]
+    mem_limit: 32m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  edge:
+    external: true

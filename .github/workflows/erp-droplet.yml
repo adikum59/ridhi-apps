@@ -1,0 +1,100 @@
+# THE ERP PAGES ON THE DIGITALOCEAN DROPLET (beside Firebase Hosting, not instead of it).
+# Frontend = Replenish-App/ (kept under that name), backend = Backend/. Both are served from one address,
+# https://erp.ridhiblockprint.info/ (the pages) and /backend/ (the backend). See ERP-Hosting/README.md.
+#
+# STARTED BY HAND ONLY (Run workflow on main), so it never runs by itself and never touches the live Firebase release.
+# It runs the same tests as replenish-hosting.yml, builds dist/ the same way, and then, after a person approves in the
+# erp-production environment, sends the built site to the Droplet. The Firebase release (1:17 pm / 6:47 pm) is unchanged.
+#
+# What the deploy needs (GitHub -> Settings -> Environments -> erp-production, with a required reviewer, branch main only):
+#   DEPLOY_HOST         the Droplet's address
+#   DEPLOY_SSH_KEY      the private erp_deploy key. It can only run /opt/erp-site/deploy-erp.sh <commit> as user deploy-erp
+#   DEPLOY_KNOWN_HOSTS  the Droplet's ssh host key line, so the deploy can't be sent to a stranger
+# Without them the tests and the build still run and nothing is deployed.
+name: ERP on the Droplet — test, build, deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: erp-droplet
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Replenish-App
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Replenish-App/package-lock.json
+      - name: Install
+        run: npm ci
+      # shop-test opens the Excel the app writes with a real spreadsheet library (openpyxl)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install openpyxl
+        run: python3 -m pip install --quiet openpyxl
+      - name: The page is what src/ makes
+        run: node tests/assemble.js --check
+      - name: Tests (the same list as replenish-hosting.yml)
+        run: |
+          set -e
+          for t in flow shop pack-scan pack-verify pack-core barcode-read barcode-wasm appv b2b-pictures repl-master replsnap; do
+            if node "tests/$t-test.js" > "/tmp/$t.log" 2>&1; then echo "$t: $(tail -1 /tmp/$t.log)"
+            else echo "::error::$t-test failed"; grep -E "FAIL|Error" "/tmp/$t.log" | head -40; tail -5 "/tmp/$t.log"; exit 1; fi
+          done
+      - name: Build the deployed copy (dist/)
+        run: node tests/build-dist.js
+      - name: The build looks like the ERP
+        run: |
+          test -s dist/index.html
+          grep -qi '<html' dist/index.html
+          test "$(stat -c %s dist/index.html)" -ge 50000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: erp-site
+          path: Replenish-App/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: erp-production
+    env:
+      HAS_KEYS: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_KNOWN_HOSTS != '' }}
+    steps:
+      - name: No deploy keys
+        if: env.HAS_KEYS != 'true'
+        run: echo "::warning::DEPLOY_HOST, DEPLOY_SSH_KEY or DEPLOY_KNOWN_HOSTS is missing in erp-production — tests and build passed, nothing was deployed."
+      - uses: actions/download-artifact@v4
+        if: env.HAS_KEYS == 'true'
+        with:
+          name: erp-site
+          path: site
+      - name: Send the site to the Droplet (it goes live there, or goes back by itself if the page doesn't come back)
+        if: env.HAS_KEYS == 'true'
+        shell: bash
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/erp_deploy && chmod 600 ~/.ssh/erp_deploy
+          printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts
+          tar czf - -C site . | ssh -o BatchMode=yes -i ~/.ssh/erp_deploy deploy-erp@"$HOST" "${{ github.sha }}"
+          rm -f ~/.ssh/erp_deploy
