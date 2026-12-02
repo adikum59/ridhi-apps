@@ -14838,7 +14838,8 @@ function packFbaOptions() {
   }).join("");
 }
 /** The packing list of an FBA list, holding the list's SKUs and pieces as they are now: { p } or { err }.
- * head: { title, invoice, handoverTo }, used when it is made. */
+ * head: { title, invoice, handoverTo }. The title is used when it is made; an invoice or handover given (not undefined) is
+ * also put on one already made, so a packer who opens it again can still fill them (Ravi, 2 Dec). */
 async function packFbaSession(listId, head) {
   const blocked = packFbaBlocked();
   if (blocked) return { err: blocked };
@@ -14850,8 +14851,9 @@ async function packFbaSession(listId, head) {
     if (had.exists()) {
       const saved = Object.assign({ id }, had.data());
       const scan = Object.assign({}, saved.scan, { plan: lines, packed: packFbaPackedOf(saved, listId) });
-      const p = Object.assign({}, saved, { account: open.account, scan });
-      PK = [p].concat(PK.filter((x) => x.id !== id));
+      const p = packFbaWithHead(Object.assign({}, saved, { account: open.account, scan }), head);
+      if (packFbaHeadChanged(saved, p)) await savePkOne(p);
+      else PK = [p].concat(PK.filter((x) => x.id !== id));
       return { p };
     }
     const p = {
@@ -14872,6 +14874,34 @@ async function packFbaSession(listId, head) {
     return { p };
   } catch (e) {
     return { err: "Could not open the packing list of this FBA list: " + (e.message || e) + " — try again." };
+  }
+}
+/** A copy of the packing list with the invoice and handover typed at Start; a box not offered (undefined) leaves it as saved. */
+function packFbaWithHead(p, head) {
+  const out = Object.assign({}, p, { scan: Object.assign({}, p.scan) });
+  if (head.invoice !== undefined) out.invoice = String(head.invoice).trim();
+  if (head.handoverTo !== undefined) out.scan.handoverTo = String(head.handoverTo).trim();
+  return out;
+}
+const packFbaHeadChanged = (saved, p) => (saved.invoice || "") !== (p.invoice || "")
+  || ((saved.scan || {}).handoverTo || "") !== (p.scan.handoverTo || "");
+/** The packing list of an FBA list follows its shipment: Completed ("done") when the list ships, In progress again when the
+ * shipment is undone (Ravi, 2 Dec: shipped lists stayed In progress). The shipment is saved by then, so a failure is said,
+ * never thrown, with a console line: '' or the sentence to show. */
+async function packFbaMarkStatus(listId, status) {
+  const id = packFbaIdOf(listId);
+  try {
+    const had = await getDoc(doc(db, "packlist", id));
+    if (!had.exists()) {
+      console.warn("Packing list: FBA list " + listId + " has no packing list to mark " + PK_STATUS[status] + ".");
+      return "";
+    }
+    const p = Object.assign({ id }, had.data());
+    if (p.status !== status) await savePkOne(Object.assign(p, { status }));
+    return "";
+  } catch (e) {
+    console.warn("Packing list: " + id + " was not marked " + PK_STATUS[status] + ":", e.message || e);
+    return `The packing list was not marked ${PK_STATUS[status]} (${e.message || e}) — change its Status on the Packing List tab.`;
   }
 }
 /** The pieces in the boxes, per SKU. */
@@ -75289,7 +75319,8 @@ async function fblWriteUndo(id, done, ids) {
  *
  * WHEN SOMETHING GOES WRONG:
  *   loud, to the user — a form that cannot read the stock or the lists does not open and says why; a refused save stays on
- *   the form with the reason; a refusal from a button shows on the screen's message line.
+ *   the form with the reason; a refusal from a button shows on the screen's message line. A ship or undo that went
+ *   through but whose packing list could not be marked Completed / In progress says so after "Shipped." / "Undone.".
  *   There is no quiet fallback here. */
 const FBLV_RECENT_DAYS = 30;   // a shipped list is shown, with Undo ship, for this long
 const FBLV_LANE_NAMES = { air: 'Air', sea: 'Sea', awd: 'AWD' };
@@ -75547,7 +75578,14 @@ async function fblvShipSave(id, lines) {
   const packed = {};
   lines.forEach(l => { packed[l.sku] = l.packed; });
   const said = await fblShip(id, { shipment: $('fblvShipment').value, date: $('fblvDate').value, packed });
-  return fblvAfter(said, 'Shipped.', 'FBA list shipped.');
+  return fblvAfter(await fblvPackingFollows(said, 'Shipped.', id, 'done'), 'Shipped.', 'FBA list shipped.');
+}
+/** After a ship or an undo went through, the list's packing list follows it: Completed, or In progress again (pack-core.js).
+ *  What could not be marked is added to what is said, after doneStart, so the form still closes; a refusal passes as it was. */
+async function fblvPackingFollows(said, doneStart, id, status) {
+  if (said && !said.startsWith(doneStart)) return said;
+  const notMarked = await packFbaMarkStatus(id, status);
+  return notMarked ? (said || doneStart) + ' ' + notMarked : said;
 }
 
 /** Ask before cancelling or undoing. ask: { title, note, run }. */
@@ -75561,7 +75599,8 @@ const fblvCancelAsk = id => fblvConfirm(id, { title: 'Cancel this FBA list',
   run: async () => fblvAfter(await fblCancel(id), 'Cancelled.', 'FBA list cancelled.') });
 const fblvUndoAsk = id => fblvConfirm(id, { title: 'Undo ship', gone: FBL_RECORD_GONE,
   note: 'The whole shipment is taken back: its movements are deleted and the list is packed again, with the pieces that were shipped.',
-  run: async () => fblvAfter(await fblUndoShip(id), 'Undone.', 'Shipment undone — the list is packed again.') });
+  run: async () => fblvAfter(await fblvPackingFollows(await fblUndoShip(id), 'Undone.', id, 'progress'), 'Undone.',
+    'Shipment undone — the list is packed again.') });
 
 const FBLV_ACTIONS = { pack: fblvPack, ship: fblvShipOpen, cancel: fblvCancelAsk, undo: fblvUndoAsk };
 if ($('fbaLists')) $('fbaLists').onclick = e => {
@@ -76118,6 +76157,7 @@ if (typeof MutationObserver === 'function' && $('fgAlerts') && $('fgAlerts').nod
  * last change and on every box close. The same code within 1 s is ignored. Focus returns to the scan box after a click.
  * FBA LISTS (28 Nov, switch fbaList): a session is the packing list of one FBA list (pack-core.js), opened here or from
  * FBA Dispatch (pkvOpenFbaList) by the FBA Dispatch tab, and Finish saves what is packed on that list. No stock leaves.
+ * Either way in, the invoice and handover are typed before Start, also on a list packed before; Start locks them.
  * A piece of such a session is taken out of any box with its −1, so that fewer can be shipped.
  * Camera: the phone's own reader where it reads code_128, else ZXing from this site (the Scan to pack loader). */
 
@@ -76148,13 +76188,27 @@ async function pkvOpen() {
   $('fgMsg').textContent = '';
   pkvDialog();
 }
-/** FBA Dispatch's way in: the board on one FBA list, carrying on where its packing stopped. Problems show in the dialog. */
+/** FBA Dispatch's way in: the board on one FBA list, with its invoice and handover still open to fill; Start opens the
+ *  packing, carrying on where it stopped (Ravi, 2 Dec: the boxes were locked before anyone could type). Problems show in
+ *  the dialog. */
 async function pkvOpenFbaList(listId) {
-  const why = packFbaBlocked() || await pkvReady();
-  const got = why ? { err: why } : await packFbaSession(listId, {});
+  const why = packFbaBlocked() || await pkvReady() || pkvListWhy(listId);
   pkvDialog();
-  if (got.err) { $('pkvMsg').textContent = got.err; return; }
-  pkvResume(got.p);
+  if (why) { $('pkvMsg').textContent = why; return; }
+  pkvChooseList(listId);
+}
+const pkvListWhy = listId => (packFbaPackable(fblLists()[listId]) ? '' : 'This FBA list is no longer open for packing — press Refresh.');
+/** An FBA list chosen, not yet started: its invoice and handover as saved, ready to fill before Start. */
+function pkvChooseList(listId) {
+  $('pkvList').value = listId;
+  pkvFillHead(listId);
+  $('pkvMsg').textContent = 'Type the invoice number and who it is handed over to, if you have them, then press Start.';
+  $('pkvInv').focus();
+}
+function pkvFillHead(listId) {
+  const p = (PK || []).find(x => x.id === packFbaIdOf(listId)) || {};
+  $('pkvInv').value = p.invoice || '';
+  $('pkvHand').value = (p.scan && p.scan.handoverTo) || '';
 }
 function pkvDialog() {
   const open = pkvOpenLists(), fromFba = packFbaOn();
@@ -76196,14 +76250,15 @@ function pkvDialog() {
       <div id="pkvMsg" class="muted" style="margin-top:8px"></div>`,
   });
   $('pkvStart').onclick = () => pkvStart().catch(e => { $('pkvMsg').textContent = 'Could not start: ' + (e.message || e); });
-  if (!fromFba) $('pkvPlanBtn').onclick = pkvPlanAsk;
+  if (fromFba) $('pkvList').onchange = () => pkvFillHead($('pkvList').value);
+  else $('pkvPlanBtn').onclick = pkvPlanAsk;
   const r = $('pkvResume'); if (r) r.onchange = () => { const s = open.find(x => x.id === r.value); if (s) pkvPick(s); };
 }
-/** An open session picked in the dialog; one of an FBA list is read afresh with its list. */
+/** An open session picked in the dialog; one of an FBA list is chosen like the list itself, and Start opens it afresh. */
 function pkvPick(s) {
   const listId = packFbaOn() && s.scan.fbaListId;
   if (!listId) return pkvResume(s);
-  pkvStartList(listId).catch(e => { $('pkvMsg').textContent = 'Could not open: ' + (e.message || e); });
+  pkvChooseList(listId);
 }
 async function pkvStartList(listId) {
   if (!listId) { $('pkvMsg').textContent = 'Choose an FBA list.'; return; }
