@@ -4,6 +4,7 @@
  * suggests tags and a person confirms or corrects them (a manual edit is never changed by Claude again). */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, qs, useApi } from '../lib/api';
+import { withBase } from '../lib/base';
 import { fmtInt } from '../lib/format';
 import { fmtMoney } from '../lib/shipping';
 import { Button, Card, Empty, ErrorState, Field, LoadingBlock, Pill, Tabs } from './ui';
@@ -162,10 +163,10 @@ export function WhatWinsSection({ brand, range }) {
     const shownGroups = allGroups ? groups : groups.slice(0, TOP_GROUPS);
     return (<>
       <div className="stat-row mb-16">
-        {['winner', 'average', 'loser', 'insufficient_data'].map((v) => (<a key={v} href={`/creative${qs({ tab: 'tags', store: brand, verdict: v })}`} className="stat">
+        {['winner', 'average', 'loser', 'insufficient_data'].map((v) => (<a key={v} href={withBase(`/creative${qs({ tab: 'tags', store: brand, verdict: v })}`)} className="stat">
             <div className="v">{fmtInt(d.verdicts[v])}</div><div className="l"><VerdictPill verdict={v}/></div>
           </a>))}
-        <a href={`/creative${qs({ tab: 'tags', store: brand, review: 1 })}`} className="stat"><div className="v">{fmtInt(d.untagged)}</div><div className="l">Ads without tags</div></a>
+        <a href={withBase(`/creative${qs({ tab: 'tags', store: brand, review: 1 })}`)} className="stat"><div className="v">{fmtInt(d.untagged)}</div><div className="l">Ads without tags</div></a>
       </div>
       <div className="grid cols-2 mb-16">
         <AdList title="Top winners" sub={`ROAS at or above ${roas(d.rule.target_roas)} with enough spend`} ads={d.topWinners} m={m} empty="No ad has reached the target ROAS with enough spend yet."/>

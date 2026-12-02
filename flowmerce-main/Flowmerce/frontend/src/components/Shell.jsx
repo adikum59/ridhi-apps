@@ -8,6 +8,7 @@ import { Logo } from './Logo';
 import { Button, Menu, BrandTag } from './ui';
 import { Dialog, Drawer } from './overlays';
 import { api, useApi, qs } from '../lib/api';
+import { withBase } from '../lib/base';
 import { useApp, presetRange } from '../lib/app';
 import { fmtDate, timeAgo } from '../lib/format';
 import { DemoBanner } from './DemoBanner';
@@ -337,7 +338,7 @@ function LocalOperatorBadge() {
           </span>
           <Icon name="chevronDown" size="sm"/>
         </button>)}>
-          {() => (<a className="menu-item" href="/auth/logout"><Icon name="logout"/>Sign out</a>)}
+          {() => (<a className="menu-item" href={withBase('/auth/logout')}><Icon name="logout"/>Sign out</a>)}
         </Menu>);
     }
     return (<div className="user-chip" role="status" style={{ cursor: 'default', background: 'none' }} title={`Local operator mode: no sign-in, this computer only. Actions are recorded as ${me.user.name} (${me.user.email}).`}>
