@@ -277,6 +277,14 @@ function shpbItem(r) {
     + '<div style="line-height:1.25;min-width:180px;overflow-wrap:break-word"><div style="font-weight:600;font-size:12.5px">' + esc(r.articleSubtype || r.articleType || r.itemName || '—') + '</div>'
     + '<div class="muted" style="font-size:11px">' + esc(what) + ' · <span style="font-family:ui-monospace,monospace">' + esc(r.sku) + '</span></div></div></div></td>';
 }
+/** PRINTED FABRIC THE LINE NEEDS (Ravi, 2 Dec: metres per piece from the master data × the line's pieces): the same
+ *  figure the PPC plan raises (flowFabricFor). No metres known: a red "fabric not set", so the master gets filled. */
+function shpbFabric(r) {
+  const f = flowFabricFor(cutSkuOf(r.sku) || {}, +r.qty || 0);
+  if (!(f.perPc > 0)) return `<td style="${SHPB_PAD}text-align:left;white-space:nowrap" title="${esc(f.why || '')}"><span style="color:#b91c1c;font-size:11.5px;font-weight:600">fabric not set</span></td>`;
+  return `<td class="num" style="${SHPB_PAD}white-space:nowrap" title="${esc([f.name, 'from ' + f.how].filter(Boolean).join(' · '))}"><b>${nf(f.metres)} m</b>`
+    + `<div class="muted" style="font-size:10.5px">${nf(f.perPc)} m/pc</div></td>`;
+}
 /** THE LINE'S WHOLE WAY, as a strip: done (green), here now (orange), partly done (amber), still ahead (grey). */
 function shpbFlowSpans(r, s) {
   const qf = +r.qty || 0, q = qf - shpbStockOf(r), plan = shpbPlanOf(r), fl = shpbFlowOf(r);
@@ -305,6 +313,7 @@ function shpbRow(r) {
     + '<td style="' + SHPB_PAD + 'text-align:left;white-space:nowrap;line-height:1.25">' + shpbOrderLink(r) + '</td>'
     + shpbItem(r)
     + `<td class="num" style="${SHPB_PAD}"><b>${nf(r.qty)}</b></td>`
+    + shpbFabric(r)
     + `<td style="${SHPB_PAD}text-align:left;font-size:11.5px;white-space:nowrap;line-height:1.25">${prn ? '<b>' + esc(prn) + '</b>' : (shpbPlanOf(r) ? '<span class="muted">no printer</span>' : '<b style="color:#b91c1c">not planned</b>')}`
     + (!shpbMay('print') ? '' : `<div><button type="button" class="ghost" data-shpb-act="print" data-key="${esc(k)}" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="${shpbIsShp() ? 'The plan of this line: printer, fabric, accessories, dates — planned here, not in PPC' : 'The plan of this line — the same plan PPC raises; the line stays in PPC too'}">${shpbPlanOf(r) ? (prn ? 'Change' : 'Plan') : 'Plan'}</button></div>`) + '</td>'
     + shpbCell(s.prcA, s.prcW, s.prcD, 'prcv', 'Receive', k, tips.prcv)
@@ -498,16 +507,16 @@ function renderShpBoard() {
   const rows = ordNewest(list.slice().sort((a, b) => shpbDateOf(a).localeCompare(shpbDateOf(b)) || a.orderNo.localeCompare(b.orderNo) || a.sku.localeCompare(b.sku)));
   const th = (t, c) => `<th class="${c || ''}" style="${SHPB_PAD}${c === 'num' ? SHPB_STAGE_BG : ''}">${t}</th>`;
   const head = '<thead><tr><th class="frz" style="' + SHPB_PAD + 'text-align:left">Date</th><th style="' + SHPB_PAD + 'text-align:left">Order ID</th><th style="' + SHPB_PAD + 'text-align:left">Item</th>'
-    + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
+    + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th class="num" style="' + SHPB_PAD + '" title="Metres per piece from the master data × the pieces">Printed fabric</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
     + ['Printer receive', 'Cut', 'Issued', 'Received', 'QC passed'].concat(SHPB_FILLCOL ? ['Filler', 'Qty', 'Rec'] : [], ['Press']).map(h => th(h, 'num')).join('') + '<th style="' + SHPB_PAD + 'text-align:left">Status · ready by</th></tr></thead>';
   /* 100 AT A TIME (20 Nov, "order console bahut hang"): 300 rows were ~1.1 MB of table on every redraw. Show more adds 100. */
-  const cap = Math.max(SHPB_SHOW_STEP, SHPB.show || 0);
+  const cap = Math.max(SHPB_SHOW_STEP, SHPB.show || 0), cols = SHPB_FILLCOL ? 15 : 12;
   /* GROUP BY SKU: the SKU's lines one under another (the oldest SKU first), each SKU with a line of its own — total pieces, orders, the
    * pieces waiting at the bucket picked. Every line keeps its own buttons: work is still entered against an order. */
   let body;
   if (SHPB.group) {
     const g = new Map(); rows.forEach(r => { const k = obUC(r.sku); (g.get(k) || g.set(k, []).get(k)).push(r); });
-    const stg = SHPB_STAGES.find(x => x[0] === SHPB.stage), cols = SHPB_FILLCOL ? 14 : 11;
+    const stg = SHPB_STAGES.find(x => x[0] === SHPB.stage);
     const groups = [...g.values()].sort((a, b) => b.length - a.length || shpbDateOf(a[0]).localeCompare(shpbDateOf(b[0])));
     const flat = []; groups.forEach(ls => { flat.push({ head: ls }); ls.forEach(r => flat.push({ r })); });
     let n = 0; const out = [];
@@ -523,7 +532,7 @@ function renderShpBoard() {
     body = out.join('');
   } else body = rows.slice(0, cap).map(shpbRow).join('');
   $('odTable').innerHTML = head + '<tbody>' + body + '</tbody>'
-    + (rows.length > cap ? '<tfoot><tr><td colspan="' + (SHPB_FILLCOL ? 14 : 11) + '" class="muted" style="padding:10px;text-align:left">Showing the first ' + nf(cap) + ' of ' + nf(rows.length) + ' lines '
+    + (rows.length > cap ? '<tfoot><tr><td colspan="' + cols + '" class="muted" style="padding:10px;text-align:left">Showing the first ' + nf(cap) + ' of ' + nf(rows.length) + ' lines '
       + '<button type="button" class="ghost" data-shpb-more="1" style="margin:0 8px;padding:3px 12px">Show ' + nf(Math.min(SHPB_SHOW_STEP, rows.length - cap)) + ' more</button> or search / filter to narrow them. Export has all of them.</td></tr></tfoot>' : '');
 }
 

@@ -9,24 +9,27 @@
 const flowR2 = n => Math.round((+n || 0) * 100) / 100;
 const flowAddDays = (iso, n) => { const d = new Date((iso || dToday()) + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 
+/** The printed cloth `qty` pieces of this master row need: { name, perPc, metres, how }, plus `why` when no metres are known.
+ *  THE MASTER ROW first (Ravi, 10 Oct: "fetch the data correctly from the master data"), its fabric and its consumption.
+ *  Only where the master row leaves them blank: cloth per piece (widths, panels), then the recipe. The PPC plan and the
+ *  Order Console's Printed fabric column (Ravi, 2 Dec) both read it, so the two always show the same metres. */
+function flowFabricFor(m, qty) {
+  const mFab = String(m.fabric || '').trim(), mCons = +m.consumption || 0;
+  if (mFab && mCons > 0) return { name: mFab, perPc: flowR2(mCons), metres: flowR2(mCons * qty), how: 'master data' };
+  let cons = null;
+  try { cons = ptConsPlan(m); } catch (e) { cons = null; /* no widths loaded: the recipe is asked next */ }
+  if (cons && cons.metres > 0) return { name: mFab || cons.fabric || '', perPc: flowR2(cons.metres), metres: flowR2(cons.metres * qty), how: 'cloth per piece (no consumption on the master row)' };
+  const per = +(recipeValue(m, 'consumption') || 0), name = recipeValue(m, 'fabric') || m.fabric || '';
+  const fabric = { name, perPc: flowR2(per), metres: flowR2(per * qty), how: per ? 'recipe consumption' : '' };
+  return per ? fabric : { ...fabric, why: 'no cloth per piece or consumption for this SKU' + (cons && cons.why ? ' (' + cons.why + ')' : '') };
+}
+
 /** The plan the app would raise for this line, from the recipe and the rules. Nothing invented: what is not known is
  *  left blank and named in `gaps`. */
 function flowSuggest(r) {
   const m = cutSkuOf(r.sku) || {}, qty = +r.qty || 0, gaps = [];
-  /* Fabric: THE MASTER ROW first (Ravi, 10 Oct: "fetch the data correctly from the master data") — its fabric and its
-   * consumption. Only where the master row leaves them blank: cloth per piece (widths, panels), then the recipe. */
-  let fabric = { name: '', perPc: 0, metres: 0, how: '' };
-  let cons = null;
-  const mFab = String(m.fabric || '').trim(), mCons = +m.consumption || 0;
-  if (mFab && mCons > 0) fabric = { name: mFab, perPc: flowR2(mCons), metres: flowR2(mCons * qty), how: 'master data' };
-  else { try { cons = ptConsPlan(m); } catch (e) { cons = null; } }
-  if (fabric.how) { /* from the master row */ }
-  else if (cons && cons.metres > 0) fabric = { name: mFab || cons.fabric || '', perPc: flowR2(cons.metres), metres: flowR2(cons.metres * qty), how: 'cloth per piece (no consumption on the master row)' };
-  else {
-    const per = +(recipeValue(m, 'consumption') || 0), name = recipeValue(m, 'fabric') || m.fabric || '';
-    fabric = { name, perPc: flowR2(per), metres: flowR2(per * qty), how: per ? 'recipe consumption' : '' };
-    if (!per) gaps.push('no cloth per piece or consumption for this SKU' + (cons && cons.why ? ' (' + cons.why + ')' : ''));
-  }
+  const { why, ...fabric } = flowFabricFor(m, qty);
+  if (why) gaps.push(why);
   /* Accessories that come off the accessories shelf (zippers, by code) — and other materials, which do not. */
   const acc = [], extra = [];
   (bdMaterialsFor(r.sku, qty) || []).forEach(x => {
