@@ -212,7 +212,7 @@ t(!/switchTab|showTab\('pbase'\)|navTo\('pbase'\)/.test(src), 'no redirect to an
   t(/muted/.test(F.soFabSkuCell({ fabric: 'Duck', colour: 'Red' })) && !/RBP|CPC/.test(F.soFabSkuCell({ fabric: 'Duck', colour: 'Red' })), 'no fabric SKU: a blank dash, not an error');
   t(/<img src="https:\/\/img.example\/qb.jpg"/.test(F.soFabPicCell({ fabric: '92', colour: 'Queen Blue' })) && F.soFabPicCell({ fabric: 'Cambric', colour: 'Agate Green' }) === '', 'the picture is the fabric SKU\'s own; none when it has none');
   t(/rowMode = !!pre\.fabric/.test(src) && /readonly: true, span: true/.test(src), 'the dialog has a row mode with a read-only cloth field');
-  t(/const z = rowMode \? sel : cloth\.find/.test(src) && /No article in the master uses this cloth/.test(src), 'a row issue is for that cloth only (no cloth list)');
+  t(/const z = rowMode \? sel : cloth\.find/.test(src) && /No open order uses this cloth\./.test(src), 'a row issue is for that cloth only (no cloth list)');
 }
 
 /* ---- Return only when the delivery is accepted (Ravi, 30 Nov: no Reject button, no return-after-QC) ---- */
@@ -309,7 +309,7 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
 /* ---- Fabric issue is capped at what the order takes (29 Nov) ---- */
 {
   const so = fs.readFileSync(__dirname + '/../src/app/inventory/store-ops.js', 'utf8').split(String.fromCharCode(13)).join('');
-  const a1 = so.indexOf('/** What is still to issue for a line'), a2 = so.indexOf('/** The OPEN order lines of those SKUs');
+  const a1 = so.indexOf('/** HOW MUCH OVER'), a2 = so.indexOf('/** The OPEN order lines of those SKUs');
   assert(a1 > 0 && a2 > a1, 'soLeftM');
   const c3 = { FLOW: { ppc: { 'AMZ-1|S1': { fabric: { perPc: 2.5 } } } }, flowKey: (o, k) => o + '|' + k, mdbOf: k => (k === 'S2' ? { sku: 'S2' } : null), ptConsPlan: () => ({ metres: 1.2 }),
     stIssuedForLine: (o, k) => ({ m: o === 'AMZ-1' ? 10 : 0 }) };
@@ -317,8 +317,9 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   t(c3.api.soNeedM('AMZ-1', 'S1', 8) === 20, 'the PPC plan cloth per piece x the pieces still to make: 2.5 x 8 = 20 m');
   t(c3.api.soNeedM('AMZ-2', 'S2', 10) === 12, 'no plan: the master row cloth per piece, 1.2 x 10 = 12 m');
   t(c3.api.soNeedM('AMZ-3', 'S9', 10) === null, 'nothing known: no cap');
-  t(c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 20 }) === 10 && c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 8 }) === 0 && c3.api.soLeftM({ orderNo: 'X', sku: 'S1', need: null }) === null, 'left to issue = need less what the store already issued for the line (never below 0; unknown stays unknown)');
-  t(so.includes("m more is needed for") && so.includes("qty > left + 0.005"), "the Issue button refuses more than the order takes");
+  t(c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 20 }) === 12 && c3.api.soLeftM({ orderNo: 'AMZ-2', sku: 'S2', need: 20 }) === 22 && c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 8 }) === 0 && c3.api.soLeftM({ orderNo: 'X', sku: 'S1', need: null }) === null,
+    'left to issue = 10% over the need less what the store already issued for the line (20 x 1.1 - 10 = 12; nothing issued yet, 20 x 1.1 = 22; never below 0; unknown stays unknown)');
+  t(so.includes("m more can be issued for") && so.includes("qty > left + 0.005"), "the Issue button refuses more than the order takes, with the 10% allowance");
 }
 /* ---- Printed cloth no open order needs (29 Nov) ---- */
 {

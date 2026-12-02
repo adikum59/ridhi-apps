@@ -31,7 +31,7 @@ function code(mutate) {
     cut(OPS, /^const SO_DRAFTS/m, '\n', ops), cut(OPS, /^const stHeldWhy/m, '\n', ops), cut(OPS, /^function stHeldSave\(/m, '\n}', ops), cut(OPS, /^async function stHeldBook\(/m, '\n}', ops),
     cut(OPS, /^async function soAcceptSave\(/m, '\n}', ops), cut(OPS, /^async function soIssueSave\(/m, '\n}', ops), cut(OPS, /^async function stReturnHeld\(/m, '\n}', ops),
     cut(OPS, /^async function soAcceptWrite\(/m, '\n}', ops), cut(OPS, /^function soIssueWhy\(/m, '\n}', ops), cut(OPS, /^async function soIssueWrite\(/m, '\n}', ops),
-    cut(OPS, /^function soLeftM\(/m, '\n', ops)].join('\n');
+    cut(OPS, /^const SO_OVER/m, '\n', ops), cut(OPS, /^function soIssuedM\(/m, '\n', ops), cut(OPS, /^function soLeftM\(/m, '\n', ops)].join('\n');
 }
 
 /** The pretend database: values by path, an ETag per value, and what it refuses. */
@@ -153,7 +153,7 @@ async function returnClash(mutate) {                       // both PCs send the 
     const a = pc(db), b = pc(db); a.read(); b.read();
     const f = issue(60, { ordSku: 'AMZ-1|S1', arts: { Cover: ['S1'] }, art: 'Cover' });
     const one = await a.soIssueSave(CLOTH, f), two = await b.soIssueSave(CLOTH, issue(60, { ordSku: 'AMZ-1|S1', arts: { Cover: ['S1'] }, art: 'Cover' }));
-    ok('the order takes 100 m: the second 60 m is refused on the fresh book, with what is still needed', one === '' && /Only 40 m more is needed for AMZ-1/.test(two) && shelf(db) === 40, JSON.stringify([one, two, shelf(db)]));
+    ok('the order takes 100 m (110 with the 10% allowance): the second 60 m is refused on the fresh book, with what is still needed', one === '' && /Only 50 m more can be issued for AMZ-1/.test(two) && shelf(db) === 40, JSON.stringify([one, two, shelf(db)]));
   }
   {
     const db = database(); stock(db, 100);
@@ -194,7 +194,7 @@ async function returnClash(mutate) {                       // both PCs send the 
   const ops = src(OPS), sto = src(STO);
   ok('Accept, Fabric issue and Return all save through the hold', /return soAcceptSave\(r, rec0,/.test(ops) && /await soIssueSave\(z,/.test(ops) && /await stReturnHeld\(mv, v\)/.test(sto));
   ok('the hold is behind the switch lineHold and off means the plain save', /if \(!lineHoldOn\(\)\) return save\(false\)/.test(ops));
-  ok('the number rule asks before Accept, Fabric issue, Return and Store entry', /ptNumErr\(v\.accepted, 'Accepted'/.test(ops) && /ptNumErr\(v\.qty, 'Metres to issue'/.test(ops) && /ptNumErr\(rec\.qty, 'How many go back'/.test(sto) && /ptNumErr\(v\.qty, 'How many'/.test(sto));
+  ok('the number rule asks before Accept, Fabric issue, Return and Store entry', /ptNumErr\(v\.accepted, 'Accepted'/.test(ops) && /ptNumErr\(v\.qty, 'Total metres to issue'/.test(ops) && /ptNumErr\(rec\.qty, 'How many go back'/.test(sto) && /ptNumErr\(v\.qty, 'How many'/.test(sto));
   ok('the date rule and the big-figure question ask on Return and Store entry', /ptDateErr\(rec\.date, 'Return date', 'done'\)/.test(sto) && /ptDateErr\(v\.date, 'Date', 'done'\)/.test(sto) && /ptNumBig\(Math\.abs\(parseFloat\(v\.qty\)\)/.test(sto));
   ok('the store book and the acceptance record are written under the id the figures were given (never a random one on a retry)', /id: rec\.id \|\|/.test(sto) && /id: id \|\|/.test(sto) && /Object\.assign\(\{ at, by: ME\.email/.test(ops));
 

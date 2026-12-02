@@ -2,9 +2,10 @@
  * (Ravi, 30 Nov, his note: "mujhe ye window kuch aise chahiye")
  *
  *   PRINTED FABRIC  All the printed fabric in the store: the shelf as inventory/store.js draws it (SKU · Picture · Item · IN Stock · Issued · Received) with an Issue
- *                   button on every row. Issuing cloth asks to whom, and for WHICH ARTICLE (worked out from the master data: the SKUs whose fabric and colour it is),
- *                   and then offers only the OPEN ORDERS of that article. It writes the store's own OUT entry (pt_storeLedger — what "+ Store entry" writes), with the
- *                   order and who it goes to in its remark, and refuses more than the shelf holds.
+ *                   button on every row. Issuing cloth asks to whom, and offers every OPEN ORDER of every article this cloth is used for (worked out from the master
+ *                   data) as a checklist — one order or several at once, ticked together. One total metres is typed and split across the orders ticked by how much
+ *                   each still needs, up to 10% over the calculated figure (Ravi, 2 Dec). It writes the store's own OUT entry per order (pt_storeLedger — what
+ *                   "+ Store entry" writes), with the order and who it goes to in its remark, and refuses more than the shelf holds.
  *   ACCEPTANCE      What arrives: printed fabric from the printers (challan receipts) and raw cutting from the cutting master (Cutting Data entries). Each can be accepted
  *                   whole, accepted in part, RETURNED or REJECTED (with a reason). The record is pt_storeAccept/<key>: accepted / returned / rejected, cumulative, so a
  *                   delivery can be settled in steps.
@@ -650,8 +651,13 @@ function soArticlesFor(fabric, colour) {
 }
 /** The printed cloth, in metres, that the pieces still to make on one order line need: the PPC plan's own figure where the line has one, else the master row's
  *  cloth per piece. null when neither is known (nothing is then capped, and the form says so). */
-/** What is still to issue for a line: what it needs less what the store has already issued for it (null when the need is not known). */
-function soLeftM(line) { if (!line || line.need == null) return null; const z = typeof stIssuedForLine === 'function' ? stIssuedForLine(line.orderNo, line.sku) : { m: 0 }; return Math.max(0, Math.round((line.need - z.m) * 100) / 100); }
+/** HOW MUCH OVER (Ravi, 2 Dec: "me 10% + issue kar saku"): a line's calculated need is a floor, not an exact cut — some wastage is normal, so up to
+ *  10% over the calculated figure can still be issued. Applies wherever a line's need is capped, single order or several together. */
+const SO_OVER = 1.1;
+/** What the store has already issued for a line, in metres (0 when none). */
+function soIssuedM(line) { if (!line) return 0; const z = typeof stIssuedForLine === 'function' ? stIssuedForLine(line.orderNo, line.sku) : { m: 0 }; return z.m; }
+/** What is still to issue for a line: the 10%-buffered need less what the store has already issued for it (null when the need is not known). */
+function soLeftM(line) { if (!line || line.need == null) return null; return Math.max(0, Math.round((line.need * SO_OVER - soIssuedM(line)) * 100) / 100); }
 function soNeedM(orderNo, sku, pcs) {
   try {
     const p = typeof FLOW !== 'undefined' && FLOW && FLOW.ppc && typeof flowKey === 'function' ? FLOW.ppc[flowKey(orderNo, sku)] : null, f = p && p.fabric;
@@ -668,9 +674,19 @@ function soOrdersFor(skus) {
     .map(l => ({ orderNo: l.orderNo, sku: obUC(l.sku), item: [l.articleSubtype, l.color, l.size].filter(Boolean).join(' · ') || l.sku, pcs: Math.max(0, (l.qty || 0) - (l.made || 0)), date: l.orderDate || '', need: soNeedM(l.orderNo, obUC(l.sku), Math.max(0, (l.qty || 0) - (l.made || 0))) }))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.orderNo).localeCompare(String(b.orderNo)));
 }
+/** Every open order line of every article this cloth is used for (soArticlesFor's articles, merged), each tagged with its article. */
+function soOrdersAll(z) {
+  const arts = soArticlesFor(z.fabric, z.colour), out = [];
+  Object.keys(arts).forEach(a => soOrdersFor(arts[a]).forEach(l => out.push(Object.assign({ art: a }, l))));
+  return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.orderNo).localeCompare(String(b.orderNo)));
+}
 /** FABRIC ISSUE (Ravi, 30 Nov): "kisko issued kiya, kya article banane ke liye (master data se), jo jo related orders honge wo hi open honge". The store's own OUT entry
  *  (pt_storeLedger, what "+ Store entry" writes) — so the shelf, the Issued column and History follow — with the article, the order and who it goes to in its remark.
- *  Refused when the shelf holds less than is asked. */
+ *  Refused when the shelf holds less than is asked.
+ *  SEVERAL ORDERS, ONE NUMBER (Ravi, 2 Dec: "me yaha multiple article select kar saku and one time me fabric ki qty dalkar issue kar saku"): every open order of
+ *  every article this cloth is used for is offered as a checklist (soOrdersAll, across articles — not one article at a time), one total metres is typed, and it is
+ *  split across the orders ticked in proportion to how much each still needs (soLeftM, which already carries the 10% allowance) — so one Save writes one store OUT
+ *  entry per order, each correctly tied to its own order for Order Tracking/RFD, and none pushed past its own cap. */
 function soFabricIssue(pre) {
   if (!ptCanEdit()) return soSay('Only store users can issue fabric.');
   pre = pre || {};
@@ -686,15 +702,17 @@ function soFabricIssue(pre) {
     if (!(sel.qty > 0.001)) return soSay('There is no ' + sel.name + ' on the shelf to issue.');
   } else sel = cloth[0];
   const cutters = [...new Set((PT.cut || []).map(c => soWho(c && c.addedBy)).filter(Boolean))];
+  const orderLabel = l => l.orderNo + ' · ' + l.art + ' · ' + l.item + ' · ' + nf(l.pcs) + ' pcs to make' + (soLeftM(l) == null ? '' : ' · up to ' + nf(soLeftM(l)) + ' m');
   ptOpenDialog({
     title: 'Fabric issue', subtitle: 'Printed cloth out of the store',
-    note: 'This is the store\'s own OUT entry (the same as "+ Store entry" > Taken out by hand). The article is worked out from the master data, and only the open orders of that article are offered.',
+    note: 'This is the store\'s own OUT entry (the same as "+ Store entry" > Taken out by hand). The orders are worked out from the master data — every open order of every '
+      + 'article this cloth is used for is offered. Tick one order or several and type the total metres: it is split across them by how much each still needs. Up to 10% '
+      + 'over an order\'s calculated need can be issued.',
     fields: [
       rowMode ? { key: 'cloth', label: 'Printed cloth', value: sel.name + ' · ' + nf(sel.qty) + ' m on the shelf', readonly: true, span: true }
         : { key: 'cloth', label: 'Printed cloth', type: 'select', value: sel.key, options: cloth.map(z => [z.key, z.name + ' · ' + nf(z.qty) + ' m on the shelf']) },
-      { key: 'article', label: 'Made into (article)', type: 'select', value: '', options: [['', '…']] },
-      { key: 'order', label: 'For order', type: 'select', value: '', options: [['', '…']], span: true },
-      { key: 'qty', label: 'Metres to issue', type: 'number', step: '0.01', min: 0, value: '' },
+      { key: 'orders', label: 'For order(s)', type: 'multi', value: [], options: [], span: true },
+      { key: 'qty', label: 'Total metres to issue', type: 'number', step: '0.01', min: 0, value: '' },
       { key: 'to', label: 'Issued to', value: '', list: cutters },
       { key: 'note', label: 'Note', span: true, value: '' },
     ],
@@ -702,48 +720,72 @@ function soFabricIssue(pre) {
     onSave: async v => {
       const z = rowMode ? sel : cloth.find(x => x.key === v.cloth); if (!z) return 'Pick the printed cloth.';
       /* ONE NUMBER RULE (switch lineHold) */
-      if (lineHoldOn()) { const numErr = ptNumErr(v.qty, 'Metres to issue', 'm'); if (numErr) return numErr; }
-      const qty = parseFloat(v.qty), to = String(v.to || '').trim(), art = String(v.article || '').trim(), ordSku = String(v.order || '');
-      if (!isFinite(qty) || qty <= 0) return 'How many metres?';
+      if (lineHoldOn()) { const numErr = ptNumErr(v.qty, 'Total metres to issue', 'm'); if (numErr) return numErr; }
+      const qty = parseFloat(v.qty), to = String(v.to || '').trim();
+      if (!isFinite(qty) || qty <= 0) return 'How many metres, in total?';
       if (!to) return 'Who is it issued to?';
-      const arts = soArticlesFor(z.fabric, z.colour);
-      if (Object.keys(arts).length && !art) return 'Pick the article it is made into.';
-      if (art && soOrdersFor(arts[art] || []).length && !ordSku) return 'Pick the order it is for (only the open orders of ' + art + ' are listed).';
-      const err = await soIssueSave(z, { qty, to, art, ordSku, arts, note: String(v.note || '').trim() });
-      if (err) return err;
+      const picked = Array.isArray(v.orders) ? v.orders.filter(Boolean) : [];
+      if (!picked.length) return 'Tick at least one order.';
+      const all = soOrdersAll(z), withLeft = picked.map(k => all.find(l => l.orderNo + '|' + l.sku === k)).filter(Boolean)
+        .map(l => ({ l, left: soLeftM(l) || 0 })).filter(x => x.left > 0.001);
+      if (!withLeft.length) return 'Nothing more is needed for the order(s) ticked (with the 10% allowance already counted).';
+      const totalLeft = Math.round(withLeft.reduce((s, x) => s + x.left, 0) * 100) / 100;
+      if (qty > totalLeft + 0.005) return 'Only ' + nf(totalLeft) + ' m in total can be issued for the order(s) ticked (with the 10% allowance).';
+      const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
+      if (qty > have + 0.001) return 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.';
+      /* SPLIT BY NEED: each order's share is proportional to how much of its own (10%-buffered) need is still left, so none is pushed past its
+       * own cap. The last share takes whatever rounding left over, so the shares always add up to exactly the total typed. */
+      const note = String(v.note || '').trim();
+      let remaining = qty, errs = [];
+      for (let i = 0; i < withLeft.length; i++) {
+        const { l, left } = withLeft[i], isLast = i === withLeft.length - 1;
+        const share = isLast ? remaining : Math.min(left, Math.round((qty * left / totalLeft) * 100) / 100);
+        remaining = Math.round((remaining - share) * 100) / 100;
+        if (share <= 0.001) continue;
+        const err = await soIssueSave(z, { qty: share, to, art: l.art, ordSku: l.orderNo + '|' + l.sku, arts: { [l.art]: [l.sku] }, note });
+        if (err) errs.push(l.orderNo + ': ' + err);
+      }
+      if (errs.length) return errs.join(' · ');
       renderFab();
       return '';
     },
   });
-  /* the article and the order depend on the cloth, then on the article: filled in here, since a dialog field has no change hook of its own */
-  const body = $('ptDlgBody'), fill = (id, list, keep) => {
-    const el = $('ptf_' + id); if (!el) return;
-    el.innerHTML = list.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('');
-    if (keep && list.some(o => o[0] === keep)) el.value = keep;
-  };
-  const arts = () => { const z = rowMode ? sel : (cloth.find(x => x.key === ($('ptf_cloth') || {}).value) || sel); return soArticlesFor(z.fabric, z.colour); };
-  const orders = () => {
-    const a = arts()[($('ptf_article') || {}).value] || [], list = soOrdersFor(a);
-    fill('order', list.length ? list.map(l => { const left = soLeftM(l); return [l.orderNo + '|' + l.sku, l.orderNo + ' · ' + l.item + ' · ' + nf(l.pcs) + ' pcs to make' + (left == null ? '' : ' · ' + nf(left) + ' m to issue')]; }) : [['', a.length ? 'No open order for this article' : 'Pick the article first']]);
+  /* the order checklist depends on the cloth: rebuilt here, since a dialog field has no change hook of its own */
+  const body = $('ptDlgBody');
+  const renderOrders = () => {
+    const z = rowMode ? sel : (cloth.find(x => x.key === ($('ptf_cloth') || {}).value) || sel);
+    const box = body.querySelector('.ptmulti'); if (!box) return;
+    const checked = new Set([...box.querySelectorAll('[data-multi="orders"]:checked')].map(x => x.value));
+    const list = soOrdersAll(z);
+    box.innerHTML = list.length ? list.map(l => { const val = l.orderNo + '|' + l.sku; return `<label style="display:inline-flex;align-items:center;gap:6px;font-weight:400;cursor:pointer">`
+      + `<input type="checkbox" data-multi="orders" value="${esc(val)}" style="width:auto"${checked.has(val) ? ' checked' : ''}>${esc(orderLabel(l))}</label>`; }).join('')
+      : '<span class="muted">No open order uses this cloth.</span>';
     qtyHint();
   };
-  /* the box says the most it takes for the picked order */
-  const qtyHint = () => { const q = $('ptf_qty'), ov = ($('ptf_order') || {}).value; if (!q) return; const a = arts()[($('ptf_article') || {}).value] || [], line = ov ? soOrdersFor(a).find(l => l.orderNo + '|' + l.sku === ov) : null, left = line ? soLeftM(line) : null;
-    q.placeholder = left == null ? '' : 'at most ' + nf(left) + ' m'; if (left != null) q.max = String(left); else q.removeAttribute('max'); };
-  const articles = () => {
-    const a = Object.keys(arts()).sort();
-    fill('article', a.length ? a.map(x => [x, x]) : [['', 'No article in the master uses this cloth']]);
-    orders();
+  /* the box says the most this many orders together can take */
+  const qtyHint = () => {
+    const q = $('ptf_qty'); if (!q) return;
+    const z = rowMode ? sel : (cloth.find(x => x.key === ($('ptf_cloth') || {}).value) || sel);
+    const all = soOrdersAll(z), checked = [...body.querySelectorAll('[data-multi="orders"]:checked')].map(x => x.value);
+    const total = Math.round(checked.reduce((s, k) => { const l = all.find(x => x.orderNo + '|' + x.sku === k); return s + (l ? (soLeftM(l) || 0) : 0); }, 0) * 100) / 100;
+    q.placeholder = checked.length ? 'at most ' + nf(total) + ' m total' : ''; if (checked.length) q.max = String(total); else q.removeAttribute('max');
   };
-  articles();
-  if (body) body.addEventListener('change', e => { if (e.target && e.target.id === 'ptf_cloth') articles(); else if (e.target && e.target.id === 'ptf_article') orders(); else if (e.target && e.target.id === 'ptf_order') qtyHint(); });
+  renderOrders();
+  if (body) body.addEventListener('change', e => {
+    if (e.target && e.target.id === 'ptf_cloth') renderOrders();
+    else if (e.target && e.target.getAttribute && e.target.getAttribute('data-multi') === 'orders') qtyHint();
+  });
 }
 /** What stops a Fabric issue of `f.qty` m of cloth `z`: more than the order takes, or more than the shelf holds. '' when it may go. Reads STORE.rows, so with the hold on it is the fresh book. */
 function soIssueWhy(z, f) {
   /* NOT MORE THAN THE ORDER TAKES (Ravi, 29 Nov: "jitna fabric us order me lage usase jyada issue n ho pay") */
   const line = f.ordSku ? soOrdersFor(f.arts[f.art] || []).find(l => l.orderNo + '|' + l.sku === f.ordSku) : null, left = line ? soLeftM(line) : null;
-  if (left != null && f.qty > left + 0.005) return line.pcs <= 0 ? 'Nothing is left to make on ' + line.orderNo + ' (' + line.sku + '), so it needs no more cloth.' : left <= 0.005 ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed).'
-    : 'Only ' + nf(left) + ' m more is needed for ' + line.orderNo + ' (' + nf(line.pcs) + ' pcs need ' + nf(line.need) + ' m; ' + nf(Math.round((line.need - left) * 100) / 100) + ' m is already issued).';
+  if (left != null && f.qty > left + 0.005) {
+    const cap = Math.round(line.need * SO_OVER * 100) / 100;
+    return line.pcs <= 0 ? 'Nothing is left to make on ' + line.orderNo + ' (' + line.sku + '), so it needs no more cloth.' : left <= 0.005
+      ? 'The cloth for ' + line.orderNo + ' is already issued (' + nf(line.need) + ' m needed, up to ' + nf(cap) + ' m allowed with the 10% allowance).'
+      : 'Only ' + nf(left) + ' m more can be issued for ' + line.orderNo + ' (' + nf(line.pcs) + ' pcs need ' + nf(line.need) + ' m, up to ' + nf(cap) + ' m with the 10% allowance; ' + nf(soIssuedM(line)) + ' m already issued).';
+  }
   const bal = stBalances(stMoves()).find(b => b.key === z.key), have = bal ? bal.qty : 0;
   return f.qty > have + 0.001 ? 'Only ' + nf(have) + ' m of ' + z.name + ' is on the shelf.' : '';
 }
