@@ -279,11 +279,35 @@ function shpbItem(r) {
 }
 /** PRINTED FABRIC THE LINE NEEDS (Ravi, 2 Dec: metres per piece from the master data × the line's pieces): the same
  *  figure the PPC plan raises (flowFabricFor). No metres known: a red "fabric not set", so the master gets filled. */
+/** A fabric's name with any trailing roll-width number taken off — "Sheeting 62" -> "sheeting" — so every width of
+ *  the same cloth groups together. '' when the name is only a number or blank (nothing to group it with). */
+function shpbFabFamily(fabric) {
+  return String(fabric || '').replace(/\s*\d{2,3}\s*$/, '').trim().toLowerCase();
+}
+/** WHAT IS ON THE SHELF, NOT PER PIECE (Ravi, 2 Dec: "yaha per piece ki jagah ye show kare ki hamare store me kitna
+ *  stock h iske liye"): the store balance for this exact fabric + colour. null when the store has not loaded.
+ *  ALSO ANOTHER WIDTH (Ravi, same note: "master me man lo 82 ki sheeting lagti h but hamare pas other width me padi
+ *  h to wo bhi suggest kare"): when the exact roll is short of what the line needs, every other width of the same
+ *  cloth (same family, stripped of its width number) that DOES have some, in the same colour — widest stock first. */
+function shpbStockFor(fabric, colour, need) {
+  if (typeof stBalances !== 'function' || typeof stMoves !== 'function' || typeof soColKey !== 'function') return { metres: null, alt: [] };
+  const c = soColKey(colour), fam = shpbFabFamily(fabric);
+  const same = (typeof soFabSame === 'function' ? x => soFabSame(x, fabric) : x => String(x || '').trim().toLowerCase() === String(fabric || '').trim().toLowerCase());
+  const cloth = stBalances(stMoves()).filter(b => b.unit === 'm' && b.qty > 0.001 && soColKey(b.colour) === c);
+  const exact = cloth.find(b => same(b.fabric));
+  const metres = exact ? exact.qty : 0;
+  const alt = (metres + 0.005 < (need || 0) && fam) ? cloth.filter(b => !same(b.fabric) && shpbFabFamily(b.fabric) === fam).sort((a, b) => b.qty - a.qty) : [];
+  return { metres, alt };
+}
 function shpbFabric(r) {
   const f = flowFabricFor(cutSkuOf(r.sku) || {}, +r.qty || 0);
   if (!(f.perPc > 0)) return `<td style="${SHPB_PAD}text-align:left;white-space:nowrap" title="${esc(f.why || '')}"><span style="color:#b91c1c;font-size:11.5px;font-weight:600">fabric not set</span></td>`;
-  return `<td class="num" style="${SHPB_PAD}white-space:nowrap" title="${esc([f.name, 'from ' + f.how].filter(Boolean).join(' · '))}"><b>${nf(f.metres)} m</b>`
-    + `<div class="muted" style="font-size:10.5px">${nf(f.perPc)} m/pc</div></td>`;
+  const st = shpbStockFor(f.name, r.color, f.metres);
+  const short = st.metres != null && st.metres + 0.005 < f.metres;
+  const stockLine = st.metres == null ? '' : `<div class="muted" style="font-size:10.5px${short ? ';color:#b91c1c' : ''}">${nf(st.metres)} m in store</div>`;
+  const altLine = st.alt.length ? `<div class="muted" style="font-size:10.5px;color:#b45309">or ${st.alt.map(a => nf(a.qty) + ' m ' + esc(a.fabric)).join(', ')}</div>` : '';
+  return `<td class="num" style="${SHPB_PAD}white-space:nowrap" title="${esc([f.name, 'from ' + f.how, nf(f.perPc) + ' m/pc'].filter(Boolean).join(' · '))}"><b>${nf(f.metres)} m</b>`
+    + stockLine + altLine + `</td>`;
 }
 /** THE LINE'S WHOLE WAY, as a strip: done (green), here now (orange), partly done (amber), still ahead (grey). */
 function shpbFlowSpans(r, s) {
@@ -507,7 +531,7 @@ function renderShpBoard() {
   const rows = ordNewest(list.slice().sort((a, b) => shpbDateOf(a).localeCompare(shpbDateOf(b)) || a.orderNo.localeCompare(b.orderNo) || a.sku.localeCompare(b.sku)));
   const th = (t, c) => `<th class="${c || ''}" style="${SHPB_PAD}${c === 'num' ? SHPB_STAGE_BG : ''}">${t}</th>`;
   const head = '<thead><tr><th class="frz" style="' + SHPB_PAD + 'text-align:left">Date</th><th style="' + SHPB_PAD + 'text-align:left">Order ID</th><th style="' + SHPB_PAD + 'text-align:left">Item</th>'
-    + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th class="num" style="' + SHPB_PAD + '" title="Metres per piece from the master data × the pieces">Printed fabric</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
+    + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th class="num" style="' + SHPB_PAD + '" title="What the line needs (master data × pieces), what is on the shelf for it, and any other width of the same cloth that has some when the exact roll is short">Printed fabric</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
     + ['Printer receive', 'Cut', 'Issued', 'Received', 'QC passed'].concat(SHPB_FILLCOL ? ['Filler', 'Qty', 'Rec'] : [], ['Press']).map(h => th(h, 'num')).join('') + '<th style="' + SHPB_PAD + 'text-align:left">Status · ready by</th></tr></thead>';
   /* 100 AT A TIME (20 Nov, "order console bahut hang"): 300 rows were ~1.1 MB of table on every redraw. Show more adds 100. */
   const cap = Math.max(SHPB_SHOW_STEP, SHPB.show || 0), cols = SHPB_FILLCOL ? 15 : 12;
