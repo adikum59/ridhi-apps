@@ -11,6 +11,7 @@ const page = { innerHTML: '', querySelector: () => null, querySelectorAll: () =>
 const ctx = {
   obUC: s => String(s == null ? '' : s).trim().toUpperCase(), esc: s => String(s == null ? '' : s), console, Date, Math, Set, Map, setTimeout: () => 0, clearTimeout() {},
   ptIsoDate: v => String(v || '').slice(0, 10), ptDtMs: v => Date.parse(v) || 0, FLOW: { ppc: {}, res: {} }, FLOW_ROUTES: [], flowRouteOf: () => 'inhouse',
+  flowRows: () => [],   // the Plan-by-Excel toolbar (p1PlanXl) asks this; empty here, so it stays off — not what this file tests
   ME: { admin: true, tabs: [] }, document: { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, $: () => page,
 };
 vm.createContext(ctx);

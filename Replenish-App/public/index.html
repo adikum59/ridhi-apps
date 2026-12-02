@@ -106404,6 +106404,19 @@ function p1PlanBtn(lines, gk, line) {
   const xs = p1ToPlan(lines); if (!xs.length) return '';
   return `<button type="button" class="p1-go" data-p1plan="${esc(gk)}" data-p1line="${line}" title="Open the plan form for these pieces">Plan ${p1N(xs.reduce((t, x) => t + (+x.r.qty || 0), 0))}</button>`;
 }
+/* PLANNING BY EXCEL (Ravi, 2 Dec: "pehle to plan me hum excel se plan karte the wo chahiye" — the 17 Oct flow-ppc.js feature,
+ * never wired into this lots page). Download gives every "To plan" line as a sheet (flowPpcXlOut/flowPpcXlRows — SKU, qty,
+ * how it is made, fabric, printer…, a "Raise (yes/no)" column); filling it in and importing turns Raise = yes rows into that
+ * line's draft and opens the SAME plan form this page's own "Plan" button opens (flowPpcOpen), ticked — nothing is raised by
+ * the sheet alone, only by Save there, exactly as flow-ppc.js always worked. Shown only while something waits to be planned. */
+function p1PlanXl() {
+  const xs = p1Waiting('PLAN'); if (!xs.length) return '';
+  return `<div class="p1-bar" style="margin-top:-8px">
+    <button type="button" class="ghost" data-p1xlout title="The lines waiting for a plan, as an Excel sheet">Download plan (Excel)</button>
+    <button type="button" class="ghost" data-p1xlin title="The sheet back, with Raise = yes on the lines to plan now">Import plan (Excel)</button>
+    <input type="file" id="p1XlFile" accept=".xlsx,.csv" style="display:none">
+    <span id="p1XlMsg" class="muted" style="font-size:12.5px"></span></div>`;
+}
 /** What is waiting for the chosen step, on the page itself. */
 function p1WaitCard(k) {
   const a = P1_ADD.find(x => x[0] === k), q = P1.q.trim().toUpperCase();
@@ -106653,6 +106666,7 @@ function p1DrawInv() {
       <select data-p1fl="kar">${opts(all.reduce((a, r) => a.concat(r.kars), []), P1.kar, 'All karigars')}</select>
       <select data-p1fl="due">${[['', 'Any due date'], ['over', 'Past due'], ['week', 'Due in 7 days'], ['2w', 'Due in 15 days'], ['none', 'No due date']].map(o => `<option value="${o[0]}"${P1.due === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select>
       <div class="p1-tabs">${tab('', 'Pending', base.length)}${tab('late', 'Late', late.length)}${tab('stuck', 'Stuck ' + P1_STUCK + '+ d', stuck.length)}${tab('done', 'Complete', done.length)}</div></div>
+    ${p1PlanXl()}
     <div class="card p1-list"><table class="p1t p1g"><thead><tr><th>Lot / order</th><th>Item</th><th class="num">Pcs</th><th>Printer</th>${P1_COLS.map(([k, t]) => `<th class="sg${P1.stage === k ? ' on' : ''}">${esc(t)}</th>`).join('')}<th>Status · ready by</th><th class="nx"></th></tr></thead><tbody>
     ${P1.tab === 'done' ? done.slice(0, P1.lim).map(r => `<tr class="p1r lot done"><td class="lc"><span class="p1-lotno${r.lot ? '' : ' new'}">${r.lot ? esc(p1LotTxt(r.lot)) : '—'}</span><div class="muted sm">${r.orders.size} order${r.orders.size > 1 ? 's' : ''}</div></td>
         <td class="it"><b>${esc(r.sku)}</b><div class="muted sm">${esc(r.what)}</div></td><td class="num"><b>${p1N(r.ordered)}</b></td><td class="pr">${esc(r.printer) || '<span class="muted">—</span>'}</td>
@@ -106674,6 +106688,9 @@ function p1DrawInv() {
   if (!P1.escOn) { P1.escOn = true; document.addEventListener('keydown', e => { if (e.key === 'Escape' && P1.hist && P1.shown) { P1.hist = ''; p1Draw(); } }); }
   on('[data-p1plan]', b => { const r = R(b.dataset.p1plan); if (!r) return; const i = b.dataset.p1line;
     const xs = p1ToPlan(i === '' ? r.lines : [r.lines[+i]]); if (xs.length) p1Do('PLAN', xs); });
+  on('[data-p1xlout]', () => { try { flowPpcXlOut(p1Waiting('PLAN'), 'ppc-plan'); } catch (e) { const m = $('p1XlMsg'); if (m) { m.className = 'err'; m.textContent = 'Could not make the sheet: ' + (e.message || e); } } });
+  on('[data-p1xlin]', () => { if ($('p1XlFile')) $('p1XlFile').click(); });
+  if ($('p1XlFile')) $('p1XlFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) flowPpcXlIn(f, 'p1XlMsg'); };
   /* the history's own controls */
   on('[data-p1hord]', b => { P1.histOrd = b.value; p1Draw(); }, 'onchange');
   on('[data-p1hdl]', () => { const r = R(P1.hist); if (r) p1HistoryDownload(r); });
