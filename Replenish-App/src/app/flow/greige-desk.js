@@ -393,7 +393,10 @@ function fabGreigeOf(rfdFabric) {
 /** The fabric names an entry of this kind may use: greige names for greige cloth, the Master's RFD names otherwise. */
 function fabNamesFor(kind) {
   var greige = (DB.mst || []).map(function (m) { return m.greige; });
-  var rfd = (DB.mst || []).map(function (m) { return m.rfd; }).concat(typeof gdMasterFabrics === 'function' ? gdMasterFabrics() : []);
+  /* RFD names come from Master data only (Ravi, 2 Dec: "jab tak master data me fabric na ho, isme na dikhe") — not from this
+   * desk's own greige pairs, whose RFD side carried names like "40's Poplin 44\" RFD 92x88" that Master does not know. */
+  var app = typeof gdMasterFabrics === 'function' ? gdMasterFabrics() : [];
+  var rfd = app.length ? app : (DB.mst || []).map(function (m) { return m.rfd; });
   var list = kind === 'RECEIVE_GREIGE' || kind === 'ISSUE_TO_RFD' ? greige : kind === 'DAMAGE' ? rfd.concat(greige) : rfd;
   return list.map(function (n) { return String(n || '').trim(); }).filter(Boolean);
 }
@@ -5843,8 +5846,7 @@ function entrySync(row) {
       : (DB.mst || []).map(function (m) { return m.rfd; });
   /* A DROP-DOWN, NOT A TYPED NAME (Ravi, 2 Dec: "Sheeting 62\"" typed by hand never met PPC's "Sheeting 62", so its RFD had
    * no demand and no Send to printer). Only the Master's names can be picked; an old entry with another name shows it, marked. */
-  if (kind !== 'RECEIVE_GREIGE' && kind !== 'ISSUE_TO_RFD') names = names.concat(typeof gdMasterFabrics === 'function' ? gdMasterFabrics() : []);
-  names = uniq(names.filter(Boolean)).sort(function (a, b) { return a.localeCompare(b); });
+  names = uniq(fabNamesFor(kind)).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
   var cur = $('enFab').value || (EN_ID ? (((DB.fab || []).filter(function (x) { return x.id === EN_ID; })[0]) || {}).fabricType || '' : '');
   $('enFab').innerHTML = '<option value="">— pick the fabric —</option>'
     + (cur && !fabNameOk(kind, cur) ? '<option value="' + esc(cur) + '">' + esc(cur) + ' — not in Master, pick the right one</option>' : '')
