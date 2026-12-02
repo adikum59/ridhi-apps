@@ -1,0 +1,34 @@
+# Flowmerce on the shared Droplet: ONE container (the Next.js frontend, the Python API and the SEO database backup together).
+# Reached only through the shared front door at https://erp.ridhiblockprint.info/flowmerce ("edge" network). No "ports:" line.
+# Lives at /opt/flowmerce/docker-compose.yml next to .env, deploy-flowmerce.sh and .last_good.
+name: flowmerce
+
+services:
+  web:
+    image: ghcr.io/ravikumar7357/flowmerce:${IMAGE_TAG:-latest}
+    container_name: flowmerce
+    restart: unless-stopped
+    env_file: .env
+    networks: [default, edge]
+    # THE MEMORY TRIAL. Flowmerce's own guide asks for 2 GB, but that is a safe guess, not a measurement (the free 512 MB ran
+    # out twice; nobody has measured it since the memory savers went in). The Droplet has 2 GB in total, shared with RidhiHR360
+    # and R-one, so this container is capped at 1 GB. memswap_limit is the same number, so it can never use the Droplet's swap:
+    # if it needs more it is stopped on its own (and restarted), and RidhiHR360 and R-one are not touched.
+    # If, after a day of normal use, "docker inspect" shows OOMKilled=true or the peak is above about 800 MB, resize the Droplet
+    # and raise both numbers to 2g (README.md, "The memory trial").
+    mem_limit: 1g
+    memswap_limit: 1g
+    # Only one copy may ever run: one scheduler, one SEO database backup. On a stop, give Litestream time for a last sync.
+    stop_grace_period: 60s
+    healthcheck:
+      # The image has no curl or wget, so Python asks. /flowmerce/healthz because the app is built to live under /flowmerce.
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:10000/flowmerce/healthz', timeout=4).read() == b'ok' else 1)"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      # A start restores the SEO database from Supabase Storage and waits for the API before the frontend answers.
+      start_period: 150s
+
+networks:
+  edge:
+    external: true
