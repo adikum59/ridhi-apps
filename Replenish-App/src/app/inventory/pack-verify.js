@@ -22,6 +22,7 @@
  * last change and on every box close. The same code within 1 s is ignored. Focus returns to the scan box after a click.
  * FBA LISTS (28 Nov, switch fbaList): a session is the packing list of one FBA list (pack-core.js), opened here or from
  * FBA Dispatch (pkvOpenFbaList) by the FBA Dispatch tab, and Finish saves what is packed on that list. No stock leaves.
+ * Either way in, the invoice and handover are typed before Start, also on a list packed before; Start locks them.
  * A piece of such a session is taken out of any box with its −1, so that fewer can be shipped.
  * Camera: the phone's own reader where it reads code_128, else ZXing from this site (the Scan to pack loader). */
 
@@ -52,13 +53,27 @@ async function pkvOpen() {
   $('fgMsg').textContent = '';
   pkvDialog();
 }
-/** FBA Dispatch's way in: the board on one FBA list, carrying on where its packing stopped. Problems show in the dialog. */
+/** FBA Dispatch's way in: the board on one FBA list, with its invoice and handover still open to fill; Start opens the
+ *  packing, carrying on where it stopped (Ravi, 2 Dec: the boxes were locked before anyone could type). Problems show in
+ *  the dialog. */
 async function pkvOpenFbaList(listId) {
-  const why = packFbaBlocked() || await pkvReady();
-  const got = why ? { err: why } : await packFbaSession(listId, {});
+  const why = packFbaBlocked() || await pkvReady() || pkvListWhy(listId);
   pkvDialog();
-  if (got.err) { $('pkvMsg').textContent = got.err; return; }
-  pkvResume(got.p);
+  if (why) { $('pkvMsg').textContent = why; return; }
+  pkvChooseList(listId);
+}
+const pkvListWhy = listId => (packFbaPackable(fblLists()[listId]) ? '' : 'This FBA list is no longer open for packing — press Refresh.');
+/** An FBA list chosen, not yet started: its invoice and handover as saved, ready to fill before Start. */
+function pkvChooseList(listId) {
+  $('pkvList').value = listId;
+  pkvFillHead(listId);
+  $('pkvMsg').textContent = 'Type the invoice number and who it is handed over to, if you have them, then press Start.';
+  $('pkvInv').focus();
+}
+function pkvFillHead(listId) {
+  const p = (PK || []).find(x => x.id === packFbaIdOf(listId)) || {};
+  $('pkvInv').value = p.invoice || '';
+  $('pkvHand').value = (p.scan && p.scan.handoverTo) || '';
 }
 function pkvDialog() {
   const open = pkvOpenLists(), fromFba = packFbaOn();
@@ -100,14 +115,15 @@ function pkvDialog() {
       <div id="pkvMsg" class="muted" style="margin-top:8px"></div>`,
   });
   $('pkvStart').onclick = () => pkvStart().catch(e => { $('pkvMsg').textContent = 'Could not start: ' + (e.message || e); });
-  if (!fromFba) $('pkvPlanBtn').onclick = pkvPlanAsk;
+  if (fromFba) $('pkvList').onchange = () => pkvFillHead($('pkvList').value);
+  else $('pkvPlanBtn').onclick = pkvPlanAsk;
   const r = $('pkvResume'); if (r) r.onchange = () => { const s = open.find(x => x.id === r.value); if (s) pkvPick(s); };
 }
-/** An open session picked in the dialog; one of an FBA list is read afresh with its list. */
+/** An open session picked in the dialog; one of an FBA list is chosen like the list itself, and Start opens it afresh. */
 function pkvPick(s) {
   const listId = packFbaOn() && s.scan.fbaListId;
   if (!listId) return pkvResume(s);
-  pkvStartList(listId).catch(e => { $('pkvMsg').textContent = 'Could not open: ' + (e.message || e); });
+  pkvChooseList(listId);
 }
 async function pkvStartList(listId) {
   if (!listId) { $('pkvMsg').textContent = 'Choose an FBA list.'; return; }

@@ -41,6 +41,16 @@ const breaks = {
   'scan wrong says order': [SCAN, 'pksOfFbaList() ? " is not on this FBA list."', 'false ? ""'],
   'scan full says order': [SCAN, 'if (pksOfFbaList()) return { ok: false, kind: "full"', 'if (false) return { ok: false, kind: "full"'],
   'scan line says orders': [SCAN, 'const pksWants = () => (pksOfFbaList() ?', 'const pksWants = () => (false ?'],
+  'invoice not saved at Start': [CORE, 'if (head.invoice !== undefined) out.invoice = String(head.invoice).trim();', ''],
+  'handover not saved at Start': [CORE, 'if (head.handoverTo !== undefined) out.scan.handoverTo = String(head.handoverTo).trim();', ''],
+  'a list packed before ignores them': [CORE, 'if (packFbaHeadChanged(saved, p)) await savePkOne(p);', ''],
+  'saved again when unchanged': [CORE, 'const packFbaHeadChanged = (saved, p) =>', 'const packFbaHeadChanged = (saved, p) => true ||'],
+  'boxes locked before Start': [PKV, "$('pkvMsg').textContent = 'Type the invoice", "$('pkvInv').disabled = true; $('pkvMsg').textContent = 'Type the invoice"],
+  'list change keeps old invoice': [PKV, "if (fromFba) $('pkvList').onchange = () => pkvFillHead($('pkvList').value);", ''],
+  'shipped list stays in progress': [CORE, 'if (p.status !== status) await savePkOne(Object.assign(p, { status }));', ''],
+  'failed marking not said': [CORE, 'return `The packing list was not marked', 'return ""; `The packing list was not marked'],
+  'FBA Dispatch way in starts at once': [PKV, "if (why) { $('pkvMsg').textContent = why; return; }", "if (why) { $('pkvMsg').textContent = why; return; } pkvStartList(listId); return;"],
+  'open session starts at once': [PKV, "  if (!listId) return pkvResume(s);", "  if (!listId) return pkvResume(s); return pkvStartList(listId);"],
   'scan opens without right': [SCAN, 'const why = packFbaBlocked() || await packFbaListsRead();', 'const why = await packFbaListsRead();'],
 };
 let survived = 0;

@@ -7,7 +7,8 @@
  *
  * WHEN SOMETHING GOES WRONG:
  *   loud, to the user — a form that cannot read the stock or the lists does not open and says why; a refused save stays on
- *   the form with the reason; a refusal from a button shows on the screen's message line.
+ *   the form with the reason; a refusal from a button shows on the screen's message line. A ship or undo that went
+ *   through but whose packing list could not be marked Completed / In progress says so after "Shipped." / "Undone.".
  *   There is no quiet fallback here. */
 const FBLV_RECENT_DAYS = 30;   // a shipped list is shown, with Undo ship, for this long
 const FBLV_LANE_NAMES = { air: 'Air', sea: 'Sea', awd: 'AWD' };
@@ -265,7 +266,14 @@ async function fblvShipSave(id, lines) {
   const packed = {};
   lines.forEach(l => { packed[l.sku] = l.packed; });
   const said = await fblShip(id, { shipment: $('fblvShipment').value, date: $('fblvDate').value, packed });
-  return fblvAfter(said, 'Shipped.', 'FBA list shipped.');
+  return fblvAfter(await fblvPackingFollows(said, 'Shipped.', id, 'done'), 'Shipped.', 'FBA list shipped.');
+}
+/** After a ship or an undo went through, the list's packing list follows it: Completed, or In progress again (pack-core.js).
+ *  What could not be marked is added to what is said, after doneStart, so the form still closes; a refusal passes as it was. */
+async function fblvPackingFollows(said, doneStart, id, status) {
+  if (said && !said.startsWith(doneStart)) return said;
+  const notMarked = await packFbaMarkStatus(id, status);
+  return notMarked ? (said || doneStart) + ' ' + notMarked : said;
 }
 
 /** Ask before cancelling or undoing. ask: { title, note, run }. */
@@ -279,7 +287,8 @@ const fblvCancelAsk = id => fblvConfirm(id, { title: 'Cancel this FBA list',
   run: async () => fblvAfter(await fblCancel(id), 'Cancelled.', 'FBA list cancelled.') });
 const fblvUndoAsk = id => fblvConfirm(id, { title: 'Undo ship', gone: FBL_RECORD_GONE,
   note: 'The whole shipment is taken back: its movements are deleted and the list is packed again, with the pieces that were shipped.',
-  run: async () => fblvAfter(await fblUndoShip(id), 'Undone.', 'Shipment undone — the list is packed again.') });
+  run: async () => fblvAfter(await fblvPackingFollows(await fblUndoShip(id), 'Undone.', id, 'progress'), 'Undone.',
+    'Shipment undone — the list is packed again.') });
 
 const FBLV_ACTIONS = { pack: fblvPack, ship: fblvShipOpen, cancel: fblvCancelAsk, undo: fblvUndoAsk };
 if ($('fbaLists')) $('fbaLists').onclick = e => {

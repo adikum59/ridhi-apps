@@ -54,7 +54,7 @@ function load(o = {}) {
     fgiNewId: p => p + '-X', fbaBadge() {}, fgiOverBadge() {}, lstAlertFor: async () => '', renderFgi() {}, renderFba: () => { drawn.fba++; }, renderPack() {},
     FN: { map: new Map() }, fnLoad: async () => {}, PTG: { mdb: [{ sku: 'A' }, { sku: 'B' }] }, PK_META: {}, mdbOf: () => null, replRowMap: () => ({}),
     pkLookupSku: () => ({}), pkTotals: p => ({ boxes: (p.boxes || []).length, qty: 0 }), PK_WT: {}, PK_LOADED: true, loadPk: async () => {}, loadPkWt: async () => {},
-    savePkWt: async () => {}, PK_DEF: { pkgWt: 1.5, volDiv: 5000 }, pkToday: () => '2026-11-28', pkId: () => 'PKNEW', pkMsg: t => msgs.push(t),
+    savePkWt: async () => {}, PK_STATUS: { draft: 'Draft', progress: 'In progress', done: 'Completed' }, PK_DEF: { pkgWt: 1.5, volDiv: 5000 }, pkToday: () => '2026-11-28', pkId: () => 'PKNEW', pkMsg: t => msgs.push(t),
     ptOpenDialog: c => { dialogs.length = 0; Object.keys(els).filter(k => /^(pk[sv])/.test(k)).forEach(k => delete els[k]); dialogs.push(c); }, ptDlgClose() {},
     setTimeout, clearTimeout,
   };
@@ -63,7 +63,7 @@ function load(o = {}) {
     REG(p => { PK = [p].concat(PK.filter(x => x.id !== p.id)); });
     ${SRC}
     return { PKS, PKV: () => PKV.p, pkvOpen, pkvOpenFbaList, pkvStart, pkvOnCode, pkvFinish, pksStart, pksCount, pksFinishAsk, pksDone,
-      packScanNew, packOrderLines, packLedgerWrite, pkvTakeOut, pkvSaveNow, savePkOne, pkDelete, pksOpen, pksHit, packFbaSession, saveT: () => PKV.saveT };`)(Object.values(docs).map(copy), f => { ctx.PK_ADD = f; }, ...body.map(k => ctx[k]));
+      packScanNew, packOrderLines, packLedgerWrite, pkvTakeOut, pkvSaveNow, savePkOne, pkDelete, pksOpen, pksHit, packFbaSession, packFbaMarkStatus, saveT: () => PKV.saveT };`)(Object.values(docs).map(copy), f => { ctx.PK_ADD = f; }, ...body.map(k => ctx[k]));
   return Object.assign(api, { els, el, dialogs, patches, writes, msgs, lists, docs, drawn });
 }
 const boxed = (p, sku, qty) => Object.assign(p, { boxes: [{ n: 1, items: [{ sku, qty }] }] });
@@ -112,7 +112,7 @@ const listSession = qty => boxed({ id: 'PK-L1', account: 'CPC FBA', scan: { orde
   const had = listSession(1);
   had.scan.plan = [{ sku: 'A', qty: 9 }];
   A = load({ docs: { 'PK-L1': had } });
-  await A.pkvOpenFbaList('L1');
+  await A.pkvOpenFbaList('L1'); await A.pkvStart();
   p = A.PKV();
   ok('from FBA Dispatch: the saved packing carries on, with the list as it is now', p.id === 'PK-L1' && p.boxes[0].items[0].qty === 1 && p.scan.plan[0].qty === 2 && Object.keys(A.docs).length === 1);
   A = load();
@@ -122,7 +122,7 @@ const listSession = qty => boxed({ id: 'PK-L1', account: 'CPC FBA', scan: { orde
   await A.pkvOpenFbaList('L1');
   ok('without the FBA Dispatch tab: refused', /FBA team/.test(A.els.pkvMsg.textContent) && !Object.keys(A.docs).length);
   A = load({ saveFails: true });
-  await A.pkvOpenFbaList('L1');
+  await A.pkvOpenFbaList('L1'); await A.pkvStart();
   ok('the packing list cannot be made: said', /Could not open the packing list/.test(A.els.pkvMsg.textContent) && !A.PKV());
   A = load({ sw: '0', entry: true });
   await A.pkvOpen();
@@ -159,7 +159,7 @@ const listSession = qty => boxed({ id: 'PK-L1', account: 'CPC FBA', scan: { orde
   const packedDoc = () => { const d2 = Object.assign(listSession(2), { title: 't' }); d2.scan.packed = { A: { L1: 2 } }; return d2; };
   const packedList = () => ({ L1: aList({ status: 'packed', lines: { A: { sku: 'A', qty: 2, packed: 2 } } }) });
   A = load({ lists: packedList(), docs: { 'PK-L1': packedDoc() } });
-  await A.pkvOpenFbaList('L1');
+  await A.pkvOpenFbaList('L1'); await A.pkvStart();
   ok('each boxed piece of a list has a take-out button', /data-pkvout="A"/.test(A.els.pkvBoxes.innerHTML));
   A.pkvOnCode('A', 'camera');
   ok('a full list says FBA list, not order', /FBA LIST FULL/.test(A.els.pkvFbMsg.innerHTML) && !/order/i.test(A.els.pkvFbSub.innerHTML), A.els.pkvFbMsg.innerHTML);
@@ -178,7 +178,7 @@ const listSession = qty => boxed({ id: 'PK-L1', account: 'CPC FBA', scan: { orde
 
   const edited = packedDoc(); edited.boxes[0].items[0].qty = 1;
   A = load({ lists: packedList(), docs: { 'PK-L1': edited } });
-  await A.pkvOpenFbaList('L1');
+  await A.pkvOpenFbaList('L1'); await A.pkvStart();
   ok('boxes changed on the Packing List tab count again in the scanner', A.PKV().scan.packed.A.L1 === 1);
   await A.savePkOne(copy(edited));
   ok('saving changed boxes from anywhere unpacks the list', A.lists.L1.status === 'open');
@@ -206,11 +206,63 @@ const listSession = qty => boxed({ id: 'PK-L1', account: 'CPC FBA', scan: { orde
   await A.pksStart('order');
   ok('Scan to pack the same', !A.dialogs.length && /ask an admin/.test(A.msgs.join('|')));
   A = load({ repl: false, entry: true });
-  await A.pkvOpenFbaList('L1');
+  await A.pkvOpenFbaList('L1'); await A.pkvStart();
   ok('the stock-entry right is enough', !!A.PKV() && A.PKV().id === 'PK-L1');
 
   A = load({ repl: false });
   ok('no packing list is made for them by any way in', /ask an admin/.test((await A.packFbaSession('L1', {})).err) && !Object.keys(A.docs).length);
+
+  console.log('== invoice and handover are filled before Start (Ravi, 2 Dec) ==');
+  const withHead = (inv, hand) => { const d2 = Object.assign(listSession(1), { title: 't', invoice: inv }); d2.scan.handoverTo = hand; return d2; };
+  A = load();
+  await A.pkvOpenFbaList('L1');
+  ok('from FBA Dispatch: the list is chosen, nothing started or made yet', !A.PKV() && !Object.keys(A.docs).length && A.el('pkvList').value === 'L1');
+  ok('the invoice and handover boxes are open to type in, and it says to press Start', !A.els.pkvInv.disabled && !A.els.pkvHand.disabled
+    && /press Start/.test(A.els.pkvMsg.textContent), A.els.pkvMsg.textContent);
+  A.els.pkvInv.value = ' INV-7 '; A.els.pkvHand.value = 'Raju';
+  await A.pkvStart();
+  ok('Start saves them on the new packing list', A.docs['PK-L1'].invoice === 'INV-7' && A.docs['PK-L1'].scan.handoverTo === 'Raju', JSON.stringify(A.docs['PK-L1']));
+  ok('and only then locks them', A.els.pkvInv.disabled && A.els.pkvHand.disabled && A.els.pkvStart.disabled);
+
+  A = load({ docs: { 'PK-L1': withHead('', '') } });
+  await A.pkvOpenFbaList('L1');
+  A.els.pkvInv.value = 'INV-8'; A.els.pkvHand.value = 'Asha';
+  await A.pkvStart();
+  ok('a list packed before can still get its invoice and handover', A.docs['PK-L1'].invoice === 'INV-8' && A.docs['PK-L1'].scan.handoverTo === 'Asha'
+    && A.docs['PK-L1'].boxes[0].items[0].qty === 1 && Object.keys(A.docs).length === 1, JSON.stringify(A.docs['PK-L1']));
+
+  A = load({ docs: { 'PK-L1': withHead('INV-1', 'Asha') } });
+  await A.pkvOpenFbaList('L1');
+  ok('what was saved shows in the boxes', A.els.pkvInv.value === 'INV-1' && A.els.pkvHand.value === 'Asha');
+  await A.pkvStart();
+  ok('unchanged: the packing list is not saved again', A.docs['PK-L1'].updatedAt === undefined && A.PKV().invoice === 'INV-1');
+  A.PKV() && clearTimeout(A.saveT());
+  await A.pksStart('order');
+  A.el('pksFbaPick').value = 'L1'; await A.dialogs[0].onSave();
+  ok('Scan to pack opening the list keeps the saved invoice and handover', A.docs['PK-L1'].invoice === 'INV-1' && A.docs['PK-L1'].scan.handoverTo === 'Asha');
+  A.PKS.on = false; clearTimeout(A.PKS.saveT);
+
+  A = load({ docs: { 'PK-L1': withHead('INV-1', 'Asha') } });
+  await A.pkvOpen();
+  A.el('pkvList').value = 'L1'; A.el('pkvList').onchange();
+  ok('choosing a list in the drop-down fills its saved invoice and handover', A.els.pkvInv.value === 'INV-1' && A.els.pkvHand.value === 'Asha' && !A.PKV());
+  A.el('pkvList').value = ''; A.el('pkvList').onchange();
+  ok('and a list with no packing list yet empties them', A.els.pkvInv.value === '' && A.els.pkvHand.value === '');
+  A.el('pkvResume').value = 'PK-L1'; A.el('pkvResume').onchange();
+  ok('an open session of a list is chosen, not started', !A.PKV() && A.el('pkvList').value === 'L1' && A.els.pkvInv.value === 'INV-1' && !A.els.pkvInv.disabled);
+
+  console.log('== the packing list follows the shipment (Ravi, 2 Dec) ==');
+  const progressDoc = () => Object.assign(listSession(2), { title: 't', status: 'progress' });
+  A = load({ lists: {}, docs: { 'PK-L1': progressDoc() } });
+  ok('shipped: marked Completed', await A.packFbaMarkStatus('L1', 'done') === '' && A.docs['PK-L1'].status === 'done');
+  ok('undone: In progress again', await A.packFbaMarkStatus('L1', 'progress') === '' && A.docs['PK-L1'].status === 'progress');
+  A = load({ lists: {}, docs: { 'PK-L1': Object.assign(progressDoc(), { status: 'done' }) } });
+  ok('already Completed: not saved again', await A.packFbaMarkStatus('L1', 'done') === '' && A.docs['PK-L1'].updatedAt === undefined);
+  A = load({ lists: {} });
+  ok('a list with no packing list: nothing to mark, nothing made', await A.packFbaMarkStatus('L1', 'done') === '' && !Object.keys(A.docs).length);
+  A = load({ lists: {}, docs: { 'PK-L1': progressDoc() }, saveFails: true });
+  const notMarked = await A.packFbaMarkStatus('L1', 'done');
+  ok('a save that fails is said, with what to do', /not marked Completed/.test(notMarked) && /Packing List tab/.test(notMarked) && A.docs['PK-L1'].status === 'progress', notMarked);
 
   console.log('== scanner words ==');
   A = load();

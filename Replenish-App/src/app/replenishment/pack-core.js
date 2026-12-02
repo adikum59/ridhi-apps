@@ -228,7 +228,8 @@ function packFbaOptions() {
   }).join("");
 }
 /** The packing list of an FBA list, holding the list's SKUs and pieces as they are now: { p } or { err }.
- * head: { title, invoice, handoverTo }, used when it is made. */
+ * head: { title, invoice, handoverTo }. The title is used when it is made; an invoice or handover given (not undefined) is
+ * also put on one already made, so a packer who opens it again can still fill them (Ravi, 2 Dec). */
 async function packFbaSession(listId, head) {
   const blocked = packFbaBlocked();
   if (blocked) return { err: blocked };
@@ -240,8 +241,9 @@ async function packFbaSession(listId, head) {
     if (had.exists()) {
       const saved = Object.assign({ id }, had.data());
       const scan = Object.assign({}, saved.scan, { plan: lines, packed: packFbaPackedOf(saved, listId) });
-      const p = Object.assign({}, saved, { account: open.account, scan });
-      PK = [p].concat(PK.filter((x) => x.id !== id));
+      const p = packFbaWithHead(Object.assign({}, saved, { account: open.account, scan }), head);
+      if (packFbaHeadChanged(saved, p)) await savePkOne(p);
+      else PK = [p].concat(PK.filter((x) => x.id !== id));
       return { p };
     }
     const p = {
@@ -262,6 +264,34 @@ async function packFbaSession(listId, head) {
     return { p };
   } catch (e) {
     return { err: "Could not open the packing list of this FBA list: " + (e.message || e) + " — try again." };
+  }
+}
+/** A copy of the packing list with the invoice and handover typed at Start; a box not offered (undefined) leaves it as saved. */
+function packFbaWithHead(p, head) {
+  const out = Object.assign({}, p, { scan: Object.assign({}, p.scan) });
+  if (head.invoice !== undefined) out.invoice = String(head.invoice).trim();
+  if (head.handoverTo !== undefined) out.scan.handoverTo = String(head.handoverTo).trim();
+  return out;
+}
+const packFbaHeadChanged = (saved, p) => (saved.invoice || "") !== (p.invoice || "")
+  || ((saved.scan || {}).handoverTo || "") !== (p.scan.handoverTo || "");
+/** The packing list of an FBA list follows its shipment: Completed ("done") when the list ships, In progress again when the
+ * shipment is undone (Ravi, 2 Dec: shipped lists stayed In progress). The shipment is saved by then, so a failure is said,
+ * never thrown, with a console line: '' or the sentence to show. */
+async function packFbaMarkStatus(listId, status) {
+  const id = packFbaIdOf(listId);
+  try {
+    const had = await getDoc(doc(db, "packlist", id));
+    if (!had.exists()) {
+      console.warn("Packing list: FBA list " + listId + " has no packing list to mark " + PK_STATUS[status] + ".");
+      return "";
+    }
+    const p = Object.assign({ id }, had.data());
+    if (p.status !== status) await savePkOne(Object.assign(p, { status }));
+    return "";
+  } catch (e) {
+    console.warn("Packing list: " + id + " was not marked " + PK_STATUS[status] + ":", e.message || e);
+    return `The packing list was not marked ${PK_STATUS[status]} (${e.message || e}) — change its Status on the Packing List tab.`;
   }
 }
 /** The pieces in the boxes, per SKU. */

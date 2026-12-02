@@ -28,6 +28,7 @@ function screen(o = {}) {
   ['fblMake', 'fblShip', 'fblCancel', 'fblUndoShip'].forEach(name => {
     S.ctx[name] = async (...a) => { calls.push([name, ...JSON.parse(JSON.stringify(a))]); return o.says || ''; };
   });
+  S.ctx.packFbaMarkStatus = async (id, status) => { calls.push(['mark', id, status]); return o.notMarked || ''; };
   S.ctx.FGI.set._fbaLists = o.lists || {};
   S.ctx.FGI.set._fbaListsDone = o.done || {};
   S.db._fbaLists = o.lists || {};
@@ -177,6 +178,13 @@ const actions = html => (html.match(/data-fbl="\w+"/g) || []).map(m => m.slice(1
       && /exactly the packed pieces/.test(d.note) && /take the pieces out of the boxes/.test(d.note) && /freed/.test(d.note) && !/ask an admin/.test(d.note), d.html);
     S.box('fblvShipment').value = 'FBA1'; S.box('fblvDate').value = '2026-11-28';
     ok('shipment, date and the shown packing are sent', await d.onSave() === '' && JSON.stringify(S.calls[0]) === '["fblShip","L",{"shipment":"FBA1","date":"2026-11-28","packed":{"A":3}}]', JSON.stringify(S.calls[0]));
+    ok('shipped: its packing list is marked Completed', JSON.stringify(S.calls.filter(c => c[0] === 'mark')) === '[["mark","L","done"]]', JSON.stringify(S.calls));
+    const X = screen({ lists: { L: list('packed') }, says: 'Not shipped — short.' }); await X.ctx.fblvShipOpen('L');
+    X.box('fblvShipment').value = 'FBA1';
+    ok('a refused shipment leaves its packing list alone, and stays on the form', await X.dialogs[0].onSave() === 'Not shipped — short.' && !X.calls.some(c => c[0] === 'mark'));
+    const M = screen({ lists: { L: list('packed') }, notMarked: 'The packing list was not marked Completed (offline) — change its Status on the Packing List tab.' });
+    await M.ctx.fblvShipOpen('L'); M.box('fblvShipment').value = 'FBA1';
+    ok('shipped but not marked: the form closes and the screen says what to do', await M.dialogs[0].onSave() === '' && /not marked Completed/.test(M.box('fbaMsg').textContent), M.box('fbaMsg').textContent);
     const P = screen({ repl: false, lists: { L: list('packed') } }); await P.ctx.fblvShipOpen('L');
     ok('who cannot pack is told what to ask for', /ask an admin to give you the Packing List tab/.test(P.dialogs[0].note));
     const R = screen(); await R.run('fblvUndoAsk("GONE")');
@@ -194,6 +202,9 @@ const actions = html => (html.match(/data-fbl="\w+"/g) || []).map(m => m.slice(1
     ok('undo asks first', U.calls.length === 0 && U.dialogs.length === 1);
     await U.dialogs[0].onSave();
     ok('then undoes', U.calls[0][0] === 'fblUndoShip' && U.calls[0][1] === 'L');
+    ok('undone: its packing list is In progress again', JSON.stringify(U.calls.filter(c => c[0] === 'mark')) === '[["mark","L","progress"]]', JSON.stringify(U.calls));
+    const V = screen({ done: { L: shippedList() }, says: 'This FBA list is not shipped — press Refresh.' }); await V.run('fblvUndoAsk("L")');
+    ok('a refused undo leaves its packing list alone', await V.dialogs[0].onSave() === 'This FBA list is not shipped — press Refresh.' && !V.calls.some(c => c[0] === 'mark'));
   }
   console.log('== a row a list shipped ==');
   {
@@ -252,6 +263,10 @@ function teeth() {
     [view, "const fblvUndoAsk = id => fblvConfirm(id, { title: 'Undo ship', gone: FBL_RECORD_GONE,", "const fblvUndoAsk = id => fblvConfirm(id, { title: 'Undo ship',"],
     ['inventory/fba-ship-excel.js', 'return !open && !done;', 'return true;'],
     [view, 'if (said && !said.startsWith(doneStart)) return said;', 'if (said) return said;'],
+    [view, "await fblvPackingFollows(said, 'Shipped.', id, 'done')", 'said'],
+    [view, "await fblvPackingFollows(await fblUndoShip(id), 'Undone.', id, 'progress')", 'await fblUndoShip(id)'],
+    [view, 'const notMarked = await packFbaMarkStatus(id, status);', "const notMarked = '';"],
+    [view, "return notMarked ? (said || doneStart) + ' ' + notMarked : said;", 'return said;'],
     [view, '<b style="font-family:ui-monospace,monospace">${esc(l.sku)}</b>', '<b>${l.sku}</b>'],
     [view, 'if (!fbaCan()) return \'\';', ''],
     [view, ', fgaNewDevWhy(sku)].filter', '].filter'],
