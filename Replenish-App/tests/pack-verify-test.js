@@ -24,7 +24,7 @@ function load(o) {
     $: el, document: { createElement: () => { const e = mk('tmp' + Math.random()); e.classList._el = e; return e; }, body: { appendChild() {} }, head: { appendChild() {} } }, window: {}, navigator: {},
     obUC: up, pkNum: v => { const n = Number(v); return isFinite(n) ? n : 0; }, nf: v => (v == null || v === '' ? '' : Number(v).toLocaleString('en-US')),
     esc: s => String(s == null ? '' : s), setTimeout, clearTimeout, confirm: () => true, ME: { email: 'packer@test' },
-    FN: { map: new Map([['X0045G8P3B', 'RTC136060'], ['X003ZK2Q9L', 'RCN371-1'], ['X00QL34Q00', 'RQL34-Q']]) }, fnLoad: async () => {},
+    FN: { map: new Map([['X0045G8P3B', 'RTC136060'], ['X003ZK2Q9L', 'RCN371-1'], ['X00QL34Q00', 'RQL34-Q']]) }, fnLoad: async () => {}, fnAge: () => ({ stale: false, text: 'FNSKU list: 3 codes' }),   /* the age rule itself: tests/fnsku-age-test.js */
     replRowMap: () => ({ RTC136060: { subcat: 'Square Tablecloth', size: '60x60', image: 'https://m.media-amazon.com/images/I/81RpvEJa+bL._SL120_.jpg' }, 'RCN371-1': { subcat: 'Napkin', size: '20x20' }, 'RQL34-Q': { subcat: 'Quilt', size: 'Q' } }),
     PTG: { mdb: [{ sku: 'RQL34-Q' }] }, PK_META: {}, mdbOf: sku => ({ RTC136060: { subcat: 'Square Tablecloth', color: 'Blue', size: '60x60' }, 'RCN371-1': { subcat: 'Napkin', color: 'Red', size: '20x20' }, 'RQL34-Q': { subcat: 'Quilt', color: 'Grey', size: 'Q' } })[up(sku)] || null,
     pkLookupSku: sku => ({ RTC136060: { desc: 'Cotton Square Tablecloth 60x60', size: '60x60', material: '100% COTTON', perPcsWt: 0.42 } }[sku] || { desc: 'Cotton ' + sku, size: '', material: '100% COTTON', perPcsWt: 0 }),

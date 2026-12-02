@@ -52,7 +52,7 @@ function load(o = {}) {
     FGI: { rows: [], set: {}, err: '' }, fgiLoad: async () => {}, fgiStockReread: async () => '', fgiOf: () => ({ current: 0 }),
     fgiOutCheck: () => '', fgiOutAlloc: () => ({ orders: [] }), fgiOutOrders: () => [], ordLines: () => [], fgiOrderKnown: () => true,
     fgiNewId: p => p + '-X', fbaBadge() {}, fgiOverBadge() {}, lstAlertFor: async () => '', renderFgi() {}, renderFba: () => { drawn.fba++; }, renderPack() {},
-    FN: { map: new Map() }, fnLoad: async () => {}, PTG: { mdb: [{ sku: 'A' }, { sku: 'B' }] }, PK_META: {}, mdbOf: () => null, replRowMap: () => ({}),
+    FN: { map: new Map() }, fnLoad: async () => {}, fnAge: () => ({ stale: false, text: 'FNSKU list: 0 codes' }),   /* the age rule itself: tests/fnsku-age-test.js */ PTG: { mdb: [{ sku: 'A' }, { sku: 'B' }] }, PK_META: {}, mdbOf: () => null, replRowMap: () => ({}),
     pkLookupSku: () => ({}), pkTotals: p => ({ boxes: (p.boxes || []).length, qty: 0 }), PK_WT: {}, PK_LOADED: true, loadPk: async () => {}, loadPkWt: async () => {},
     savePkWt: async () => {}, PK_STATUS: { draft: 'Draft', progress: 'In progress', done: 'Completed' }, PK_DEF: { pkgWt: 1.5, volDiv: 5000 }, pkToday: () => '2026-11-28', pkId: () => 'PKNEW', pkMsg: t => msgs.push(t),
     ptOpenDialog: c => { dialogs.length = 0; Object.keys(els).filter(k => /^(pk[sv])/.test(k)).forEach(k => delete els[k]); dialogs.push(c); }, ptDlgClose() {},
