@@ -171,6 +171,9 @@ select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
  .grid{gap:10px}#tiles{margin-bottom:12px!important}
  .take{gap:10px;margin-top:10px}.take ul{font-size:12.5px;line-height:1.6}
 }
+/* 7 across on a phone (a week, or 14 days): small but complete — weekday, date, sales */
+@media(max-width:640px){.strip[data-cols="7"]{gap:4px}.strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
+ .strip[data-cols="7"] .st .a{font-size:8.5px}.strip[data-cols="7"] .st .b{font-size:14px!important}.strip[data-cols="7"] .st .c{font-size:9.5px;letter-spacing:-.01em}.strip[data-cols="7"] .st .u{margin-top:4px}}
 @media(max-width:380px){.st .b{font-size:13px!important}.nav button,.embed .nav button{font-size:10.5px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 
@@ -349,7 +352,8 @@ function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stri
  requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
  // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
  // (tablet: --tcols — 14 days in 7 across, 12 months in 6)
- { const n=S.tiles.length;$('strip').style.setProperty('--cols',n<=4?n:n<=6?3:n<=12?4:5);$('strip').style.setProperty('--tcols',n<=7?n:n<=12?6:7) }
+ // rows always even: 14 days = 2 rows of 7 (each column is one weekday), a week = 7, 12 months = 3 rows of 4, 5 weeks = 5
+ { const n=S.tiles.length,c=n<=7?n:n==14?7:n==12?4:Math.ceil(n/2),st=$('strip');st.style.setProperty('--cols',c);st.style.setProperty('--tcols',n==12?6:c);st.dataset.cols=c }
  const on=$('strip').querySelector('.st.on');if(on&&getComputedStyle($('strip')).gridAutoFlow.startsWith('column'))on.scrollIntoView({block:'nearest',inline:'nearest'});
  $('strip').querySelectorAll('.st[data-a]').forEach(b=>b.onclick=()=>{if(PER!='custom')STRIP_FROM=PER;PER='custom';CUSTOM={a:b.dataset.a,e:b.dataset.e,label:b.dataset.l};
   $('per').querySelectorAll('button').forEach(x=>x.classList.remove('on'));draw()})}
