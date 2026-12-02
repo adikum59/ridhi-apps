@@ -147,6 +147,9 @@ select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
 @media(min-width:1700px){.main{max-width:1640px;margin:0 auto;width:100%}}
 /* laptop: a calmer header row */
 @media(min-width:901px){.perbar{gap:10px}#perNote{flex-basis:100%;margin-top:-4px}}
+/* tablet: every breakdown tile on screen (no hidden days off the side) */
+@media(min-width:641px) and (max-width:1100px){.strip{grid-auto-flow:row;grid-template-columns:repeat(var(--tcols,7),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:7px}
+ .st{min-width:0;padding:8px 9px 7px}.st .b{font-size:16px!important}.st .co{display:none}}
 @media(max-width:640px){
  /* menu: channel on its own line, the 7 sections as an icon grid (4 + 3), nothing hidden off-screen */
  .side,.embed .side{position:static;flex-wrap:wrap;overflow:visible;gap:8px;padding:10px}
@@ -273,7 +276,6 @@ select.cb{border-color:var(--line);background-color:#faf9f6}select.cb.own{backgr
   <div class="card"><div class="bigi" style="background:#eef2ff;color:#4867b5"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#4867b5">Key takeaways</h2><ul id="take"></ul></div></div>
   <div class="card"><div class="bigi" style="background:#fdecea;color:#cf5a4e"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#cf5a4e">Watch out</h2><ul id="watch"></ul></div></div>
  </div>
- <div class="s" style="text-align:center;margin-top:14px">Source: Supabase sellora.page_data · Amazon Sales API · Amazon Ads API · Shopify Admin API · Meta Marketing API · refreshes every 5 minutes</div>
 </main>
 </div>
 
@@ -282,6 +284,11 @@ select.cb{border-color:var(--line);background-color:#faf9f6}select.cb.own{backgr
 const $=id=>document.getElementById(id);
 // opened inside Sellora (Management → Dashboard) as mis.html?embed=1
 if(/[?&]embed=1/.test(location.search))document.documentElement.classList.add('embed');
+// inside Sellora: tell the page holding this frame how tall the dashboard is, every time it changes (tab, period, brand,
+// data), so the frame is exactly as tall as the dashboard — no empty space under it, no second scrollbar
+if(window.parent!==window){let last=0;const tell=()=>{const l=document.querySelector('.lay');if(!l)return;const h=Math.ceil(l.getBoundingClientRect().height);if(h>200&&h!==last){last=h;parent.postMessage({misHeight:h},location.origin)}};
+ window.misTell=tell;   // also called after every redraw / tab change (applyTab), so it never depends on the observer alone
+ addEventListener('DOMContentLoaded',()=>{const l=document.querySelector('.lay');if(l&&window.ResizeObserver)new ResizeObserver(tell).observe(l);tell()});addEventListener('load',tell)}
 const sh=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
 const days=(a,b)=>{const o=[];for(let d=a;d<=b;d=sh(d,1))o.push(d);return o};
 const m=n=>{const a=Math.abs(n),s=n<0?'−':'';return s+'$'+(a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e4?Math.round(a/1e3)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':Math.round(a))};
@@ -341,7 +348,8 @@ function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stri
   return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c"><span class="cs">${m(v.s)}</span><span class="co"> · ${nn(v.o)} orders</span></div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
  requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
  // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
- { const n=S.tiles.length;$('strip').style.setProperty('--cols',n<=4?n:n<=6?3:n<=12?4:5) }
+ // (tablet: --tcols — 14 days in 7 across, 12 months in 6)
+ { const n=S.tiles.length;$('strip').style.setProperty('--cols',n<=4?n:n<=6?3:n<=12?4:5);$('strip').style.setProperty('--tcols',n<=7?n:n<=12?6:7) }
  const on=$('strip').querySelector('.st.on');if(on&&getComputedStyle($('strip')).gridAutoFlow.startsWith('column'))on.scrollIntoView({block:'nearest',inline:'nearest'});
  $('strip').querySelectorAll('.st[data-a]').forEach(b=>b.onclick=()=>{if(PER!='custom')STRIP_FROM=PER;PER='custom';CUSTOM={a:b.dataset.a,e:b.dataset.e,label:b.dataset.l};
   $('per').querySelectorAll('button').forEach(x=>x.classList.remove('on'));draw()})}
@@ -548,7 +556,8 @@ function draw(){
 // Overview = 4 cards + 6 charts + takeaways; the extra charts (funnel, heatmap, Shopify) show only on their own tab.
 function applyTab(){const ev=PER=='events';document.querySelectorAll('#mainG [data-tab]').forEach(c=>c.classList.toggle('hide',!c.dataset.tab.split(' ').includes(TAB)));
  $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('kpiH').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
- $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year'}
+ $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year';
+ setTimeout(()=>window.misTell&&misTell(),0)}
 $('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();applyTab()}else draw()}});
 try{const p=localStorage.getItem('mis.per');if(p){PER=p;$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p==p))}}catch(e){}
 $('mainG').insertAdjacentHTML('afterbegin',introCards());   // tab intros first
@@ -625,6 +634,6 @@ const MISR={
 function drawMis(){if(!MIS||!PD)return;const R=rangeOf(PD.day);PEND.forEach(([tabs,t],i)=>{const el=$('pend'+i),fn=MISR[t];if(!el||!fn)return;let body='';try{body=fn(R.a,R.e)}catch(e){body=''}
  el.classList.toggle('nodata',!body);
  if(body){el.classList.remove('pend');el.innerHTML=`<div class="hd"><div><h2>${t}</h2><div class="s">${R.label}</div></div><span class="soon" style="background:#e6f6ee;color:#3f9a6b">Live</span></div>${body}`}})}
-async function load(){try{PD=await LiveData.load();HI=LiveData.hist(PD);$('err').style.display='none';await loadMis();draw();drawMis()}catch(e){$('err').style.display='block';$('err').textContent='Could not read the backend: '+(e.message||e)}}
+async function load(){try{PD=await LiveData.load();HI=LiveData.hist(PD);$('err').style.display='none';await loadMis();draw();drawMis();setTimeout(()=>window.misTell&&misTell(),0)}catch(e){$('err').style.display='block';$('err').textContent='Could not read the backend: '+(e.message||e)}}
 if(!window.LiveData){$('err').style.display='block';$('err').textContent='The data reader (live-data.js) did not load — check the internet connection.'}else{load();setInterval(load,5*60*1000)}
 </script></body></html>

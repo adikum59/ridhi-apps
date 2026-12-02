@@ -183,12 +183,13 @@ function showTab(which) {
 function ensureMis() {
   const f = $('misFrame');
   if (!f || f.getAttribute('src')) return;
-  f.addEventListener('load', () => {
-    try {
-      const doc = f.contentDocument, fit = () => { const h = doc.documentElement.scrollHeight; if (h > 200) f.style.height = h + 'px'; };
-      f.classList.add('fit'); fit();
-      new ResizeObserver(fit).observe(doc.body);
-    } catch (e) { f.classList.remove('fit'); }
+  // The dashboard posts its own height ({misHeight}) whenever it changes — tab, period, brand, new data — and the frame
+  // takes exactly that height, growing AND shrinking (2 Dec: measuring from out here let it grow but never shrink, which
+  // left empty space under the dashboard). Only messages from this frame, on this site, are read.
+  window.addEventListener('message', e => {
+    if (e.source !== f.contentWindow || e.origin !== location.origin) return;
+    const h = Number(e.data && e.data.misHeight);
+    if (h > 200 && h < 20000) { f.classList.add('fit'); f.style.height = h + 'px'; }
   });
   f.src = '/mis.html?embed=1';
 }
