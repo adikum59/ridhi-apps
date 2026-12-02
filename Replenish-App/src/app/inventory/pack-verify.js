@@ -93,6 +93,7 @@ function pkvDialog() {
         ${open.length ? `<label>Open sessions<select id="pkvResume"><option value="">— new session —</option>${open.map(s => `<option value="${esc(s.id)}">${esc(s.title || s.id)} · ${esc(s.account || '')} · ${esc(s.date || '')} · ${esc(s.by || s.updatedBy || '')}</option>`).join('')}</select></label>` : ''}
         <button type="button" id="pkvStart" class="primary">Start</button>
       </div>
+      ${pkvFnAgeHtml()}
       <div id="pkvWork" class="hide">
         <div class="pkvscan">
           <input id="pkvCode" placeholder="Scan here" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -118,6 +119,11 @@ function pkvDialog() {
   if (fromFba) $('pkvList').onchange = () => pkvFillHead($('pkvList').value);
   else $('pkvPlanBtn').onclick = pkvPlanAsk;
   const r = $('pkvResume'); if (r) r.onchange = () => { const s = open.find(x => x.id === r.value); if (s) pkvPick(s); };
+}
+/** The FNSKU list's age under the start row: red when it is too old to trust (2 Dec), so a label that reads NOT KNOWN is not a mystery. */
+function pkvFnAgeHtml() {
+  const age = fnAge(Date.now());
+  return `<div id="pkvFnAge" class="${age.stale ? 'err' : 'muted'}" style="font-size:12px;margin-top:6px">${esc(age.text)}</div>`;
 }
 /** An open session picked in the dialog; one of an FBA list is chosen like the list itself, and Start opens it afresh. */
 function pkvPick(s) {
@@ -232,7 +238,10 @@ function pkvOnCode(raw, via) {
   p.scan.scans = (p.scan.scans || 0) + 1;
   const m = hit.sku ? (mdbOf(hit.sku) || {}) : {};
   const what = hit.sku ? `${esc(m.subcat || m.articleType || '')} · ${esc(m.color || '')} · ${esc(m.size || '')}` : '';
-  if (res.kind === 'unknown') pkvSay('bad', `NOT KNOWN: ${esc(code)}`, 'Not a SKU and not an FNSKU in the list. Nothing added.');
+  if (res.kind === 'unknown') {
+    const age = fnAge(now);
+    pkvSay('bad', `NOT KNOWN: ${esc(code)}`, 'Not a SKU and not an FNSKU in the list. Nothing added.' + (age.stale ? ' ' + esc(age.text) : ''));
+  }
   else if (res.kind === 'wrong') { p.scan.wrong.push({ at: new Date().toISOString(), code, sku: hit.sku, by: ME.email || '' }); pkvSay('bad', `WRONG ARTICLE: ${esc(hit.sku)}`, `${what} — ${p.scan.fbaListId ? 'not on this FBA list' : 'not on any order of this list'}. Blocked.`, hit.sku); }
   else if (res.kind === 'full') {
     const held = res.why === 'store' && typeof shpHoldOn === 'function' && shpHoldOn() ? fgiHoldScanWhy(res.sku, p.scan.packed[res.sku]) : '';

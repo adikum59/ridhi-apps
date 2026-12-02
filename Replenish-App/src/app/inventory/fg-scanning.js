@@ -36,6 +36,23 @@ async function fnLoad() {
   } catch (e) { FN.map = FN.map || new Map(); }
   return FN.map;
 }
+/** HOW OLD THE FNSKU LIST IS (Ravi, 2 Dec: it stood at 16 Sep for eleven weeks, and the label of every SKU listed since read
+ *  NOT KNOWN with nothing to warn the packer). The list is topped up every night from Amazon's stock (ERP-DB change 012), so
+ *  older than FN_STALE_DAYS means that top-up has stopped. { text, stale } for the screens to show; a list that was not read,
+ *  or holds no codes, is stale too — every label would read as unknown. Time is passed in so the rule can be tested. */
+const FN_STALE_DAYS = 7;
+const FN_REFRESH_HOW = 'Refresh it in Finished Goods → FNSKU list.';
+function fnAge(nowMs) {
+  const codes = FN.map ? FN.map.size : 0, filled = Date.parse(FN.at);
+  if (!codes) return { stale: true, text: 'FNSKU list: empty — every label will read as NOT KNOWN. ' + FN_REFRESH_HOW };
+  const head = `FNSKU list: ${nf(codes)} codes`;
+  if (!isFinite(filled)) return { stale: true, text: `${head} · date unknown. ${FN_REFRESH_HOW}` };
+  const days = Math.floor((nowMs - filled) / 864e5);   // a date in the future (a clock out of step) is just fresh
+  const on = fgiDmy(new Date(filled + 330 * 60000).toISOString().slice(0, 10));   // the day in India
+  if (days <= FN_STALE_DAYS) return { stale: false, text: `${head} · updated ${on}` };
+  return { stale: true, text: `${head} · last updated ${on}, ${nf(days)} days ago. ${FN_REFRESH_HOW}` };
+}
+
 /** What a scanned code is: a SKU we know, an FNSKU we can translate, or nothing. */
 function fgiScanResolve(code) {
   const c = obUC(code);
