@@ -13,6 +13,7 @@ import { makeRfdChallan, RepeatGuard } from './actions/rfd-challan.ts';
 import { receiveOnChallan } from './actions/receive-challan.ts';
 import { approveSalesOrder } from './actions/approve-sales-order.ts';
 import { approveVendorOrder } from './actions/approve-vendor-order.ts';
+import { dueReceive } from './actions/due-receive.ts';
 
 /** A person's rights, read by the server with its own key — never taken from the page. null = cannot tell. */
 async function permsOf(d: DoorDeps, email: string): Promise<{ admin?: boolean; soApprove?: boolean; vreqApprove?: boolean; vendor?: boolean } | null> {
@@ -62,6 +63,8 @@ export interface DoorDeps {
   /** remembers action answers by requestId so a repeated request writes nothing twice */
   repeat?: RepeatGuard;
   url?: string;
+  /** one database transaction as the signed-in person (PgDb.tx); actions that must be all-or-nothing need it */
+  tx?: <T>(work: (sql: import('../lib/pg.ts').Sql) => Promise<T>, asEmail: string) => Promise<T>;
   log?: (line: object) => void;
   now?: () => number;
 }
@@ -115,6 +118,8 @@ export async function erpDoor(d: DoorDeps, action: string, rawBody: string): Pro
         : name === 'receive-challan' ? () => receiveOnChallan(email, p, deps)
         : name === 'approve-sales-order' ? () => approveSalesOrder(email, p, { ...deps, perms: e => permsOf(d, e) })
         : name === 'approve-vendor-order' ? () => approveVendorOrder(email, p, { ...deps, perms: e => permsOf(d, e) })
+        // one database transaction as this person (the direct link); without it the action says it is off
+        : name === 'due-receive' ? (d.tx ? () => dueReceive(email, p, { tx: d.tx!, now }) : () => Promise.reject(new Error('Due receive is not switched on on this server.')))
         : null;
       if (!go) return { ok: false, error: `The door has no "${action}".` };
       const id = `${email}|${name}|${String(p.requestId || '')}`;

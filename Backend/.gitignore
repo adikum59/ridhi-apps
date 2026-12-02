@@ -3,3 +3,5 @@ node_modules/
 .env
 firebase-debug.log
 .parity/
+test/.tmp/
+.erp-pages/

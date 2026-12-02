@@ -4,7 +4,9 @@
   "description": "R-one's own backend: answers the same routes as Apps Script (Pricing-API), one route at a time, with Supabase as the data. Replaces Apps Script.",
   "type": "module",
   "main": "lib/index.js",
-  "engines": { "node": "24" },
+  "engines": {
+    "node": "24"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node src/standalone.ts",
@@ -13,11 +15,14 @@
     "parity": "node tools/parity.ts"
   },
   "dependencies": {
+    "@types/pg": "^8.11.10",
     "firebase-admin": "12.7.0",
-    "firebase-functions": "6.1.1"
+    "firebase-functions": "6.1.1",
+    "pg": "^8.13.1",
+    "pg-boss": "^10.1.5"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "^24.0.0",
     "typescript": "5.9.3"
   }
 }

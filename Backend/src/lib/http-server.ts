@@ -14,6 +14,7 @@ import { handle, type Answer, type Deps, type Route } from './router.ts';
 import { erpDoor, type DoorDeps } from '../erp/door.ts';
 import { RepeatGuard } from '../erp/actions/rfd-challan.ts';
 import { readFile } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
 
 export interface ServerDeps extends Omit<Deps, 'routes'> {
   apiRoutes: Route[];
@@ -24,6 +25,10 @@ export interface ServerDeps extends Omit<Deps, 'routes'> {
   erpFetch?: typeof fetch;
   /** The ERP rules' look at ERP data (server key). Without it the door saves with no rule notes. */
   erpRules?: DoorDeps['rules'];
+  /** One database transaction as the signed-in person, for all-or-nothing actions (PgDb.tx). */
+  erpTx?: DoorDeps['tx'];
+  /** The Order Console's lines worked out on the server (erp/order-lines.ts). Without it the route says it is off. */
+  orderLines?: { query(raw: unknown): Promise<{ ok: boolean; [k: string]: unknown }>; book?(raw: unknown): Promise<{ ok: boolean; [k: string]: unknown }> };
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
@@ -51,6 +56,32 @@ function readBody(req: IncomingMessage, max = MAX_BODY): Promise<string> {
   });
 }
 
+/** POST /erp/read/order-lines  { idToken, filters?, sort?, offset?, limit? }  →  { ok, release, at, total, offset, rows }
+ *  A signed-in ERP person only; never a vendor (the Order Console is the office's screen). Never throws. */
+export async function orderLinesRead(d: ServerDeps, method: string, raw: string): Promise<object> {
+  if (method !== 'POST') return { ok: false, error: 'Order lines take POST only.' };
+  if (!d.orderLines || !d.verifyIdToken) return { ok: false, error: 'Order lines are not switched on on this server.' };
+  let p: any;
+  try { p = JSON.parse(raw || '{}'); } catch { return { ok: false, error: 'Body was not JSON.' }; }
+  const token = String(p?.idToken || '');
+  const email = token ? await d.verifyIdToken(token).catch(() => null) : null;
+  if (!email) return { ok: false, error: 'Sign in again — the server could not confirm who you are.' };
+  try {
+    if (d.erpRules?.isVendor && await d.erpRules.isVendor(email)) return { ok: false, error: 'The Order Console is not open to vendor logins.' };
+  } catch { return { ok: false, error: 'Could not check your access — try again.' }; }
+  const t0 = Date.now();
+  try {
+    // { book: true } = the whole book view (columns, dropdowns, tiles); otherwise plain lines
+    const out = p && p.book === true && d.orderLines.book ? await d.orderLines.book(p) : await d.orderLines.query(p);
+    d.log?.({ read: 'order-lines', who: email, ok: out.ok, total: (out as any).total, ms: Date.now() - t0 });
+    return out;
+  } catch (e) {
+    const error = String((e as Error)?.message || e).slice(0, 300);
+    d.log?.({ read: 'order-lines', who: email, ok: false, error });
+    return { ok: false, error };
+  }
+}
+
 export function requestHandler(d: ServerDeps) {
   const repeat = new RepeatGuard();   // one per running server: a repeated action request writes nothing twice
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -68,12 +99,27 @@ export function requestHandler(d: ServerDeps) {
         res.end(html);
         return;
       }
-      const door = path.match(/^\/erp\/(save|read|action\/rfd-challan|action\/receive-challan|action\/approve-sales-order|action\/approve-vendor-order)$/);
+      if (path === '/erp/read/order-lines') {
+        if (req.method === 'OPTIONS') { send(res, { status: 204, headers: { ...JSON_HEADERS, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type',
+          'Access-Control-Allow-Private-Network': 'true' }, body: '' }); return; }
+        const out = await orderLinesRead(d, req.method || 'GET', req.method === 'POST' ? await readBody(req) : '');
+        const body = JSON.stringify(out);
+        // ~500 KB of JSON per 600 lines shrinks to a fraction gzipped; every browser asks for it
+        if (/\bgzip\b/.test(String(req.headers['accept-encoding'] || '')) && body.length > 2048) {
+          const z = gzipSync(body);
+          res.writeHead(200, { ...JSON_HEADERS, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' });
+          res.end(z);
+        } else send(res, { status: 200, headers: JSON_HEADERS, body });
+        return;
+      }
+      const door = path.match(/^\/erp\/(save|read|action\/rfd-challan|action\/receive-challan|action\/approve-sales-order|action\/approve-vendor-order|action\/due-receive)$/);
       if (door) {
-        if (req.method === 'OPTIONS') { send(res, { status: 204, headers: { ...JSON_HEADERS, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }, body: '' }); return; }
+        if (req.method === 'OPTIONS') { send(res, { status: 204, headers: { ...JSON_HEADERS, 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type',
+          // a page on our https site may call this backend on the same PC (127.0.0.1): Chrome asks first, this says yes
+          'Access-Control-Allow-Private-Network': 'true' }, body: '' }); return; }
         if (req.method !== 'POST' || !d.verifyIdToken) { send(res, { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ ok: false, error: 'The ERP door takes POST only.' }) }); return; }
         const raw = await readBody(req, MAX_ERP_BODY);
-        const out = await erpDoor({ verifyIdToken: d.verifyIdToken, rules: d.erpRules, repeat, log: d.log, now: d.now, fetch: d.erpFetch }, door[1], raw);
+        const out = await erpDoor({ verifyIdToken: d.verifyIdToken, rules: d.erpRules, repeat, log: d.log, now: d.now, fetch: d.erpFetch, tx: d.erpTx }, door[1], raw);
         send(res, { status: 200, headers: JSON_HEADERS, body: JSON.stringify(out) });
         return;
       }
