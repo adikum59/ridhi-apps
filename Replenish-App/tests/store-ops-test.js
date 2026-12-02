@@ -311,11 +311,11 @@ t(nv.includes("which === 'pbase' && typeof stJwRedirect === 'function' && stJwRe
   const so = fs.readFileSync(__dirname + '/../src/app/inventory/store-ops.js', 'utf8').split(String.fromCharCode(13)).join('');
   const a1 = so.indexOf('/** HOW MUCH OVER'), a2 = so.indexOf('/** The OPEN order lines of those SKUs');
   assert(a1 > 0 && a2 > a1, 'soLeftM');
-  const c3 = { FLOW: { ppc: { 'AMZ-1|S1': { fabric: { perPc: 2.5 } } } }, flowKey: (o, k) => o + '|' + k, mdbOf: k => (k === 'S2' ? { sku: 'S2' } : null), ptConsPlan: () => ({ metres: 1.2 }),
+  const c3 = { FLOW: { ppc: { 'AMZ-1|S1': { fabric: { perPc: 2.5 } } } }, flowKey: (o, k) => o + '|' + k, mdbOf: k => (k === 'S2' ? { sku: 'S2', consumption: 1.2 } : null),
     stIssuedForLine: (o, k) => ({ m: o === 'AMZ-1' ? 10 : 0 }) };
   vm.createContext(c3); vm.runInContext(so.slice(a1, a2) + ';this.api = { soNeedM, soLeftM };', c3);
   t(c3.api.soNeedM('AMZ-1', 'S1', 8) === 20, 'the PPC plan cloth per piece x the pieces still to make: 2.5 x 8 = 20 m');
-  t(c3.api.soNeedM('AMZ-2', 'S2', 10) === 12, 'no plan: the master row cloth per piece, 1.2 x 10 = 12 m');
+  t(c3.api.soNeedM('AMZ-2', 'S2', 10) === 12, "no plan: the master row's own Consumption, 1.2 x 10 = 12 m");
   t(c3.api.soNeedM('AMZ-3', 'S9', 10) === null, 'nothing known: no cap');
   t(c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 20 }) === 12 && c3.api.soLeftM({ orderNo: 'AMZ-2', sku: 'S2', need: 20 }) === 22 && c3.api.soLeftM({ orderNo: 'AMZ-1', sku: 'S1', need: 8 }) === 0 && c3.api.soLeftM({ orderNo: 'X', sku: 'S1', need: null }) === null,
     'left to issue = 10% over the need less what the store already issued for the line (20 x 1.1 - 10 = 12; nothing issued yet, 20 x 1.1 = 22; never below 0; unknown stays unknown)');

@@ -650,7 +650,9 @@ function soArticlesFor(fabric, colour) {
   return out;
 }
 /** The printed cloth, in metres, that the pieces still to make on one order line need: the PPC plan's own figure where the line has one, else the master row's
- *  cloth per piece. null when neither is known (nothing is then capped, and the form says so). */
+ *  own Consumption field (the same figure Demand, RFD requirements and Printing fabric m² all read — NOT the geometric cloth-per-piece suggestion
+ *  master-database.js works out from the cut size, which is only ever offered there as a suggested Consumption to set, never used live elsewhere).
+ *  null when neither is known (nothing is then capped, and the form says so). */
 /** HOW MUCH OVER (Ravi, 2 Dec: "me 10% + issue kar saku"): a line's calculated need is a floor, not an exact cut — some wastage is normal, so up to
  *  10% over the calculated figure can still be issued. Applies wherever a line's need is capped, single order or several together. */
 const SO_OVER = 1.1;
@@ -662,8 +664,8 @@ function soNeedM(orderNo, sku, pcs) {
   try {
     const p = typeof FLOW !== 'undefined' && FLOW && FLOW.ppc && typeof flowKey === 'function' ? FLOW.ppc[flowKey(orderNo, sku)] : null, f = p && p.fabric;
     if (f && +f.perPc > 0) return Math.round(+f.perPc * pcs * 100) / 100;
-    const m = typeof mdbOf === 'function' ? mdbOf(sku) : null, c = m && typeof ptConsPlan === 'function' ? ptConsPlan(m) : null;
-    if (c && !c.why && +c.metres > 0) return Math.round(+c.metres * pcs * 100) / 100;
+    const m = typeof mdbOf === 'function' ? mdbOf(sku) : null, cons = m && +m.consumption > 0 ? +m.consumption : 0;
+    if (cons > 0) return Math.round(cons * pcs * 100) / 100;
   } catch (e) { /* unknown */ }
   return null;
 }
