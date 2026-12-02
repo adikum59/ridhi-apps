@@ -20,8 +20,10 @@ import {
 import { clientAddress } from './lib/clientIp.mjs';
 import { BASE } from './lib/base.js';
 
+// Under a sub-path (NEXT_PUBLIC_BASE_PATH=/flowmerce) the request for the bare base address is "/" and the pattern below needs a
+// character after its first slash, so the gate never ran there and the app shell was served without sign-in. '/' is listed too.
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.svg|brand/).*)'],
+  matcher: ['/', '/((?!_next/static|_next/image|favicon.svg|brand/).*)'],
 };
 
 const MAX_FAILURES = 5;
