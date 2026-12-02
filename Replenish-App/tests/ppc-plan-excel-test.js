@@ -11,20 +11,24 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + (extra ? ' — ' + extra : '')); } };
 
 const page = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
-const calls = { xlOut: null, xlFile: null };
+const calls = { xlOut: null, xlFile: null, open: null };
 const fakeInput = { type: 'file', onchange: null, clicked: 0, click() { this.clicked++; }, dataset: {} };
 const els = { p1XlFile: fakeInput, p1XlMsg: { className: '', textContent: '' } };
+const fpicks = [];
 const ctx = {
-  obUC: s => String(s == null ? '' : s).trim().toUpperCase(), esc: s => String(s == null ? '' : s), console, Date, Math, Set, Map, setTimeout: () => 0, clearTimeout() {},
+  obUC: s => String(s == null ? '' : s).trim().toUpperCase(), esc: s => String(s == null ? '' : s), console, Date, Math, Set, Map, Object, setTimeout: () => 0, clearTimeout() {},
   ptIsoDate: v => String(v || '').slice(0, 10), ptDtMs: v => Date.parse(v) || 0, FLOW: { ppc: {}, res: {} }, FLOW_ROUTES: [], flowRouteOf: () => 'inhouse',
-  ME: { admin: true, tabs: [] }, document: { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
+  ME: { admin: true, tabs: [] },
+  document: { querySelector: () => null, querySelectorAll: sel => (sel === '[data-fpick]' ? fpicks : []), addEventListener() {} },
   $: id => (id === 'p1Home' ? page : els[id] || page),
   flowRows: () => ctx.__rows || [],
   flowPpcXlOut: (xs, name) => { calls.xlOut = { xs, name }; },
   flowPpcXlIn: (file, msgId) => { calls.xlFile = { file, msgId }; },
+  flowPpcDrafts: () => ctx.__drafts || {},
+  flowPpcOpen: (a, b, keys) => { calls.open = keys; },
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1DrawInv, p1Waiting };', ctx);
+vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1DrawInv, p1Waiting, p1XlExcelLeft, p1XlOpenNext };', ctx);
 
 const stages = {}; ['plan', 'rfd', 'prn', 'cut', 'iss', 'kar', 'qc', 'rdy'].forEach(k => { stages[k] = { w: 0, m: 0, done: false, na: false }; });
 const x = (n, bucket) => ({ r: { orderNo: 'AMZ-' + n, sku: 'CPC-0' + n, qty: 10 * n }, s: { bucket, key: 'AMZ-' + n + '__CPC-0' + n } });
@@ -66,6 +70,47 @@ console.log('== something waiting for a plan: the toolbar, on exactly those line
   const fakeFile = { name: 'ppc-plan-2026-12-02.xlsx' };
   fakeInput.onchange({ target: { files: [fakeFile], value: 'x' } });
   ok('picking a file hands it to flowPpcXlIn with this page\'s own message span', calls.xlFile && calls.xlFile.file === fakeFile && calls.xlFile.msgId === 'p1XlMsg');
+}
+
+console.log('== "Open imported" survives a reload: it reads the kept draft (localStorage), not an in-memory batch counter ==');
+{
+  // 3 lines still in PPC (bucket 'ppc'), 2 carry an imported draft (from: 'excel') - a reload would have emptied FLOW_XL_IMP,
+  // but the draft itself is kept, so the button must still find them.
+  const imported1 = x(6, 'ppc'), imported2 = x(7, 'ppc'), raisedAlready = x(8, 'ppc'), notInPpcAnyMore = x(9, 'done');
+  ctx.__rows = [imported1, imported2, raisedAlready, notInPpcAnyMore];
+  ctx.__drafts = {
+    [imported1.s.key]: { at: new Date().toISOString(), from: 'excel', v: {} },
+    [imported2.s.key]: { at: new Date().toISOString(), from: 'excel', v: {} },
+    [raisedAlready.s.key]: { at: new Date().toISOString(), from: 'typed', v: {} },   // a hand-typed draft, not an import - left alone
+    [notInPpcAnyMore.s.key]: { at: new Date().toISOString(), from: 'excel', v: {} },  // already raised and off PPC - not "left"
+  };
+  const left = ctx.__t.p1XlExcelLeft();
+  ok('exactly the two still-in-PPC imported lines are "left"', JSON.stringify(left.sort()) === JSON.stringify([imported1.s.key, imported2.s.key].sort()), JSON.stringify(left));
+
+  ctx.p1Board = () => [lot('L6', [imported1]), lot('L7', [imported2]), lot('L8', [raisedAlready])];
+  ctx.__t.P1.inv = '';
+  ctx.__t.p1DrawInv();
+  const h = page.innerHTML;
+  ok('"Open imported (2)" is on the page', /data-p1xlnext/.test(h) && /Open imported \(2\)/.test(h));
+
+  const captured = {};
+  page.querySelectorAll = sel => { if (sel === '[data-p1xlnext]') return [{ set onclick(f) { captured.next = f; } }]; return []; };
+  ctx.__t.p1DrawInv();
+  fpicks.length = 0; fpicks.push({ checked: false, addEventListener() {}, dispatchEvent() {} }, { checked: false, addEventListener() {}, dispatchEvent() {} });
+  captured.next({});
+  ok('clicking it opens the plan form for exactly those 2 imported keys', JSON.stringify((calls.open || []).sort()) === JSON.stringify([imported1.s.key, imported2.s.key].sort()), JSON.stringify(calls.open));
+  ok('…and ticks every [data-fpick] box on the form, the same as the sheet\'s first batch did', fpicks.every(el => el.checked === true));
+}
+
+console.log('== nothing imported and waiting: no "Open imported" button ==');
+{
+  ctx.__drafts = {};
+  const planned = [x(10, 'ppc')];
+  ctx.__rows = planned;
+  ctx.p1Board = () => [lot('L10', planned)];
+  ctx.__t.P1.inv = '';
+  ctx.__t.p1DrawInv();
+  ok('no "Open imported" button when nothing was imported', !/data-p1xlnext/.test(page.innerHTML));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

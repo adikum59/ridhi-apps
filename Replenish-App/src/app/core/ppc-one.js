@@ -537,12 +537,28 @@ function p1PlanBtn(lines, gk, line) {
  * how it is made, fabric, printer…, a "Raise (yes/no)" column); filling it in and importing turns Raise = yes rows into that
  * line's draft and opens the SAME plan form this page's own "Plan" button opens (flowPpcOpen), ticked — nothing is raised by
  * the sheet alone, only by Save there, exactly as flow-ppc.js always worked. Shown only while something waits to be planned. */
+/** Imported lines (Raise = yes) still in PPC with nobody having raised them yet — from the KEPT DRAFT (localStorage ppcDraft, from:
+ *  'excel'), not the in-memory batch counter, so "Open imported" still finds them after a reload or a page left overnight: the batch
+ *  that opened the plan form once (40 lines, FLOW_XL_BATCH) is only ever a first few of what a big sheet imports. */
+function p1XlExcelLeft() {
+  try {
+    const d = flowPpcDrafts(), inPpc = new Set(flowRows().filter(x => x.s.bucket === 'ppc' || x.s.bucket === 'board').map(x => x.s.key));
+    return Object.keys(d).filter(k => d[k] && d[k].from === 'excel' && inPpc.has(k));
+  } catch (e) { return []; }
+}
+/** The next batch of imported lines, ticked — same as the form's own "Plan" button, just the keys come from the kept drafts. */
+function p1XlOpenNext() {
+  const left = p1XlExcelLeft(); if (!left.length) return;
+  flowPpcOpen('', null, left.slice(0, 40));
+  document.querySelectorAll('[data-fpick]').forEach(el => { el.checked = true; try { el.dispatchEvent(new Event('change')); } catch (e) { /* no listener yet */ } });
+}
 function p1PlanXl() {
-  const xs = p1Waiting('PLAN'); if (!xs.length) return '';
+  const xs = p1Waiting('PLAN'), left = p1XlExcelLeft(); if (!xs.length && !left.length) return '';
   return `<div class="p1-bar" style="margin-top:-8px">
     <button type="button" class="ghost" data-p1xlout title="The lines waiting for a plan, as an Excel sheet">Download plan (Excel)</button>
     <button type="button" class="ghost" data-p1xlin title="The sheet back, with Raise = yes on the lines to plan now">Import plan (Excel)</button>
     <input type="file" id="p1XlFile" accept=".xlsx,.csv" style="display:none">
+    ${left.length ? `<button type="button" class="ghost" data-p1xlnext title="The sheet opened the first 40 (or fewer) ticked for Raise; this opens the rest, 40 at a time">Open imported (${p1N(left.length)})</button>` : ''}
     <span id="p1XlMsg" class="muted" style="font-size:12.5px"></span></div>`;
 }
 /** What is waiting for the chosen step, on the page itself. */
@@ -819,6 +835,7 @@ function p1DrawInv() {
   on('[data-p1xlout]', () => { try { flowPpcXlOut(p1Waiting('PLAN'), 'ppc-plan'); } catch (e) { const m = $('p1XlMsg'); if (m) { m.className = 'err'; m.textContent = 'Could not make the sheet: ' + (e.message || e); } } });
   on('[data-p1xlin]', () => { if ($('p1XlFile')) $('p1XlFile').click(); });
   if ($('p1XlFile')) $('p1XlFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) flowPpcXlIn(f, 'p1XlMsg'); };
+  on('[data-p1xlnext]', () => p1XlOpenNext());
   /* the history's own controls */
   on('[data-p1hord]', b => { P1.histOrd = b.value; p1Draw(); }, 'onchange');
   on('[data-p1hdl]', () => { const r = R(P1.hist); if (r) p1HistoryDownload(r); });
