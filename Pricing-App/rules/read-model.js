@@ -49,6 +49,8 @@ const FLOW_NODES = ['pt_accLedger', 'pt_accReserve', 'pt_amzListings', 'pt_appro
   'pt_qcReturns', 'pt_rfdDecisions', 'pt_rfdStock', 'pt_shopProd', 'pt_skuImages', 'pt_storeChecks', 'pt_storeLedger',
   'pt_vendorMap', 'pt_vendorOrders'];
 FLOW_NODES.forEach(n => { const h = BY_HAND[n] || (BY_HAND[n] = {}); h.tabs = (h.tabs || []).concat(FLOW_RIGHTS, GD_RIGHTS); });
+BY_HAND.pt_printerLedger = { tabs: ['pled', 'pledadd', 'pledfix'].concat(FLOW_RIGHTS, GD_RIGHTS) };
+BY_HAND.pt_vendorChallans.tabs = BY_HAND.pt_vendorChallans.tabs.concat(['pled', 'pledadd', 'pledfix'], FLOW_RIGHTS, GD_RIGHTS);
 /* The Greige Desk's records: read by its four rights — and, since 16 Oct, by the Production flow's rights too: PPC and
  * Demand show the RFD stock as the desk's count (Replenish flow/flow-demand.js flowRfdStock), and Vikram (PPC, no Greige
  * Desk right) saw "stock not read". Reading only — the Greige Desk menu stays with its own rights. Written by staff through
