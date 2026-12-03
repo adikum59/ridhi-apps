@@ -8371,7 +8371,10 @@ async function ensureReplSlim() {
 async function ensureReplData() {
   if (REPL_LOADED) return;
   await Promise.all([loadReplCache(true), loadProd()]);
-  REPL_LOADED = true;
+  /* A DENIED attempt must stay retryable — locking REPL_LOADED here even on failure meant one bad
+     read (a token not yet attached right after sign-in, say) never tried again for the rest of the
+     session (Ravi, 3 Dec: stuck "No access" after every fix was already live). */
+  if (!ACCESS_ERR) REPL_LOADED = true;
 }
 async function ensureRepl() {
   /* A Shopify account sees only the Shopify view — its own small copy, never the full snapshot. */
@@ -8392,7 +8395,7 @@ async function ensureRepl() {
      * India projection and the In Production tab each load it themselves when they are opened. */
     /* The US-listing set (2.6 MB) is not waited for: renderRepl reads it lazily and redraws when it lands. */
     await Promise.all([loadReplCache(true), loadProd()]);
-    REPL_LOADED = true; rMsg('');
+    if (!ACCESS_ERR) { REPL_LOADED = true; rMsg(''); } else { rMsg(''); }
   }
   renderRepl();
 }
@@ -8403,6 +8406,10 @@ async function ensureRepl() {
  * hours — and writes it here; replWatch() redraws the moment it lands. Refresh only asks for a fresh round now. */
 $('rGo').onclick = async () => {
   const btn = $('rGo'); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>…';
+  /* A DENIED snapshot read never retried itself (REPL_LOADED locked in even on failure — just fixed,
+     Ravi, 3 Dec), so Refresh looked like it did nothing: it only ever asked the backend for fresh
+     Amazon figures, never re-read the snapshot itself. Retry that read first. */
+  if (ACCESS_ERR) { REPL_LOADED = false; try { await ensureRepl(); } catch (e) { /* ensureRepl shows its own message */ } }
   try {
     await prGet({ inv: 'run', job: 'refresh', brand: 'all', by: ME.email || '' });
     rMsg('Asked FabriCrush Inventory for fresh Amazon figures — orders, shipments, inventory, then this table. It takes a few minutes; the table updates by itself when it is ready.');
