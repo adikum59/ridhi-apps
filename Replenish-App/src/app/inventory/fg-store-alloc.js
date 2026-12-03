@@ -408,6 +408,16 @@ const fgaExportRow = r => [r.sku, r.brand, r.articleType, r.subtype, r.color, r.
   ...FGA_SHARES.map(([k]) => r.alloc[k])];
 
 /* ---- the orders behind a Custom figure ---- */
+/** Pieces of a SKU the store could give an order that is not on the book yet (Ravi, 3 Dec: the stock pop-up at Approve).
+ *  The same rule the issue save (fgaIssueShortWhy) will apply once the order is approved: a new Custom order is the newest, so it
+ *  gets what FBA lists and the older Custom orders do not keep; an Amazon order is no Custom order, so it gets the Excess only.
+ *  Shares off: the whole stock. */
+function fgaFreeForNewOrder(sku, orderNo, current = fgiOf(sku).current) {
+  if (!fgaOn()) return Math.max(0, Math.floor(current));
+  const hold = fgiHoldNode(), s = fgaShares(sku, current, hold, fgaBook());
+  const excess = fgiFbaAgeWhy(hold) ? 0 : s.excess;
+  return ordSrcOf(orderNo) === 'AMZ' ? excess : s.air + s.sea + s.awd + excess;
+}
 const FGA_NO_DETAIL = 'Website orders (details after Shopify Orders is opened again)';
 const fgaSum = (orders, field) => orders.reduce((n, o) => n + o[field], 0);
 
@@ -435,13 +445,14 @@ function fgaCustomOrders(sku, current, hold = fgiHoldNode(), book = fgaBook()) {
     .sort(shpHoldOldestFirst)
     .map(o => { const counted = Math.min(left, o.pending); left -= counted; return Object.assign({}, o, { counted }); });
 }
-function fgaOrderRow(o) {
+/** One order of the box. action: the HTML of a last cell (the Issue button), or undefined for none. */
+function fgaOrderRow(o, action) {
   const known = o.ordered !== null;
   return `<tr><td style="text-align:left">${esc(o.no)}</td><td style="text-align:left">${esc(o.channel)}</td>`
     + `<td style="text-align:left;white-space:nowrap">${esc(fgiDmy(o.on) || '—')}</td>`
     + `<td class="num">${known ? nf(o.ordered) : '—'}</td><td class="num">${known ? fgaNum(o.ordered - o.pending) : '—'}</td>`
     + `<td class="num">${nf(o.pending)}</td><td class="num" style="font-weight:700">${fgaNum(o.counted)}</td>`
-    + `<td class="num">${fgaNum(o.pending - o.counted)}</td></tr>`;
+    + `<td class="num">${fgaNum(o.pending - o.counted)}</td>` + (action === undefined ? '' : `<td style="text-align:right">${action}</td>`) + '</tr>';
 }
 /** A box of orders: order, channel and date, then the number columns named. rows: ready table rows. */
 const fgaOrdersTable = (figures, rows) => '<div style="max-height:60vh;overflow:auto"><table class="xl" style="font-size:12.5px"><thead><tr>'
@@ -449,17 +460,19 @@ const fgaOrdersTable = (figures, rows) => '<div style="max-height:60vh;overflow:
   + figures.map(h => `<th class="num">${h}</th>`).join('')
   + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
 
-/** The box a Custom figure opens, from the same figures the list was drawn from. */
+/** The box a Custom figure opens, from the same figures the list was drawn from. Store staff get an Issue button on each order
+ *  (fg-custom-issue.js, 2 Dec). */
 function fgaCustomOpen(sku) {
   const s = obUC(sku), m = fgiMaster(s), orders = fgaCustomOrders(s, fgiOf(s).current);
-  const counted = fgaSum(orders, 'counted');
+  const counted = fgaSum(orders, 'counted'), figures = ['Ordered', 'Already issued', 'Pending', 'From stock', 'Not covered'];
+  const canIssue = fgiCanEntry(), rows = orders.map(o => fgaOrderRow(o, canIssue ? fgcIssueButton(s, o) : undefined));
   ptOpenDialog({
     title: 'Orders for the Custom pieces',
     subtitle: [s, m.subtype || m.articleType, m.color, m.size].filter(Boolean).join(' · '),
     note: `${nf(counted)} piece(s) in stock are counted for these orders, oldest order first. `
       + `${nf(fgaSum(orders, 'pending') - counted)} pending piece(s) are not covered by stock.`,
     wide: true,
-    html: fgaOrdersTable(['Ordered', 'Already issued', 'Pending', 'From stock', 'Not covered'], orders.map(fgaOrderRow)),
+    html: fgaOrdersTable(canIssue ? figures.concat('') : figures, rows),
   });
 }
 

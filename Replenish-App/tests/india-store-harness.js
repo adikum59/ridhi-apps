@@ -120,14 +120,14 @@ const WAYS = {
     const S = store(o);
     Object.assign(S.ctx, { ordStockCan: () => true, ordIsMto: () => false, ordStockOwed: () => 99, ordStockRows: () => [{ id: 'k' }] });
     S.ctx.PTG.ob = [];
-    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/complete-from-stock.js', 'ordStockSave'));
+    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/complete-from-stock.js', 'ordStockSave') + whole('orders/complete-from-stock.js', 'ordStockWrite'));
     S.ctx.l = { orderNo: (o.alloc || [{ orderNo: 'NONE' }])[0].orderNo, sku: 'A' };
     return { S, said: await S.run(`ordStockSave(l, { pcs: ${q} })`) };
   } },
   'SHP board': { types: ['ISSUE'], order: 'B2B-1', go: async (o, q) => {
     const S = store(o);
-    Object.assign(S.ctx, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), shpReceive: async () => '', shpCanReceive: () => true, spOf: () => null, SHPB: { ready: {} }, SHPB_NODE: 'pt_x' });
-    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/shp-board.js', 'shpbStockSave'));
+    Object.assign(S.ctx, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), shpReceiveWrite: async () => '', shpCanReceive: () => true, spOf: () => null, SHPB: { ready: {} }, SHPB_NODE: 'pt_x', shpbHandOverFailed: () => {} });
+    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/shp-board.js', 'shpbStockSave') + whole('orders/shp-board.js', 'shpbStockWrite'));
     S.ctx.r = { orderNo: (o.alloc || [{ orderNo: 'NONE' }])[0].orderNo, sku: 'A', qty: 99 };
     return { S, said: await S.run(`shpbStockSave(r, { pcs: ${q} })`) };
   } },
