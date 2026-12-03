@@ -12,7 +12,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function email() { return request.auth != null ? request.auth.token.email : ''; }
+    function email() { return request.auth != null ? request.auth.token.email.lower() : ''; }
     function permPath() { return /databases/$(database)/documents/perms/$(email()); }
     function hasPerms() { return request.auth != null && exists(permPath()); }
     function permData() { return get(permPath()).data; }
