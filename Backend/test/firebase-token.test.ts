@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createSign, type KeyObject } from 'node:crypto';
-import { verifyFirebaseIdToken } from '../src/lib/firebase-token.ts';
+import { verifyFirebaseIdToken, parseAllowDomains, emailDomainAllowed } from '../src/lib/firebase-token.ts';
 
 const PROJECT = 'price-research-48ff3';
 const NOW = Date.parse('2026-11-26T10:00:00Z');
@@ -51,6 +51,29 @@ test('an unknown key id, a weak algorithm, or rubbish: not signed in, never an e
   assert.equal(await check('not-a-token'), null);
   assert.equal(await check(''), null);
   assert.equal(await check('a.b.c'), null);
+});
+
+test('email_verified: verified passes; unverified logs (default) or is refused; allowed domains pass unlogged', async () => {
+  const seen: any[] = [];
+  const opts = (o: object) => ({ now: () => NOW, keys, onUnverified: (e: string, i: object) => { seen.push([e, i]); }, ...o });
+  assert.equal(await verifyFirebaseIdToken(token({ ...good, email_verified: true }), PROJECT, opts({ unverified: 'refuse' })), 'staff@example.com');
+  assert.equal(seen.length, 0);
+  assert.equal(await verifyFirebaseIdToken(token(good), PROJECT, opts({})), 'staff@example.com');
+  assert.deepEqual(seen.pop(), ['staff@example.com', { mode: 'log', wouldRefuse: true }]);
+  assert.equal(await verifyFirebaseIdToken(token(good), PROJECT, opts({ unverified: 'refuse' })), null);
+  assert.deepEqual(seen.pop(), ['staff@example.com', { mode: 'refuse', wouldRefuse: true }]);
+  const pin = { ...good, email: '1234@TheFabricRush.com' };
+  assert.equal(await verifyFirebaseIdToken(token(pin), PROJECT, opts({ unverified: 'refuse', allowDomains: parseAllowDomains(' @thefabricrush.com, vendors-tfr.app') })), '1234@TheFabricRush.com');
+  assert.equal(seen.length, 0);
+});
+
+test('allow-list matches the exact domain only', () => {
+  assert.deepEqual(parseAllowDomains('a.com, @B.com ,,'), ['a.com', 'b.com']);
+  assert.deepEqual(parseAllowDomains(undefined), []);
+  assert.equal(emailDomainAllowed('x@a.com', ['a.com']), true);
+  assert.equal(emailDomainAllowed('x@evil-a.com', ['a.com']), false);
+  assert.equal(emailDomainAllowed('x@sub.a.com', ['a.com']), false);
+  assert.equal(emailDomainAllowed('x@a.com', []), false);
 });
 
 test('a sign-in with no email: not usable here', async () => {

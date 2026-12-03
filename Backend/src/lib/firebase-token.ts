@@ -38,7 +38,25 @@ export interface VerifyOpts {
    *  Staff accounts made with email + password are often unverified, so this starts at 'log' until the real accounts are
    *  seen (3 Dec, security review). */
   unverified?: 'refuse' | 'log';
-  onUnverified?: (email: string) => void;
+  /** Called for an unverified email that is not on the allow-list (in 'refuse' mode too, just before it is turned away). */
+  onUnverified?: (email: string, info: { mode: 'refuse' | 'log'; wouldRefuse: boolean }) => void;
+  /** Domains whose unverified emails are fine in any mode and never reported: the made-up addresses PIN / vendor sign-in
+   *  creates (Pricing-App core/auth.js: @thefabricrush.com staff PINs, @vendors-tfr.app vendors), which have no mailbox. */
+  allowDomains?: string[];
+}
+
+/** 'a.com, @B.com ,' → ['a.com','b.com'] (EMAIL_VERIFIED_ALLOW). */
+export function parseAllowDomains(v: string | undefined): string[] {
+  return String(v || '').split(',').map(s => s.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
+}
+
+/** True when the email's domain is exactly one of the allowed ones (no sub-domain or look-alike match). */
+export function emailDomainAllowed(email: string, domains: string[] | undefined): boolean {
+  if (!domains || !domains.length) return false;
+  const at = email.lastIndexOf('@');
+  if (at < 1) return false;
+  const dom = email.slice(at + 1).trim().toLowerCase();
+  return !!dom && domains.includes(dom);
 }
 
 /* Google changes its signing keys now and then. A token signed with a key we do not hold yet: fetch the keys again — but
@@ -71,9 +89,10 @@ export async function verifyFirebaseIdToken(token: string, projectId: string, o:
     const ok = createVerify('RSA-SHA256').update(parts[0] + '.' + parts[1]).verify(key, part(parts[2]));
     if (!ok) return null;
     const email = typeof p.email === 'string' && p.email ? p.email : null;
-    if (email && p.email_verified !== true) {
-      if (o.unverified === 'refuse') return null;
-      o.onUnverified?.(email);
+    if (email && p.email_verified !== true && !emailDomainAllowed(email, o.allowDomains)) {
+      const mode = o.unverified === 'refuse' ? 'refuse' : 'log';
+      o.onUnverified?.(email, { mode, wouldRefuse: true });
+      if (mode === 'refuse') return null;
     }
     return email;
   } catch {

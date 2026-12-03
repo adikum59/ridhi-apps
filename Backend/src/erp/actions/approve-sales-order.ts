@@ -116,10 +116,14 @@ export async function approveSalesOrder(email: string, x: ApproveInput, d: Appro
     const o = await t.get(path);
     const id = (o as any)?._id ?? x.orderId;
     const have = new Set(valuesOf(await t.get('pt_orderBook', 'orderNo', id)).filter(r => UC(r.orderNo) === UC(id)).map(r => UC(r.sku)));
-    const master = new Map<string, any>(valuesOf(await t.get('pt_masterDB')).map((r: any) => [UC(r.sku), r]));
-
     const nowIso = new Date(d.now()).toISOString();
-    const plan = planApproval(o, have, master, x, email, nowIso);
+    // 3 Dec (speed): which rows are missing does not depend on the SKU master, so plan first without it and read the
+    // whole master only when there is at least one row to fill in (a repeat approval with every SKU in the book skips it)
+    let plan = planApproval(o, have, new Map(), x, email, nowIso);
+    if (!('error' in plan) && plan.rows.length) {
+      const master = new Map<string, any>(valuesOf(await t.get('pt_masterDB')).map((r: any) => [UC(r.sku), r]));
+      plan = planApproval(o, have, master, x, email, nowIso);
+    }
     if ('error' in plan) throw new Error(plan.error);
     const rows: Change[] = plan.rows.map((r): Change => ({ k: 'put', p: 'pt_orderBook/' + r.id, v: r, t: nowIso }));
     if (d.beforeSave) await d.beforeSave([{ k: 'put', p: path, v: plan.order, t: nowIso }, ...rows]);

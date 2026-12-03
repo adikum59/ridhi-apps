@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeBase, diffEntries, fingerprint, safeToWrite } from '../src/erp/order-alerts.ts';
+import { mergeBase, diffEntries, diffSamples, changedFields, fingerprint, safeToWrite } from '../src/erp/order-alerts.ts';
 
 test('a result that looks broken is refused before any write, with the reason', () => {
   const mk = (n: number) => new Map(Array.from({ length: n }, (_, i) => [`O${i}__S`, { id: `O${i}__S`, no: `O${i}`, sku: 'S' }]));
@@ -41,4 +41,15 @@ test('the difference names what to add, change and remove; time and writer do no
   const stored = { 'A__S': { ...e('A', 'make'), at: 1, w: 'c' }, 'B__S': e('B', 'press'), 'GONE__S': e('GONE', 'cut') };
   assert.deepEqual(diffEntries(next, stored), { add: ['N__S'], change: ['B__S'], remove: ['GONE__S'] });
   assert.equal(fingerprint(null), '');
+  assert.deepEqual(diffSamples(next, stored, diffEntries(next, stored)),
+    { add: ['N__S'], change: [{ key: 'B__S', fields: 'st' }], remove: ['GONE__S'] });
+});
+
+test('diff samples: at most 5 of each, long keys capped, every differing field named', () => {
+  const keys = Array.from({ length: 9 }, (_, i) => 'K' + i);
+  const d = { add: keys, change: [], remove: ['X'.repeat(500)] };
+  const s = diffSamples(new Map(), {}, d);
+  assert.equal(s.add.length, 5);
+  assert.ok(s.remove[0].length <= 200);
+  assert.deepEqual(changedFields({ qty: 1, st: 'a', due: undefined }, { qty: 2, st: 'b', due: '' }), ['qty', 'st']);
 });

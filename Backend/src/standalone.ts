@@ -27,7 +27,7 @@ import { runTask, type Task } from './lib/tasks.ts';
 import { PgQueue } from './lib/pg-queue.ts';
 import { LocalQueue, startTimers } from './lib/local-queue.ts';
 import { startServer } from './lib/http-server.ts';
-import { verifyFirebaseIdToken } from './lib/firebase-token.ts';
+import { verifyFirebaseIdToken, parseAllowDomains } from './lib/firebase-token.ts';
 import { ROUTES } from './routes/index.ts';
 import { rulesFromDb } from './erp/door.ts';
 import { SAVE_ROUTES } from './saves/index.ts';
@@ -177,7 +177,9 @@ await startServer({
   // EMAIL_VERIFIED=refuse turns away emails Firebase has not verified; until then they are logged (once an hour each)
   verifyIdToken: t => verifyFirebaseIdToken(t, projectId, {
     unverified: env('EMAIL_VERIFIED') === 'refuse' ? 'refuse' : 'log',
-    onUnverified: e => { const k = e.toLowerCase(), n = Date.now(); if ((unverifiedSeen.get(k) || 0) < n - 3_600_000) { unverifiedSeen.set(k, n); log({ signIn: 'email not verified', who: e }); } },
+    // EMAIL_VERIFIED_ALLOW = comma list of domains (e.g. thefabricrush.com,vendors-tfr.app: PIN-login made-up addresses) let through, unlogged
+    allowDomains: parseAllowDomains(env('EMAIL_VERIFIED_ALLOW')),
+    onUnverified: (e, i) => { const k = e.toLowerCase(), n = Date.now(); if ((unverifiedSeen.get(k) || 0) < n - 3_600_000) { unverifiedSeen.set(k, n); log({ signIn: 'email not verified', who: e, mode: i.mode, wouldRefuse: i.wouldRefuse }); } },
   }),
   erpRules: rulesFromDb(new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'core')),
   apiRoutes: ROUTES,

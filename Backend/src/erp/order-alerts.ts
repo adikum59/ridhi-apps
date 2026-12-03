@@ -101,3 +101,19 @@ export function diffEntries(next: Map<string, AlertEntry>, stored: Record<string
   for (const k of Object.keys(have)) if (!next.has(k)) remove.push(k);
   return { add, change, remove };
 }
+
+/** The fingerprint fields that differ between two entries (what makes a line "changed"). */
+export const changedFields = (a: any, b: any): string[] => FIELDS.filter(f => fv(a?.[f]) !== fv(b?.[f]));
+const fv = (v: unknown) => (v == null ? '' : String(v));   // as join() in fingerprint sees it
+
+const cap = (s: string, n = 200) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+/** For logs: up to `n` keys of each kind (each capped ~200 chars), and for changed lines which fields differ. Small on purpose. */
+export function diffSamples(next: Map<string, AlertEntry>, stored: Record<string, any> | null, d: { add: string[]; change: string[]; remove: string[] }, n = 5) {
+  const have = stored || {};
+  return {
+    add: d.add.slice(0, n).map(k => cap(k)),
+    change: d.change.slice(0, n).map(k => ({ key: cap(k), fields: cap(changedFields(have[k], next.get(k)).join(',')) })),
+    remove: d.remove.slice(0, n).map(k => cap(k)),
+  };
+}

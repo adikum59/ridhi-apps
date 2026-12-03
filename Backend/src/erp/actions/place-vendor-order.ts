@@ -217,12 +217,13 @@ export async function placeVendorOrder(email: string, x: PlaceVoInput, d: PlaceV
     const vname = String(vend.desc || vend.name || code);
 
     // repeat of the same request: the order is already there — write nothing
-    const mine = await get('pt_vendorOrders/' + code);
-    const before = listOf(mine).find(o => o.placeRequestId === x.requestId);
+    // 3 Dec (speed): the whole register is read ONCE and the vendor's own orders taken from it — reading
+    // pt_vendorOrders/<code> first and then pt_vendorOrders again built the same big register twice
+    const all = await get('pt_vendorOrders');
+    const before = listOf((all as any)?.[code]).find(o => o.placeRequestId === x.requestId);
     if (before) return { ok: true as const, orderNo: String(before.orderNo), id: String(before.id), vendor: vname, lines: linesOf(before).length,
       noEmail: !vend.email, repeat: true, message: `${before.orderNo} was already placed with ${vname} — nothing saved twice.` };
 
-    const all = await get('pt_vendorOrders');
     const vos: { code: string; name: string; o: any }[] = [];
     for (const [c, orders] of Object.entries(all || {})) for (const o of listOf(orders)) vos.push({ code: c, name: String(o.vendorName || c), o });
     const service = String(x.service || 'Block print');

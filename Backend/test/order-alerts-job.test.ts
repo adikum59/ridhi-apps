@@ -43,6 +43,7 @@ test('dry: works the list out and counts the differences, but never saves', asyn
   const out: any = await job.run({ job: 'order-alerts' }, {} as any);
   assert.equal(saved, 0);
   assert.deepEqual([out.details.change, out.details.remove, out.rows], [1, 1, 0]);
+  assert.deepEqual(out.details.samples, { add: [], change: [{ key: 'A__S', fields: 'qty' }], remove: ['GONE__S'] });
 });
 
 test('write: saves exactly the changed and removed lines, marked as the server\'s', async () => {

@@ -4,7 +4,7 @@
  *   node --env-file=.env tools/alerts-dry-run.ts            (LINE_HOLD=1 to work it out as a page with lineHold on) */
 import { pgFromEnv } from '../src/lib/pg.ts';
 import { loadPage } from '../src/erp/page-code.ts';
-import { SOURCES, buildEntries, diffEntries, safeToWrite } from '../src/erp/order-alerts.ts';
+import { SOURCES, buildEntries, diffEntries, diffSamples, safeToWrite } from '../src/erp/order-alerts.ts';
 import { RegistersCache } from '../src/erp/registers-cache.ts';
 
 const db = pgFromEnv(k => process.env[k] || '');
@@ -25,6 +25,6 @@ for (const round of [1, 2]) {
   const d = diffEntries(next, stored);
   const why = safeToWrite(next, stored, d);
   console.log(JSON.stringify({ round, ms: { read: t1 - t0, work: t2 - t1 }, read: cache.last, wouldWrite: why ? 'NO: ' + why : 'yes (dry run: nothing written)',
-    serverLines: next.size, storedLines: Object.keys(stored).length, wouldAdd: d.add.length, wouldChange: d.change.length, wouldRemove: d.remove.length }));
+    serverLines: next.size, storedLines: Object.keys(stored).length, wouldAdd: d.add.length, wouldChange: d.change.length, wouldRemove: d.remove.length, samples: diffSamples(next, stored, d) }));
 }
 await db.close();

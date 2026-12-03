@@ -12,7 +12,7 @@ import { statSync } from 'node:fs';
 import type { JobDef } from '../lib/tasks.ts';
 import type { PgDb } from '../lib/pg.ts';
 import { loadPage, type PageApp } from '../erp/page-code.ts';
-import { SOURCES, buildEntries, diffEntries, safeToWrite, type AlertEntry } from '../erp/order-alerts.ts';
+import { SOURCES, buildEntries, diffEntries, diffSamples, safeToWrite, type AlertEntry } from '../erp/order-alerts.ts';
 import { RegistersCache } from '../erp/registers-cache.ts';
 
 export type AlertsMode = 'off' | 'dry' | 'write';
@@ -85,7 +85,7 @@ export function makeOrderAlertsJob(d: AlertsJobDeps): JobDef {
         const why = safeToWrite(next, stored, diff);
         const changes = alertChanges(next, diff, now());
         const facts = { mode: d.mode, erpRelease: pg.sha.slice(0, 12) || 'fixed file', lines: next.size, stored: Object.keys(stored).length, add: diff.add.length, change: diff.change.length,
-          remove: diff.remove.length, readMs: t1 - t0, workMs: now() - t1 };
+          remove: diff.remove.length, samples: diffSamples(next, stored, diff), readMs: t1 - t0, workMs: now() - t1 };
         if (why) throw new Error('refused to write: ' + why);
         if (d.mode === 'write' && changes.length) await save(changes);
         d.log?.({ job: 'order-alerts', ...facts, wrote: d.mode === 'write' ? changes.length : 0 });
