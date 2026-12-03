@@ -1143,7 +1143,7 @@ function soReview(id) {
           + `<td${soPart('so.dlg.review.col.inBook')}>${g.inBook ? '<span class="pill pill-ok">already</span>' : '<span class="muted">will be added</span>'}</td></tr>`; }).join('')}</tbody>
       </table></div>`
       + (s.groups.length > 300 ? `<div class="muted" style="margin-top:8px;font-size:12px">Showing the first 300 of ${nf(s.groups.length)} SKUs. All of them are approved.</div>` : ''),
-    onSave: () => soApproveRun(o._id),
+    onSave: () => soApproveAsk(o._id),
     saveLabel: 'Approve into production',
     alt: { label: 'Send back to the buyer', run: () => soReturnRun(o._id) },
   });
@@ -1169,44 +1169,54 @@ async function soReturnRun(id) {
   return '';
 }
 
-async function soApproveRun(id) {
+/** What the review window says, read once: the stock pop-up (approve-stock-check.js) opens over it before the order is approved. */
+const soApproveForm = () => ({ mode: $('sor_mode').value, date: $('sor_date').value, remarks: String($('sor_remarks').value || '').trim() });
+
+/** The order's lines with the delivery dates they are approved with: { lines } or { err }. form: soApproveForm(). */
+function soApproveLines(o, form) {
+  const lines = soLines(o).slice();
+  if (form.mode !== 'complete') {
+    const missing = lines.filter(l => !l.deliveryDate).length;
+    return missing ? { err: `${nf(missing)} line(s) have no delivery date, so there is nothing to approve them against.` } : { lines };
+  }
+  if (!form.date) return { err: 'Set the delivery date for the order, or switch to the date already on each line.' };
+  /* The date rule at approval (Ravi, 27 Nov; for everybody since 28 Nov): a delivery date newly set here is from today on. */
+  const dateErr = ptDateErr(form.date, 'Delivery date', 'plan', o.deliveryDate);
+  if (dateErr) return { err: dateErr };
+  return { lines: lines.map(l => Object.assign({}, l, { deliveryDate: form.date })) };
+}
+
+/** The SKUs approving adds to the order book, one per SKU with its pieces summed: [{ sku, qty }]. A SKU the book already has
+ *  for this order is left out, so approving twice adds nothing. */
+function soBookAdds(o, lines) {
+  const per = new Map();
+  lines.forEach(l => { const s = obUC(l.sku); if (!s) return; per.set(s, (per.get(s) || 0) + (parseFloat(l.qty) || 0)); });
+  const have = new Set((PTG.ob || []).filter(r => r && obUC(r.orderNo) === obUC(o._id)).map(r => obUC(r.sku)));
+  return [...per].map(([sku, v]) => ({ sku, qty: Math.round(v) })).filter(x => x.qty > 0 && !have.has(x.sku));
+}
+
+async function soApproveRun(id, form = soApproveForm()) {
   if (!soCanApprove()) return SO_NO_APPROVE;
   const o = (SOX.rows || []).find(x => x._id === id); if (!o) return 'That order is gone.';
-  const mode = $('sor_mode').value;
-  let lines = soLines(o).slice();
-  if (mode === 'complete') {
-    const d = $('sor_date').value;
-    if (!d) return 'Set the delivery date for the order, or switch to the date already on each line.';
-    /* The date rule at approval (Ravi, 27 Nov; for everybody since 28 Nov): a delivery date newly set here is from today on. */
-    const dateErr = ptDateErr(d, 'Delivery date', 'plan', o.deliveryDate);
-    if (dateErr) return dateErr;
-    lines = lines.map(l => Object.assign({}, l, { deliveryDate: d }));
-  } else {
-    const missing = lines.filter(l => !l.deliveryDate).length;
-    if (missing) return `${nf(missing)} line(s) have no delivery date, so there is nothing to approve them against.`;
-  }
-  const now = new Date().toISOString();
+  const { lines, err } = soApproveLines(o, form);
+  if (err) return err;
+  const now = new Date().toISOString(), whole = form.mode === 'complete';
   const next = Object.assign({}, o, {
-    lines, status: 'approved', saRemarks: String($('sor_remarks').value || '').trim(),
+    lines, status: 'approved', saRemarks: form.remarks,
     approvedAt: now, approvedBy: ME.email,
-    deliveryMode: mode === 'complete' ? 'complete' : 'partial',
-    deliveryDate: mode === 'complete' ? $('sor_date').value : '',
+    deliveryMode: whole ? 'complete' : 'partial',
+    deliveryDate: whole ? form.date : '',
   });
 
   /* The order book, one row per SKU, at a key derived from the order and the SKU. Approve twice and
    * the second write lands on the same keys and changes nothing — which is exactly what stopped the
    * old tool duplicating production lines. */
-  const per = new Map();
-  lines.forEach(l => { const s = obUC(l.sku); if (!s) return; per.set(s, (per.get(s) || 0) + (parseFloat(l.qty) || 0)); });
   /* A B2B line's own description, for the order-book row — the first line of each SKU speaks for it. */
   const firstOf = new Map();
   lines.forEach(l => { const s = obUC(l.sku); if (s && !firstOf.has(s)) firstOf.set(s, l); });
-  const have = new Set((PTG.ob || []).filter(r => r && obUC(r.orderNo) === obUC(o._id)).map(r => obUC(r.sku)));
   const mdbBy = new Map((PTG.mdb || []).map(r => [obUC(r.sku), r]));
   const recs = [];
-  per.forEach((v, s) => {
-    const qty = Math.round(v);
-    if (qty <= 0 || have.has(s)) return;
+  soBookAdds(o, lines).forEach(({ sku: s, qty }) => {
     const m = mdbBy.get(s) || {};
     const l = firstOf.get(s) || {};
     const b2bBits = soIsB2B(o.channel) ? [l.brand, l.itemName, l.material && 'Material: ' + l.material,

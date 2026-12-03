@@ -42,6 +42,10 @@ const shpCanReceive = () => !spIsVendor() && !!(ME.admin || ptCanEdit() || ME.sh
  *  as 8 without a word). */
 async function shpReceive(items) {
   if (!shpCanReceive()) return 'Taking goods from production needs the Shopify tab.';
+  return shpReceiveWrite(items);
+}
+/** The hand-over itself, for a screen that has already checked who may make it (Finished Goods issuing a Custom order, 2 Dec). */
+async function shpReceiveWrite(items) {
   const now = new Date().toISOString(), upd = {};
   let n = 0, over = '';
   (items || []).forEach(it => {

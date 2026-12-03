@@ -39,7 +39,7 @@ function app(file, name, world, extra) {
   ctx.fgiOf = () => ({ current: ctx.FGI.rows.reduce((t, r) => t + (r.txnType === 'OPENING' ? r.qty : -r.qty), 0) });
   vm.createContext(ctx);
   vm.runInContext([cut('core/history.js', 'lineHoldOn'), cut('inventory/finished-goods.js', 'fgiStockReread'),
-    cut('inventory/fg-other-movements.js', 'fgiOutCheck'), file ? cut(file, name) : ''].join('\n'), ctx);
+    cut('inventory/fg-other-movements.js', 'fgiOutCheck'), file ? [].concat(name).map(n => cut(file, n)).join('\n') : ''].join('\n'), ctx);
   return { ctx, writes, box };
 }
 
@@ -76,7 +76,7 @@ const SAVES = [
     return { a, said: await a.ctx.fgiScanSave() };
   } },
   { title: 'Order Console — complete from stock', run: async w => {
-    const a = app('orders/complete-from-stock.js', 'ordStockSave', w, { ordStockCan: () => true, ordIsMto: () => false, ordStockOwed: () => 10,
+    const a = app('orders/complete-from-stock.js', ['ordStockSave', 'ordStockWrite'], w, { ordStockCan: () => true, ordIsMto: () => false, ordStockOwed: () => 10,
       ordStockRows: () => [{ id: 'row1' }], PTG: { ob: [] } });
     return { a, said: await a.ctx.ordStockSave({ orderNo: 'OC-1', sku: SKU }, { pcs: '4' }) };
   } },
@@ -86,8 +86,8 @@ const SAVES = [
     return { a, said: await a.ctx.cxFromIndia('c1') };
   } },
   { title: 'SHP board — from ready stock', run: async w => {
-    const a = app('orders/shp-board.js', 'shpbStockSave', w, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), SHPB: { ready: {} }, SHPB_NODE: 'pt_made_up',
-      shpReceive: async () => '', shpCanReceive: () => true, shpbAfter: () => {}, spOf: () => null });
+    const a = app('orders/shp-board.js', ['shpbStockSave', 'shpbStockWrite'], w, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), SHPB: { ready: {} }, SHPB_NODE: 'pt_made_up',
+      shpReceiveWrite: async () => '', shpCanReceive: () => true, shpbAfter: () => {}, spOf: () => null, ptGetFresh: async () => null, shpbHandOverFailed: () => {} });
     return { a, said: await a.ctx.shpbStockSave({ orderNo: 'SH-1', sku: SKU, qty: 4 }, { pcs: '4' }) };
   } },
 ];

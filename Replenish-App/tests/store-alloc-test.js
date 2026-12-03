@@ -313,7 +313,7 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
     const opened = (stock, hold, over) => {
       const { S } = behind(stock, hold, over);
       let box = null;
-      Object.assign(S.ctx, { ptOpenDialog: cfg => { box = cfg; }, fgiMaster: () => ({ subtype: 'Quilt', color: 'Blue', size: 'King' }),
+      Object.assign(S.ctx, { ptOpenDialog: cfg => { box = cfg; }, fgiCanEntry: () => false, fgiMaster: () => ({ subtype: 'Quilt', color: 'Blue', size: 'King' }),
         esc: v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') });
       S.run('fgaCustomOpen("a")');
       return { S, box };

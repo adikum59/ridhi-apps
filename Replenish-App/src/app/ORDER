@@ -113,6 +113,7 @@ vendors/orders/change-remove.js
 vendors/orders/history.js
 vendors/orders/accept-delivery.js
 orders/raise-sales-order.js
+orders/approve-stock-check.js
 vendors/orders/place-vendor-order.js
 vendors/orders/same-colour-twice.js
 orders/reserve.js
@@ -147,6 +148,7 @@ inventory/fg-external-orders.js
 inventory/fg-scanning.js
 inventory/fg-shop-hold.js
 inventory/fg-store-alloc.js
+inventory/fg-custom-issue.js
 inventory/fg-store-newdev.js
 inventory/fg-fba-repeat.js
 inventory/fba-lists.js

@@ -1,6 +1,6 @@
 <meta charset="utf-8">
 <!-- ================================================================================================
-     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 212 files of src/ joined into one page.
+     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 214 files of src/ joined into one page.
      The real, grouped source: Replenish-App/src/   (map and workflow: src/README.md)
        src/index.html   page markup        src/styles.css   stylesheet        src/app/ORDER   join order
        src/app/<group>/ the code, by group: core, replenishment, masters, production, vendors, orders, shopify, flow, dashboard, people-pay, inventory, reports, shared, meera
@@ -28503,6 +28503,10 @@ const shpCanReceive = () => !spIsVendor() && !!(ME.admin || ptCanEdit() || ME.sh
  *  as 8 without a word). */
 async function shpReceive(items) {
   if (!shpCanReceive()) return 'Taking goods from production needs the Shopify tab.';
+  return shpReceiveWrite(items);
+}
+/** The hand-over itself, for a screen that has already checked who may make it (Finished Goods issuing a Custom order, 2 Dec). */
+async function shpReceiveWrite(items) {
   const now = new Date().toISOString(), upd = {};
   let n = 0, over = '';
   (items || []).forEach(it => {
@@ -30677,19 +30681,29 @@ if ($('odClose')) $('odClose').onclick = () => ordCloseOpen();
  *   - the store gives them up: an ISSUE row in pt_fgiLedger naming the order,
  *   - the line is credited: stockDone (+ stockLog) on its order-book row, so the pieces count as made AND pressed and the line stops asking
  *     the floor for them. Both go in ONE write.
- * Cut, issued, received, QC and press registers are never touched. */
+ * Cut, issued, received, QC and press registers are never touched.
+ * Finished Goods issues a Custom order through the same write (inventory/fg-custom-issue.js, Ravi 2 Dec). There an order whose pieces
+ * were already made can be issued too: the issue row carries all the pieces, the line is credited only with what it still owed.
+ * So does "Approve and fulfil from stock" on a sales order (orders/approve-stock-check.js, Ravi 3 Dec). */
 const ordStockCan = () => !spIsVendor() && !!(ME.admin || (ME.tabs || []).indexOf('ord') >= 0);
 const ordStockRows = (orderNo, sku) => (PTG.ob || []).filter(r => r && obUC(r.orderNo) === obUC(orderNo) && obUC(r.sku) === obUC(sku));
 /** What the store could still give this line: never more than the line still owes. */
 const ordStockOwed = l => Math.max(0, (+l.qty || 0) - Math.max(+l.made || 0, +l.pressed || 0));   // made and pressed already include what came from stock
 
+/** The Order Console's button: only what the line still owes. */
 async function ordStockSave(l, v) {
   if (!ordStockCan()) return 'Completing a line from stock needs the Order Console.';
+  const owed = ordStockOwed(l);
+  if (parseInt(v.pcs, 10) > owed) return `Only ${nf(owed)} piece(s) of this line are still owed.`;
+  return ordStockWrite(l, v);
+}
+
+/** The store gives up v.pcs pieces for the line, and the line is credited with as many as it still owed — ONE write.
+ *  v: { pcs, note, reason? }. '' when saved, else why not (nothing saved). */
+async function ordStockWrite(l, v) {
   if (ordIsMto(l.orderNo)) return 'Shopify and Online lines are completed from the SHP board or by shipping.';
   const pcs = parseInt(v.pcs, 10);
   if (!(pcs > 0)) return 'Type how many pieces come from stock.';
-  const owed = ordStockOwed(l);
-  if (pcs > owed) return `Only ${nf(owed)} piece(s) of this line are still owed.`;
   const unread = await fgiStockReread(); if (unread) return unread;
   const short = fgiOutCheck(obUC(l.sku), pcs, 'ISSUE', 0); if (short) return short;
   const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku: l.sku, qty: pcs, orders: [{ orderNo: l.orderNo, qty: pcs }] }]) : ''; if (kept) return kept;
@@ -30697,15 +30711,24 @@ async function ordStockSave(l, v) {
   if (!key) return 'Its order-book row is gone — press Refresh.';
   const now = new Date().toISOString(), d = new Date(), p2 = x => String(x).padStart(2, '0');
   const issue = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: obUC(l.sku), qty: pcs, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
-    issuedFor: 'Order ' + l.orderNo, reason: 'Order Console — completed from ready stock', remarks: String(v.note || '').trim(), stockForOrder: l.orderNo, createdAt: now, createdBy: ME.email };
-  const done = (parseInt(row.stockDone, 10) || 0) + pcs;
-  const log = (Array.isArray(row.stockLog) ? row.stockLog.slice(-19) : []).concat([{ qty: pcs, at: now, by: ME.email, fgi: issue._id, note: issue.remarks }]);
-  try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue, ['pt_orderBook/' + key + '/stockDone']: done, ['pt_orderBook/' + key + '/stockLog']: log }); }
+    issuedFor: 'Order ' + l.orderNo, reason: v.reason || 'Order Console — completed from ready stock', remarks: String(v.note || '').trim(), stockForOrder: l.orderNo, createdAt: now, createdBy: ME.email };
+  const credit = Math.min(pcs, ordStockOwed(l)), upd = { ['pt_fgiLedger/' + issue._id]: issue }, lineNow = {};
+  if (credit) {
+    lineNow.stockDone = (parseInt(row.stockDone, 10) || 0) + credit;
+    lineNow.stockLog = (Array.isArray(row.stockLog) ? row.stockLog.slice(-19) : []).concat([{ qty: credit, at: now, by: ME.email, fgi: issue._id, note: issue.remarks }]);
+    Object.keys(lineNow).forEach(f => { upd['pt_orderBook/' + key + '/' + f] = lineNow[f]; });
+  }
+  try { await ptPatch(upd); }
   catch (x) { return 'Not saved: ' + (x.message || x); }
   FGI.rows = (FGI.rows || []).concat(issue);
-  PTG.ob = (PTG.ob || []).map(r => (r && (r.id || r._key) === key ? Object.assign({}, r, { stockDone: done, stockLog: log }) : r));
+  PTG.ob = (PTG.ob || []).map(r => (r && (r.id || r._key) === key ? Object.assign({}, r, lineNow) : r));
   if (typeof renderOrd === 'function') { try { renderOrd(); } catch (e) { /* the next draw shows it */ } }
   return '';
+}
+/** Any order line completed from stock through the save its own screen uses: Shopify / Online through the SHP board's
+ *  "From stock" (shpbStockWrite), every other order through ordStockWrite. Finished Goods and the stock pop-up at Approve call this. */
+async function ordFromStockWrite(l, v) {
+  return (ordIsMto(l.orderNo) ? shpbStockWrite : ordStockWrite)(l, v);
 }
 async function ordStockOpen(key) {
   const [no, sku] = String(key).split('|'), l = ordLines().find(x => x.orderNo === obUC(no) && x.sku === obUC(sku));
@@ -33244,11 +33267,27 @@ async function shpbDrive(set, saveId, msgId) {
 function shpbOwnFabric(r) { try { return String(((shpbPlanOf(r) || {}).fabric || {}).name || flowSuggest(r).fabric.name || '').trim(); } catch (e) { return ''; } }
 /** COMPLETE FROM READY STOCK (Ravi, 29 Oct): pieces already made and held in the India store complete this order. The store gives them up
  *  (an ISSUE row in the Finished Goods ledger, naming the order), the line is told how many came from stock (stockQty — the making stages
- *  then ask for that many fewer) and shipping is handed the pieces (shpReceive, the real hand-over). The ledger row and the note are ONE write. */
+ *  then ask for that many fewer) and shipping is handed the pieces (shpReceive, the real hand-over). The ledger row and the note are ONE write.
+ *  Finished Goods issues a Custom Shopify order through the same write (inventory/fg-custom-issue.js, Ravi 2 Dec). */
 async function shpbStockSave(r, v) {
-  const pcs = parseInt(v.pcs, 10), key = shpbKey(r.orderNo, r.sku), s = shpbStages([r]);
+  if (!(parseInt(v.pcs, 10) > 0)) return 'Type how many pieces come from stock.';
+  if (!shpCanReceive()) return 'Handing pieces to shipping needs the Shopify tab.';
+  const err = await shpbStockWrite(r, v);
+  if (!err) shpbAfter();
+  return err;
+}
+/** The write itself, for a screen that has already checked who may make it. v: { pcs, note, reason? }. '' when the store gave the
+ *  pieces up, else why not (nothing saved). The line's own board record is read fresh first: Finished Goods has not loaded the board,
+ *  and another PC may have completed pieces of it a moment ago. */
+async function shpbStockWrite(r, v) {
+  const pcs = parseInt(v.pcs, 10), key = shpbKey(r.orderNo, r.sku);
   if (!(pcs > 0)) return 'Type how many pieces come from stock.';
-  if (typeof shpReceive !== 'function' || !shpCanReceive()) return 'Handing pieces to shipping needs the Shopify tab.';
+  let own;
+  try { own = await ptGetFresh(SHPB_NODE + '/' + key); }
+  catch (e) { return `Nothing was saved — ${r.orderNo}'s board record could not be read (${e.message || e}). Check the connection and try again.`; }
+  SHPB.ready = Object.assign({}, SHPB.ready);
+  if (own) SHPB.ready[key] = own; else delete SHPB.ready[key];
+  const s = shpbStages([r]);
   const need = Math.max(0, (+r.qty || 0) - s.stk - s.prsD);
   if (pcs > need) return `Only ${nf(need)} piece(s) of this line still need to be made.`;
   /* asked before the store gives anything up: the hand-over below refuses more than shipping is still owed */
@@ -33259,15 +33298,23 @@ async function shpbStockSave(r, v) {
   const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku: r.sku, qty: pcs, orders: [{ orderNo: r.orderNo, qty: pcs }] }]) : ''; if (kept) return kept;
   const now = new Date().toISOString(), d = new Date(), p2 = x => String(x).padStart(2, '0');
   const issue = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: obUC(r.sku), qty: pcs, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
-    issuedFor: 'Shopify order ' + (r.shopOrderNo || r.orderNo), reason: 'SHP board — completed from ready stock', remarks: String(v.note || '').trim(), shpOrderNo: r.orderNo,
+    issuedFor: 'Shopify order ' + (r.shopOrderNo || r.orderNo), reason: v.reason || 'SHP board — completed from ready stock', remarks: String(v.note || '').trim(), shpOrderNo: r.orderNo,
     createdAt: now, createdBy: ME.email };
-  const next = Object.assign({}, SHPB.ready[key] || {}, { orderNo: r.orderNo, sku: r.sku, stockQty: s.stk + pcs, by: ME.email, at: now });
+  const next = Object.assign({}, own || {}, { orderNo: r.orderNo, sku: r.sku, stockQty: s.stk + pcs, by: ME.email, at: now });
   try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue, [SHPB_NODE + '/' + key]: next }); } catch (x) { return 'Not saved: ' + (x.message || x); }
   FGI.rows = (FGI.rows || []).concat(issue); SHPB.ready = Object.assign({}, SHPB.ready, { [key]: next });
-  /* The pieces have left the store. If the hand-over is refused the line says so and Accept finishes it — this dialog must not be pressed twice. */
-  const err = await shpReceive([{ orderNo: r.orderNo, sku: r.sku, qty: pcs }]);
-  if (err) { $('odMsg').className = 'err'; $('odMsg').textContent = `${nf(pcs)} piece(s) were issued from the store, but handing them to shipping failed (${err}) — press Accept on the line.`; }
-  shpbAfter(); return '';
+  /* The pieces have left the store, so the save is done whatever happens next: a refused hand-over is said, not returned, or the
+   * dialog would stay open and a second press would issue the pieces twice. Accept on the line finishes it. */
+  const err = await shpReceiveWrite([{ orderNo: r.orderNo, sku: r.sku, qty: pcs }]);
+  if (err) shpbHandOverFailed(pcs, err);
+  return '';
+}
+/** Pieces left the store but shipping was not handed them: said on the Order Console and as a note on whatever screen is open. */
+function shpbHandOverFailed(pcs, err) {
+  const text = `${nf(pcs)} piece(s) were issued from the store, but handing them to shipping failed (${err}) — press Accept on the line.`;
+  console.warn('[from stock] ' + text);
+  if ($('odMsg')) { $('odMsg').className = 'err'; $('odMsg').textContent = text; }
+  toast(text);
 }
 async function shpbCutSave(r, v) {
   const pcs = parseInt(v.pcs, 10);
@@ -59100,7 +59147,7 @@ function soReview(id) {
           + `<td${soPart('so.dlg.review.col.inBook')}>${g.inBook ? '<span class="pill pill-ok">already</span>' : '<span class="muted">will be added</span>'}</td></tr>`; }).join('')}</tbody>
       </table></div>`
       + (s.groups.length > 300 ? `<div class="muted" style="margin-top:8px;font-size:12px">Showing the first 300 of ${nf(s.groups.length)} SKUs. All of them are approved.</div>` : ''),
-    onSave: () => soApproveRun(o._id),
+    onSave: () => soApproveAsk(o._id),
     saveLabel: 'Approve into production',
     alt: { label: 'Send back to the buyer', run: () => soReturnRun(o._id) },
   });
@@ -59126,44 +59173,54 @@ async function soReturnRun(id) {
   return '';
 }
 
-async function soApproveRun(id) {
+/** What the review window says, read once: the stock pop-up (approve-stock-check.js) opens over it before the order is approved. */
+const soApproveForm = () => ({ mode: $('sor_mode').value, date: $('sor_date').value, remarks: String($('sor_remarks').value || '').trim() });
+
+/** The order's lines with the delivery dates they are approved with: { lines } or { err }. form: soApproveForm(). */
+function soApproveLines(o, form) {
+  const lines = soLines(o).slice();
+  if (form.mode !== 'complete') {
+    const missing = lines.filter(l => !l.deliveryDate).length;
+    return missing ? { err: `${nf(missing)} line(s) have no delivery date, so there is nothing to approve them against.` } : { lines };
+  }
+  if (!form.date) return { err: 'Set the delivery date for the order, or switch to the date already on each line.' };
+  /* The date rule at approval (Ravi, 27 Nov; for everybody since 28 Nov): a delivery date newly set here is from today on. */
+  const dateErr = ptDateErr(form.date, 'Delivery date', 'plan', o.deliveryDate);
+  if (dateErr) return { err: dateErr };
+  return { lines: lines.map(l => Object.assign({}, l, { deliveryDate: form.date })) };
+}
+
+/** The SKUs approving adds to the order book, one per SKU with its pieces summed: [{ sku, qty }]. A SKU the book already has
+ *  for this order is left out, so approving twice adds nothing. */
+function soBookAdds(o, lines) {
+  const per = new Map();
+  lines.forEach(l => { const s = obUC(l.sku); if (!s) return; per.set(s, (per.get(s) || 0) + (parseFloat(l.qty) || 0)); });
+  const have = new Set((PTG.ob || []).filter(r => r && obUC(r.orderNo) === obUC(o._id)).map(r => obUC(r.sku)));
+  return [...per].map(([sku, v]) => ({ sku, qty: Math.round(v) })).filter(x => x.qty > 0 && !have.has(x.sku));
+}
+
+async function soApproveRun(id, form = soApproveForm()) {
   if (!soCanApprove()) return SO_NO_APPROVE;
   const o = (SOX.rows || []).find(x => x._id === id); if (!o) return 'That order is gone.';
-  const mode = $('sor_mode').value;
-  let lines = soLines(o).slice();
-  if (mode === 'complete') {
-    const d = $('sor_date').value;
-    if (!d) return 'Set the delivery date for the order, or switch to the date already on each line.';
-    /* The date rule at approval (Ravi, 27 Nov; for everybody since 28 Nov): a delivery date newly set here is from today on. */
-    const dateErr = ptDateErr(d, 'Delivery date', 'plan', o.deliveryDate);
-    if (dateErr) return dateErr;
-    lines = lines.map(l => Object.assign({}, l, { deliveryDate: d }));
-  } else {
-    const missing = lines.filter(l => !l.deliveryDate).length;
-    if (missing) return `${nf(missing)} line(s) have no delivery date, so there is nothing to approve them against.`;
-  }
-  const now = new Date().toISOString();
+  const { lines, err } = soApproveLines(o, form);
+  if (err) return err;
+  const now = new Date().toISOString(), whole = form.mode === 'complete';
   const next = Object.assign({}, o, {
-    lines, status: 'approved', saRemarks: String($('sor_remarks').value || '').trim(),
+    lines, status: 'approved', saRemarks: form.remarks,
     approvedAt: now, approvedBy: ME.email,
-    deliveryMode: mode === 'complete' ? 'complete' : 'partial',
-    deliveryDate: mode === 'complete' ? $('sor_date').value : '',
+    deliveryMode: whole ? 'complete' : 'partial',
+    deliveryDate: whole ? form.date : '',
   });
 
   /* The order book, one row per SKU, at a key derived from the order and the SKU. Approve twice and
    * the second write lands on the same keys and changes nothing — which is exactly what stopped the
    * old tool duplicating production lines. */
-  const per = new Map();
-  lines.forEach(l => { const s = obUC(l.sku); if (!s) return; per.set(s, (per.get(s) || 0) + (parseFloat(l.qty) || 0)); });
   /* A B2B line's own description, for the order-book row — the first line of each SKU speaks for it. */
   const firstOf = new Map();
   lines.forEach(l => { const s = obUC(l.sku); if (s && !firstOf.has(s)) firstOf.set(s, l); });
-  const have = new Set((PTG.ob || []).filter(r => r && obUC(r.orderNo) === obUC(o._id)).map(r => obUC(r.sku)));
   const mdbBy = new Map((PTG.mdb || []).map(r => [obUC(r.sku), r]));
   const recs = [];
-  per.forEach((v, s) => {
-    const qty = Math.round(v);
-    if (qty <= 0 || have.has(s)) return;
+  soBookAdds(o, lines).forEach(({ sku: s, qty }) => {
     const m = mdbBy.get(s) || {};
     const l = firstOf.get(s) || {};
     const b2bBits = soIsB2B(o.channel) ? [l.brand, l.itemName, l.material && 'Material: ' + l.material,
@@ -59210,6 +59267,119 @@ async function soApproveRun(id) {
 /* ---- the way in ---- */
 $('sxNew').onclick = async () => { if (SOX.rows === null) await ensureSox(); soFormOpen(null); };
 
+/* ============================== FILE: src/app/orders/approve-stock-check.js ============================== */
+/* ================= APPROVING A SALES ORDER: THE ARTICLE IS ALREADY IN FINISHED GOODS =================
+ * Ravi, 3 Dec: when an order goes into the Order Console for an article Finished Goods already holds, say so before production
+ * is told to make it: "This article already exists in inventory. You can fulfill this order from there." Asked at Approve, the
+ * moment a sales order's lines go into the order book, for the SKUs that approval adds. The stock is read again first, and only
+ * the pieces the store could give this order count (fgaFreeForNewOrder: not kept for FBA lists or older Custom orders).
+ *   Approve and fulfil from stock — approve, then one window with a pieces box per SKU. Each is completed through the save its
+ *                                     order uses (ordFromStockWrite), the same as Finished Goods and the Order Console.
+ *   Approve only                  — approve as before; production makes it.
+ *   Cancel                        — nothing approved; back to the review.
+ * Fulfil is offered to those who may issue on Finished Goods (fgiCanEntry) or complete from stock on the Order Console
+ * (ordStockCan); anybody else gets Approve only, and the pop-up says to ask the store.
+ *
+ * WHEN SOMETHING GOES WRONG: loud. Stock that cannot be read stops the approval with a sentence (nothing saved; try again) — Ravi
+ * asked for the check before every approval. A fulfil save that is refused stops there, says which SKUs were issued, and a second
+ * press issues only the ones left. */
+const SO_STOCK_SAYS = 'This article already exists in inventory. You can fulfill this order from there.';
+const SO_STOCK_REASON = 'Sales order approved — fulfilled from ready stock';
+
+/** Approve pressed on the review window: the stock pop-up when an article the approval adds is in Finished Goods, else approve. */
+async function soApproveAsk(id) {
+  if (!soCanApprove()) return SO_NO_APPROVE;
+  const o = (SOX.rows || []).find(x => x._id === id); if (!o) return 'That order is gone.';
+  const form = soApproveForm(), { lines, err } = soApproveLines(o, form);
+  if (err) return err;
+  const unread = await soStockRead(); if (unread) return unread;
+  const found = soStockFound(o, lines);
+  if (!found.length) return soApproveRun(id, form);
+  setTimeout(() => soStockAsk(o, form, found), 0);   // after the review window has closed
+  return '';
+}
+
+/** The ledger as it is now. '' = read, else the sentence to show (nothing approved). */
+async function soStockRead() {
+  const unread = await fgiStockReread(); if (unread) return unread;
+  if (fgaOn() || lineHoldOn()) return '';   // fgiStockReread has just read it
+  try { FGI.rows = ptList(await ptGet('pt_fgiLedger')); return ''; }
+  catch (e) {
+    console.warn('[Approve] Finished Goods could not be read for the stock check:', e);
+    return `Nothing was approved — Finished Goods could not be read to check the stock (${e.message || e}). Check the connection and press Approve again.`;
+  }
+}
+
+/** The SKUs the approval adds that the store could give pieces of: [{ sku, qty, free }], free never above qty. */
+function soStockFound(o, lines) {
+  return soBookAdds(o, lines).map(x => Object.assign({}, x, { free: Math.min(x.qty, fgaFreeForNewOrder(x.sku, o._id)) })).filter(x => x.free > 0);
+}
+
+/** The pop-up. form: the review window's values, kept for the approval and for Cancel. */
+function soStockAsk(o, form, found) {
+  const canFulfil = fgiCanEntry() || ordStockCan();
+  const approveOnly = () => soApproveRun(o._id, form);
+  ptOpenDialog({
+    title: 'Already in Finished Goods',
+    subtitle: `${o._id} · ${plural(found.length, 'article')} in stock`,
+    note: SO_STOCK_SAYS + (canFulfil ? '' : ' Approve it, then ask the store to issue it from Finished Goods.'),
+    html: soStockTable(found),
+    saveLabel: canFulfil ? 'Approve and fulfil from stock' : 'Approve only',
+    onSave: canFulfil ? () => soStockApproveFulfil(o, form, found) : approveOnly,
+    alt: canFulfil ? { label: 'Approve only', run: approveOnly } : null,
+    onCancel: () => soStockBack(o._id, form),
+  });
+}
+const soStockTable = found => '<table class="xl" style="font-size:12.5px"><thead><tr><th style="text-align:left">SKU</th>'
+  + '<th class="num">On this order</th><th class="num">In Finished Goods for it</th></tr></thead><tbody>'
+  + found.map(x => `<tr><td style="text-align:left">${esc(x.sku)}</td><td class="num">${nf(x.qty)}</td><td class="num" style="font-weight:700">${nf(x.free)}</td></tr>`).join('')
+  + '</tbody></table>';
+
+/** Cancel: the review window again, as it was filled in. */
+function soStockBack(id, form) {
+  soReview(id);
+  if ($('sor_mode')) { $('sor_mode').value = form.mode; $('sor_date').value = form.date; $('sor_remarks').value = form.remarks; }
+}
+
+async function soStockApproveFulfil(o, form, found) {
+  const err = await soApproveRun(o._id, form);
+  if (err) return err;
+  setTimeout(() => soStockFulfilOpen(o._id, found), 0);   // after the pop-up has closed
+  return '';
+}
+
+/** The fulfil window: a pieces box per SKU, filled with what the store could give. */
+function soStockFulfilOpen(orderNo, found) {
+  const left = new Map(found.map(x => [x.sku, x]));   // SKUs not issued yet: a second press after a refusal issues only these
+  ptOpenDialog({
+    title: 'Fulfil ' + orderNo + ' from stock',
+    subtitle: 'Approved. The store gives these pieces up and the order counts them as made.',
+    fields: found.map(x => ({ key: x.sku, label: `${x.sku} (up to ${nf(x.free)})`, type: 'number', step: 1, min: 0, max: x.free, value: x.free })),
+    saveLabel: 'Issue from stock',
+    onSave: v => soStockFulfilSave(orderNo, left, v),
+  });
+}
+
+/** Each SKU issued in turn; '' when all are, else what was issued and why the rest was not. left: shrinks as SKUs are issued. */
+async function soStockFulfilSave(orderNo, left, v) {
+  const issued = [];
+  for (const x of [...left.values()]) {
+    const pcs = parseInt(v[x.sku], 10) || 0;
+    const why = pcs > 0 ? await soStockIssueOne(orderNo, x, pcs) : '';
+    if (why) return soStockStopped(issued, x.sku + ': ' + why);
+    left.delete(x.sku);
+    if (pcs > 0) issued.push(`${x.sku} (${nf(pcs)})`);
+  }
+  return '';
+}
+/** One SKU of the order issued from stock: '' when saved, else why not. */
+async function soStockIssueOne(orderNo, x, pcs) {
+  if (pcs > x.free) return `only ${nf(x.free)} piece(s) can be given to ${orderNo}.`;
+  const l = ordLines().find(r => r.orderNo === obUC(orderNo) && r.sku === x.sku);
+  if (!l) return 'not on the order book yet — press Refresh, then complete it from stock on the Order Console.';
+  return ordFromStockWrite(l, { pcs, note: '', reason: SO_STOCK_REASON });
+}
+const soStockStopped = (issued, why) => (issued.length ? 'Issued: ' + issued.join(', ') + '. ' : '') + 'Stopped at ' + why + ' Press Issue again for the rest.';
 
 /* ####################################################################################################
  * GROUP: src/app/vendors/
@@ -74048,11 +74218,15 @@ function fgaShortWhy(s) {
 
 /* ---- issues ---- */
 /** Pieces an order is still waiting for: its open lines of the SKU, less what was issued to it. */
-function fgaPendingOf(orderNo, sku, book) {
+function fgaPendingOf(orderNo, sku, book, hold = fgiHoldNode()) {
   const key = shpHoldKey(sku);
   const lines = book.open.filter(l => l.orderNo === obUC(orderNo) && shpHoldKey(l.sku) === key);
+  if (!lines.length) return fgaWebPendingOf(orderNo, key, hold);
   return shpHoldBuild(lines.map(fgaClaim), book.rows)[key] || 0;
 }
+/** A Shopify website order not on the order book yet (3 Dec): what the held figure still says it waits for. */
+const fgaWebPendingOf = (orderNo, key, hold) => SHP_HOLD_STORES.reduce((n, store) => n
+  + fgaWebOrders(key, store, hold).filter(o => o.web && obUC(o.no) === obUC(orderNo)).reduce((m, o) => m + o.pending, 0), 0);
 /** Rows of one save that share a SKU, as one: the pieces, and the pieces named for each order. */
 function fgaBySku(wants) {
   const out = new Map();
@@ -74068,7 +74242,7 @@ function fgaBySku(wants) {
 function fgaIssueShortWhy(w, hold, book) {
   const current = w.current === undefined ? fgiOf(w.sku).current : w.current;
   const shares = fgaShares(w.sku, current, hold, book), old = fgiFbaAgeWhy(hold);
-  const forOrders = [...w.orders].reduce((n, [orderNo, qty]) => n + Math.min(qty, fgaPendingOf(orderNo, w.sku, book)), 0);
+  const forOrders = [...w.orders].reduce((n, [orderNo, qty]) => n + Math.min(qty, fgaPendingOf(orderNo, w.sku, book, hold)), 0);
   const own = Math.min(forOrders, shares.custom), excess = old ? 0 : shares.excess;
   if (w.qty <= own + excess) return '';
   if (old) return `${w.sku}: only ${nf(own)} piece(s) can be issued for the order(s) named. ${old}`;
@@ -74179,6 +74353,16 @@ const fgaExportRow = r => [r.sku, r.brand, r.articleType, r.subtype, r.color, r.
   ...FGA_SHARES.map(([k]) => r.alloc[k])];
 
 /* ---- the orders behind a Custom figure ---- */
+/** Pieces of a SKU the store could give an order that is not on the book yet (Ravi, 3 Dec: the stock pop-up at Approve).
+ *  The same rule the issue save (fgaIssueShortWhy) will apply once the order is approved: a new Custom order is the newest, so it
+ *  gets what FBA lists and the older Custom orders do not keep; an Amazon order is no Custom order, so it gets the Excess only.
+ *  Shares off: the whole stock. */
+function fgaFreeForNewOrder(sku, orderNo, current = fgiOf(sku).current) {
+  if (!fgaOn()) return Math.max(0, Math.floor(current));
+  const hold = fgiHoldNode(), s = fgaShares(sku, current, hold, fgaBook());
+  const excess = fgiFbaAgeWhy(hold) ? 0 : s.excess;
+  return ordSrcOf(orderNo) === 'AMZ' ? excess : s.air + s.sea + s.awd + excess;
+}
 const FGA_NO_DETAIL = 'Website orders (details after Shopify Orders is opened again)';
 const fgaSum = (orders, field) => orders.reduce((n, o) => n + o[field], 0);
 
@@ -74195,8 +74379,11 @@ function fgaWebOrders(key, store, hold) {
   if (!total) return [];
   const channel = 'Shopify ' + soAcctName(store);
   const noted = Object.values((figure.orders || {})[key] || {})
-    .map(o => ({ no: o.no, channel, on: o.on || '', ordered: Number(o.of || o.pcs), pending: Number(o.pcs) }));
-  return fgaSum(noted, 'pending') === total ? noted : [{ no: FGA_NO_DETAIL, channel, on: '', ordered: null, pending: total }];
+    .map(o => ({ no: o.no, channel, on: o.on || '', ordered: Number(o.of || o.pcs), pending: Number(o.pcs), web: true }));
+  if (fgaSum(noted, 'pending') !== total) return [{ no: FGA_NO_DETAIL, channel, on: '', ordered: null, pending: total }];
+  /* Pieces issued to an order since the figure was noted are not in it yet: take them off, so a second press cannot issue them again. */
+  const since = shpHoldIssued((FGI.rows || []).filter(r => r && Date.parse(r.createdAt) > (Number(figure.at) || 0)));
+  return noted.map(o => Object.assign({}, o, { pending: Math.max(0, o.pending - (since.get(obUC(o.no) + '|' + key) || 0)) })).filter(o => o.pending > 0);
 }
 /** The orders behind a SKU's Custom figure, oldest first, each with the pieces of today's stock counted for it. */
 function fgaCustomOrders(sku, current, hold = fgiHoldNode(), book = fgaBook()) {
@@ -74206,13 +74393,14 @@ function fgaCustomOrders(sku, current, hold = fgiHoldNode(), book = fgaBook()) {
     .sort(shpHoldOldestFirst)
     .map(o => { const counted = Math.min(left, o.pending); left -= counted; return Object.assign({}, o, { counted }); });
 }
-function fgaOrderRow(o) {
+/** One order of the box. action: the HTML of a last cell (the Issue button), or undefined for none. */
+function fgaOrderRow(o, action) {
   const known = o.ordered !== null;
   return `<tr><td style="text-align:left">${esc(o.no)}</td><td style="text-align:left">${esc(o.channel)}</td>`
     + `<td style="text-align:left;white-space:nowrap">${esc(fgiDmy(o.on) || '—')}</td>`
     + `<td class="num">${known ? nf(o.ordered) : '—'}</td><td class="num">${known ? fgaNum(o.ordered - o.pending) : '—'}</td>`
     + `<td class="num">${nf(o.pending)}</td><td class="num" style="font-weight:700">${fgaNum(o.counted)}</td>`
-    + `<td class="num">${fgaNum(o.pending - o.counted)}</td></tr>`;
+    + `<td class="num">${fgaNum(o.pending - o.counted)}</td>` + (action === undefined ? '' : `<td style="text-align:right">${action}</td>`) + '</tr>';
 }
 /** A box of orders: order, channel and date, then the number columns named. rows: ready table rows. */
 const fgaOrdersTable = (figures, rows) => '<div style="max-height:60vh;overflow:auto"><table class="xl" style="font-size:12.5px"><thead><tr>'
@@ -74220,17 +74408,19 @@ const fgaOrdersTable = (figures, rows) => '<div style="max-height:60vh;overflow:
   + figures.map(h => `<th class="num">${h}</th>`).join('')
   + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
 
-/** The box a Custom figure opens, from the same figures the list was drawn from. */
+/** The box a Custom figure opens, from the same figures the list was drawn from. Store staff get an Issue button on each order
+ *  (fg-custom-issue.js, 2 Dec). */
 function fgaCustomOpen(sku) {
   const s = obUC(sku), m = fgiMaster(s), orders = fgaCustomOrders(s, fgiOf(s).current);
-  const counted = fgaSum(orders, 'counted');
+  const counted = fgaSum(orders, 'counted'), figures = ['Ordered', 'Already issued', 'Pending', 'From stock', 'Not covered'];
+  const canIssue = fgiCanEntry(), rows = orders.map(o => fgaOrderRow(o, canIssue ? fgcIssueButton(s, o) : undefined));
   ptOpenDialog({
     title: 'Orders for the Custom pieces',
     subtitle: [s, m.subtype || m.articleType, m.color, m.size].filter(Boolean).join(' · '),
     note: `${nf(counted)} piece(s) in stock are counted for these orders, oldest order first. `
       + `${nf(fgaSum(orders, 'pending') - counted)} pending piece(s) are not covered by stock.`,
     wide: true,
-    html: fgaOrdersTable(['Ordered', 'Already issued', 'Pending', 'From stock', 'Not covered'], orders.map(fgaOrderRow)),
+    html: fgaOrdersTable(canIssue ? figures.concat('') : figures, rows),
   });
 }
 
@@ -74263,6 +74453,149 @@ function fgaTrimViews() {
   const opt = $('fgPendOpt');
   if (opt) opt.hidden = opt.disabled = fgaOn();   // disabled too: an iPhone still shows a hidden choice
 }
+/* ============================== FILE: src/app/inventory/fg-custom-issue.js ============================== */
+/* ================= FINISHED GOODS: ISSUE A CUSTOM ORDER FROM THE PIECES KEPT FOR IT =================
+ * Ravi, 2 Dec: "if the product is available in the finished goods and alloted for the custom product it can be issued from there
+ * only so that order can be fulfilled from there only". The box behind a Custom figure (fg-store-alloc.js) gets an Issue button on
+ * each order its stock is counted for. The store has no save of its own: each kind of order is completed through the save its own
+ * screen uses (ordFromStockWrite), so the screens can never disagree —
+ *   Shopify / Online (SHP-, ONL-): the SHP board's "From stock" (shpbStockWrite) — the issue row, the line told the pieces came
+ *                                  from stock, shipping handed them. Orders older than the board's start date too.
+ *   every other order:             the Order Console's "complete from stock" (ordStockWrite) — the issue row, the line credited
+ *                                  with what it still had to make.
+ *   Shopify website order not on the order book (Ravi, 3 Dec: SHP-8123 and others the held Shopify figure counts for Custom):
+ *                                  no line to complete, so ONE issue row naming the order (fgcWebWrite); the held figure counts it
+ *                                  against the order. Packing and dispatch stay with shipping. Not in production, so no question.
+ * Who: store staff with "Can add stock entries" or "Can edit finished goods", and admins (fgiCanEntry) — Ravi's choice, 2 Dec.
+ * How many: at most what the box counts for that order; the save reads the stock again and checks it before it writes.
+ *
+ * ALREADY IN PRODUCTION (Ravi, 3 Dec): an order the floor has started — cloth given out for it, or pieces cut, printed, with a
+ * karigar, back or pressed — and not made in full would be made twice if the store also gives it pieces. Its work is read fresh
+ * when Issue is pressed and again at the save. Only an admin may go on (Ravi's choice); the issue row then says so in its reason.
+ * Anybody else is told to ask an admin.
+ *
+ * WHEN SOMETHING GOES WRONG: loud, to the user — every refusal of the save it uses, a production check that cannot be read, and
+ * nothing is saved. A hand-over refused after the pieces left the store is said as a note (shpbHandOverFailed) and the issue
+ * stands: Accept on the line finishes it. */
+const FGC_REASON = 'Finished Goods — issued for a Custom order';
+const FGC_REASON_IN_PRODUCTION = FGC_REASON + ' while it was in production (an admin went on)';
+const FGC_IN_PRODUCTION_ASK = 'This order is currently in production (not yet completed) and is being fulfilled from the finished goods inventory. Do you want to continue?';
+
+/** The open order-book line a Custom order's pieces are for, or null (website orders with no details, a line closed since). */
+function fgcLineOf(orderNo, sku) {
+  const no = obUC(orderNo), key = shpHoldKey(sku);
+  return ordLines().find(l => l.orderNo === no && shpHoldKey(l.sku) === key && fgaIsOpen(l)) || null;
+}
+
+/** The Issue button of one order of the box, or '' when it cannot be issued here. o: a row of fgaCustomOrders. */
+function fgcIssueButton(sku, o) {
+  if (!fgiCanEntry() || !(o.counted > 0) || !(fgcLineOf(o.no, sku) || o.web)) return '';
+  return `<button type="button" data-fgcissue="${esc(obUC(sku))}" data-fgcorder="${esc(o.no)}" data-fgcpcs="${o.counted}"`
+    + `${o.web ? ' data-fgcweb="1"' : ''} style="width:auto;padding:2px 10px;font-size:12px" title="Give these pieces to ${esc(o.no)}">Issue ${nf(o.counted)}</button>`;
+}
+
+/** What issuing does for this kind of order, in one sentence. */
+const fgcWhatHappens = l => (l.web
+  ? 'The store gives the pieces up for this Shopify order and takes them off its Custom count. Packing and dispatch stay with shipping.'
+  : ordIsMto(l.orderNo)
+    ? 'The store gives the pieces up, the order counts them as made, and shipping is handed them to accept.'
+    : 'The store gives the pieces up, and the Order Console counts any the order still had to make as made.');
+const fgcArticle = l => { const m = fgiMaster(l.sku); return [l.sku, m.subtype || m.articleType, m.color, m.size].filter(Boolean).join(' · '); };
+
+/** Issue pressed: the order's work read fresh, the in-production question when it is started, then the Issue window.
+ *  A Shopify website order (web) is on no order-book line, so the floor has not started it: its window opens at once. */
+async function fgcIssueOpen(sku, orderNo, most, web) {
+  if (web && !fgcLineOf(orderNo, sku)) return fgcIssueForm({ orderNo: obUC(orderNo), sku: obUC(sku), web: true }, { most, inProduction: false });
+  const read = await fgcWorkRead(orderNo, sku);
+  if (read.err) return ptOpenDialog({ title: 'Issue for ' + obUC(orderNo), subtitle: read.err });
+  const l = read.line;
+  if (!l) return ptOpenDialog({ title: 'Issue for ' + obUC(orderNo), subtitle: `${obUC(orderNo)} has no open line for ${obUC(sku)} any more — press Refresh.` });
+  const work = fgcWorkStarted(l, read.cloth);
+  if (!work.length) return fgcIssueForm(l, { most, inProduction: false });
+  fgcInProductionAsk(l, work, () => fgcIssueForm(l, { most, inProduction: true }));
+}
+
+/** The question for an order the floor has started. Only an admin gets Continue. go: opens the Issue window. */
+function fgcInProductionAsk(l, work, go) {
+  const ask = { title: l.orderNo + ' is in production', subtitle: fgcArticle(l), note: FGC_IN_PRODUCTION_ASK + ' Done so far: ' + work.join(', ') + '.' };
+  if (!ME.admin) return ptOpenDialog(Object.assign(ask, { msg: 'Only an admin can issue stock for an order in production. Ask an admin to press Issue.' }));
+  ptOpenDialog(Object.assign(ask, { saveLabel: 'Continue', onSave: () => { setTimeout(go, 0); return ''; } }));   // after this window has closed
+}
+
+/** The Issue window. ask: { most: pieces the box counted for the order, inProduction: an admin chose to go on }. */
+function fgcIssueForm(l, ask) {
+  ptOpenDialog({
+    title: 'Issue for ' + l.orderNo,
+    subtitle: fgcArticle(l),
+    note: `${nf(ask.most)} piece(s) in stock are counted for this order. ` + fgcWhatHappens(l),
+    fields: [{ key: 'pcs', label: 'Pieces', type: 'number', step: 1, min: 1, value: ask.most }, { key: 'note', label: 'Note (optional)', value: '' }],
+    saveLabel: 'Issue them',
+    onSave: v => fgcIssueSave(l, v, ask),
+  });
+}
+
+/** '' when issued, else why not (nothing saved). ask: as fgcIssueForm's. */
+async function fgcIssueSave(l, v, ask) {
+  if (!fgiCanEntry()) return FGI_NO_ENTRY;
+  const pcs = parseInt(v.pcs, 10);
+  if (pcs > ask.most) return `Only ${nf(ask.most)} piece(s) in stock are counted for ${l.orderNo}. Issue fewer.`;
+  const stop = l.web ? '' : await fgcStillAllowed(l, ask); if (stop) return stop;
+  const write = l.web ? fgcWebWrite : ordFromStockWrite;
+  const err = await write(l, { pcs, note: v.note, reason: ask.inProduction ? FGC_REASON_IN_PRODUCTION : FGC_REASON });
+  if (!err) renderFgi();
+  return err;
+}
+
+/** The store gives pieces to a Shopify website order that is not on the order book: ONE issue row naming the order, which the held
+ *  figure counts against it (shpHoldIssued). The same checks as every stock-out save. '' when saved, else why not (nothing saved). */
+async function fgcWebWrite(l, v) {
+  const pcs = parseInt(v.pcs, 10);
+  if (!(pcs > 0)) return 'Type how many pieces to issue.';
+  const unread = await fgiStockReread(); if (unread) return unread;
+  const short = fgiOutCheck(l.sku, pcs, 'ISSUE', 0); if (short) return short;
+  const kept = fgaIssueRefusal([{ sku: l.sku, qty: pcs, orders: [{ orderNo: l.orderNo, qty: pcs }] }]); if (kept) return kept;
+  const d = new Date(), p2 = x => String(x).padStart(2, '0');
+  const issue = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: l.sku, qty: pcs, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
+    issuedFor: 'Shopify order ' + l.orderNo, reason: v.reason, remarks: String(v.note || '').trim(), shpOrderNo: l.orderNo, createdAt: d.toISOString(), createdBy: ME.email };
+  try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue }); }
+  catch (x) { return `Not saved: ${l.orderNo} · ${l.sku} (${x.message || x})`; }
+  FGI.rows = (FGI.rows || []).concat(issue);
+  return '';
+}
+/** The production check again, just before the save: '' = go ahead, else why not. */
+async function fgcStillAllowed(l, ask) {
+  const read = await fgcWorkRead(l.orderNo, l.sku);
+  if (read.err) return read.err;
+  if (!read.line || !fgcWorkStarted(read.line, read.cloth).length) return '';
+  if (!ask.inProduction) return `${l.orderNo} went into production since this window opened. Close it and press Issue again.`;
+  return ME.admin ? '' : 'Only an admin can issue stock for an order in production.';
+}
+
+/** What the floor has done on a line not made in full, in words; [] = not in production. l: an ordLines row; cloth: the
+ *  fabricReady mark of its demand (set when its RFD challan is made), or null. */
+function fgcWorkStarted(l, cloth) {
+  if (!(l.pendingMake > 0)) return [];   // made in full: completed, not in production
+  const pressed = Math.max(0, (+l.pressed || 0) - Math.min(+l.qty || 0, +l.fromStock || 0));   // pieces from stock count as pressed
+  return [cloth && 'cloth given out' + (cloth.vendor ? ' to ' + cloth.vendor : ''),
+    l.cut > 0 && `${nf(l.cut)} cut`, l.printed > 0 && `${nf(l.printed)} printed`, l.issued > 0 && `${nf(l.issued)} with karigars`,
+    l.received > 0 && `${nf(l.received)} back from karigars`, pressed > 0 && `${nf(pressed)} pressed`].filter(Boolean);
+}
+/** The order's line as the registers stand now, and the cloth given out for it: { line, cloth } or { err }. */
+async function fgcWorkRead(orderNo, sku) {
+  try {
+    const [cloth] = await Promise.all([ptGetFresh('pt_flowDemand/' + flowKey(orderNo, sku) + '/fabricReady'), ...['ob', 'cut', 'base', 'press'].map(ptReadReg)]);
+    return { line: fgcLineOf(orderNo, sku), cloth: cloth || null };
+  } catch (e) {
+    console.warn(`[Finished Goods] could not check whether ${obUC(orderNo)} · ${obUC(sku)} is in production:`, e);
+    return { err: `Could not check whether ${obUC(orderNo)} is in production (${e.message || e}). Nothing was issued — check the connection and try again.` };
+  }
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-fgcissue]'); if (!b) return;
+  e.preventDefault();
+  fgcIssueOpen(b.getAttribute('data-fgcissue'), b.getAttribute('data-fgcorder'), parseInt(b.getAttribute('data-fgcpcs'), 10) || 0, b.hasAttribute('data-fgcweb'));
+});
 /* ============================== FILE: src/app/inventory/fg-store-newdev.js ============================== */
 /* ================= INDIA STORE: NEW DEVELOPMENT PIECES FOR FBA =================
  * Business rule (28 Nov, agreed): the pending pieces of a sales order of type New development are never Custom, whatever

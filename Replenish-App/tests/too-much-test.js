@@ -14,7 +14,7 @@ const cut = (src, a, b) => { const i = src.indexOf(a); if (i < 0) throw new Erro
       const lines = [{ orderNo: 'SHP-1', sku: 'A', qty: 8 }, { orderNo: 'SHP-1', sku: 'B', qty: 2 }];
       const ctx = { shpCanReceive: () => true, ordLines: () => lines, obUC: x => String(x).toUpperCase(), spKey: (o, s) => o + '|' + s, spOf: () => null,
         ME: {}, PTG: {}, ORD_IX: {}, ptPatch: async u => { seen.saved = u; }, wpRefuse: t => { seen.popped = t; return t; } };
-      vm.createContext(ctx); vm.runInContext(cut(read('orders/production-to-shipping.js'), 'async function shpReceive(', '\n}\n') + 'this.f = shpReceive;', ctx);
+      vm.createContext(ctx); vm.runInContext(cut(read('orders/production-to-shipping.js'), 'async function shpReceive(', '\n}\n') + cut(read('orders/production-to-shipping.js'), 'async function shpReceiveWrite(', '\n}\n') + 'this.f = shpReceive;', ctx);
       seen.err = await ctx.f(items.map(([sku, qty]) => ({ orderNo: 'SHP-1', sku, qty }))); return seen; };
     const over = await run([['A', 9]]);
     ok('9 of 8 saves nothing and says why', !over.saved && /9 typed, 8 still to come/.test(over.err) && over.popped === over.err, JSON.stringify(over));
