@@ -51,7 +51,7 @@ function soStockAsk(o, form, found) {
   const approveOnly = () => soApproveRun(o._id, form);
   ptOpenDialog({
     title: 'Already in Finished Goods',
-    subtitle: `${o._id} · ${plural(found.length, 'article')} in stock`,
+    subtitle: `${o._id} · ${nf(found.length)} article${found.length === 1 ? '' : 's'} in stock`,
     note: SO_STOCK_SAYS + (canFulfil ? '' : ' Approve it, then ask the store to issue it from Finished Goods.'),
     html: soStockTable(found),
     saveLabel: canFulfil ? 'Approve and fulfil from stock' : 'Approve only',

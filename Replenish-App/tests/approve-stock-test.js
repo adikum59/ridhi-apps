@@ -25,8 +25,7 @@ function salesScreen(over) {
   const seen = { dialogs: [], approved: [], writes: [], reviews: [] };
   const order = { _id: 'B2B-03122026-01', lines: w.lines };
   const ctx = {
-    console: { warn() {} }, nf: String, esc: s => String(s), obUC: UC, plural: (n, x) => n + ' ' + x + (n === 1 ? '' : 's'),
-    SOX: { rows: [order] }, PTG: { ob: w.book.map(sku => ({ orderNo: order._id, sku })) }, FGI: {},
+    console: { warn() {} }, nf: String, esc: s => String(s), obUC: UC,    SOX: { rows: [order] }, PTG: { ob: w.book.map(sku => ({ orderNo: order._id, sku })) }, FGI: {},
     soCanApprove: () => true, SO_NO_APPROVE: 'no approve right', soApproveForm: () => w.form, soLines: o => o.lines, ptDateErr: () => '',
     fgiStockReread: async () => w.unread, fgaOn: () => true, lineHoldOn: () => false,
     fgaFreeForNewOrder: sku => w.free[sku] || 0, fgiCanEntry: () => w.canFulfil, ordStockCan: () => false,
@@ -48,6 +47,7 @@ const last = s => s.seen.dialogs[s.seen.dialogs.length - 1];
     const s = salesScreen(), said = await s.ctx.soApproveAsk(s.id), d = last(s);
     ok('stock found: nothing approved yet, the pop-up opens', said === '' && !s.seen.approved.length && d && d.title === 'Already in Finished Goods', JSON.stringify(d));
     ok('it says it in Ravi\'s words', /^This article already exists in inventory\. You can fulfill this order from there\./.test(d.note), d.note);
+    ok('the subtitle counts the articles in stock', /· 1 article in stock$/.test(d.subtitle), d.subtitle);
     ok('one row per SKU, its lines added up, only SKUs with stock', /QUILT-1<\/td><td class="num">5<\/td><td class="num" style="font-weight:700">3</.test(d.html) && !/CUSHION-1/.test(d.html), d.html);
     ok('three ways out: fulfil, approve only, cancel', d.saveLabel === 'Approve and fulfil from stock' && d.alt.label === 'Approve only' && !!d.onCancel, JSON.stringify(d));
   }
