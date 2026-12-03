@@ -40,7 +40,12 @@ async function loadReplCache(wantFull) {
    * bhi nahi") — the table then drew a snapshot with no image, status or warehouse figures. */
   if (REPL_LOADING) { try { await REPL_LOADING.p; } catch (e) { /* the full read below stands on its own */ } }
   if (REPL_MODE === 'full') return;
-  const p = loadReplCacheRun(full).then(() => { REPL_MODE = full ? 'full' : 'slim'; try { replMasterSync(); } catch (e) { /* the snapshot's details stay */ }
+  const p = loadReplCacheRun(full).then(() => {
+    /* A DENIED read must stay retryable. Locking REPL_MODE here even on failure meant a fixed
+       permission still showed the old "No access" message until a full page reload — switching
+       screens or pressing Refresh looked like it did nothing (Ravi, 3 Dec). */
+    if (ACCESS_ERR) return;
+    REPL_MODE = full ? 'full' : 'slim'; try { replMasterSync(); } catch (e) { /* the snapshot's details stay */ }
     if (full && typeof fgaNeedNote === 'function') fgaNeedNote();   // the India store is told what FBA needs (never throws)
     /* a full read after a slim one listens to the full header instead */
     try { if (REPL_WATCH && full) { REPL_WATCH.forEach(u => { try { u(); } catch (e) {} }); REPL_WATCH = null; } replWatch(); }
@@ -49,6 +54,7 @@ async function loadReplCache(wantFull) {
   return p;
 }
 async function loadReplCacheRun(full) {
+  ACCESS_ERR = '';   // this attempt's own verdict, not the last attempt's — see loadReplCache's ACCESS_ERR check above
   /* A SHOPIFY-ONLY ACCOUNT TAKES THE SHOPIFY COPY AS ITS SNAPSHOT (2026-10-14). What its screens read from a row — SKU,
    * colour, size, sub-category, ASINs — is all there; the 30/90-day sales of the slim copy are not, and the rules no
    * longer let this account read them. */
