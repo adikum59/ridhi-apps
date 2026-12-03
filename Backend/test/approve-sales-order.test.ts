@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { approveSalesOrder, planApproval, checkApproveInput, NO_RIGHT } from '../src/erp/actions/approve-sales-order.ts';
+import { fakeTx } from './fake-tx.ts';
 
 const NOW = Date.parse('2026-11-28T10:00:00Z');
 const order = () => ({
@@ -37,9 +38,17 @@ test('date on each line: refused while a line has none', () => {
   assert.match(p.error, /1 line\(s\) have no delivery date/);
 });
 
-test('approving again adds only what is missing from the book', () => {
-  const p = planApproval(order(), new Set(['RPC1']), master, input(), 'b', '2026-11-28T10:00:00.000Z') as any;
+test('approving again adds only what is missing, and the FIRST approval\'s name and time stay (3 Dec)', () => {
+  const first = { ...order(), status: 'approved', approvedAt: '2026-11-20T09:00:00.000Z', approvedBy: 'first@x.com' };
+  const p = planApproval(first, new Set(['RPC1']), master, input(), 'second@x.com', '2026-11-28T10:00:00.000Z') as any;
   assert.deepEqual(p.rows.map((r: any) => r.sku), ['RPC2']);
+  assert.deepEqual([p.order.approvedBy, p.order.approvedAt, p.order.reapprovedBy], ['first@x.com', '2026-11-20T09:00:00.000Z', 'second@x.com']);
+});
+
+test('a cancelled, deleted or rejected order cannot be approved (3 Dec)', () => {
+  for (const extra of [{ status: 'cancelled' }, { status: 'rejected' }, { status: 'deleted' }, { deleted: true }]) {
+    assert.match((planApproval({ ...order(), ...extra }, new Set(), master, input(), 'b', 'T') as any).error, /cannot be approved/);
+  }
 });
 
 test('B2B: the line describes the row, and a SKU the master lacks is flagged', () => {
@@ -50,55 +59,54 @@ test('B2B: the line describes the row, and a SKU the master lacks is flagged', (
   assert.equal(p.rows[0].remarks, 'From approved Sales Order · Meera · Acme · Throw · Material: Linen');
 });
 
-function fakeDb(o: any, book: Record<string, any> = {}, failSave = false) {
-  const records: Record<string, unknown> = {}, calls: string[] = [];
-  let saves = 0;
-  const asPerson = async (fn: string, args: any) => {
-    calls.push(fn + (args.p_path ? ':' + args.p_path : ''));
-    if (fn === 'rt_get') {
-      if (args.p_path === 'pt_salesOrders/SO-101') return o;
-      if (args.p_path === 'pt_orderBook') return book;
-      if (args.p_path === 'pt_masterDB') return { a: { sku: 'RPC1', articleType: 'Cushion' } };
-      return null;
-    }
-    if (fn === 'rt_save') { if (failSave) throw new Error('rt_save: at most 8 MB at once'); saves++; for (const c of args.p_changes) records[c.p] = c.v; return args.p_changes.length; }
-    throw new Error('unexpected ' + fn);
-  };
-  return { asPerson, records, calls, saves: () => saves };
-}
+const start = (o: any, book: Record<string, any> = {}) => ({
+  ...(o ? { 'pt_salesOrders/SO-101': o } : {}),
+  ...Object.fromEntries(Object.entries(book).map(([k, v]) => ['pt_orderBook/' + k, v])),
+  'pt_masterDB/a': { sku: 'RPC1', articleType: 'Cushion' },
+});
 const may = async () => ({ soApprove: true });
+const depsOf = (db: ReturnType<typeof fakeTx>, perms: any = may) => ({ tx: db.tx, perms, now: () => NOW });
 
 test('the right is checked by the server: no right, a vendor, or rights unknown → refused, nothing read or written', async () => {
   for (const perms of [async () => ({}), async () => ({ admin: true, vendor: true }), async () => null]) {
-    const db = fakeDb(order());
-    await assert.rejects(approveSalesOrder('x@x.com', input(), { asPerson: db.asPerson, perms, now: () => NOW }), new RegExp(NO_RIGHT.slice(0, 30)));
+    const db = fakeTx(start(order()));
+    await assert.rejects(approveSalesOrder('x@x.com', input(), depsOf(db, perms)), new RegExp(NO_RIGHT.slice(0, 30)));
     assert.deepEqual(db.calls, []);
   }
 });
 
-test('approval and every book row in ONE save', async () => {
-  const db = fakeDb(order());
-  const r = await approveSalesOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW });
+test('approval and every book row in ONE transaction', async () => {
+  const db = fakeTx(start(order()));
+  const r = await approveSalesOrder('boss@x.com', input(), depsOf(db));
   assert.deepEqual(r, { ok: true, orderId: 'SO-101', added: 2, alreadyInBook: 0 });
-  assert.equal(db.saves(), 1);
-  assert.equal((db.records['pt_salesOrders/SO-101'] as any).status, 'approved');
-  assert.ok(db.records['pt_orderBook/ob_so_SO-101_RPC1'] && db.records['pt_orderBook/ob_so_SO-101_RPC2']);
+  assert.equal(db.commits(), 1);
+  assert.equal(db.store['pt_salesOrders/SO-101'].status, 'approved');
+  assert.ok(db.store['pt_orderBook/ob_so_SO-101_RPC1'] && db.store['pt_orderBook/ob_so_SO-101_RPC2']);
 });
 
-test('the book is read fresh: rows already there (from any key) are not written again', async () => {
-  const db = fakeDb(order(), { old1: { orderNo: 'SO-101', sku: 'rpc1' } });
-  const r = await approveSalesOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW });
+test('the book is read fresh: rows already there (from any key) are not written again; a repeat adds nothing', async () => {
+  const db = fakeTx(start(order(), { old1: { orderNo: 'SO-101', sku: 'rpc1' } }));
+  const r = await approveSalesOrder('boss@x.com', input(), depsOf(db));
   assert.equal(r.added, 1);
-  assert.equal(db.records['pt_orderBook/ob_so_SO-101_RPC1'], undefined);
+  assert.equal(db.store['pt_orderBook/ob_so_SO-101_RPC1'], undefined);
+  const again = await approveSalesOrder('boss@x.com', input(), depsOf(db));
+  assert.equal(again.added, 0);
 });
 
-test('all or nothing: a refused save leaves the order not approved and the book untouched', async () => {
-  const db = fakeDb(order(), {}, true);
-  await assert.rejects(approveSalesOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW }), /8 MB/);
-  assert.deepEqual(Object.keys(db.records), []);
+test('an edit made by someone else in between is never lost: nothing saved, told to refresh (3 Dec)', async () => {
+  const db = fakeTx(start(order()), { changed: ['pt_salesOrders/SO-101'] });
+  await assert.rejects(approveSalesOrder('boss@x.com', input(), depsOf(db)), /changed by someone else/);
+  assert.equal(db.commits(), 0);
+  assert.equal(db.store['pt_orderBook/ob_so_SO-101_RPC1'], undefined);
+});
+
+test('all or nothing: a refused book save leaves the order not approved', async () => {
+  const db = fakeTx(start(order()), { failSave: 'rt_save: at most 8 MB at once' });
+  await assert.rejects(approveSalesOrder('boss@x.com', input(), depsOf(db)), /8 MB/);
+  assert.equal(db.store['pt_salesOrders/SO-101'].status, 'pending');
 });
 
 test('an order that is gone is said plainly', async () => {
-  const db = fakeDb(null);
-  await assert.rejects(approveSalesOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW }), /That order is gone/);
+  const db = fakeTx(start(null));
+  await assert.rejects(approveSalesOrder('boss@x.com', input(), depsOf(db)), /That order is gone/);
 });

@@ -11,6 +11,8 @@
  * Same rules as the page: pieces are whole and never come over; cloth may come up to 10% over what was given;
  * a moved line takes nothing; when every line is back the challan closes ("all received"). */
 
+import { requestKey } from './tx-kit.ts';
+
 export interface ReceiveInput {
   requestId: string;
   no: string;                         // the challan number, e.g. RFD-202611-007
@@ -92,13 +94,15 @@ export interface ReceiveDeps {
   beforeSave?: (changes: { k: 'put'; p: string; v: unknown; t: string }[]) => Promise<void>;
 }
 
-export async function receiveOnChallan(email: string, x: ReceiveInput, d: ReceiveDeps): Promise<{ ok: true; no: string; receipt: string; closed: boolean }> {
+export async function receiveOnChallan(email: string, x: ReceiveInput, d: ReceiveDeps): Promise<{ ok: true; no: string; receipt: string; closed: boolean; repeat?: boolean }> {
   const bad = checkReceiveInput(x);
   if (bad) throw new Error(bad);
   const path = 'pt_flowChallans/' + x.no;
-  const id = d.newId ? d.newId() : 'r' + d.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  // the receipt's id comes from the request (3 Dec): a repeat — even after a restart — finds it and writes nothing again
+  const id = d.newId ? d.newId() : 'r' + requestKey(email, 'receive-challan', x.requestId);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const c = await d.asPerson('rt_get', { p_path: path, p_order_by: null, p_equal_to: null, p_limit_last: null });
+    const c: any = await d.asPerson('rt_get', { p_path: path, p_order_by: null, p_equal_to: null, p_limit_last: null });
+    if (c && c.receipts && c.receipts[id]) return { ok: true, no: x.no, receipt: id, closed: !!c.closed, repeat: true };
     const nowIso = new Date(d.now()).toISOString();
     const r = applyReceipt(c, x, email, nowIso, id);
     if ('error' in r) throw new Error(r.error);

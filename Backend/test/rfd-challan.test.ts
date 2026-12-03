@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkInput, challanNo, challanChanges, makeRfdChallan } from '../src/erp/actions/rfd-challan.ts';
 import { erpDoor } from '../src/erp/door.ts';
 import { RepeatGuard } from '../src/erp/actions/rfd-challan.ts';
+import { fakeTx } from './fake-tx.ts';
 
 const NOW = Date.parse('2026-11-28T10:00:00Z');
 const good = () => ({
@@ -14,27 +15,7 @@ const good = () => ({
   ],
   setPrinter: ['PO-77__RPC2'],
 });
-
-/** A pretend database: a counter, records, and rt_save that applies a whole list or nothing (like the real one). */
-function fakeDb(o: { failSave?: boolean; taken?: string[] } = {}) {
-  const records: Record<string, unknown> = {};
-  for (const no of o.taken || []) records['pt_flowChallans/' + no] = { no };
-  const calls: string[] = [];
-  let counter = 0, saves = 0;
-  const asPerson = async (fn: string, args: any) => {
-    calls.push(fn);
-    if (fn === 'next_no') return ++counter;
-    if (fn === 'rt_get') return records[args.p_path] ?? null;
-    if (fn === 'rt_save') {
-      if (o.failSave) throw new Error('rt_save: permission denied');
-      saves++;
-      for (const c of args.p_changes) records[c.p] = c.v;
-      return args.p_changes.length;
-    }
-    throw new Error('unexpected ' + fn);
-  };
-  return { asPerson, records, calls, saves: () => saves };
-}
+const depsOf = (db: ReturnType<typeof fakeTx>) => ({ tx: db.tx, now: () => NOW });
 
 test('input checks: each problem gets a plain message', () => {
   assert.equal(checkInput(good()), '');
@@ -70,65 +51,80 @@ test('the changes are the same records the page writes today', () => {
   assert.equal((changes[1].v as any).why, 'set by challan RFD-202611-001');
 });
 
-test('one save: the number, then everything in ONE rt_save call', async () => {
-  const db = fakeDb();
-  const r = await makeRfdChallan('a@x.com', good() as any, { asPerson: db.asPerson, now: () => NOW });
+test('one transaction: number, challan written create-only, then the line marks', async () => {
+  const db = fakeTx();
+  const r = await makeRfdChallan('a@x.com', good() as any, depsOf(db));
   assert.equal(r.no, 'RFD-202611-001');
-  assert.deepEqual(db.calls, ['next_no', 'rt_get', 'rt_save']);
-  assert.equal(db.saves(), 1);
-  assert.ok(db.records['pt_flowChallans/RFD-202611-001']);
-  assert.ok(db.records['pt_flowDemand/PO-77__RPC1/fabricReady']);
+  assert.equal(r.repeat, false);
+  assert.deepEqual(db.calls, ['lock', 'rt_get:pt_flowChallans', 'next_no', 'rt_cas:pt_flowChallans/RFD-202611-001', 'rt_save']);
+  assert.equal(db.commits(), 1);
+  assert.ok(db.store['pt_flowChallans/RFD-202611-001'].requestKey);
+  assert.ok(db.store['pt_flowDemand/PO-77__RPC1/fabricReady']);
 });
 
-test('all or nothing: when the save is refused, nothing at all is written', async () => {
-  const db = fakeDb({ failSave: true });
-  await assert.rejects(makeRfdChallan('a@x.com', good() as any, { asPerson: db.asPerson, now: () => NOW }), /permission denied/);
-  assert.deepEqual(Object.keys(db.records), []);
+test('all or nothing: when the line marks are refused, the challan is not saved either', async () => {
+  const db = fakeTx({}, { failSave: 'rt_save: permission denied' });
+  await assert.rejects(makeRfdChallan('a@x.com', good() as any, depsOf(db)), /permission denied/);
+  assert.deepEqual(Object.keys(db.store), []);
 });
 
 test('a number made the old way is skipped, never written over', async () => {
-  const db = fakeDb({ taken: ['RFD-202611-001', 'RFD-202611-002'] });
-  const r = await makeRfdChallan('a@x.com', good() as any, { asPerson: db.asPerson, now: () => NOW });
+  const db = fakeTx({ 'pt_flowChallans/RFD-202611-001': { no: 'RFD-202611-001' }, 'pt_flowChallans/RFD-202611-002': { no: 'RFD-202611-002' } });
+  const r = await makeRfdChallan('a@x.com', good() as any, depsOf(db));
   assert.equal(r.no, 'RFD-202611-003');
-  assert.deepEqual(db.records['pt_flowChallans/RFD-202611-001'], { no: 'RFD-202611-001' });
+  assert.deepEqual(db.store['pt_flowChallans/RFD-202611-001'], { no: 'RFD-202611-001' });
 });
 
-test('bad input never reaches the database', async () => {
-  const db = fakeDb();
-  await assert.rejects(makeRfdChallan('a@x.com', { ...good(), lines: [] } as any, { asPerson: db.asPerson, now: () => NOW }), /at least one line/);
+test('SAFE TO REPEAT FOR GOOD (3 Dec): the same request again — no memory, as after a restart — makes no second challan', async () => {
+  const db = fakeTx();
+  const a = await makeRfdChallan('a@x.com', good() as any, depsOf(db));
+  const b = await makeRfdChallan('a@x.com', good() as any, depsOf(db));
+  assert.deepEqual([b.no, b.repeat], [a.no, true]);
+  assert.equal(Object.keys(db.store).filter(k => k.startsWith('pt_flowChallans/')).length, 1);
+  const c = await makeRfdChallan('a@x.com', { ...good(), requestId: 'req-0002-other' } as any, depsOf(db));   // a new request is a new challan
+  assert.equal(c.no, 'RFD-202611-002');
+  const d = await makeRfdChallan('b@x.com', good() as any, depsOf(db));                                        // another person, same id: their own
+  assert.equal(d.repeat, false);
+});
+
+test('a challan dated after today in India is refused', async () => {
+  const db = fakeTx();
+  await assert.rejects(makeRfdChallan('a@x.com', { ...good(), date: '2026-11-29' } as any, depsOf(db)), /after today/);
   assert.deepEqual(db.calls, []);
 });
 
-// through the door, as a page would call it
-const fakeFetch = (db: ReturnType<typeof fakeDb>) => (async (url: string, init: any) => {
-  const fn = String(url).split('/rpc/')[1];
-  try { return new Response(JSON.stringify(await db.asPerson(fn, JSON.parse(init.body))), { status: 200 }); }
-  catch (e) { return new Response(JSON.stringify({ message: (e as Error).message }), { status: 400 }); }
-}) as unknown as typeof fetch;
+test('bad input never reaches the database', async () => {
+  const db = fakeTx();
+  await assert.rejects(makeRfdChallan('a@x.com', { ...good(), lines: [] } as any, depsOf(db)), /at least one line/);
+  assert.deepEqual(db.calls, []);
+});
 
 test('through the door: signed in, made once; the same request again gives the same answer and writes nothing', async () => {
-  const db = fakeDb(), repeat = new RepeatGuard(), lines: any[] = [];
-  const deps = { verifyIdToken: async () => 'a@x.com', fetch: fakeFetch(db), repeat, now: () => NOW, log: (l: any) => lines.push(l) };
+  const db = fakeTx(), repeat = new RepeatGuard(), lines: any[] = [];
+  const deps = { verifyIdToken: async () => 'a@x.com', tx: db.tx, repeat, now: () => NOW, log: (l: any) => lines.push(l) };
   const body = JSON.stringify({ idToken: 't', ...good() });
   const a = await erpDoor(deps, 'action/rfd-challan', body);
   const b = await erpDoor(deps, 'action/rfd-challan', body);
-  assert.deepEqual(a, { ok: true, no: 'RFD-202611-001', lines: 3 });
+  assert.deepEqual(a, { ok: true, no: 'RFD-202611-001', lines: 3, repeat: false });
   assert.deepEqual(b, a);
-  assert.equal(db.saves(), 1);
+  assert.equal(db.commits(), 1);
   assert.ok(lines.some(l => l.repeat));
 });
 
 test('through the door: a failed try can be sent again (it was not remembered)', async () => {
-  const db = fakeDb({ failSave: true }), repeat = new RepeatGuard();
-  const deps = { verifyIdToken: async () => 'a@x.com', fetch: fakeFetch(db), repeat, now: () => NOW };
+  const db = fakeTx({}, { failSave: 'refused' }), repeat = new RepeatGuard();
+  const deps = { verifyIdToken: async () => 'a@x.com', tx: db.tx, repeat, now: () => NOW };
   const body = JSON.stringify({ idToken: 't', ...good() });
   assert.equal((await erpDoor(deps, 'action/rfd-challan', body)).ok, false);
   assert.equal(repeat.get('a@x.com|rfd-challan|req-0001-abcd', NOW), null);
 });
 
-test('through the door: no sign-in, no challan', async () => {
-  const db = fakeDb();
-  const out = await erpDoor({ verifyIdToken: async () => null, fetch: fakeFetch(db) }, 'action/rfd-challan', JSON.stringify(good()));
+test('through the door: no database link → the action says it is off; no sign-in → nothing at all', async () => {
+  const off = await erpDoor({ verifyIdToken: async () => 'a@x.com' }, 'action/rfd-challan', JSON.stringify({ idToken: 't', ...good() }));
+  assert.equal(off.ok, false);
+  assert.match((off as any).error, /not switched on/);
+  const db = fakeTx();
+  const out = await erpDoor({ verifyIdToken: async () => null, tx: db.tx }, 'action/rfd-challan', JSON.stringify(good()));
   assert.equal(out.ok, false);
   assert.deepEqual(db.calls, []);
 });

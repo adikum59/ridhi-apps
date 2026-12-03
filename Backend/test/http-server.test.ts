@@ -22,9 +22,12 @@ test('/health answers without a key and shows the queue', async () => {
 });
 
 test('a moved route answers through the server exactly as through the router', async () => {
-  const r = await fetch(base + '/?weekly=keys&weeks=2&key=secret-key');
-  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  const r = await fetch(base + '/?weekly=keys&weeks=2&key=secret-key', { headers: { Origin: 'https://fabricrush-replenish.web.app' } });
+  assert.equal(r.headers.get('access-control-allow-origin'), 'https://fabricrush-replenish.web.app');   // an ERP site: its own name back
   assert.deepEqual(await r.json(), { ok: true, weeks: ['2026-11-15', '2026-11-22'] });
+  const other = await fetch(base + '/?weekly=keys&weeks=2&key=secret-key', { headers: { Origin: 'https://evil.example' } });
+  assert.equal(other.headers.get('access-control-allow-origin'), null);                                  // any other site: nothing (was '*')
+  await other.text();
   const r2 = await fetch(base + '/api?weekly=keys&weeks=1&key=secret-key');
   assert.deepEqual(await r2.json(), { ok: true, weeks: ['2026-11-22'] });
 });

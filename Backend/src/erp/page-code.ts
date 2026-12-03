@@ -41,8 +41,13 @@ export interface PageApp {
 
 const EXPORTS = ['ordLines', 'ordDueIndex', 'ptList', 'oalEntry', 'oalKey', 'mdbYnFix', 'shpInsertProduct', 'ordApply', 'ordSrcOf', 'ordBrandOf',
   // the Order Console's own columns and tiles (Phase C)
-  'ordQcOf', 'ordFgAt', 'ordVendorShown', 'ordQtyAdj', 'ordQtyUnseen', 'odrPendingOf', 'odrId', 'ordOrphans', 'spOf'];
-const STATES = ['PTG', 'PT', 'QC', 'SOX', 'MDBX', 'FLOW', 'ORD', 'FGI', 'VO', 'ODR', 'ORD_IX', 'ORD_KPI_FIELDS'];
+  'ordQcOf', 'ordFgAt', 'ordVendorShown', 'ordQtyAdj', 'ordQtyUnseen', 'odrPendingOf', 'odrId', 'ordOrphans', 'spOf',
+  // 3 Dec — the fast screen reads (erp/reads/*): each name is undefined in an older release, and its read then says so
+  'fgiStock', 'fgiStatus', 'mdbOf', 'fgiMatches', 'lstParse', 'lstOf',    // finished goods
+  'qcInboxStatuses',                                                       // quality control
+  'resRows', 'resWho',                                                     // reserve
+  'soWork', 'soSummary'];                                                  // sales orders
+const STATES = ['PTG', 'PT', 'QC', 'SOX', 'MDBX', 'FLOW', 'ORD', 'FGI', 'VO', 'ODR', 'ORD_IX', 'ORD_KPI_FIELDS', 'LST'];
 
 export function loadPage(htmlPath: string, s: PageSettings = {}): PageApp {
   const html = readFileSync(htmlPath, 'utf8').replace(/\r\n/g, '\n');
@@ -61,6 +66,9 @@ export function loadPage(htmlPath: string, s: PageSettings = {}): PageApp {
     fetch: async () => { throw new Error('page-code: no network from the server copy of the page'); },
     dToday: today, AUDIT_OFF: true, ME: { email: 'server@rone' },
     prompt: () => null, confirm: () => false, alert: () => {},
+    // the page's own helpers from core/setup.js (outside the loaded block), exactly as written there; used while working rows out
+    nf: (v: unknown) => (v == null || v === '' ? '' : Number(v).toLocaleString('en-US')),
+    esc: (s: unknown) => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' } as Record<string, string>)[c]),
   };
   /* Only names the block uses at load time and does not declare itself become stand-ins. Everything else stays truly absent,
    * so the page's own "typeof X === 'function'" checks for optional features answer exactly as on a page without them. The

@@ -1,103 +1,72 @@
-# R-one backend — roadmap to the end (30 Nov 2026)
+# R-one backend — roadmap (3 Dec 2026)
 
-One page that says what is done, what is left, in what order, and the one method every piece follows.
-Replaces nothing: the 28 Nov plan (E0–E8) and E9 (PLAN-E9-APPS-SCRIPT.md) are the "what"; this is the "how and when".
+One page: what is live, what is left, in what order, and what could go wrong.
+The "what" is the E0–E8 plan (workflow-map). Apps Script jobs (E9) are handled by Umesh separately and are not in this plan.
+The rule for switching a screen on for staff is in `SWITCH-ON.md`.
 
-## 1. The method — every piece, no exceptions
+## 1. Where things stand now
 
-| Stage | What happens | Who says go |
-|---|---|---|
-| 1 Build | On this PC, branch `backend-local`. Structured code: input checks, time limits, safe fallback, refuse a broken result. | Umesh picks the piece |
-| 2 Prove | Tests for every rule (incl. "refuses" and "fails safely"). A dry run on live data, **read only**, compared with today's answer (parity = 0 differences, or every difference explained). | — |
-| 3 Switch | Off by default. One setting per piece (`ALERTS_JOB`, `ORDER_LINES`, page `localStorage` switch). Undo = turn it off. | — |
-| 4 Test site | Pushed to `dev` → test site. Checked there. | **Umesh's yes** |
-| 5 Live | Merged to `main` → live at the 1:17 / 6:47 release. Switched on for 1–2 people, then everyone. Old path kept 2 weeks. | **Umesh's yes** |
-| 6 Retire | The old path is removed after 2 quiet weeks. | **Umesh's yes** |
-
-Rules that never bend: nothing touches main, the test site or the live database without Umesh's yes; every ask says why;
-any step that costs money states ₹/month first; the server always runs the **live** ERP release's code (`live-site` tag).
-
-## 2. Done
-
-| | Piece | Where |
-|---|---|---|
-| ✅ | E0 open database functions closed | live |
-| ✅ | Sync incident fixes (timer limit 010, audit + alert-lock page fixes, runbook) | live |
-| ✅ | Backend foundation: one Node process, health, sign-in door | branch |
-| ✅ | Direct database link (all-or-nothing saves), durable queue (pg-boss) | branch, tested on live |
-| ✅ | 4 save actions: RFD challan, receive, approve SO, approve vendor order | main (not switched on) |
-| ✅ | RFD challan page switch (off) | branch |
-| ✅ | Page code on the server (live release), registers cache with change feed | branch |
-| ✅ | Order-alerts job (off / dry / write), parity 0 differences | branch |
-| ✅ | Order Console lines read `/erp/read/order-lines` (off), 34 KB vs 11 MB | branch |
-
-## 3. Remaining — in order
-
-Each phase ends with a check that must pass before the next starts.
-
-### Phase A · Server live (1–2 days after the droplet's IP + domain)
-1. DigitalOcean droplet (BLR1, $18/mo ≈ ₹1,500): Node 24, firewall, a `rone` user, no password logins.
-2. Backend as a systemd service (restarts by itself), Caddy for HTTPS on `api.<domain>`, logs kept 14 days.
-3. Deploy: push to `backend-local` → tests → test copy on the server; merge to `main` → live copy. Secrets only in the server's environment.
-4. Nightly database backup check + droplet snapshot (≈ ₹150/mo extra — ask first).
-
-**Done when:** `https://api.<domain>/health` answers; a crash restarts it; a push deploys it after tests pass.
-
-### Phase B · Order alerts by the server (1 day + 2 weeks watching)
-1. `ALERTS_JOB=dry` on the server for 2 days → parity stays 0.
-2. With Umesh's yes: `ALERTS_JOB=write`.
-3. Page change (test site first): browsers stop building the list (they only read it).
-
-**Done when:** no ERP page writes `pt_orderAlerts`; the stored list = server list every run. Removes the cause of the 30 Nov incident.
-
-### Phase C · Order Console on the server (E2, ~2 days + 2 weeks)
-1. Server also works out each row's QC, store/FBA, printing, quantity-change and delete-request columns, the dropdown lists and the tiles — with the page's own functions (`ordQcOf`, `ordFgAt`, `ordVendorShown`, `ordQtyAdj`, `odrPendingOf`).
-2. Page switch (off): the book view asks the server instead of downloading 11 MB; for 2 weeks it also compares with its own answer and logs any difference.
-3. Then the other slow screens, picked by Umesh/Ravi, the same way.
-
-**Done when:** the Order Console opens with < 500 KB and < 1 s, and the comparison shows 0 differences for 2 weeks.
-
-### Phase D · The remaining 7 save actions (E3/E4, ~1.5–2 weeks)
-Order: due-receive → PPC plan → place vendor order → accept printer delivery → QC pass → job-work correction → freeze payout.
-Each one: rights checked on the server, number from `next_no`, one transaction (direct database link), repeat-safe, a test
-that a failure half-way saves nothing, a page switch (off).
-
-**Done when:** all 11 multi-step saves are single server calls; none can leave half a save.
-
-### Phase E · Rules, jobs, database tidy-up (E5–E7, ~3 weeks)
-- Rules package: projection/season, RFD cover, FG stock, vendor holdings, payout rate matcher, printer capacity — on the
-  server with golden tests (today's validated numbers).
-- Jobs: materialized-view refresh, audit archive, `sync_inbox` slimming, each logged with an alert on failure.
-- Database: missing indexes (from `pg_stat_statements`), skip no-change writes, `updated_at` triggers.
-
-### Phase F · Apps Scripts into the backend (E9, 3–4 weeks)
-ShopifySkuSales → SkuPictures → CreatorOrders → ShopifyCache → OrderAudits → InvSync → ReplSnap → MailPo (mail service: ask
-₹ first) → Mcf last → retire SupaJob + SbMirror. Each: parity with the Apps Script answer (tools/parity.ts) before switching.
-
-### Phase G · Switch every screen, retire the old path (E8, ongoing)
-One screen at a time, 2 quiet weeks each; then stop the compat list copy, retire `sync_inbox`/`rt_cache` plumbing and the
-Firebase-style lists; sign-in to Supabase Auth last.
-
-## 4. Timeline (one developer, estimates)
-
-| Weeks from now | Phase |
+| Piece | State |
 |---|---|
-| 0–1 | A server live, B alerts (dry → write) |
-| 1–2 | C Order Console |
-| 2–4 | D 7 save actions |
-| 4–7 | E rules, jobs, database |
-| 5–9 | F Apps Scripts (overlaps E) |
-| 3–12 | G screen switches (each after its piece is ready) |
+| Server | **Live** at `https://erp.ridhiblockprint.info` since 2 Dec. DigitalOcean droplet 143.244.134.189, Docker container `rone-backend` in `/opt/rone`, behind edge-nginx. |
+| Deploy | Only from `main`, by the GitHub Actions workflow. Waits for approval (environment `rone-production`); a failed deploy rolls back by itself. |
+| Branches | `main` = live site + what the server runs. `dev` = test site. `backend-local` = newest work. |
+| E0 — ~370 database functions closed to browsers | **Done, live** (ERP-DB changes 008/009). |
+| Sync incident fixes (010/011) | Done, live. |
+| Order Console fast read (~41 KB instead of ~11 MB) | On the server (`ORDER_LINES=on`). Tried on test site: compare "the same". Not on for staff. |
+| 4 save actions: RFD challan, receive, approve SO, approve vendor order | On the server, page switches off. |
+| Due receive | On the server, real test passed 2 Dec. |
+| 6 more save actions (PPC plan, place vendor order, accept printer delivery, QC pass, job-work correction, freeze payout) | Built + tested, on `dev` only — not on any server yet. |
+| Access rules + 6 business rules | Built + tested, not on any server yet. |
+| Order alerts job | Built, **off**. 0 differences vs live. |
+| Review fixes (repeat-safe ids from the request, compare-and-set approvals, RFD challan create-only, timeouts) | In progress today. |
+| Security fixes (signed-in role per transaction, ERP-only CORS, short errors with a reference, speed limits, Google key refresh, one admin source) | In progress today. |
+| Database change closing ~26 open views | Being written. |
+| Health/alerts and builds | Being improved. |
 
-**About 35–40% done. Everything: roughly 9–12 weeks.** The one thing blocking progress now: the droplet's IP + domain.
+## 2. The method — every piece
 
-## 5. Risks and how each is held
+| Step | What happens | Who says go |
+|---|---|---|
+| 1 Build | On `backend-local`. Input checks, time limits, safe fallback, refuse a broken result. Tests for every rule. | Umesh picks the piece |
+| 2 Test server | **As soon as it is built**, pushed to `dev` and tried on the test server + test site with throwaway data (deleted after). | **Umesh's yes** |
+| 3 Compare | Read-only compare with today's answer: 0 differences, or every difference explained. | — |
+| 4 Live | Merged to `main` → deploy with approval. Page switch stays off. | **Umesh's yes** |
+| 5 Switch on | Only when the screen passes `SWITCH-ON.md`. 1–2 people, then everyone. Old path kept 2 weeks. | **Umesh's yes** |
+| 6 Retire | Old browser path removed after 2 quiet weeks. | **Umesh's yes** |
 
-| Risk | Held by |
-|---|---|
-| Server and screens disagree after an ERP release | server runs the `live-site` release's code; parity checks |
-| A broken result wipes shared data | safety check refuses writes that look wrong (no lines, < 80 %, > 50 % changing) |
-| A slow list blocks everything | per-list 60 s limit; failed list read whole next time; sync timer 50 s cap |
-| Half-finished saves | one transaction per action; tested by stopping mid-way |
-| Something goes wrong live | every piece has an off switch; old path kept 2 weeks; runbook for the sync queue |
-| Cost creep | ₹/month stated and a yes before anything that costs |
+Rules that never bend: nothing touches `main`, the test site or the live database without Umesh's yes; every ask says why;
+any step that costs money states ₹/month first and waits for a yes.
+
+## 3. Phases — in order
+
+Change from the old plan: we no longer "build everything, then connect in one go". The test server comes first, and each
+piece is connected to it the moment it is built, so problems show up one at a time.
+
+| # | Phase | Status |
+|---|---|---|
+| A | Server live on the droplet, deploy with approval + roll-back | **Done** |
+| E0 | Close database functions to browsers | **Done** |
+| B | Review + security fixes (list in section 1); database change for ~26 open views; better health/alerts and builds | **In progress** |
+| C | **Test server**: a second backend on the same droplet, deploying from `dev`. ₹0 extra; one sudo step. | **Next** — needs Umesh's yes |
+| D | Connect what is already built to the test server, one at a time: the 6 newer save actions, access rules, business rules. Each tried on the test site with throwaway data, rights names checked. | Waiting for C |
+| E | Order alerts: `ALERTS_JOB=dry` on the server for a day (parity 0), then `write` with a yes; browsers stop rebuilding the list. | Waiting — needs yes |
+| F | Faster screens: the Order Console method on the next 3–4 slow screens (Umesh/Ravi name them). Each one goes to the test server as soon as it is built. | Waiting — screens not named |
+| G | Rules, jobs, database tidy-up (E5–E7): view refresh, audit archive, `sync_inbox` slimming, missing indexes, skip no-change writes. Each to the test server as built. | Later |
+| H | Switch on for staff, one screen at a time through `main` (E8). Order Console first. Each must pass `SWITCH-ON.md`. | Waiting — Umesh's plan |
+| I | Retire old paths: browser alert rebuilds, Firebase-style lists, old sync plumbing; sign-in to Supabase Auth last. | Last |
+
+## 4. Risks and open questions
+
+| Item | What it means | What is needed |
+|---|---|---|
+| shopbkt rule mismatch | Database rules give Shopify access to `shopbkt`; `firestore.rules` does not. | Umesh decides which is right. |
+| creatorOrders has no `core.fs_can` rule | The ERP lists it empty. | Decide whether to add a rule. |
+| bsrweeks delete | Rules say "no delete", another line lets BSR users delete. | Decide whether delete is blocked. |
+| Rights names (e.g. `vlogAccept`) | Some names were read from the page; if one is wrong the server refuses (safe, but blocks staff). | Check on the test server (phase D). |
+| Backups not restore-tested | We have backups but have never restored one. | One restore drill to a throwaway copy. |
+| No load test | The 2 GB droplet + Supabase pooler have not been tested under office-wide load. | A load test before phase H. |
+| Supabase compute size not read | We do not know the current size, so we cannot judge headroom. | Read it from the Supabase dashboard. |
+| `email_verified` not enforced | A signed-in user with an unverified email is not yet refused. | Add the check, test on the test server. |
+| PPC plan partly on the page | The vendor-order part and "undo plan" stay in the browser for now. | Known; revisit later. |
+| Server and screens disagree after an ERP release | Compare mode + parity checks catch it; page switch turns it off. | — |

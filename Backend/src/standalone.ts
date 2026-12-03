@@ -12,6 +12,11 @@
  * Safe by default: listens on this computer only (HOST 127.0.0.1), and every Amazon dataset stays owned by Apps
  * Script until a switch in backend.controls says otherwise, so nothing is fetched from Amazon. */
 
+/* INDIA TIME (3 Dec): the ERP page's own code, run here for the screen reads, counts days from "YYYY-MM-DDT00:00:00" read as
+ * local time, as a browser in India does. On a server in UTC that midnight is 5½ h off and a few lots' "days late / stuck"
+ * came out one apart (PPC compare: 2 of 1,368). Node takes a TZ set before the first date is worked out. */
+process.env.TZ = process.env.TZ || 'Asia/Kolkata';
+
 import { processEnv, SUPABASE_URL } from './lib/env.ts';
 import { Db } from './lib/db.ts';
 import { pgFromEnv } from './lib/pg.ts';
@@ -29,13 +34,17 @@ import { SAVE_ROUTES } from './saves/index.ts';
 import { JOBS } from './jobs/index.ts';
 import { TIMERS } from './jobs/timers.ts';
 import { makeOrderAlertsJob, alertsMode as alertsModeOf } from './jobs/order-alerts-job.ts';
-import { livePageSource, livePageHttpSource } from './erp/deployed-page.ts';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { livePageSource } from './erp/deployed-page.ts';
 import { RegistersCache } from './erp/registers-cache.ts';
 import { SOURCES, CONSOLE_SOURCES } from './erp/order-alerts.ts';
 import { OrderLinesService } from './erp/order-lines.ts';
+import { FlowReadService, flowSources } from './erp/reads/flow.ts';
+import { PpcBoardService, ppcSources } from './erp/reads/ppc.ts';
+import { FinishedGoodsService, finishedGoodsSources } from './erp/reads/finished-goods.ts';
+import { QualityControlService, qualityControlPaths } from './erp/reads/quality-control.ts';
+import { SalesOrdersService, salesOrdersSources } from './erp/reads/sales-orders.ts';
+import { ReserveService, reserveSources } from './erp/reads/reserve.ts';
+import { makeAlerter, isHealthy } from './lib/alerts.ts';
 
 const env = processEnv;
 const log = (line: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...line }));
@@ -46,9 +55,25 @@ if (!env('SUPABASE_SERVICE_KEY')) {
 }
 
 const db = new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'backend');
+const unverifiedSeen = new Map<string, number>();   // sign-ins with an unverified email, last reported (EMAIL_VERIFIED)
 const pgdb = pgFromEnv(env);   // direct database link for all-or-nothing saves (DATABASE_URL in .env)
-let dbCheck: object = { ok: false, error: 'DATABASE_URL is not set' };
-const checkDb = async () => { if (pgdb) dbCheck = await pgdb.ping(); };
+// optional TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID: alerts go to Telegram; without them they are only logged
+const sendAlert = makeAlerter({ env, log });
+// public health shows only ok + ms; the error text goes to the log
+let dbCheck: { ok: boolean; ms?: number } = { ok: false };
+let dbLastOkAt: number | null = null;
+let dbWasOk: boolean | null = null;
+const checkDb = async () => {
+  if (!pgdb) return;
+  let r: { ok: boolean; ms: number; error?: string };
+  try { r = await pgdb.ping(); } catch (e) { r = { ok: false, ms: 0, error: String((e as Error)?.message || e) }; }
+  dbCheck = { ok: r.ok, ms: r.ms };
+  if (r.ok) dbLastOkAt = Date.now();
+  else log({ warn: 'database ping failed', error: String(r.error || '').slice(0, 200) });
+  if (dbWasOk === true && !r.ok) void sendAlert('R-one backend: database link is failing');
+  if (dbWasOk === false && r.ok) void sendAlert('R-one backend: database link recovered');
+  dbWasOk = r.ok;
+};
 await checkDb();
 setInterval(checkDb, 60_000).unref();
 const gateway = async () => new AmazonGateway({ env, limiter: new DbLimiter(db), controls: await loadControls(db) });
@@ -57,30 +82,47 @@ const startedAt = new Date().toISOString();
 
 /* ORDER ALERT LIST (jobs/order-alerts-job.ts): scheduled only when ALERTS_JOB is 'dry' or 'write' and the database link is
  * there. Off by default. 'write' changes live ERP data: never set it without Umesh's yes. */
-const alertsMode = alertsModeOf(env('ALERTS_JOB'));
+/* THE TEST SERVER (3 Dec): TIMERS=off = no timed jobs at all, no order-alert job, and never the durable queue (its
+ * schema is shared with the live server). Only ONE server may run the timers — the live one; a second copy (the test
+ * server on `dev`) answers requests and nothing else. */
+const timersOff = env('TIMERS') === 'off';
+const alertsMode = timersOff ? 'off' : alertsModeOf(env('ALERTS_JOB'));
 const linesOn = env('ORDER_LINES') === 'on';
+/* FAST SCREEN READS (3 Dec, erp/reads/*): each screen answers only when its own switch is 'on'; all off by default.
+ * Each adds the registers it needs to the ONE shared cache. */
+const READS = {
+  flow:              { on: env('READ_FLOW') === 'on',              paths: flowSources },
+  'finished-goods':  { on: env('READ_FINISHED_GOODS') === 'on',    paths: finishedGoodsSources.map(s => s.path) },
+  'quality-control': { on: env('READ_QUALITY_CONTROL') === 'on',   paths: qualityControlPaths },
+  'sales-orders':    { on: env('READ_SALES_ORDERS') === 'on',      paths: salesOrdersSources },
+  reserve:           { on: env('READ_RESERVE') === 'on',           paths: reserveSources },
+  ppc:               { on: env('READ_PPC') === 'on',               paths: ppcSources },   // the PPC board (ppc-one.js)
+};
+const anyRead = Object.values(READS).some(r => r.on);
 const jobs = { ...JOBS };
-const timerList = [...TIMERS];
+const timerList = timersOff ? [] : [...TIMERS];
 const fsPath = (rel: string) => new URL(rel, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 // ONE copy of the registers and ONE live-page source, shared by the alert job and the Order Console read
-const erpCache = pgdb && (alertsMode !== 'off' || linesOn)
-  ? new RegistersCache(pgdb, [...SOURCES.map(s => s.path), 'pt_baseDone', 'pt_orderAlerts',
-    ...(linesOn ? CONSOLE_SOURCES.map(s => s.path) : [])]) : null;
-const pageWarn = (e: unknown) => log({ warn: 'could not read the live ERP release; using the last one', error: String((e as Error)?.message || e).slice(0, 200) });
-// the live page: ERP_PAGE (a fixed file, tests) > this repository's git (a PC with the repo) > GitHub over HTTPS (the Droplet)
-const repoRoot = fsPath('../..');
-const erpPage = env('ERP_PAGE') ? env('ERP_PAGE')
-  : !erpCache ? ''
-  : existsSync(join(repoRoot, '.git')) ? livePageSource(repoRoot, fsPath('../.erp-pages'), { onError: pageWarn })
-  : livePageHttpSource(join(tmpdir(), 'rone-erp-pages'), { onError: pageWarn });
-if (typeof erpPage === 'function' && 'ready' in erpPage) {
-  await erpPage.ready;
-  try { const p = erpPage(); log({ msg: 'live ERP page read', sha: p.sha.slice(0, 12) }); } catch (e) { pageWarn(e); }
-}
+const erpCache = pgdb && (alertsMode !== 'off' || linesOn || anyRead)
+  ? new RegistersCache(pgdb, [...new Set([...SOURCES.map(s => s.path), 'pt_baseDone', 'pt_orderAlerts',
+    ...(linesOn ? CONSOLE_SOURCES.map(s => s.path) : []),
+    ...Object.values(READS).flatMap(r => (r.on ? r.paths : []))])]) : null;
+const erpPage = env('ERP_PAGE') ? env('ERP_PAGE') : livePageSource(fsPath('../..'), fsPath('../.erp-pages'),
+  { onError: e => log({ warn: 'could not read the live ERP release; using the last one', error: String((e as Error)?.message || e).slice(0, 200) }) });
 const erpPageFn = () => (typeof erpPage === 'string' ? { path: erpPage, sha: '' } : erpPage());
 const erpStorage: Record<string, string> = env('ALERTS_LINE_HOLD') === '1' ? { lineHold: '1' } : {};
 /* ORDER CONSOLE READ (erp/order-lines.ts): POST /erp/read/order-lines answers only when ORDER_LINES=on. Read only. */
 const orderLines = erpCache && linesOn ? new OrderLinesService({ cache: erpCache, page: erpPageFn, storage: erpStorage }) : undefined;
+const readDeps = erpCache ? { cache: erpCache, page: erpPageFn, storage: erpStorage } : null;
+const screenReads: Record<string, { query(raw: unknown): Promise<{ ok: boolean; [k: string]: unknown }> }> = {};
+if (readDeps) {
+  if (READS.flow.on) screenReads.flow = new FlowReadService(readDeps);
+  if (READS['finished-goods'].on) screenReads['finished-goods'] = new FinishedGoodsService(readDeps);
+  if (READS['quality-control'].on) screenReads['quality-control'] = new QualityControlService(readDeps);
+  if (READS['sales-orders'].on) screenReads['sales-orders'] = new SalesOrdersService(readDeps);
+  if (READS.reserve.on) screenReads.reserve = new ReserveService(readDeps);
+  if (READS.ppc.on) screenReads.ppc = new PpcBoardService(readDeps);
+}
 if (alertsMode !== 'off' && pgdb && erpCache) {
   jobs['order-alerts'] = makeOrderAlertsJob({
     pg: pgdb, mode: alertsMode, log, cache: erpCache,
@@ -99,7 +141,8 @@ const runAtStart = env('RUN_AT_START') !== 'no';
 let timers: string[];
 let queueStats: () => object;
 const dbUrl = env('DATABASE_URL') || env('SUPABASE_DB_URL');
-if (env('QUEUE') === 'durable' && dbUrl) {
+if (timersOff) log({ msg: 'TIMERS=off: no timed jobs on this server (a test server)' });
+if (env('QUEUE') === 'durable' && dbUrl && !timersOff) {
   const pq = new PgQueue(dbUrl, runOne, qOpts);
   await pq.start();
   timers = await pq.startTimers(timerList, { runAtStart, log });
@@ -117,18 +160,37 @@ if (env('QUEUE') === 'durable' && dbUrl) {
   queueStats = () => ({ durable: false, ...lq.stats() });
 }
 
+// alert when the queue's failed count goes up (checked every 30 s; counts start at this process's start)
+let lastFailed = 0;
+setInterval(() => {
+  try {
+    const failed = Number((queueStats() as { failed?: unknown }).failed) || 0;
+    if (failed > lastFailed) void sendAlert(`R-one backend: job queue failed count rose to ${failed}`);
+    lastFailed = Math.max(lastFailed, failed);
+  } catch { /* never let the watcher stop the server */ }
+}, 30_000).unref();
+
 const port = Number(env('PORT')) || 8080;
 const host = env('HOST') || '127.0.0.1';
 await startServer({
   env, db, gateway, log,
-  verifyIdToken: t => verifyFirebaseIdToken(t, projectId),
+  // EMAIL_VERIFIED=refuse turns away emails Firebase has not verified; until then they are logged (once an hour each)
+  verifyIdToken: t => verifyFirebaseIdToken(t, projectId, {
+    unverified: env('EMAIL_VERIFIED') === 'refuse' ? 'refuse' : 'log',
+    onUnverified: e => { const k = e.toLowerCase(), n = Date.now(); if ((unverifiedSeen.get(k) || 0) < n - 3_600_000) { unverifiedSeen.set(k, n); log({ signIn: 'email not verified', who: e }); } },
+  }),
   erpRules: rulesFromDb(new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'core')),
   apiRoutes: ROUTES,
   saveRoutes: SAVE_ROUTES,
   orderLines,
+  screenReads,
   // all-or-nothing actions (due receive) run as the signed-in person over the direct link; off without DATABASE_URL
   erpTx: pgdb ? (work, email) => pgdb.tx(work, email) : undefined,
-  health: () => ({ startedAt, timers, queue: queueStats(), database: dbCheck }),
+  health: () => {
+    const queue = queueStats();
+    const ok = isHealthy({ dbConfigured: !!pgdb, lastOk: dbCheck.ok, lastOkAt: dbLastOkAt, now: Date.now() });
+    return { ok, startedAt, timers, queue, database: pgdb ? dbCheck : { ok: false, configured: false } };
+  },
 }, port, host);
 
 log({ msg: `R-one backend running on http://${host}:${port}`, timers, check: `http://${host}:${port}/health` });

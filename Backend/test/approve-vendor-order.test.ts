@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { approveVendorOrder, planVoApproval, checkVoInput, pickLines, istDay, NO_VO_RIGHT } from '../src/erp/actions/approve-vendor-order.ts';
+import { fakeTx } from './fake-tx.ts';
 
 const NOW = Date.parse('2026-11-28T20:00:00Z');   // 29 Nov, 1:30 AM in India
 const req = () => ({
@@ -66,52 +67,61 @@ test('the order was already sent (an earlier try): it is not written again and k
   assert.equal(p.request.vendorOrderNo, 'VPO-261120-ABC');
 });
 
-function fakeDb(o: { request?: any; existing?: any; failSave?: boolean } = {}) {
-  const records: Record<string, unknown> = {}, calls: string[] = [];
-  let n = 0, saves = 0;
-  const asPerson = async (fn: string, args: any) => {
-    calls.push(fn);
-    if (fn === 'rt_get') {
-      if (args.p_path === 'pt_vendorOrderReqs/vrq1') return 'request' in o ? o.request : req();
-      if (args.p_path === 'pt_masters/vendor') return { a: vendors[0], b: vendors[1], c: vendors[2] };
-      if (args.p_path.startsWith('pt_vendorOrders/')) return o.existing ?? null;
-      return null;
-    }
-    if (fn === 'next_no') return ++n;
-    if (fn === 'rt_save') { if (o.failSave) throw new Error('rt_save: refused'); saves++; for (const c of args.p_changes) records[c.p] = c.v; return args.p_changes.length; }
-    throw new Error('unexpected ' + fn);
-  };
-  return { asPerson, records, calls, saves: () => saves };
+function fakeDb(o: { request?: any; existing?: any; failSave?: boolean; changed?: string[] } = {}) {
+  return fakeTx({
+    ...(('request' in o ? o.request : req()) ? { 'pt_vendorOrderReqs/vrq1': 'request' in o ? o.request : req() } : {}),
+    'pt_masters/vendor/a': vendors[0], 'pt_masters/vendor/b': vendors[1], 'pt_masters/vendor/c': vendors[2],
+    ...(o.existing ? { 'pt_vendorOrders/V1/vpo_vrq1': o.existing } : {}),
+  }, { failSave: o.failSave ? 'rt_save: refused' : undefined, changed: o.changed });
 }
 const may = async () => ({ vreqApprove: true });
+const depsOf = (db: ReturnType<typeof fakeTx>, perms: any = may) => ({ tx: db.tx, perms, now: () => NOW });
+const ours = (db: ReturnType<typeof fakeTx>) => Object.keys(db.store).filter(k => !k.startsWith('pt_masters/')).sort();
 
 test('the right is checked by the server first: nothing read or written without it', async () => {
   for (const perms of [async () => ({ soApprove: true }), async () => ({ admin: true, vendor: true }), async () => null]) {
     const db = fakeDb();
-    await assert.rejects(approveVendorOrder('x@x.com', input(), { asPerson: db.asPerson, perms, now: () => NOW }), new RegExp(NO_VO_RIGHT.slice(0, 30)));
+    await assert.rejects(approveVendorOrder('x@x.com', input(), depsOf(db, perms)), new RegExp(NO_VO_RIGHT.slice(0, 30)));
     assert.deepEqual(db.calls, []);
   }
 });
 
-test('order + vendor login + request in ONE save, with a number from the counter', async () => {
+test('order + vendor login + request in ONE transaction, with a number from the counter', async () => {
   const db = fakeDb();
-  const r = await approveVendorOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW });
+  const r = await approveVendorOrder('boss@x.com', input(), depsOf(db));
   assert.deepEqual(r, { ok: true, orderNo: 'VPO-261129-001', vendor: 'Asha Prints', sentBefore: false });
-  assert.equal(db.saves(), 1);
-  assert.deepEqual(Object.keys(db.records).sort(), ['pt_vendorMap/V1', 'pt_vendorOrderReqs/vrq1', 'pt_vendorOrders/V1/vpo_vrq1']);
+  assert.equal(db.commits(), 1);
+  assert.deepEqual(ours(db), ['pt_vendorMap/V1', 'pt_vendorOrderReqs/vrq1', 'pt_vendorOrders/V1/vpo_vrq1']);
 });
 
 test('approving after an earlier half-finished try: the order is not sent twice and no new number is used', async () => {
   const db = fakeDb({ existing: { orderNo: 'VPO-261120-ABC' } });
-  const r = await approveVendorOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW });
+  const r = await approveVendorOrder('boss@x.com', input(), depsOf(db));
   assert.equal(r.sentBefore, true);
   assert.equal(r.orderNo, 'VPO-261120-ABC');
   assert.ok(!db.calls.includes('next_no'));
-  assert.deepEqual(Object.keys(db.records), ['pt_vendorOrderReqs/vrq1']);
+  assert.equal(db.store['pt_vendorMap/V1'], undefined);
+});
+
+test('SAFE TO REPEAT (3 Dec): approving the same request again answers what was saved — no error, nothing written', async () => {
+  const db = fakeDb();
+  const a = await approveVendorOrder('boss@x.com', input(), depsOf(db));
+  const before = JSON.stringify(db.store);
+  const b = await approveVendorOrder('boss@x.com', input(), depsOf(db));
+  assert.deepEqual([b.orderNo, b.repeat], [a.orderNo, true]);
+  assert.equal(JSON.stringify(db.store), before);
+});
+
+test('two approvers at once: the request changed in between → nothing saved, told to refresh (3 Dec)', async () => {
+  const db = fakeDb({ changed: ['pt_vendorOrderReqs/vrq1'] });
+  await assert.rejects(approveVendorOrder('boss@x.com', input(), depsOf(db)), /changed by someone else/);
+  assert.equal(db.commits(), 0);
+  assert.deepEqual(ours(db), ['pt_vendorOrderReqs/vrq1']);
 });
 
 test('all or nothing: a refused save writes none of the three', async () => {
   const db = fakeDb({ failSave: true });
-  await assert.rejects(approveVendorOrder('boss@x.com', input(), { asPerson: db.asPerson, perms: may, now: () => NOW }), /refused/);
-  assert.deepEqual(Object.keys(db.records), []);
+  await assert.rejects(approveVendorOrder('boss@x.com', input(), depsOf(db)), /refused/);
+  assert.equal(db.store['pt_vendorOrderReqs/vrq1'].status, 'pending');
+  assert.equal(db.store['pt_vendorOrders/V1/vpo_vrq1'], undefined);
 });

@@ -16,6 +16,9 @@
  * "this is a flow order" check, run before the page calls this. The page may send its lines stamped with the
  * sales orders they are for; the server takes them only if they are the request's own lines (same SKU, same qty). */
 
+import type { Sql } from '../../lib/pg.ts';
+import { txKit, CHANGED } from './tx-kit.ts';
+
 export interface ApproveVoInput {
   requestId: string;
   reqId: string;                 // the request's id (pt_vendorOrderReqs/<reqId>)
@@ -91,39 +94,55 @@ export function planVoApproval(r: any, vendors: any[], existingOrder: any, x: Ap
 }
 
 export interface ApproveVoDeps {
-  asPerson: (fn: string, args: object) => Promise<unknown>;
+  /** one database transaction as the signed-in person (PgDb.tx): everything is saved, or nothing */
+  tx: <T>(work: (sql: Sql) => Promise<T>, asEmail: string) => Promise<T>;
   perms: (email: string) => Promise<{ admin?: boolean; vreqApprove?: boolean; vendor?: boolean } | null>;
   now: () => number;
   beforeSave?: (changes: Change[]) => Promise<void>;
 }
 
-export async function approveVendorOrder(email: string, x: ApproveVoInput, d: ApproveVoDeps): Promise<{ ok: true; orderNo: string; vendor: string; sentBefore: boolean }> {
+/** 3 Dec (review): ONE transaction, one approval of a request at a time (lock). The order is written create-only, the
+ *  request only if nobody changed it since it was read (compare-and-set). Two approvers at once: the second is told it is
+ *  done. A repeat of an approval that went through answers what was saved instead of an error. */
+export async function approveVendorOrder(email: string, x: ApproveVoInput, d: ApproveVoDeps): Promise<{ ok: true; orderNo: string; vendor: string; sentBefore: boolean; repeat?: boolean }> {
   const bad = checkVoInput(x);
   if (bad) throw new Error(bad);
   const p = await d.perms(email);
   if (!p || p.vendor || !(p.admin || p.vreqApprove)) throw new Error(NO_VO_RIGHT);
 
-  const get = (path: string) => d.asPerson('rt_get', { p_path: path, p_order_by: null, p_equal_to: null, p_limit_last: null });
-  const r: any = await get('pt_vendorOrderReqs/' + x.reqId);
-  const vendors = listOf(await get('pt_masters/vendor'));
-  const code = String(x.vendor || r?.vendorCode || '').trim();
-  const existing = code ? await get(`pt_vendorOrders/${code}/vpo_${x.reqId}`) : null;
+  return d.tx(async sql => {
+    const t = txKit(sql);
+    await t.lock('approve-vendor-order|' + x.reqId);
+    const reqPath = 'pt_vendorOrderReqs/' + x.reqId;
+    const r: any = await t.get(reqPath);
+    // already approved as this very request's order (a repeat, or the first approver won): say what was saved
+    if (r && r.status === 'approved' && r.vendorOrderId === 'vpo_' + x.reqId) {
+      return { ok: true as const, orderNo: String(r.vendorOrderNo || ''), vendor: String(r.sentToName || r.sentTo || ''), sentBefore: true, repeat: true };
+    }
+    const vendors = listOf(await t.get('pt_masters/vendor'));
+    const code = String(x.vendor || r?.vendorCode || '').trim();
+    const orderPath = `pt_vendorOrders/${code}/vpo_${x.reqId}`;
+    const existing = code ? await t.get(orderPath) : null;
 
-  const now = d.now(), nowIso = new Date(now).toISOString(), day = istDay(now);
-  let newNo = '';
-  if (!existing && r && r.status === 'pending') {
-    const n = Number(await d.asPerson('next_no', { p_kind: 'VPO', p_period: day.yyyymm, p_floor: 0 }));
-    if (!(n >= 1)) throw new Error('Could not get an order number. Try again.');
-    newNo = `VPO-${day.yymmdd}-${String(n).padStart(3, '0')}`;
-  }
-  const plan = planVoApproval(r, vendors, existing, x, email, nowIso, day.dmy, newNo);
-  if ('error' in plan) throw new Error(plan.error);
+    const now = d.now(), nowIso = new Date(now).toISOString(), day = istDay(now);
+    let newNo = '';
+    if (!existing && r && r.status === 'pending') {
+      const n = await t.nextNo('VPO', day.yyyymm);
+      if (!(n >= 1)) throw new Error('Could not get an order number. Try again.');
+      newNo = `VPO-${day.yymmdd}-${String(n).padStart(3, '0')}`;
+    }
+    const plan = planVoApproval(r, vendors, existing, x, email, nowIso, day.dmy, newNo);
+    if ('error' in plan) throw new Error(plan.error);
 
-  const changes: Change[] = [];
-  if (plan.order) changes.push({ k: 'put', p: `pt_vendorOrders/${code}/${plan.order.id}`, v: plan.order, t: nowIso });
-  if (plan.map) changes.push({ k: 'put', p: 'pt_vendorMap/' + code, v: plan.map, t: nowIso });
-  changes.push({ k: 'put', p: 'pt_vendorOrderReqs/' + x.reqId, v: plan.request, t: nowIso });
-  if (d.beforeSave) await d.beforeSave(changes);
-  await d.asPerson('rt_save', { p_changes: changes, p_screen: 'server · approve vendor order' });   // all or nothing
-  return { ok: true, orderNo: plan.orderNo, vendor: plan.vname, sentBefore: !!existing };
+    const changes: Change[] = [];
+    if (plan.order) changes.push({ k: 'put', p: orderPath, v: plan.order, t: nowIso });
+    if (plan.map) changes.push({ k: 'put', p: 'pt_vendorMap/' + code, v: plan.map, t: nowIso });
+    changes.push({ k: 'put', p: reqPath, v: plan.request, t: nowIso });
+    if (d.beforeSave) await d.beforeSave(changes);
+    const again = 'nothing was saved. Press Refresh and try again.';
+    if (plan.order && await t.cas(orderPath, null, plan.order) === CHANGED) throw new Error('This order was just sent by someone else — ' + again);
+    if (await t.cas(reqPath, r, plan.request) === CHANGED) throw new Error('This request was changed by someone else just now — ' + again);
+    if (plan.map) await t.save([changes.find(c => c.p === 'pt_vendorMap/' + code)!], 'server · approve vendor order');
+    return { ok: true as const, orderNo: plan.orderNo, vendor: plan.vname, sentBefore: !!existing };
+  }, email);
 }

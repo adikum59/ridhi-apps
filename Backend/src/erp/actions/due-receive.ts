@@ -17,6 +17,7 @@
  * Any failure anywhere: nothing at all is saved. A repeat of the same request (requestId) writes nothing twice (door.ts). */
 
 import type { Sql } from '../../lib/pg.ts';
+import { requestKey } from './tx-kit.ts';
 
 export interface DueReceiveInput {
   requestId: string;
@@ -115,7 +116,9 @@ export async function dueReceive(email: string, x: DueReceiveInput, d: DueDeps):
   const bad = checkDueInput(x, today);
   if (bad) throw new Error(bad);
   const nowIso = new Date(d.now()).toISOString();
-  const newId = d.newId || (() => 'r' + d.now().toString(36) + Math.random().toString(36).slice(2, 6));
+  // ids come from the request (3 Dec): a repeat — even after a restart — finds what the first one wrote and writes nothing
+  const key = requestKey(email, 'due-receive', x.requestId);
+  const receiptId = d.newId ? d.newId() : 'r' + key;
   const dateAsk = x.typedDate !== today ? { at: nowIso, by: email, date: x.typedDate, status: 'waiting' } : null;
   const note = String(x.note || '').trim().slice(0, 500);
 
@@ -124,21 +127,26 @@ export async function dueReceive(email: string, x: DueReceiveInput, d: DueDeps):
     const cas = async (p: string, expect: unknown, next: unknown) =>
       String((await sql.query('select core.rt_cas($1, $2::jsonb, $3::jsonb) as r', [p, JSON.stringify(expect), JSON.stringify(next)]))[0]?.r ?? '');
     const received: string[] = [], closed: string[] = [];
+    await sql.query('select pg_advisory_xact_lock(hashtext($1))', ['due-receive|' + key]);   // the same request twice at once: one waits
+
+    // a repeat: the no-challan record of this request is already there, so everything of it was saved together — answer as then
+    const done = x.record ? Object.values((await sql.query('select core.rt_get($1, $2, $3::jsonb, null) as v', ['pt_flowChallans', 'requestKey', JSON.stringify(key)]))[0]?.v || {})[0] as any : null;
 
     for (const r of x.receipts) {
       const path = 'pt_flowChallans/' + r.no;
       const c = await get(path);
       if (c && typeof c === 'object' && c.no && !NO_OK.test(String(c.no))) throw new Error(`Challan ${r.no} does not look like an RFD challan.`);
+      if (c && c.receipts && c.receipts[receiptId]) { received.push(r.no); if (c.closed) closed.push(r.no); continue; }   // this request's receipt is already on it
       const rc: any = { date: today, note, at: nowIso, by: email, via: 'printed fabric in' };
       if (dateAsk) rc.dateAsk = dateAsk;
-      const out = addReceipt(c, r.no, r.items, rc, newId(), email, nowIso);
+      const out = addReceipt(c, r.no, r.items, rc, receiptId, email, nowIso);
       if ('error' in out) throw new Error(out.error);
       if (await cas(path, c, out.next) === 'changed') throw new Error(`Challan ${r.no} was changed by someone else just now — nothing was saved. Press Refresh and try again.`);
       received.push(r.no); if (out.next.closed) closed.push(r.no);
     }
 
-    let recordNo: string | null = null;
-    if (x.record) {
+    let recordNo: string | null = done ? String(done.no) : null;
+    if (x.record && !done) {
       const rec = x.record, period = today.slice(0, 7).replace('-', '');
       for (let tries = 0; tries < 5 && !recordNo; tries++) {
         const n = Number((await sql.query('select core.next_no($1, $2, 0) as n', [rec.test ? 'TRFD' : 'RFD', period]))[0]?.n);
@@ -150,7 +158,7 @@ export async function dueReceive(email: string, x: DueReceiveInput, d: DueDeps):
       const items = Object.fromEntries(Object.entries(rec.items).map(([k, v]) => [k, r2(Number(v))]).filter(([, v]) => (v as number) > 0));
       const ch = {
         no: recordNo, date: today, orderNo: rec.orders.join(', '), orders: rec.orders, vendor: { code: rec.vendor.code, name: rec.vendor.name || rec.vendor.code },
-        at: nowIso, by: email, recordOnly: true, noChallan: true, deduct: rec.deduct !== false,
+        at: nowIso, by: email, recordOnly: true, noChallan: true, deduct: rec.deduct !== false, requestKey: key,
         note: 'Printed goods received with no RFD challan — the cloth went without one' + (note ? ' · ' + note : ''),
         lines: rec.lines,
         receipts: { r0: { date: today, at: nowIso, by: email, items, note, via: 'printed fabric in', ...(dateAsk ? { dateAsk } : {}) } },

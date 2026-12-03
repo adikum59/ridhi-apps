@@ -91,6 +91,17 @@ test('two people at once, both fit: the second is simply written after a fresh r
   assert.ok(db.value().receipts.rX && db.value().receipts.r1);
 });
 
+test('SAFE TO REPEAT FOR GOOD (3 Dec): the same request again — no memory, as after a restart — adds no second receipt', async () => {
+  const db = fakeDb(challan());
+  const deps = { asPerson: db.asPerson, now: () => NOW };   // the receipt id comes from the request, as live
+  const a = await receiveOnChallan('a@x.com', input({ L1: 20 }), deps);
+  const b = await receiveOnChallan('a@x.com', input({ L1: 20 }), deps);
+  assert.equal(b.receipt, a.receipt);
+  assert.equal((b as any).repeat, true);
+  assert.equal(Object.keys(db.value().receipts).length, 2);              // r0 from before + this one, not three
+  assert.equal(db.calls.filter(c => c === 'rt_cas').length, 1);
+});
+
 test('through the door: repeat-safe, like every action', async () => {
   const db = fakeDb(challan()), repeat = new RepeatGuard();
   const fetchFake = (async (url: string, init: any) => {

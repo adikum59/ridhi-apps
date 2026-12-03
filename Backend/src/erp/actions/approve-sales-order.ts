@@ -11,6 +11,9 @@
  * Approving twice adds nothing twice: a row exists per order + SKU, and those already in the book are left alone.
  * The records are the same shape the page writes, so every screen reads them as before. */
 
+import type { Sql } from '../../lib/pg.ts';
+import { txKit, valuesOf, CHANGED } from './tx-kit.ts';
+
 export interface ApproveInput {
   requestId: string;
   orderId: string;
@@ -40,6 +43,9 @@ export function checkApproveInput(x: any): string {
 export function planApproval(o: any, existingBookSkus: Set<string>, master: Map<string, any>, x: ApproveInput, by: string, nowIso: string)
   : { order: any; rows: any[] } | { error: string } {
   if (!o || typeof o !== 'object') return { error: 'That order is gone — press Refresh.' };
+  const st = String(o.status || 'draft').toLowerCase();
+  if (o.deleted || o.cancelled || ['cancelled', 'canceled', 'deleted', 'rejected'].includes(st)) return { error: `This order is ${st === 'draft' ? 'deleted' : st} — it cannot be approved.` };
+  const again = st === 'approved';   // approving again only fills in missing book lines; the FIRST approval's name and time stay
   let lines = linesOf(o).slice();
   if (!lines.length) return { error: 'This order has no lines to approve.' };
   if (x.mode === 'complete') lines = lines.map(l => ({ ...l, deliveryDate: x.date }));
@@ -49,7 +55,8 @@ export function planApproval(o: any, existingBookSkus: Set<string>, master: Map<
   }
   const order = {
     ...o, lines, status: 'approved', saRemarks: String(x.remarks || '').trim().slice(0, 1000),
-    approvedAt: nowIso, approvedBy: by,
+    approvedAt: again && o.approvedAt ? o.approvedAt : nowIso, approvedBy: again && o.approvedBy ? o.approvedBy : by,
+    ...(again ? { reapprovedAt: nowIso, reapprovedBy: by } : {}),
     deliveryMode: x.mode === 'complete' ? 'complete' : 'partial',
     deliveryDate: x.mode === 'complete' ? x.date : '',
   };
@@ -85,33 +92,39 @@ export function planApproval(o: any, existingBookSkus: Set<string>, master: Map<
 }
 
 export interface ApproveDeps {
-  asPerson: (fn: string, args: object) => Promise<unknown>;
-  /** the person's rights as the server reads them (pt_perms), with the server key */
+  /** one database transaction as the signed-in person (PgDb.tx): everything is saved, or nothing */
+  tx: <T>(work: (sql: Sql) => Promise<T>, asEmail: string) => Promise<T>;
+  /** the person's rights as the server reads them, with the server key */
   perms: (email: string) => Promise<{ admin?: boolean; soApprove?: boolean; vendor?: boolean } | null>;
   now: () => number;
   beforeSave?: (changes: Change[]) => Promise<void>;
 }
 
+/** 3 Dec (review): ONE transaction. One approval of an order at a time (lock), the order written only if nobody changed it
+ *  since it was read (compare-and-set), then the missing book rows. An edit made in between is never lost: the person is
+ *  told to refresh. Repeats add nothing: the book is read fresh and rows sit at keys made of order + SKU. */
 export async function approveSalesOrder(email: string, x: ApproveInput, d: ApproveDeps): Promise<{ ok: true; orderId: string; added: number; alreadyInBook: number }> {
   const bad = checkApproveInput(x);
   if (bad) throw new Error(bad);
   const p = await d.perms(email);
   if (!p || p.vendor || !(p.admin || p.soApprove)) throw new Error(NO_RIGHT);
 
-  const get = (path: string, orderBy: string | null = null, equalTo: unknown = null) =>
-    d.asPerson('rt_get', { p_path: path, p_order_by: orderBy, p_equal_to: equalTo, p_limit_last: null });
-  const o = await get('pt_salesOrders/' + x.orderId);
-  const book = (await get('pt_orderBook', 'orderNo', (o as any)?._id ?? x.orderId)) as Record<string, any> | null;
-  const have = new Set(Object.values(book || {}).filter(r => r && UC(r.orderNo) === UC((o as any)?._id ?? x.orderId)).map(r => UC(r.sku)));
-  const mdb = (await get('pt_masterDB')) as any;
-  const master = new Map<string, any>((Array.isArray(mdb) ? mdb : Object.values(mdb || {})).filter(Boolean).map((r: any) => [UC(r.sku), r]));
+  return d.tx(async sql => {
+    const t = txKit(sql);
+    await t.lock('approve-sales-order|' + x.orderId);
+    const path = 'pt_salesOrders/' + x.orderId;
+    const o = await t.get(path);
+    const id = (o as any)?._id ?? x.orderId;
+    const have = new Set(valuesOf(await t.get('pt_orderBook', 'orderNo', id)).filter(r => UC(r.orderNo) === UC(id)).map(r => UC(r.sku)));
+    const master = new Map<string, any>(valuesOf(await t.get('pt_masterDB')).map((r: any) => [UC(r.sku), r]));
 
-  const nowIso = new Date(d.now()).toISOString();
-  const plan = planApproval(o, have, master, x, email, nowIso);
-  if ('error' in plan) throw new Error(plan.error);
-  const changes: Change[] = [{ k: 'put' as const, p: 'pt_salesOrders/' + x.orderId, v: plan.order, t: nowIso }]
-    .concat(plan.rows.map(r => ({ k: 'put' as const, p: 'pt_orderBook/' + r.id, v: r, t: nowIso })));
-  if (d.beforeSave) await d.beforeSave(changes);
-  await d.asPerson('rt_save', { p_changes: changes, p_screen: 'server · approve sales order' });   // all or nothing
-  return { ok: true, orderId: x.orderId, added: plan.rows.length, alreadyInBook: have.size };
+    const nowIso = new Date(d.now()).toISOString();
+    const plan = planApproval(o, have, master, x, email, nowIso);
+    if ('error' in plan) throw new Error(plan.error);
+    const rows: Change[] = plan.rows.map((r): Change => ({ k: 'put', p: 'pt_orderBook/' + r.id, v: r, t: nowIso }));
+    if (d.beforeSave) await d.beforeSave([{ k: 'put', p: path, v: plan.order, t: nowIso }, ...rows]);
+    if (await t.cas(path, o, plan.order) === CHANGED) throw new Error('This order was changed by someone else just now — nothing was saved. Press Refresh and approve again.');
+    await t.save(rows, 'server · approve sales order');          // same transaction: with the approval, or not at all
+    return { ok: true as const, orderId: x.orderId, added: plan.rows.length, alreadyInBook: have.size };
+  }, email);
 }

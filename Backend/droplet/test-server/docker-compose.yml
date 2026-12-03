@@ -1,0 +1,27 @@
+# R-one TEST server on the Droplet: the backend built from `dev`, beside the live one (3 Dec).
+# Lives at /opt/rone-test/docker-compose.yml next to its own .env and deploy.sh. Copied from /opt/rone/docker-compose.yml
+# with its own name, container and a smaller memory limit. No "ports:" line: reached only through the shared front door
+# at https://erp.ridhiblockprint.info/test-backend/ ("edge" network).
+#
+# Its .env MUST say TIMERS=off: only the live server may run the timers and the job queue (two copies would queue every
+# job twice). With TIMERS=off this container answers requests and does nothing else.
+name: rone-test
+
+services:
+  backend:
+    image: ghcr.io/ravikumar7357/rone:${IMAGE_TAG:-none}
+    container_name: rone-backend-test
+    restart: unless-stopped
+    env_file: .env
+    networks: [default, edge]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health | grep -q '\"ok\":true'"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+
+networks:
+  edge:
+    external: true

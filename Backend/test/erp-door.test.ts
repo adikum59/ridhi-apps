@@ -53,10 +53,11 @@ test('read: answers the list', async () => {
   assert.deepEqual(j, { ok: true, value: { a: 1 } });
 });
 
-test('the database saying no comes back as ok:false with its reason', async () => {
+test('the database saying no comes back as ok:false in plain words — its own text (names inside) stays in the log', async () => {
   const j = await post('/erp/read', { idToken: 'good-token', path: 'pt_secret' });
   assert.equal(j.ok, false);
-  assert.match(j.error, /permission denied/);
+  assert.match(j.error, /^You are not allowed to do this\. Ref [0-9A-F]{6}$/);
+  assert.doesNotMatch(j.error, /rt_get|permission denied/);
 });
 
 test('GET and unknown doors are refused', async () => {

@@ -44,8 +44,6 @@ in-memory queue, and Firebase sign-in checked against Google's public keys (no F
    settings given as environment variables and `HOST=0.0.0.0`.
 3. Check: `http://127.0.0.1:8080/health` (no key), then `http://127.0.0.1:8080/?weekly=keys&key=<API_KEY>`.
    In Supabase: `select * from backend.last_runs;` shows a `heartbeat` row once a run is logged.
-4. On the Droplet it runs as one container built from `Dockerfile` (nothing to install), started by
-   `/opt/rone/docker-compose.yml` with the settings in `/opt/rone/.env`. Run only one copy: the timers live inside it.
 
 It listens on this computer only unless `HOST` says otherwise, and every Amazon dataset stays owned by Apps Script
 until a switch in `backend.controls` changes, so nothing is fetched from Amazon.

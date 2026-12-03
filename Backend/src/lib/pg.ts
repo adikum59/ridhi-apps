@@ -16,8 +16,10 @@ export class PgDb {
   firebaseProject: string;
   constructor(url: string, max = 5, firebaseProject = 'price-research-48ff3') {
     this.firebaseProject = firebaseProject;
-    // Supabase's pooler uses a certificate Node does not know; the link is still encrypted.
-    this.pool = new pg.Pool({ connectionString: url, max, ssl: { rejectUnauthorized: false }, idleTimeoutMillis: 30_000 });
+    // Supabase's pooler uses a certificate Node does not know; the link is still encrypted. (Pinning Supabase's CA is on
+    // the review list; it needs the CA file on the droplet first.)
+    this.pool = new pg.Pool({ connectionString: url, max, ssl: { rejectUnauthorized: false }, idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000 });   // a database that does not answer: give up in 10 s, never hang a request
     this.pool.on('error', () => { /* a dropped idle connection: the pool makes a new one */ });
   }
 
@@ -41,6 +43,10 @@ export class PgDb {
           iss: 'https://securetoken.google.com/' + this.firebaseProject, aud: this.firebaseProject,
         })]);
         await c.query(`select set_config('request.jwt.claim.role', 'authenticated', true)`);
+        // 3 Dec (security review): the link logs in as the database owner, which skips row rules. For the rest of this
+        // transaction it is the ordinary signed-in role, so the database applies EVERY rule it applies to a page — the
+        // server can never do more than the person may. (Only for this transaction: "local" ends with commit/rollback.)
+        await c.query('set local role authenticated');
       }
       const out = await work({ query: async (t, p = []) => (await c.query(t, p)).rows });
       await c.query('commit');

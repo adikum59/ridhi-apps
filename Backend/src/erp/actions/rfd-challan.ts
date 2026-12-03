@@ -9,7 +9,14 @@
  * written in ONE rt_save call — the database applies a call all or nothing. A repeated request (same requestId after a
  * timeout) gets the first answer back and writes nothing twice.
  *
- * The record shapes are exactly the ones the page writes today, so every screen reads them as before. */
+ * The record shapes are exactly the ones the page writes today, so every screen reads them as before.
+ *
+ * 3 Dec (review): now ONE database transaction (it was one rt_save after a separate number check). The challan is written
+ * create-only (a number made the old way is never written over), it carries the request's key so a repeat — even after a
+ * restart — writes nothing again, and the date may not be after today in India. */
+
+import type { Sql } from '../../lib/pg.ts';
+import { txKit, requestKey, valuesOf, CHANGED } from './tx-kit.ts';
 
 export interface ChallanLine {
   key: string; ruffleOnly?: boolean; sku: string; item?: string; print?: unknown; extras?: unknown[];
@@ -86,8 +93,9 @@ export function challanChanges(x: RfdChallanInput, no: string, by: string, nowIs
   return { challan, changes };
 }
 
-/** Remembers answers by requestId for an hour, so a repeated request writes nothing twice.
- *  In this process only: a restart forgets (the durable version comes with the server's own store). */
+/** Remembers answers by requestId for an hour, so a repeated request gets the first answer without a second trip.
+ *  In this process only. Since 3 Dec it is NOT what stops a double save: each action finds what its request already wrote
+ *  in the database (tx-kit.ts requestKey), so a repeat after a restart writes nothing either. */
 export class RepeatGuard {
   seen = new Map<string, { at: number; answer: Promise<object> }>();
   keepMs: number;
@@ -102,28 +110,42 @@ export class RepeatGuard {
 }
 
 export interface ActionDeps {
-  /** call a database function as the signed-in person (their rights, their name on the save) */
-  asPerson: (fn: string, args: object) => Promise<unknown>;
+  /** one database transaction as the signed-in person (PgDb.tx): everything is saved, or nothing */
+  tx: <T>(work: (sql: Sql) => Promise<T>, asEmail: string) => Promise<T>;
   now: () => number;
-  /** runs just before the one save, with every change (the rules look here; must never throw) */
+  /** runs just before the save, with every change (the rules look here; must never throw) */
   beforeSave?: (changes: Change[]) => Promise<void>;
 }
 
-/** Run the action for one signed-in person. Throws with a plain message when it cannot be done. */
-export async function makeRfdChallan(email: string, x: RfdChallanInput, d: ActionDeps): Promise<{ ok: true; no: string; lines: number; changes: Change[] }> {
+const indiaToday = (ms: number) => new Date(ms + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+/** Run the action for one signed-in person, in ONE transaction. Throws with a plain message when it cannot be done.
+ *  Safe to repeat for good (3 Dec): the challan carries the request's key; a repeat finds it and writes nothing. */
+export async function makeRfdChallan(email: string, x: RfdChallanInput, d: ActionDeps): Promise<{ ok: true; no: string; lines: number; repeat: boolean; changes: Change[] }> {
   const bad = checkInput(x);
   if (bad) throw new Error(bad);
-  // the counter never gives a number twice; a number made the old way (before the counter) is skipped, never written over
-  let no = '';
-  for (let tries = 0; tries < 5 && !no; tries++) {
-    const n = Number(await d.asPerson('next_no', { p_kind: x.test ? 'TRFD' : 'RFD', p_period: x.date.slice(0, 7).replace('-', ''), p_floor: 0 }));
-    if (!(n >= 1)) throw new Error('Could not get a challan number. Try again.');
-    const cand = challanNo(x.test, x.date, n);
-    if ((await d.asPerson('rt_get', { p_path: 'pt_flowChallans/' + cand, p_order_by: null, p_equal_to: null, p_limit_last: null })) == null) no = cand;
-  }
-  if (!no) throw new Error('Could not get a free challan number. Try again.');
-  const { changes } = challanChanges(x, no, email, new Date(d.now()).toISOString());
-  if (d.beforeSave) await d.beforeSave(changes);                                           // the rules (notes only)
-  await d.asPerson('rt_save', { p_changes: changes, p_screen: 'server · rfd challan' });   // all or nothing
-  return { ok: true, no, lines: x.lines.length, changes };
+  const today = indiaToday(d.now());
+  if (x.date > today) throw new Error(`The challan cannot be dated after today (${today}).`);
+  const key = requestKey(email, 'rfd-challan', x.requestId);
+
+  return d.tx(async sql => {
+    const t = txKit(sql);
+    await t.lock('rfd-challan|' + key);                       // the same request twice at once: one waits for the other
+    const before = valuesOf(await t.get('pt_flowChallans', 'requestKey', key))[0];
+    if (before) return { ok: true as const, no: String(before.no), lines: (before.lines || []).length, repeat: true, changes: [] };
+
+    const nowIso = new Date(d.now()).toISOString();
+    for (let tries = 0; tries < 5; tries++) {
+      const n = await t.nextNo(x.test ? 'TRFD' : 'RFD', x.date.slice(0, 7).replace('-', ''));
+      if (!(n >= 1)) throw new Error('Could not get a challan number. Try again.');
+      const no = challanNo(x.test, x.date, n);
+      const { challan, changes } = challanChanges(x, no, email, nowIso);
+      if (d.beforeSave) await d.beforeSave(changes);                                // the rules (notes only)
+      // the challan is written ONLY where no challan of that number exists — a number made the old way is skipped
+      if (await t.cas('pt_flowChallans/' + no, null, { ...challan, requestKey: key }) === CHANGED) continue;
+      await t.save(changes.slice(1), 'server · rfd challan');                      // the line marks and printers, same transaction
+      return { ok: true as const, no, lines: x.lines.length, repeat: false, changes };
+    }
+    throw new Error('Could not get a free challan number. Try again.');
+  }, email);
 }

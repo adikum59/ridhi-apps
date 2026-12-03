@@ -16,6 +16,11 @@ function fakeDb(start: Record<string, any>, o: { changedBy?: string; counter?: n
     const pending: Record<string, any> = {};
     const read = (p: string) => (p in pending ? pending[p] : store[p] ?? null);
     const sql = { query: async (t: string, p: any[]) => {
+      if (t.includes('pg_advisory_xact_lock')) return [{}];
+      if (t.includes('rt_get') && p[1]) {            // a list filtered by one field (the request's key)
+        const eq = JSON.parse(p[2]);
+        return [{ v: Object.fromEntries(Object.entries({ ...store, ...pending }).filter(([k, v]) => k.startsWith(p[0] + '/') && v && v[p[1]] === eq)) }];
+      }
       if (t.includes('rt_get')) return [{ v: JSON.parse(JSON.stringify(read(p[0]))) }];
       if (t.includes('rt_cas')) {
         if (o.changedBy === p[0]) return [{ r: 'changed' }];
@@ -86,4 +91,19 @@ test('cloth with no challan: a record under the next free number, closed, in the
   assert.equal(out.record, 'RFD-202611-002');                                     // 001 exists, so the next one
   const rec = db.store['pt_flowChallans/RFD-202611-002'];
   assert.deepEqual([rec.recordOnly, rec.noChallan, rec.closed.why.startsWith('received with no RFD'), rec.receipts.r0.items], [true, true, true, { L1: 3 }]);
+});
+
+test('SAFE TO REPEAT FOR GOOD (3 Dec): the same request again — as after a server restart — saves nothing the second time', async () => {
+  const db = fakeDb({ 'pt_flowChallans/RFD-202611-001': ch('RFD-202611-001', [cloth('A', 10)]) });
+  const noMemory = { tx: db.tx as any, now: () => Date.parse('2026-11-30T06:00:00Z'), today: () => TODAY };   // ids from the request, as live
+  const req = { ...base, receipts: [{ no: 'RFD-202611-001', items: { A: 4 } }],
+    record: { orders: ['AMZ-1'], vendor: { code: 'P1', name: 'Printer' }, lines: [{ key: 'L1', sku: 'S1', metres: 3 }], items: { L1: 3 } } };
+  const a = await dueReceive('staff@x.com', req, noMemory);
+  const b = await dueReceive('staff@x.com', req, noMemory);
+  assert.deepEqual([b.received, b.record], [a.received, a.record]);
+  assert.equal(Object.keys(db.store['pt_flowChallans/RFD-202611-001'].receipts).length, 1);            // one receipt, not two
+  assert.equal(Object.keys(db.store).filter(k => db.store[k]?.recordOnly).length, 1);                   // one no-challan record
+  const c = await dueReceive('staff@x.com', { ...req, requestId: 'req-other-999' }, noMemory);         // a NEW request does save
+  assert.equal(Object.keys(db.store['pt_flowChallans/RFD-202611-001'].receipts).length, 2);
+  assert.notEqual(c.record, a.record);
 });

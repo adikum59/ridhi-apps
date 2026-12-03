@@ -9,35 +9,57 @@
  * closed to browsers. Nothing here changes the ERP until a page is switched to send through the door (layer.js). */
 
 import { checkSave } from './rules/check.ts';
+import { publicError, RateLimiter } from '../lib/guard.ts';
+import { OWNER_EMAIL } from './rules-biz/access.ts';
 import { makeRfdChallan, RepeatGuard } from './actions/rfd-challan.ts';
 import { receiveOnChallan } from './actions/receive-challan.ts';
 import { approveSalesOrder } from './actions/approve-sales-order.ts';
 import { approveVendorOrder } from './actions/approve-vendor-order.ts';
 import { dueReceive } from './actions/due-receive.ts';
+import { savePpcPlan } from './actions/ppc-plan.ts';
+import { placeVendorOrder } from './actions/place-vendor-order.ts';
+import { acceptPrinterDelivery } from './actions/accept-printer-delivery.ts';
+import { qcPass } from './actions/qc-pass.ts';
+import { jobWorkCorrection } from './actions/job-work-correction.ts';
+import { freezePayout } from './actions/freeze-payout.ts';
+
+/* actions that need ONE database transaction as the person (the direct link); without it they say they are off */
+const TX_ACTIONS: Record<string, (email: string, p: any, deps: any) => Promise<any>> = {
+  'ppc-plan': savePpcPlan, 'place-vendor-order': placeVendorOrder, 'accept-printer-delivery': acceptPrinterDelivery,
+  'qc-pass': qcPass, 'job-work-correction': jobWorkCorrection, 'freeze-payout': freezePayout,
+};
+export const TX_ACTION_NAMES = Object.keys(TX_ACTIONS);
 
 /** A person's rights, read by the server with its own key — never taken from the page. null = cannot tell. */
-async function permsOf(d: DoorDeps, email: string): Promise<{ admin?: boolean; soApprove?: boolean; vreqApprove?: boolean; vendor?: boolean } | null> {
+async function permsOf(d: DoorDeps, email: string): Promise<{ admin?: boolean; soApprove?: boolean; vreqApprove?: boolean; vendor?: boolean; [right: string]: unknown } | null> {
   if (!d.rules) return null;
   const e = String(email || '').toLowerCase();
   if (e === SUPERUSER) return { admin: true };
   // the same document the ERP page reads at sign-in (core/auth.js: Firestore perms/<email>, now in ERP data)
   const p: any = d.rules.fsDoc ? await d.rules.fsDoc('perms', e) : null;
   const vendor = d.rules.isVendor ? await d.rules.isVendor(e) : false;
-  return { admin: p?.admin === true, soApprove: p?.soApprove === true, vreqApprove: p?.vreqApprove === true, vendor };
+  // every switch in the document as true/false only (an action reads the ones it needs); vendor is always the server's own look
+  const flags: Record<string, boolean> = {};
+  if (p && typeof p === 'object') for (const [k, v] of Object.entries(p)) if (typeof v === 'boolean') flags[k] = v === true;
+  return { ...flags, admin: p?.admin === true, soApprove: p?.soApprove === true, vreqApprove: p?.vreqApprove === true, vendor };
 }
 import type { DbLike } from '../lib/db.ts';
 
-export const SUPERUSER = 'ravi@thefabricrush.com';
+/** The owner: always admin, as in the ERP page (core/auth.js) and firestore.rules. ONE name for it in the backend
+ *  (rules-biz/access.ts OWNER_EMAIL), so the door and the access rules can never disagree. */
+export const SUPERUSER = OWNER_EMAIL;
 
 /** The rules' look at ERP data through the server key: a record as it is now, and "is this person an admin". */
 export function rulesFromDb(core: DbLike): NonNullable<DoorDeps['rules']> {
   return {
     getRecord: path => core.rpc('rt_value', { p_path: path }),
+    // 3 Dec (review): "admin" comes from ONE place — the perms document the ERP itself reads at sign-in (was: pt_perms
+    // here and the perms document in permsOf, which could disagree)
     isAdmin: async email => {
       const e = String(email || '').toLowerCase();
       if (!e) return false;
       if (e === SUPERUSER) return true;
-      const perm: any = await core.rpc('rt_value', { p_path: 'pt_perms/' + e.replace(/\./g, ',') });
+      const perm: any = await core.rpc('fs_get', { p_coll: 'perms', p_id: e });
       return perm?.admin === true;
     },
     fsDoc: (coll, id) => core.rpc('fs_get', { p_coll: coll, p_id: id }),
@@ -62,6 +84,8 @@ export interface DoorDeps {
   fetch?: typeof fetch;
   /** remembers action answers by requestId so a repeated request writes nothing twice */
   repeat?: RepeatGuard;
+  /** a speed limit per signed-in person (requests a minute) */
+  perPerson?: RateLimiter;
   url?: string;
   /** one database transaction as the signed-in person (PgDb.tx); actions that must be all-or-nothing need it */
   tx?: <T>(work: (sql: import('../lib/pg.ts').Sql) => Promise<T>, asEmail: string) => Promise<T>;
@@ -78,6 +102,7 @@ async function asPerson(d: DoorDeps, token: string, fn: string, args: object): P
     headers: { apikey: ERP_PUBLISHABLE_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
       'Content-Profile': 'core', 'Accept-Profile': 'core' },
     body: JSON.stringify(args),
+    signal: AbortSignal.timeout(15_000),   // a stuck database never holds the request (or its repeat guard) for ever
   });
   const text = await r.text();
   if (!r.ok) {
@@ -99,6 +124,10 @@ export async function erpDoor(d: DoorDeps, action: string, rawBody: string): Pro
   const token = String(p.idToken || '');
   const email = token ? await d.verifyIdToken(token).catch(() => null) : null;
   if (!email) return { ok: false, error: 'Sign in again — the server could not confirm who you are.' };
+  if (d.perPerson && !d.perPerson.take(email.toLowerCase())) {
+    d.log?.({ door: action, who: email, ok: false, error: 'speed limit' });
+    return { ok: false, error: 'Too many requests from your account in the last minute — wait a moment and try again.' };
+  }
 
   // RULES, NOTES ONLY: look before saving (the old record is needed), at most 2 s, and never stop the save.
   const noteRules = async (changes: any[], screen: unknown) => {
@@ -114,12 +143,16 @@ export async function erpDoor(d: DoorDeps, action: string, rawBody: string): Pro
     if (action.startsWith('action/')) {
       const name = action.slice(7);
       const deps = { asPerson: (fn: string, args: object) => asPerson(d, token, fn, args), now, beforeSave: (ch: any[]) => noteRules(ch, 'server · ' + name) };
-      const go = name === 'rfd-challan' ? () => makeRfdChallan(email, p, deps).then(r => ({ ok: true as const, no: r.no, lines: r.lines }))
+      const off = () => Promise.reject(new Error(`"${name}" is not switched on on this server.`));
+      const txDeps = d.tx ? { tx: d.tx, now, beforeSave: deps.beforeSave, perms: (e: string) => permsOf(d, e) } : null;
+      const go = name === 'rfd-challan' ? (txDeps ? () => makeRfdChallan(email, p, txDeps).then(r => ({ ok: true as const, no: r.no, lines: r.lines, repeat: r.repeat })) : off)
         : name === 'receive-challan' ? () => receiveOnChallan(email, p, deps)
-        : name === 'approve-sales-order' ? () => approveSalesOrder(email, p, { ...deps, perms: e => permsOf(d, e) })
-        : name === 'approve-vendor-order' ? () => approveVendorOrder(email, p, { ...deps, perms: e => permsOf(d, e) })
+        : name === 'approve-sales-order' ? (txDeps ? () => approveSalesOrder(email, p, txDeps) : off)
+        : name === 'approve-vendor-order' ? (txDeps ? () => approveVendorOrder(email, p, txDeps) : off)
         // one database transaction as this person (the direct link); without it the action says it is off
         : name === 'due-receive' ? (d.tx ? () => dueReceive(email, p, { tx: d.tx!, now }) : () => Promise.reject(new Error('Due receive is not switched on on this server.')))
+        : TX_ACTIONS[name] ? (d.tx ? () => TX_ACTIONS[name](email, p, { tx: d.tx!, now, perms: (e: string) => permsOf(d, e) })
+          : () => Promise.reject(new Error(`"${name}" is not switched on on this server.`)))
         : null;
       if (!go) return { ok: false, error: `The door has no "${action}".` };
       const id = `${email}|${name}|${String(p.requestId || '')}`;
@@ -145,8 +178,10 @@ export async function erpDoor(d: DoorDeps, action: string, rawBody: string): Pro
     d.log?.({ door: action, who: email, ok: true, ms: now() - t0, n: action === 'save' ? p.changes.length : undefined });
     return out;
   } catch (e) {
-    const error = String((e as Error)?.message || e).slice(0, 300);
-    d.log?.({ door: action, who: email, ok: false, ms: now() - t0, error });
-    return { ok: false, error };
+    // the full text stays in the log; the browser gets a plain sentence (and, for an inside error, only a reference)
+    const full = String((e as Error)?.message || e).slice(0, 500);
+    const shown = publicError(full);
+    d.log?.({ door: action, who: email, ok: false, ms: now() - t0, error: full, ref: shown.ref });
+    return { ok: false, error: shown.error };
   }
 }

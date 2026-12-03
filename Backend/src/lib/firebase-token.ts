@@ -17,7 +17,7 @@ let cache: { keys: Map<string, KeyObject>; until: number } | null = null;
 /** Google's public keys for Firebase sign-in, by key id. */
 export async function googleKeys(now = Date.now()): Promise<Map<string, KeyObject>> {
   if (cache && cache.until > now) return cache.keys;
-  const r = await fetch(GOOGLE_JWK_URL);
+  const r = await fetch(GOOGLE_JWK_URL, { signal: AbortSignal.timeout(5_000) });   // Google stuck: "not signed in", never a hung request
   if (!r.ok) throw new Error('Google sign-in keys ' + r.status);
   const body = await r.json() as { keys?: (NodeJwk & { kid?: string })[] };
   const keys = new Map<string, KeyObject>();
@@ -34,7 +34,16 @@ const part = (s: string) => Buffer.from(s, 'base64url');
 export interface VerifyOpts {
   now?: () => number;
   keys?: () => Promise<Map<string, KeyObject>>;
+  /** 'refuse' = an email Firebase has not verified is not signed in; 'log' (default) = allowed, but reported to onUnverified.
+   *  Staff accounts made with email + password are often unverified, so this starts at 'log' until the real accounts are
+   *  seen (3 Dec, security review). */
+  unverified?: 'refuse' | 'log';
+  onUnverified?: (email: string) => void;
 }
+
+/* Google changes its signing keys now and then. A token signed with a key we do not hold yet: fetch the keys again — but
+ * at most once a minute, so rubbish tokens can never make us hammer Google. */
+let lastForced = 0;
 
 /** The signed-in person's email, or null if the token is not a valid sign-in for this project. */
 export async function verifyFirebaseIdToken(token: string, projectId: string, o: VerifyOpts = {}): Promise<string | null> {
@@ -52,12 +61,21 @@ export async function verifyFirebaseIdToken(token: string, projectId: string, o:
     if (!(Number(p.iat) <= now + 300)) return null;                // issued in the future (5 min of clock slack)
     if (p.auth_time !== undefined && !(Number(p.auth_time) <= now + 300)) return null;
 
-    const keys = await (o.keys ? o.keys() : googleKeys());
-    const key = keys.get(header.kid);
+    let keys = await (o.keys ? o.keys() : googleKeys());
+    let key = keys.get(header.kid);
+    if (!key && !o.keys && Date.now() - lastForced > 60_000) {          // a new Google key: look once more
+      lastForced = Date.now(); cache = null;
+      keys = await googleKeys(); key = keys.get(header.kid);
+    }
     if (!key) return null;
     const ok = createVerify('RSA-SHA256').update(parts[0] + '.' + parts[1]).verify(key, part(parts[2]));
     if (!ok) return null;
-    return typeof p.email === 'string' && p.email ? p.email : null;
+    const email = typeof p.email === 'string' && p.email ? p.email : null;
+    if (email && p.email_verified !== true) {
+      if (o.unverified === 'refuse') return null;
+      o.onUnverified?.(email);
+    }
+    return email;
   } catch {
     return null;
   }

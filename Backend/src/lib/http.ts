@@ -14,11 +14,14 @@ export class HttpError extends Error {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** How long one try may take before it is given up (a stuck service must never hold a request for ever). */
+export const CALL_TIMEOUT_MS = 20_000;
+
 export async function call(what: string, url: string, init: RequestInit = {}, tries = 4, waitMs = 1500): Promise<Response> {
   let last: unknown = null;
   for (let a = 0; a < tries; a++) {
     let r: Response;
-    try { r = await fetch(url, init); }
+    try { r = await fetch(url, init.signal ? init : { ...init, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }); }
     catch (e) { last = e; await sleep(waitMs * (a + 1)); continue; }          // network: try again
     if (r.status === 429 || r.status >= 500) {
       last = new HttpError(what, r.status, await r.text().catch(() => ''));
