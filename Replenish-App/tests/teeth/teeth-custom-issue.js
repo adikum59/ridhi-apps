@@ -6,7 +6,7 @@ const F = 'inventory/fg-custom-issue.js', DONE = 'orders/complete-from-stock.js'
 const breaks = {
   'a button without the right to enter stock': [F, 'if (!fgiCanEntry() || !(o.counted > 0)', 'if (!(o.counted > 0)'],
   'a button for an order with nothing counted': [F, '|| !(o.counted > 0) ||', '||'],
-  'a button for an order with no open line': [F, " || !fgcLineOf(o.no, sku)) return '';", ") return '';"],
+  'a button for an order with no open line': [F, " || !(fgcLineOf(o.no, sku) || o.web)) return '';", ") return '';"],
   'a closed line still found': [F, '&& fgaIsOpen(l)) || null;', ') || null;'],
   'the button forgets the order': [F, ' data-fgcorder="${esc(o.no)}"', ''],
   'the button forgets the pieces': [F, ' data-fgcpcs="${o.counted}"', ''],
@@ -24,7 +24,7 @@ const breaks = {
   'store staff may go on too': [F, "  if (!ME.admin) return ptOpenDialog(Object.assign(ask, { msg:", "  if (false) return ptOpenDialog(Object.assign(ask, { msg:"],
   'Continue does not open the Issue window': [F, "onSave: () => { setTimeout(go, 0); return ''; }", "onSave: () => ''"],
   "the question loses Ravi's words": [F, "note: FGC_IN_PRODUCTION_ASK + ' Done so far: '", "note: 'Done so far: '"],
-  'the save does not check again': [F, '  const stop = await fgcStillAllowed(l, ask); if (stop) return stop;\n', ''],
+  'the save does not check again': [F, "  const stop = l.web ? '' : await fgcStillAllowed(l, ask); if (stop) return stop;\n", ''],
   'work started since is let through': [F, "if (!ask.inProduction) return `${l.orderNo} went into production since", "if (false) return `${l.orderNo} went into production since"],
   'the save lets store staff go on': [F, "return ME.admin ? '' : 'Only an admin", "return true ? '' : 'Only an admin"],
   'a check that cannot be read is ignored at the save': [F, '  if (read.err) return read.err;\n  if (!read.line', '  if (!read.line'],
@@ -59,6 +59,30 @@ const breaks = {
   'the board write does not ask shipping': [SHP, 'const err = await shpReceiveWrite([{', 'const err = await Promise.resolve([{'],
   'the issue and the credit are two writes': [DONE, 'try { await ptPatch(upd); }', "try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue }); if (credit) await ptPatch(upd); }"],
 };
+const FGA = 'inventory/fg-store-alloc.js';
+Object.assign(breaks, {
+  'a website order gets no button': [F, '!(fgcLineOf(o.no, sku) || o.web)', '!fgcLineOf(o.no, sku)'],
+  'every order with no line gets a button': [F, '!(fgcLineOf(o.no, sku) || o.web)', 'false'],
+  'the button is not marked as a website order': [F, "${o.web ? ' data-fgcweb=\"1\"' : ''}", ''],
+  'the website order flag is lost on click': [F, ", b.hasAttribute('data-fgcweb'));", ');'],
+  'a website order is asked about production': [F, 'if (web && !fgcLineOf(orderNo, sku)) return fgcIssueForm(', 'if (false) return fgcIssueForm('],
+  'a website order says the Order Console counts it': [F, 'const fgcWhatHappens = l => (l.web\n  ?', 'const fgcWhatHappens = l => (false\n  ?'],
+  'a website order is saved through the Order Console': [F, 'const write = l.web ? fgcWebWrite : ordFromStockWrite;', 'const write = ordFromStockWrite;'],
+  'a website order is checked for production again': [F, "const stop = l.web ? '' : await fgcStillAllowed(l, ask);", 'const stop = await fgcStillAllowed(l, ask);'],
+  'the website issue does not name the order': [F, ' shpOrderNo: l.orderNo,', ''],
+  'the website issue forgets who it is for': [F, "issuedFor: 'Shopify order ' + l.orderNo,", ''],
+  'the website issue skips the stock re-read': [F, 'const unread = await fgiStockReread(); if (unread) return unread;\n  const short = fgiOutCheck(l.sku', 'const short = fgiOutCheck(l.sku'],
+  'the website issue skips the enough-stock check': [F, "const short = fgiOutCheck(l.sku, pcs, 'ISSUE', 0); if (short) return short;", ''],
+  'the website issue skips the kept-for-others check': [F, 'const kept = fgaIssueRefusal([{ sku: l.sku, qty: pcs, orders: [{ orderNo: l.orderNo, qty: pcs }] }]); if (kept) return kept;', ''],
+  'the website issue accepts no pieces': [F, "if (!(pcs > 0)) return 'Type how many pieces to issue.';", ''],
+  'a failed website save is called saved': [F, "catch (x) { return `Not saved: ${l.orderNo} · ${l.sku} (${x.message || x})`; }", "catch (x) { return ''; }"],
+  'the website issue row is not kept in the list': [F, "  FGI.rows = (FGI.rows || []).concat(issue);\n  return '';\n}\n/** The production check again", "  return '';\n}\n/** The production check again"],
+  'noted website orders are not marked': [FGA, 'pending: Number(o.pcs), web: true }));', 'pending: Number(o.pcs) }));'],
+  'issues since the figure are not taken off': [FGA, "pending: Math.max(0, o.pending - (since.get(obUC(o.no) + '|' + key) || 0))", 'pending: o.pending'],
+  'issues before the figure are taken off twice': [FGA, '> (Number(figure.at) || 0)', '> 0'],
+  'the store check knows no website order': [FGA, 'if (!lines.length) return fgaWebPendingOf(orderNo, key, hold);', ''],
+  'the website pending ignores which order': [FGA, 'o.web && obUC(o.no) === obUC(orderNo)', 'o.web'],
+});
 let survived = 0;
 const tmp = path.join(os.tmpdir(), 'teeth-custom-issue-' + process.pid + '.js');
 for (const [name, [file, from, to]] of Object.entries(breaks)) {

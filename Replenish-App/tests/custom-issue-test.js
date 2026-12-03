@@ -18,22 +18,26 @@ function cutFn(file, name) {
 }
 
 const SKU = 'MADE-UP-1';
+const UC0 = s => String(s || '').trim().toUpperCase();
 /** The screen: who is signed in, which lines are open, and what the two writes were asked. */
 /** The screen: who is signed in, which lines are open, what the floor has done on them, and what the two writes were asked.
  *  A line not made yet owes its pieces (pendingMake); cloth: the fabricReady mark of each order's demand; down: the check cannot be read. */
 function screen(over) {
   const w = Object.assign({ canEntry: true, admin: false, cloth: {}, down: false,
     lines: [{ orderNo: 'B2B-1', sku: SKU, qty: 6, pendingMake: 6 }, { orderNo: 'SHP-1', sku: SKU, qty: 2, pendingMake: 2 }], refuse: '' }, over);
-  const seen = { dialogs: [], shp: [], console: [], redraws: 0, reads: [] };
+  const seen = { dialogs: [], shp: [], console: [], redraws: 0, reads: [], patches: [] };
   const ctx = {
     console: { warn() {}, log: console.log }, nf: String, esc: s => String(s), obUC: s => String(s || '').trim().toUpperCase(), shpHoldKey: s => String(s).toUpperCase(),
     fgiCanEntry: () => w.canEntry, FGI_NO_ENTRY: 'no right', fgaIsOpen: l => !l.handedAt && !l.shopDoneAt, ordLines: () => w.lines, ordIsMto: no => /^(SHP|ONL)-/.test(no),
     fgiMaster: () => ({ subtype: 'Quilt', color: 'Blue', size: 'King' }), ptOpenDialog: cfg => seen.dialogs.push(cfg), renderFgi: () => { seen.redraws++; },
     shpbStockWrite: async (l, v) => { seen.shp.push([l.orderNo, v]); return w.refuse; },
     ordStockWrite: async (l, v) => { seen.console.push([l.orderNo, v]); return w.refuse; },
-    ME: { get admin() { return w.admin; } }, setTimeout: f => f(), flowKey: (no, sku) => no + '__' + sku,
+    ME: { get admin() { return w.admin; }, email: 'store@test' }, setTimeout: f => f(), flowKey: (no, sku) => no + '__' + sku,
     ptGetFresh: async p => { seen.reads.push(p); if (w.down) throw new Error('offline'); return w.cloth[p.split('/')[1].split('__')[0]] || null; },
     ptReadReg: async r => { seen.reads.push(r); },
+    fgiStockReread: async () => w.unread || '', fgiOutCheck: () => w.short || '', fgaIssueRefusal: wants => { seen.asked = wants; return w.kept || ''; },
+    document: { addEventListener: (type, f) => { seen.click = f; } },
+    fgiNewId: p => p + '-new', FGI: { rows: [] }, ptPatch: async u => { if (w.patchDown) throw new Error('offline'); seen.patches.push(u); },
   };
   vm.createContext(ctx); vm.runInContext(src('inventory/fg-custom-issue.js'), ctx);
   vm.runInContext(cutFn('orders/complete-from-stock.js', 'ordFromStockWrite'), ctx);
@@ -164,6 +168,100 @@ const row = (no, counted) => ({ no, counted });
     const s = screen(); s.ctx.l = s.w.lines[0];
     await run(s, 'fgcIssueSave(l, { pcs: "2" }, { most: 4, inProduction: false })');
     ok('not in production: the plain Finished Goods reason', s.seen.console[0][1].reason === 'Finished Goods — issued for a Custom order', JSON.stringify(s.seen.console));
+  }
+
+  console.log('== a Shopify website order with no order-book line (Ravi, 3 Dec) ==');
+  const web = { no: 'SHP-8123', counted: 1, web: true };
+  {
+    const s = screen({ lines: [] });
+    const b = run(s, `fgcIssueButton("${SKU}", ${JSON.stringify(web)})`);
+    ok('a website order the held figure counts gets a button, marked as one', /Issue 1</.test(b) && /data-fgcweb="1"/.test(b) && /data-fgcorder="SHP-8123"/.test(b), b);
+    ok('…but not without the right to enter stock', run(screen({ lines: [], canEntry: false }), `fgcIssueButton("${SKU}", ${JSON.stringify(web)})`) === '');
+    ok('…and not with nothing counted for it', run(s, `fgcIssueButton("${SKU}", ${JSON.stringify(Object.assign({}, web, { counted: 0 }))})`) === '');
+    ok('the box line with no order details still gets none', run(s, `fgcIssueButton("${SKU}", { no: "Website orders (details)", counted: 3 })`) === '');
+  }
+  {
+    const s = screen({ lines: [] });
+    await run(s, `fgcIssueOpen("${SKU}", "SHP-8123", 1, true)`);
+    const d = s.seen.dialogs[0];
+    ok('Issue opens its window at once: nothing in production to ask about, nothing read', d.title === 'Issue for SHP-8123' && !!d.onSave && !s.seen.reads.length, JSON.stringify([d.title, s.seen.reads]));
+    ok('it says the store gives the pieces up and shipping keeps dispatch', /Shopify order/.test(d.note) && /Packing and dispatch stay with shipping/.test(d.note) && !/Order Console counts/.test(d.note), d.note);
+  }
+  {
+    const s = screen({ lines: [{ orderNo: 'SHP-8123', sku: SKU, qty: 1, pendingMake: 1, cut: 1 }], admin: true });
+    await run(s, `fgcIssueOpen("${SKU}", "SHP-8123", 1, true)`);
+    ok('a website order that has a line after all is asked about like any order in production', s.seen.dialogs[0].title === 'SHP-8123 is in production', s.seen.dialogs[0].title);
+  }
+  const webSave = (over, pcs = '1', most = 1) => { const s = screen(Object.assign({ lines: [] }, over)); s.ctx.l = { orderNo: 'SHP-8123', sku: SKU, web: true }; return run(s, `fgcIssueSave(l, { pcs: "${pcs}", note: " hold " }, { most: ${most}, inProduction: false })`).then(said => ({ s, said })); };
+  {
+    const { s, said } = await webSave();
+    const row = (s.seen.patches[0] || {})['pt_fgiLedger/ISS-new'] || {};
+    ok('saved as ONE issue row in the ledger, no order-book or SHP-board write', said === '' && s.seen.patches.length === 1 && Object.keys(s.seen.patches[0]).length === 1 && !s.seen.shp.length && !s.seen.console.length, JSON.stringify(s.seen.patches));
+    ok('the row names the Shopify order the way the held figure reads it', row.shpOrderNo === 'SHP-8123' && row.issuedFor === 'Shopify order SHP-8123' && row.txnType === 'ISSUE' && row.qty === 1 && row.sku === SKU, JSON.stringify(row));
+    ok('with the reason, the typed note trimmed, who and when', row.reason === 'Finished Goods — issued for a Custom order' && row.remarks === 'hold' && row.createdBy === 'store@test' && /^\d{2}\/\d{2}\/\d{4}$/.test(row.date), JSON.stringify(row));
+    ok('the store is asked with the order named, so its own pieces count', JSON.stringify(s.seen.asked) === JSON.stringify([{ sku: SKU, qty: 1, orders: [{ orderNo: 'SHP-8123', qty: 1 }] }]), JSON.stringify(s.seen.asked));
+    ok('the stock list is drawn again, and the row is kept for the next press', s.seen.redraws === 1 && s.ctx.FGI.rows.length === 1, JSON.stringify(s.ctx.FGI.rows));
+    ok('no production check is read for a website order', !s.seen.reads.length, JSON.stringify(s.seen.reads));
+  }
+  {
+    const s = screen({ lines: [] }), btn = { getAttribute: a => ({ 'data-fgcissue': SKU, 'data-fgcorder': 'SHP-8123', 'data-fgcpcs': '1' })[a], hasAttribute: a => a === 'data-fgcweb' };
+    s.seen.click({ target: { closest: () => btn }, preventDefault() {} }); await new Promise(r => setTimeout(r, 0));
+    ok("pressing a website order's button opens its Issue window (the mark travels with the click)", s.seen.dialogs.length === 1 && s.seen.dialogs[0].title === 'Issue for SHP-8123' && !!s.seen.dialogs[0].onSave, JSON.stringify(s.seen.dialogs));
+  }
+  {
+    const { s, said } = await webSave({ unread: 'could not read' });
+    ok('stock that cannot be read: nothing saved', said === 'could not read' && !s.seen.patches.length, said);
+  }
+  {
+    const { s, said } = await webSave({ short: "You don't have enough stock" });
+    ok('not enough in the store: refused, nothing saved', /enough stock/.test(said) && !s.seen.patches.length, said);
+  }
+  {
+    const { s, said } = await webSave({ kept: 'kept for others' });
+    ok("pieces kept for other orders: refused as the store's own check says, nothing saved", said === 'kept for others' && !s.seen.patches.length, said);
+  }
+  {
+    const { s, said } = await webSave({ patchDown: true });
+    ok('a save that fails says which order, and the list is not drawn', /Not saved: SHP-8123/.test(said) && !s.seen.redraws, said);
+  }
+  {
+    const { s, said } = await webSave({}, '3', 1);
+    ok('more than counted for the order: refused', /Only 1 piece/.test(said) && !s.seen.patches.length, said);
+    const none = await webSave({}, '0', 1);
+    ok('no pieces typed: refused, nothing saved', /Type how many pieces/.test(none.said) && !none.s.seen.patches.length, none.said);
+  }
+  {
+    const s = screen({ lines: [], canEntry: false }); s.ctx.l = { orderNo: 'SHP-8123', sku: SKU, web: true };
+    const said = await run(s, 'fgcIssueSave(l, { pcs: "1" }, { most: 1, inProduction: false })');
+    ok('without the right nothing is written', said === 'no right' && !s.seen.patches.length, said);
+  }
+
+  console.log('== Shopify website orders in the store check ==');
+  const HOLD = at => ({ CPC: { at, skus: { [SKU]: 2 }, orders: { [SKU]: [{ no: 'SHP-8123', pcs: 1, on: '2026-10-26' }, { no: 'SHP-8744', pcs: 1, on: '2026-11-15' }] } } });
+  const store = (hold, rows) => {
+    const ctx = { nf: String, obUC: UC0, soAcctName: x => x, SHP_HOLD_STORES: ['SP', 'CPC'], shpHoldKey: x => String(x).toUpperCase(), FGA_NO_DETAIL: 'no detail',
+      FGI: { rows: rows || [] }, fgiHoldNode: () => hold, fgiNum: x => Number(x) || 0, shpHoldPartsOf: r => (r.shpOrderNo ? [{ orderNo: r.shpOrderNo, qty: r.qty }] : []) };
+    vm.createContext(ctx);
+    vm.runInContext(cutFn('inventory/fg-shop-hold.js', 'shpHoldIssued'), ctx);
+    ['fgaWebOrders', 'fgaPendingOf'].forEach(f => vm.runInContext(cutFn('inventory/fg-store-alloc.js', f), ctx));
+    vm.runInContext("const fgaSum = (orders, field) => orders.reduce((n, o) => n + o[field], 0);", ctx);
+    vm.runInContext(src('inventory/fg-store-alloc.js').match(/const fgaWebPendingOf = [\s\S]*?, 0\);/)[0], ctx);
+    return ctx;
+  };
+  {
+    const c = store(HOLD(1000)), rows = vm.runInContext(`fgaWebOrders("${SKU}", "CPC", fgiHoldNode())`, c);
+    ok('each noted website order is a row, marked as one', rows.length === 2 && rows.every(r => r.web === true) && rows[0].pending === 1, JSON.stringify(rows));
+    ok('an order the held figure does not detail is no website order', !vm.runInContext(`fgaWebOrders("${SKU}", "SP", { SP: { skus: { "${SKU}": 2 }, orders: {} } })`, c)[0].web);
+    ok('a website order no order-book line has: its pending pieces are what the figure says', vm.runInContext(`fgaPendingOf("SHP-8123", "${SKU}", { open: [], rows: [] })`, c) === 1);
+    ok('an order on neither: nothing pending', vm.runInContext(`fgaPendingOf("SHP-1", "${SKU}", { open: [], rows: [] })`, c) === 0);
+  }
+  {
+    const issued = [{ txnType: 'ISSUE', sku: SKU, qty: 1, shpOrderNo: 'SHP-8123', createdAt: new Date(2000).toISOString() }];
+    const c = store(HOLD(1000), issued), rows = vm.runInContext(`fgaWebOrders("${SKU}", "CPC", fgiHoldNode())`, c);
+    ok('pieces issued AFTER the figure was noted are taken off at once: the order leaves the box', rows.length === 1 && rows[0].no === 'SHP-8744', JSON.stringify(rows));
+    ok('…so a second Issue for it has nothing to give', vm.runInContext(`fgaPendingOf("SHP-8123", "${SKU}", { open: [], rows: [] })`, c) === 0);
+    const before = store(HOLD(5000), issued);
+    ok('pieces issued BEFORE the figure was noted are already in it, not taken off twice', vm.runInContext(`fgaWebOrders("${SKU}", "CPC", fgiHoldNode())`, before).length === 2);
   }
 
   console.log('== the write the Order Console and Finished Goods share ==');

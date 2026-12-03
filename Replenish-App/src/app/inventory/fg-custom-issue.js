@@ -7,6 +7,9 @@
  *                                  from stock, shipping handed them. Orders older than the board's start date too.
  *   every other order:             the Order Console's "complete from stock" (ordStockWrite) — the issue row, the line credited
  *                                  with what it still had to make.
+ *   Shopify website order not on the order book (Ravi, 3 Dec: SHP-8123 and others the held Shopify figure counts for Custom):
+ *                                  no line to complete, so ONE issue row naming the order (fgcWebWrite); the held figure counts it
+ *                                  against the order. Packing and dispatch stay with shipping. Not in production, so no question.
  * Who: store staff with "Can add stock entries" or "Can edit finished goods", and admins (fgiCanEntry) — Ravi's choice, 2 Dec.
  * How many: at most what the box counts for that order; the save reads the stock again and checks it before it writes.
  *
@@ -30,19 +33,23 @@ function fgcLineOf(orderNo, sku) {
 
 /** The Issue button of one order of the box, or '' when it cannot be issued here. o: a row of fgaCustomOrders. */
 function fgcIssueButton(sku, o) {
-  if (!fgiCanEntry() || !(o.counted > 0) || !fgcLineOf(o.no, sku)) return '';
+  if (!fgiCanEntry() || !(o.counted > 0) || !(fgcLineOf(o.no, sku) || o.web)) return '';
   return `<button type="button" data-fgcissue="${esc(obUC(sku))}" data-fgcorder="${esc(o.no)}" data-fgcpcs="${o.counted}"`
-    + ` style="width:auto;padding:2px 10px;font-size:12px" title="Give these pieces to ${esc(o.no)}">Issue ${nf(o.counted)}</button>`;
+    + `${o.web ? ' data-fgcweb="1"' : ''} style="width:auto;padding:2px 10px;font-size:12px" title="Give these pieces to ${esc(o.no)}">Issue ${nf(o.counted)}</button>`;
 }
 
 /** What issuing does for this kind of order, in one sentence. */
-const fgcWhatHappens = l => (ordIsMto(l.orderNo)
-  ? 'The store gives the pieces up, the order counts them as made, and shipping is handed them to accept.'
-  : 'The store gives the pieces up, and the Order Console counts any the order still had to make as made.');
+const fgcWhatHappens = l => (l.web
+  ? 'The store gives the pieces up for this Shopify order and takes them off its Custom count. Packing and dispatch stay with shipping.'
+  : ordIsMto(l.orderNo)
+    ? 'The store gives the pieces up, the order counts them as made, and shipping is handed them to accept.'
+    : 'The store gives the pieces up, and the Order Console counts any the order still had to make as made.');
 const fgcArticle = l => { const m = fgiMaster(l.sku); return [l.sku, m.subtype || m.articleType, m.color, m.size].filter(Boolean).join(' · '); };
 
-/** Issue pressed: the order's work read fresh, the in-production question when it is started, then the Issue window. */
-async function fgcIssueOpen(sku, orderNo, most) {
+/** Issue pressed: the order's work read fresh, the in-production question when it is started, then the Issue window.
+ *  A Shopify website order (web) is on no order-book line, so the floor has not started it: its window opens at once. */
+async function fgcIssueOpen(sku, orderNo, most, web) {
+  if (web && !fgcLineOf(orderNo, sku)) return fgcIssueForm({ orderNo: obUC(orderNo), sku: obUC(sku), web: true }, { most, inProduction: false });
   const read = await fgcWorkRead(orderNo, sku);
   if (read.err) return ptOpenDialog({ title: 'Issue for ' + obUC(orderNo), subtitle: read.err });
   const l = read.line;
@@ -76,10 +83,28 @@ async function fgcIssueSave(l, v, ask) {
   if (!fgiCanEntry()) return FGI_NO_ENTRY;
   const pcs = parseInt(v.pcs, 10);
   if (pcs > ask.most) return `Only ${nf(ask.most)} piece(s) in stock are counted for ${l.orderNo}. Issue fewer.`;
-  const stop = await fgcStillAllowed(l, ask); if (stop) return stop;
-  const err = await ordFromStockWrite(l, { pcs, note: v.note, reason: ask.inProduction ? FGC_REASON_IN_PRODUCTION : FGC_REASON });
+  const stop = l.web ? '' : await fgcStillAllowed(l, ask); if (stop) return stop;
+  const write = l.web ? fgcWebWrite : ordFromStockWrite;
+  const err = await write(l, { pcs, note: v.note, reason: ask.inProduction ? FGC_REASON_IN_PRODUCTION : FGC_REASON });
   if (!err) renderFgi();
   return err;
+}
+
+/** The store gives pieces to a Shopify website order that is not on the order book: ONE issue row naming the order, which the held
+ *  figure counts against it (shpHoldIssued). The same checks as every stock-out save. '' when saved, else why not (nothing saved). */
+async function fgcWebWrite(l, v) {
+  const pcs = parseInt(v.pcs, 10);
+  if (!(pcs > 0)) return 'Type how many pieces to issue.';
+  const unread = await fgiStockReread(); if (unread) return unread;
+  const short = fgiOutCheck(l.sku, pcs, 'ISSUE', 0); if (short) return short;
+  const kept = fgaIssueRefusal([{ sku: l.sku, qty: pcs, orders: [{ orderNo: l.orderNo, qty: pcs }] }]); if (kept) return kept;
+  const d = new Date(), p2 = x => String(x).padStart(2, '0');
+  const issue = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: l.sku, qty: pcs, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
+    issuedFor: 'Shopify order ' + l.orderNo, reason: v.reason, remarks: String(v.note || '').trim(), shpOrderNo: l.orderNo, createdAt: d.toISOString(), createdBy: ME.email };
+  try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue }); }
+  catch (x) { return `Not saved: ${l.orderNo} · ${l.sku} (${x.message || x})`; }
+  FGI.rows = (FGI.rows || []).concat(issue);
+  return '';
 }
 /** The production check again, just before the save: '' = go ahead, else why not. */
 async function fgcStillAllowed(l, ask) {
@@ -113,5 +138,5 @@ async function fgcWorkRead(orderNo, sku) {
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => {
   const b = e.target.closest && e.target.closest('[data-fgcissue]'); if (!b) return;
   e.preventDefault();
-  fgcIssueOpen(b.getAttribute('data-fgcissue'), b.getAttribute('data-fgcorder'), parseInt(b.getAttribute('data-fgcpcs'), 10) || 0);
+  fgcIssueOpen(b.getAttribute('data-fgcissue'), b.getAttribute('data-fgcorder'), parseInt(b.getAttribute('data-fgcpcs'), 10) || 0, b.hasAttribute('data-fgcweb'));
 });

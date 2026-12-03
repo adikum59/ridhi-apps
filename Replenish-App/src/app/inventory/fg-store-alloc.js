@@ -277,11 +277,15 @@ function fgaShortWhy(s) {
 
 /* ---- issues ---- */
 /** Pieces an order is still waiting for: its open lines of the SKU, less what was issued to it. */
-function fgaPendingOf(orderNo, sku, book) {
+function fgaPendingOf(orderNo, sku, book, hold = fgiHoldNode()) {
   const key = shpHoldKey(sku);
   const lines = book.open.filter(l => l.orderNo === obUC(orderNo) && shpHoldKey(l.sku) === key);
+  if (!lines.length) return fgaWebPendingOf(orderNo, key, hold);
   return shpHoldBuild(lines.map(fgaClaim), book.rows)[key] || 0;
 }
+/** A Shopify website order not on the order book yet (3 Dec): what the held figure still says it waits for. */
+const fgaWebPendingOf = (orderNo, key, hold) => SHP_HOLD_STORES.reduce((n, store) => n
+  + fgaWebOrders(key, store, hold).filter(o => o.web && obUC(o.no) === obUC(orderNo)).reduce((m, o) => m + o.pending, 0), 0);
 /** Rows of one save that share a SKU, as one: the pieces, and the pieces named for each order. */
 function fgaBySku(wants) {
   const out = new Map();
@@ -297,7 +301,7 @@ function fgaBySku(wants) {
 function fgaIssueShortWhy(w, hold, book) {
   const current = w.current === undefined ? fgiOf(w.sku).current : w.current;
   const shares = fgaShares(w.sku, current, hold, book), old = fgiFbaAgeWhy(hold);
-  const forOrders = [...w.orders].reduce((n, [orderNo, qty]) => n + Math.min(qty, fgaPendingOf(orderNo, w.sku, book)), 0);
+  const forOrders = [...w.orders].reduce((n, [orderNo, qty]) => n + Math.min(qty, fgaPendingOf(orderNo, w.sku, book, hold)), 0);
   const own = Math.min(forOrders, shares.custom), excess = old ? 0 : shares.excess;
   if (w.qty <= own + excess) return '';
   if (old) return `${w.sku}: only ${nf(own)} piece(s) can be issued for the order(s) named. ${old}`;
@@ -434,8 +438,11 @@ function fgaWebOrders(key, store, hold) {
   if (!total) return [];
   const channel = 'Shopify ' + soAcctName(store);
   const noted = Object.values((figure.orders || {})[key] || {})
-    .map(o => ({ no: o.no, channel, on: o.on || '', ordered: Number(o.of || o.pcs), pending: Number(o.pcs) }));
-  return fgaSum(noted, 'pending') === total ? noted : [{ no: FGA_NO_DETAIL, channel, on: '', ordered: null, pending: total }];
+    .map(o => ({ no: o.no, channel, on: o.on || '', ordered: Number(o.of || o.pcs), pending: Number(o.pcs), web: true }));
+  if (fgaSum(noted, 'pending') !== total) return [{ no: FGA_NO_DETAIL, channel, on: '', ordered: null, pending: total }];
+  /* Pieces issued to an order since the figure was noted are not in it yet: take them off, so a second press cannot issue them again. */
+  const since = shpHoldIssued((FGI.rows || []).filter(r => r && Date.parse(r.createdAt) > (Number(figure.at) || 0)));
+  return noted.map(o => Object.assign({}, o, { pending: Math.max(0, o.pending - (since.get(obUC(o.no) + '|' + key) || 0)) })).filter(o => o.pending > 0);
 }
 /** The orders behind a SKU's Custom figure, oldest first, each with the pieces of today's stock counted for it. */
 function fgaCustomOrders(sku, current, hold = fgiHoldNode(), book = fgaBook()) {
