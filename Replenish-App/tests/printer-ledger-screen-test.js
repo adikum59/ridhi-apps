@@ -85,7 +85,7 @@ const forRow = (T, f) => { T.setF(f); return T.plgKeep(T.plgAllRows(T.PLG().entr
     const catchLine = authLines.find(l => /\.catch\(\(\) => \{ dmSaveFlag/.test(l)) || '';
     ok('a failed flags read leaves the last known answer alone (the catch does not call plgSaveFlag)', catchLine.length > 0 && !/plgSaveFlag/.test(catchLine));
     const other = load({ on: undefined }).ctx;
-    ok('the other three switches still default off', ['printerLedgerCard', 'printerLedgerOrders', 'printerLedgerLines'].every(n => other.plFlagOn(n) === false));
+    ok('the Orders and Lines switches still default off (the card switch is on by default, own test)', ['printerLedgerOrders', 'printerLedgerLines'].every(n => other.plFlagOn(n) === false));
     const on = load({ on: '1' }); on.T.plgNavShow(); ok('on, with the right (admin): the link shows', on.els.tabPled.style.display === '');
     const plain = load({ on: '1', me: { admin: false, email: 's@x', tabs: ['fab'] } }); plain.T.plgNavShow(); ok('on, without the pled right: no link', plain.els.tabPled.style.display === 'none');
     plain.T.plgOpen(); await settle();

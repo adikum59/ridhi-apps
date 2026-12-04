@@ -43,4 +43,6 @@ The "Use fabric at printer" tick in Send to printers stays under `fldem`.
 
 The Printer Ledger page is on by default (3 Dec). To switch it off: set `printerLedger` to `false` in
 config/flags (everybody, from the next sign-in), or set localStorage `printerLedger` to `0` on one device:
-no link, no pane, no reads. Switch `printerLedgerCard` (config/flags) off and Send to printers behaves as before.
+no link, no pane, no reads. The "At printer" column and the "Use fabric at printer" tick in Send to printers are also on by
+default (3 Dec): set `printerLedgerCard` to `false` in config/flags (everybody, from the next sign-in), or localStorage
+`printerLedgerCard` to `0` on one device, and Send to printers behaves as before. A failed flags read leaves the last answer alone.

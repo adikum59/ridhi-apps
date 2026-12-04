@@ -18,7 +18,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&am
 
 /* ---- the world: an in-memory Firebase (ptCas answers like the real one: '' written, 'changed' lost) and the flow's own helpers ---- */
 function makeWorld(opts) {
-  const db = {}, store = { flag: opts && opts.flag === false ? null : '1' };
+  const db = {}, store = { flag: opts && opts.flag === false ? '0' : '1' };   // flag: false = this device says '0' (switch off)
   const walk = (p, make) => p.split('/').reduce((n, k) => (n == null ? null : (n[k] == null && make ? (n[k] = {}) : n[k])), db);
   const get = p => { const v = walk(p, false); return v === undefined ? null : JSON.parse(JSON.stringify(v)); };
   const put = (p, v) => { const ks = p.split('/'), last = ks.pop(), parent = ks.length ? walk(ks.join('/'), true) : db; parent[last] = JSON.parse(JSON.stringify(v)); };
@@ -216,7 +216,7 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
   console.log('\n== the switch OFF: the window is as before ==');
   {
     const w = makeWorld({ flag: false }); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];
-    ok('no printer-ledger flag: the switch reads off', w.run('plcOn()') === false);
+    ok('this device says 0: the switch reads off', w.run('plcOn()') === false);
     await loadBooks(w);
     ok('nothing of the ledger is read', w.run('Object.keys(FLOW_SH_BOOKS).length') === 0);
     openWindow(w, [line('A', 10)], { plc: false });
@@ -236,12 +236,29 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('…with it on and everything covered by the printer there is no cutting list to show', await on.ctx.flowCpCardSave(on.run('FLOW_SH')) === '' && openedOn === 0 && on.challans.length === 1, String(openedOn));
     const s2 = makeWorld({ flag: false }); s2.store.flag = '1';
     ok('localStorage printerLedgerCard = 1 turns it on for one device', s2.run('plcOn()') === true);
-    const sv = makeWorld({ flag: false }), kept = {};
+    const s3 = makeWorld(); s3.store.flag = null;
+    ok('nothing kept on the device: the switch is ON by default (Ravi, 3 Dec)', s3.run('plcOn()') === true);
+    const none = makeWorld(); none.store.flag = null; none.ctx.localStorage = { getItem() { throw new Error('no storage'); }, setItem() { throw new Error('no storage'); }, removeItem() { throw new Error('no storage'); } };
+    ok('a browser with no storage: still ON, and saving the answer never throws', none.run('plcOn()') === true && (none.run('plcSaveFlag(false)'), true));
+    const sv = makeWorld(), kept = {};
     sv.ctx.localStorage = { getItem: k => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); }, removeItem: k => { delete kept[k]; } };
-    sv.run('plcSaveFlag(true)');
-    ok('the sign-in answer is kept for the next page load (plcSaveFlag(true) turns it on; the same rule as every Printer Ledger switch)', sv.run('plcOn()') === true && kept.printerLedgerCardLast === '1');
     sv.run('plcSaveFlag(false)');
-    ok('…and saving off takes the kept answer away', sv.run('plcOn()') === false && !('printerLedgerCardLast' in kept));
+    ok('sign-in found the flag explicitly false: kept as off for the next page load', sv.run('plcOn()') === false && kept.printerLedgerCardOff === '1');
+    kept.printerLedgerCard = '1';
+    ok('&but this device saying 1 still wins', sv.run('plcOn()') === true);
+    delete kept.printerLedgerCard; kept.printerLedgerCard = '0'; sv.run('plcSaveFlag(true)');
+    ok('&and this device saying 0 beats a sign-in answer of on (the "device 0" teeth)', sv.run('plcOn()') === false && !('printerLedgerCardOff' in kept));
+    delete kept.printerLedgerCard;
+    ok('saving on takes the kept off away: back to on', sv.run('plcOn()') === true);
+    /* the sign-in code in core/auth.js: the flag line must read "on unless explicitly false", and the failed-read branch must leave this switch alone */
+    const auth = read('AUTH_FILE', 'core/auth.js');
+    const authLines = auth.split(/\r?\n/);
+    const thenLine = (authLines.find(l => l.includes('plcSaveFlag(!(')) || '').trim().replace("if (typeof plcSaveFlag === 'function') ", '').split('   //')[0];
+    const sign = d => { let got = 'never'; vm.runInNewContext(thenLine, { d, plcSaveFlag: v => { got = v; } }); return got; };
+    ok('auth.js: flag missing, true or odd -> on; only an explicit false -> off', thenLine !== '' && sign({}) === true && sign(null) === true && sign({ printerLedgerCard: true }) === true && sign({ printerLedgerCard: false }) === false, thenLine);
+    const catchLine = authLines.find(l => l.includes('.catch(() => { dmSaveFlag')) || '';
+    ok('auth.js: a failed flags read does not touch printerLedgerCard (the last answer stays)', catchLine !== '' && !catchLine.includes('plcSaveFlag'));
+    ok('auth.js: Orders and Lines switches are still off unless set true', authLines.some(l => l.includes('b2bpsSaveFlag(!!d && (d.printerLedgerOrders === true')) && authLines.some(l => l.includes('pslSaveFlag(!!d && (d.printerLedgerLines === true')));
   }
 
   console.log('\n== a held challan is not cloth off the shelf, and is never in transit ==');

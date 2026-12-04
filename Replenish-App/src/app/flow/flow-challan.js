@@ -1261,14 +1261,29 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
  * then a HELD challan is made under that same number -- an instruction to use the fabric it holds; the shelf is not reduced and nothing
  * is in transit. What the printer does not cover goes the normal way: the shelf challan, or on the Cut pieces tab the cutting list.
  * The printer presses Received on its copy of the held challan (portal); that counts the set-aside fabric as used.
- * Switch config/flags.printerLedgerCard, default OFF: read once in core/auth.js and handed to plcSaveFlag for the NEXT page load;
- * localStorage printerLedgerCard '1' / '0' overrides on one device. OFF: the window, and what Yes does, is exactly as before.
+ * Switch config/flags.printerLedgerCard, ON by default (Ravi asked on 3 Dec to see the At printer column and the tick without a flag).
+ * Way back: config/flags.printerLedgerCard = false (everybody, from the next sign-in) or localStorage printerLedgerCard = '0' on one
+ * device ('1' forces it on there). core/auth.js reads the flag once at sign-in and hands it to plcSaveFlag for the NEXT page load; a
+ * missing flag means on, and a failed read leaves the last answer alone. OFF: the window, and what Yes does, is exactly as before.
  * Errors: reading the ledger is quiet (plLoad answers an empty book and leaves a console line; the column shows "—"). Saving is loud,
  * in words: a refused set-aside saves nothing for that printer; a held challan that fails after the set-aside is released again
  * (RL-<allocation>, "challan not made") and the screen says so; one printer failing does not stop the others. */
-const PLC_FLAG = 'printerLedgerCard';
-function plcOn() { return typeof plFlagOn === 'function' && plFlagOn(PLC_FLAG); }   // the Printer ledger is not in this build: off
-function plcSaveFlag(on) { plFlagSave(PLC_FLAG, on); }
+const PLC_FLAG = 'printerLedgerCard';         // config/flags.printerLedgerCard; a device's own '0' / '1' under this name beats the kept answer
+const PLC_OFF_KEY = 'printerLedgerCardOff';   // '1' = the last sign-in read config/flags.printerLedgerCard === false
+/** On unless this device says '0' or the last sign-in found the flag explicitly false. Off when the ledger code is not in this build. */
+function plcOn() {
+  if (typeof plLoad !== 'function') return false;
+  try {
+    const own = localStorage.getItem(PLC_FLAG);
+    if (own === '0') return false;
+    if (own === '1') return true;
+    return localStorage.getItem(PLC_OFF_KEY) !== '1';
+  } catch (e) { return true; }   // no storage: the default, on
+}
+/** Keeps the flag's answer for the NEXT page load (core/auth.js calls it at sign-in); only an explicit off is written down. */
+function plcSaveFlag(on) {
+  try { if (on) localStorage.removeItem(PLC_OFF_KEY); else localStorage.setItem(PLC_OFF_KEY, '1'); } catch (e) { console.warn('[printer ledger card] switch answer not kept', e); }
+}
 
 let FLOW_SH_BOOKS = {};   // the Printer ledger as read when the window opened: { <printer code>: book }
 /** Reads the ledger of each printer that has a line in the window, once. Nothing is read with the switch off. */
