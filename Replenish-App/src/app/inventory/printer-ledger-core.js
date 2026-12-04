@@ -98,15 +98,19 @@ function plMove(type, f) {
 const plLive = moves => moves.filter(m => !m.void);
 const plSum = list => plR2(list.reduce((s, m) => s + m.qty, 0));
 
+/** A copy carrying both received and cancelled (two presses that crossed): nobody knows whether the cloth was used, so it counts as
+ *  neither gone nor free -- it stays set aside until the store and the printer sort it out (the Printer Ledger shows it as a conflict). */
+const plCopyConflict = c => !!(c && c.received && c.cancelled);
 /** The allocations whose challan copy at the printer has been marked received: the cloth has gone. A cancelled challan never used it. */
 function plDispatched(allocs, copies) {
   return allocs.filter(a => { const c = (copies || {})[a.ref.challan]; return !!(c && c.received && !c.cancelled); });
 }
-/** The allocations set aside no more: released by hand, or sitting on a cancelled challan. One that has gone is never released. */
+/** The allocations set aside no more: released by hand, or sitting on a cancelled challan. One that has gone, or whose copy is in conflict, is never released. */
 function plReleased(allocs, releases, copies) {
   const gone = new Set(plDispatched(allocs, copies).map(a => a.id));
   const byHand = new Set(releases.map(r => r.ref.allocId));
-  return allocs.filter(a => !gone.has(a.id) && (byHand.has(a.id) || !!((copies || {})[a.ref.challan] || {}).cancelled));
+  const cancelled = a => { const c = (copies || {})[a.ref.challan]; return !!(c && c.cancelled && !plCopyConflict(c)); };
+  return allocs.filter(a => !gone.has(a.id) && (byHand.has(a.id) || cancelled(a)));
 }
 
 /** The live moves of one bucket, cut up by what they do to the balances. */
@@ -129,12 +133,14 @@ const plAvailable = (moves, bucket, copies) => plR2(plOnHand(moves, bucket, copi
 
 /** What a printer can still be given in one fabric and size: pieces of that size, plus free metres turned into pieces by the
  *  size's Average -- only when the size has one. Without an Average the metres stay metres: no guessing a conversion.
+ *  A running-cloth line (Duck, Wuffle, Voil) has no size Average; its own cloth per piece (`perPc`, the figure its challan uses) turns
+ *  the metres into pieces instead, so the metres set aside equal the challan's metres (Ravi, 4 Dec review).
  *  book = { moves, copies, sizes } as plLoad answers it. */
-function plFreeFor(book, code, fabric, size) {
+function plFreeFor(book, code, fabric, size, perPc) {
   const fabKey = flowFabKey(fabric), sizeKey = plSizeKey(size);
   const pcs = plAvailable(book.moves, plBucketKey(code, fabKey, sizeKey, 'pcs'), book.copies);
   const metres = plAvailable(book.moves, plBucketKey(code, fabKey, '', 'm'), book.copies);
-  const avg = plAverageOf(book.sizes, sizeKey);
+  const avg = +perPc > 0 ? +perPc : plAverageOf(book.sizes, sizeKey);
   const fromMetres = avg ? Math.floor(metres / avg + 1e-9) : 0;
   return { pcs, metres, avg, total: pcs + fromMetres };
 }
@@ -175,7 +181,7 @@ function plCheckRelease(m, moves, copies, where) {
   return plCheckChallanCancelled(alloc, copies);
 }
 /** A challan still tells its printer to use the fabric: the printer's copy exists and is not cancelled. A challan that failed to save has no copy. */
-const plChallanStands = (copies, challanNo) => { const copy = (copies || {})[challanNo]; return !!copy && !copy.cancelled; };
+const plChallanStands = (copies, challanNo) => { const copy = (copies || {})[challanNo]; return !!copy && (!copy.cancelled || plCopyConflict(copy)); };
 /** '' when no challan asks the printer to use this allocation's fabric any more (none was made, or it is cancelled); else why it stays set aside.
  *  Releasing or voiding it while the challan stands would let the same fabric be promised twice. */
 function plCheckChallanCancelled(alloc, copies) {
@@ -198,6 +204,21 @@ function plCheckVoid(target, moves, copies) {
 async function plCopies(code) {
   const all = (await ptGet('pt_vendorChallans/' + plKey(code))) || {};
   return Object.fromEntries(Object.entries(all).filter(([, c]) => c && c.kind === 'held'));
+}
+/** Marks the printer's copy of a held challan 'received' (the printer pressed Received) or 'cancelled' (the store cancelled the challan).
+ *  The two exclude each other, so the check and the write are ONE ptCas on the copy, on a fresh read -- never the cached list a screen
+ *  holds: a copy can be received or cancelled, not both (4 Dec review: the two presses crossed and the same fabric was freed and used).
+ *  Answers '' when it is marked (or already was), else the sentence to show. A failed read or write throws, for the caller to say. */
+async function plCopyMark(code, no, what, stamp) {
+  const path = `pt_vendorChallans/${plKey(code)}/${plKey(no)}`, other = what === 'received' ? 'cancelled' : 'received';
+  for (let attempt = 0; attempt < PL_RETRIES; attempt++) {
+    const copy = await ptGet(path);
+    if (!copy) return what === 'cancelled' ? '' : `Challan ${no} is not in your list — press Refresh.`;   // a challan whose copy never saved has nothing at the printer to cancel
+    if (copy[what]) return '';
+    if (copy[other]) return what === 'received' ? `Challan ${no} was cancelled — it cannot be marked received.` : `${no} cannot be cancelled: the printer has already used the fabric it tells it to use.`;
+    if (!(await ptCas(path, copy, Object.assign({}, copy, { [what]: stamp })))) return '';
+  }
+  return `Challan ${no} was changed at the same moment — press Refresh and try again.`;
 }
 const plMoveList = branch => Object.values((branch && branch.moves) || {}).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
 

@@ -111,7 +111,7 @@ function plTakeReceipt(out, q, kind, ctx) {
   const fabric = ctx.fabricName ? ctx.fabricName(kind.fabric) : kind.fabric;   // saved under Master's own spelling
   if (ctx.fabricKnown && !ctx.fabricKnown(kind.fabric)) return void out.problems.push(`${where}: fabric "${kind.fabric}" is not in the Master data.`);
   if (!fabric) return void out.problems.push(`${where}: fabric "${kind.fabric}" is not in the Master data.`);
-  const move = plMove('receipt', { id: plOpeningId(q.x.p.code, flowFabKey(fabric), kind.sizeKey, kind.unit), no: PL_OPENING_NO, date: ctx.date,
+  const move = plMove('receipt', { id: plOpeningId(q.x.p.code, plFabSame(fabric), kind.sizeKey, kind.unit), no: PL_OPENING_NO, date: ctx.date,
     vendor: { code: q.x.p.code, name: q.x.p.name }, fabric, sizeKey: kind.sizeKey, unit: kind.unit, qty: q.qty, note: PL_OPENING_NOTE });
   const problem = plCheckShape(move) || (out.moves.some(m => m.id === move.id) ? 'the same fabric and size appears twice for this printer' : '');
   if (problem) return void out.problems.push(`${where}: ${problem}.`);
@@ -138,7 +138,22 @@ async function plImportDryRun(grid) {
   // the way the Send to printers window names that cloth; the dry run says which ones.
   const fabricName = name => plMasterFabric(name) || (unlisted.add(name), name.replace(/"\s*$/, ''));
   const res = plOpeningFromGrid(grid, { date: PL_OPENING_DAY, printers, fabricName });
-  return Object.assign(res, { unlisted: [...unlisted].sort() });
+  return Object.assign(await plSortAgainstLedger(res), { unlisted: [...unlisted].sort() });
+}
+/** The sheet's receipts set against what each printer's ledger already holds. The id is the same for the same printer, fabric (any case,
+ *  inch mark or spacing: plFabSame), size and unit, so a reload after Master changed a spelling finds its own lines. Adds to the result:
+ *  { already: receipts the ledger holds with the same quantity, different: [words] for ids held with ANOTHER quantity -- those are left as
+ *  they are, never overwritten }. A ledger that cannot be read is a problem line (never taken for an empty ledger), so nothing is saved. */
+async function plSortAgainstLedger(res) {
+  const held = new Map();
+  for (const code of new Set(res.moves.map(m => m.vendor.code))) {
+    const book = await plLoad(code);
+    if (book.failed) return Object.assign(res, { already: 0, different: [], fresh: res.moves, problems: res.problems.concat(`The Printer Ledger of ${code} could not be read, so what is already loaded cannot be checked. Press Refresh and try again.`) });
+    book.moves.filter(m => !m.void).forEach(m => held.set(m.id, m));
+  }
+  const old = res.moves.map(m => ({ m, was: held.get(m.id) })).filter(x => x.was);
+  const different = old.filter(x => x.was.qty !== x.m.qty).map(x => `${x.m.vendor.name}, ${x.m.fabric} ${x.m.sizeKey || '(running cloth)'}: the ledger holds ${x.was.qty} ${x.m.unit}, the sheet says ${x.m.qty} — left as it is (correct it with Adjust).`);
+  return Object.assign(res, { already: old.length - different.length, different, fresh: res.moves.filter(m => !held.has(m.id)) });
 }
 /** True once the Greige Desk has the fabric Master. A failed read is logged and answers false: the dry run then stops with a
  * plain problem line, so unknown fabrics are never passed just because the Master was not there to check them. */
@@ -155,8 +170,11 @@ async function plImportSave(result) {
   plAdminOnly();
   if (result.problems.length) throw new Error(`The sheet still has ${result.problems.length} problem(s); nothing was saved.`);
   const codes = [...new Set(result.moves.map(m => m.vendor.code))];
-  let added = 0;
-  for (const code of codes) added += await plSave(code, () => ({ add: result.moves.filter(m => m.vendor.code === code) }));
+  let added = 0, saved = 0;
+  for (const code of codes) {
+    try { added += await plSave(code, () => ({ add: result.moves.filter(m => m.vendor.code === code) })); saved++; }
+    catch (e) { throw Object.assign(new Error(`${saved} of ${codes.length} printers saved before it stopped (${code}: ${e && e.message || e}). Press Save again to save the rest; lines already saved are skipped.`), { partial: true }); }
+  }
   return { added, sizesAdded: await plSaveSizes(result.sizes) };
 }
 

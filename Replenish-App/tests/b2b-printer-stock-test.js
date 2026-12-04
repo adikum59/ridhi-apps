@@ -206,6 +206,15 @@ const live = (w, code) => Object.values(((w.db.pt_printerLedger.byPrinter[code] 
     ok('and leaves a visible note on the order: stock at printer not released, tell store', h && h.ok === false && /not released.*tell store/.test(h.text), JSON.stringify(h));
   }
   {
+    /* the ledger of one printer cannot be read: that is not "nothing set aside" -- nothing is released, and the order says so in red */
+    const w = world({ admin: true, failRead: true }); on(w); booked(w);
+    let threw = false;
+    try { await w.B.b2bpsReleaseOnChange(change(30, 0)); } catch (e) { threw = true; }
+    const h = Object.values((w.db.pt_salesOrders || {})['B2B-1'] ? w.db.pt_salesOrders['B2B-1'].printerStock : {})[0];
+    ok('a ledger that cannot be read releases nothing and does not throw', !threw && released(w) === '', released(w));
+    ok('…and the order gets the red "not released, tell store" line (not silence)', h && h.ok === false && /not released.*tell store/.test(h.text), JSON.stringify(h));
+  }
+  {
     const w = world({ admin: true, historyFails: true }); on(w); booked(w);
     let threw = false;
     try { await w.B.b2bpsReleaseOnChange(change(30, 0)); } catch (e) { threw = true; }

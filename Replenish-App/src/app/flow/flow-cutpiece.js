@@ -224,13 +224,15 @@ async function flowCpCardSave(S) {
   const parts = plcParts(plcCovers(S), picked.lines);
   if (!(await flowAskBox(flowCpCardQuestion(parts), { yes: parts.shelf.length ? 'Yes, make the cutting list' : 'Yes, tell the printers', no: 'Cancel' }))) return 'No cutting list was made — you pressed Cancel.';
   const held = await plcHoldAll(S, parts.held, S.note);
-  const made = parts.shelf.length ? await flowCpAllot(S.fabric, parts.shelf, S.note) : { rows: [], said: '' };
+  /* a printer whose held challan failed has its shelf part wait too (as the Send window does): otherwise the line drops out of the window, half cut */
+  const shelf = parts.shelf.filter(l => !held.failed.has(l.to));
+  const made = shelf.length ? await flowCpAllot(S.fabric, shelf, S.note) : { rows: [], said: '' };
   if (!held.made.length && made.err) return [made.err].concat(held.errs).join(' ');
   if (parts.held.length && !held.made.length && !made.rows.length) return held.errs.join(' ') || 'Nothing was saved.';
   FLOW_SH = null;
   const showsList = !parts.held.length || made.rows.length > 0;   // nothing held for printers: the result opens as it always did
   const said = [made.err ? `The cutting list was not made: ${made.err}` : showsList ? `${made.rows.length} product(s) are yet to be cut.` : '',
-    ...held.made.map(h => `Challan ${h.no} to ${h.to}.`), ...held.errs].filter(Boolean).join(' ');
+    ...held.made.map(h => `Challan ${h.no} to ${h.to}.`), ...held.errs, ...held.made.map(h => flowChallanPrint(h.no))].filter(Boolean).join(' ');
   setTimeout(() => {
     if (typeof S.after === 'function') S.after('', said);
     if (showsList) flowCpResultOpen(S.fabric, made.no, made.said, S.after);

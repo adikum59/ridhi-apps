@@ -58,7 +58,7 @@ function load(world) {
   const ctxRef = ctx;
   vm.createContext(ctx);
   const exports = ';globalThis.__T = { plgOn, plgNavShow, plgOpen, plgRefresh, plgSkeletonHtml, plgTableHtml, plgAllRows, plgKeep, plgTotals, plgFilterChanged, plgPaneClick, plgHistoryHtml, plgDialogClick,'
-    + ' plgOpenAdd, plgOpenVoid, plgOpenReturn, plgOpenAdjust, plgEntryFrom, plgExcelData, plgExcel, plgDryRunHtml, plgReadOpening, plgOpenHistory, plgRowOfKey, plgSaveFlag, plgMessageText, plgNoFilter,'
+    + ' plgOpenAdd, plgOpenVoid, plgOpenReturn, plgOpenAdjust, plgEntryFrom, plgExcelData, plgExcel, plgMovesOf, plgDryRunHtml, plgReadOpening, plgOpenHistory, plgRowOfKey, plgSaveFlag, plgMessageText, plgNoFilter,'
     + ' plgPagerHtml, plgRights, PLG: () => PLG, setF: f => { PLG.f = Object.assign(plgNoFilter(), f); PLG.page = 0; } };';
   vm.runInContext(pagingSrc + '\n' + read('inventory/printer-ledger-core.js') + '\n' + read('inventory/printer-ledger-import.js') + '\n' + screenSrc + exports, ctx);
   return { T: ctx.__T, ctx, w, els, listeners, dialogs, asked, reads, xlsx };
@@ -255,6 +255,54 @@ const forRow = (T, f) => { T.setF(f); return T.plgKeep(T.plgAllRows(T.PLG().entr
     viewer.T.plgOpenAdd(); ok('…and Add entry refuses too', /do not have the right/.test(await viewer.dialogs.pop().onSave(good)));
     viewer.T.plgOpenVoid(vrow, Object.values(viewer.w.nodes['pt_printerLedger/byPrinter/P2'].moves)[0]); ok('…and Void', /do not have the right/.test(await viewer.dialogs.pop().onSave({ why: 'x' })));
     ok('nothing of that reached the book', Object.keys(viewer.w.nodes['pt_printerLedger/byPrinter/P2'].moves).length === 2);
+  }
+  console.log('== what became of a set-aside, shown in the pop-up and in Excel (4 Dec review) ==');
+  {
+    const g = load({}); g.w.nodes['pt_vendorChallans/P1'] = { C1: { kind: 'held', no: 'C1', received: { at: '2026-12-04T09:00:00Z', by: 'p1@x' } }, C2: { kind: 'held', no: 'C2', cancelled: { at: 'x', why: 'wrong printer' } } };
+    g.T.plgOpen(); await settle();
+    const status = (id) => g.T.plgExcelData(g.T.plgAllRows(g.T.PLG().entries), g.T.PLG().entries).movements.find(r => r[1] === id)[12];
+    ok('a set-aside whose copy says Received shows "Received by the printer on <day>"', status('A1') === 'Received by the printer on 2026-12-04', status('A1'));
+    ok('a set-aside on a cancelled challan shows it is set free', status('A2') === 'Challan cancelled — set free', status('A2'));
+    ok('a receipt shows nothing in Status, a voided one still says Voided', status('R1') === '' && /Voided/.test(status('R5')));
+    g.w.nodes['pt_vendorChallans/P1'].C2.received = { at: '2026-12-04T10:00:00Z' }; await g.T.plgRefresh();
+    ok('a copy received AND cancelled shows as a conflict, never as quietly freed', /^Conflict: received AND cancelled/.test(status('A2')), status('A2'));
+    g.w.nodes['pt_vendorChallans/P1'] = {}; await g.T.plgRefresh();
+    ok('no copy at the printer: "Challan not at the printer"', status('A1') === 'Challan not at the printer');
+    g.w.nodes['pt_vendorChallans/P1'] = { C1: { kind: 'held', no: 'C1' } }; await g.T.plgRefresh();
+    ok('a copy nobody has pressed yet: "Waiting for the printer to press Received"', status('A1') === 'Waiting for the printer to press Received');
+    const row = g.T.plgAllRows(g.T.PLG().entries).find(r => r.code === 'P1' && r.fabric === 'Cambric' && r.sizeKey === '60×90');
+    g.T.plgOpenHistory(row.key);
+    ok('the movements pop-up says it too', /Waiting for the printer to press Received/.test(g.dialogs.pop().html));
+  }
+  console.log('\n== hand entries say they write the ledger only (4 Dec review) ==');
+  {
+    const S = load({}); S.T.plgOpen(); await settle();
+    S.T.plgOpenAdd(); const add = S.dialogs.pop();
+    ok('Add entry: no Greige Desk or Store entry is made, and the dialog says so', /Printer Ledger/.test(add.note) && /No Greige Desk or Store entry is made/.test(add.note), add.note);
+    const row = S.T.plgAllRows(S.T.PLG().entries).find(r => r.code === 'P2' && r.fabric === 'Cambric');
+    S.T.plgOpenReturn(row); const ret = S.dialogs.pop();
+    ok('Return to store: says the shelf is not put back by this, to do it there', /put the cloth back on the shelf there yourself/.test(ret.note), ret.note);
+    S.T.plgOpenAdjust(row); const adj = S.dialogs.pop();
+    ok('Adjust: says only the ledger count changes', /only corrects the count in the Printer Ledger/.test(adj.note), adj.note);
+    await ret.onSave({ date: TODAY, qty: '1', reason: 'defect' });
+    ok('the confirm box before saving says it too', /No Greige Desk or Store entry is made/.test(S.asked[S.asked.length - 1]), S.asked[S.asked.length - 1]);
+    ok('the page header and RULES-FOR-RAVI.md say plainly that the rules do not enforce pledadd / pledfix', /are kept by THIS PAGE/.test(screenSrc) && /do \*\*not\*\* enforce/.test(fs.readFileSync(path.join(APP, '..', '..', 'docs', 'printer-ledger', 'RULES-FOR-RAVI.md'), 'utf8')));
+  }
+  console.log('\n== an opening list saved only in part says how far it got (4 Dec review) ==');
+  {
+    const grid = [['Fabric Name', 'Size', 'Average', 'Stock', 'Sanganer Prints', 'Bagru Block'], ['Cambric', '60*90', '2.5', '5', '12', '7']];
+    const g = load({ grid }); g.T.plgOpen(); await settle();
+    await g.T.plgReadOpening({ name: 'open.xlsx', arrayBuffer: async () => new ArrayBuffer(1) });
+    const dlg = g.dialogs.pop(), cas = g.ctx.ptCas;
+    g.ctx.ptCas = async (p, e, n) => { if (/byPrinter\/P2/.test(p)) throw new Error('network down'); return cas(p, e, n); };
+    const said = await dlg.onSave();
+    ok('Sanganer saved, Bagru did not: the words say 1 of 2 printers saved, not "Not saved"', /^1 of 2 printers saved before it stopped/.test(said) && !/^Not saved/.test(said), said);
+    ok('…and the page shows what did get saved', !!g.w.nodes['pt_printerLedger/byPrinter/P1'].moves['OPEN-P1-CAMBRIC-60×90-pcs']);
+    const other = load({ grid }); other.T.plgOpen(); await settle();
+    await other.T.plgReadOpening({ name: 'open.xlsx', arrayBuffer: async () => new ArrayBuffer(1) });
+    const d2 = other.dialogs.pop(), cas2 = other.ctx.ptCas;
+    other.ctx.ptCas = async (p, e, n) => { if (/byPrinter\/P1/.test(p)) throw new Error('rule refused'); return cas2(p, e, n); };
+    ok('a failure on the very first printer says 0 of 2 printers saved', /^0 of 2 printers saved/.test(await d2.onSave()));
   }
   console.log('== the three rights are listed wherever a right is listed, and no fourth one that nothing checks ==');
   {

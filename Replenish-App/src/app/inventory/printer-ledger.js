@@ -12,8 +12,11 @@
  *     The other three Printer Ledger switches (card, orders, lines) stay OFF by default.
  *   - Three rights, ERP side: pled (see it, Excel), pledadd (add an entry), pledfix (return, correct, void). Admin always holds all
  *     three. Setting cloth aside is done by the Send to printers window, with the rights it already needs; this page has no button for it.
- *   - Hiding a button is not the lock: the Firebase rules are. The buttons are hidden, and each action also refuses in words
- *     when the right is missing, so a stale page cannot do what its user may not.
+ *   - What the rules do and do not lock (said plainly, 4 Dec review): the Firebase rules let a staff sign-in READ pt_printerLedger only
+ *     with one of the three rights (pled, pledadd, pledfix), but WRITES stay on the catch-all `$other` (any staff sign-in). So pledadd and
+ *     pledfix are kept by THIS PAGE alone: the buttons are hidden and each action refuses in words when the right is missing, which stops
+ *     a stale page and an honest user, not somebody calling the database directly. Locking writes needs rule lines in Pricing-App
+ *     (docs/printer-ledger/RULES-FOR-RAVI.md says what); nothing there has been edited.
  *
  * Errors, one strategy
  *   - SAVES (add, return, correct, void, the opening list) fail loudly: the dialog stays open and says in plain words what was refused
@@ -57,6 +60,12 @@ function plgNavShow() {
   if (link) link.style.display = plgOn() && flowMay('pled') ? '' : 'none';
 }
 const plgRights = () => ({ add: flowMay('pledadd'), fix: flowMay('pledfix'), admin: !!ME.admin });
+/** What each hand entry does NOT do: the ledger is the only place it is written. No entry is made in the Greige Desk or the Store, so the
+ *  shelf figures there stay as they are until somebody records the movement there (4 Dec review: nothing is invented on the shelf). */
+const PLG_LEDGER_ONLY = {
+  receipt: 'This only records cloth at the printer in the Printer Ledger. No Greige Desk or Store entry is made: the shelf is not reduced.',
+  return_to_store: 'This only takes the cloth off the printer in the Printer Ledger. No Greige Desk or Store entry is made: put the cloth back on the shelf there yourself.',
+  adjustment: 'This only corrects the count in the Printer Ledger. No Greige Desk or Store entry is made.' };
 /** '' when the person holds the right; else the sentence to show. */
 const plgNeed = (right, doing) => (flowMay(right) ? '' : `You do not have the right to ${doing}. Ask an admin to give you ${right}.`);
 
@@ -163,7 +172,19 @@ function plgMessageText(st, all, shown) {
 /* ---------- the movements of one row (the pop-up) ---------- */
 const plgKindWords = m => PLG_KIND_WORDS[m.type] || m.type;
 const plgSignedQty = m => (m.type === 'adjustment' && m.qty > 0 ? '+' : '') + nf(m.qty) + ' ' + m.unit;
-const plgMoveStatus = m => (m.void ? `Voided: ${m.void.why}` : '');
+/** What became of the challan a set-aside line belongs to, from the printer's own copy: still waiting, received, cancelled, or both (a conflict). '' for any other move. */
+function plgChallanState(m, copies) {
+  if (m.type !== 'allocate') return '';
+  const copy = (copies || {})[m.ref.challan];
+  if (!copy) return 'Challan not at the printer';
+  if (plCopyConflict(copy)) return 'Conflict: received AND cancelled — check with the printer';
+  if (copy.received) return `Received by the printer${copy.received.at ? ' on ' + String(copy.received.at).slice(0, 10) : ''}`;
+  if (copy.cancelled) return 'Challan cancelled — set free';
+  return 'Waiting for the printer to press Received';
+}
+/** The moves with a challanState added (new objects: the book's own moves are left as they are). */
+const plgWithState = (moves, copies) => moves.map(m => Object.assign({}, m, { challanState: plgChallanState(m, copies) }));
+const plgMoveStatus = m => (m.void ? `Voided: ${m.void.why}` : m.challanState || '');
 function plgMoveHtml(m, may) {
   const ref = [m.ref && m.ref.challan, m.ref && m.ref.orderNo].filter(Boolean).join(' · ');
   const voidBtn = may.fix && !m.void ? `<button type="button" class="ghost" data-plgact="void" data-id="${esc(m.id)}" style="width:auto;padding:3px 10px;font-size:12px">Void</button>` : '';
@@ -187,7 +208,7 @@ const PLG_MOVE_COLS = [['Date', m => m.date, 12], ['Entry no', m => m.no, 16], [
 /** Every move (voided ones too, marked) of the rows in view, oldest first. */
 function plgMovesOf(shown, entries) {
   const keys = new Set(shown.map(r => r.key));
-  return entries.flatMap(e => e.book.moves).filter(m => keys.has(plBucketOf(m)));
+  return entries.flatMap(e => plgWithState(e.book.moves, e.book.copies)).filter(m => keys.has(plBucketOf(m)));
 }
 /** The two sheets as plain rows of values, header first. */
 function plgExcelData(shown, entries) {
@@ -248,7 +269,7 @@ function plgEntryOfRow(type, row, v) {
 function plgEntryWords(e, type) {
   const what = type === 'return_to_store' ? 'Return to the store' : type === 'adjustment' ? 'Correct the count' : 'Add to the ledger';
   return [`${what}: ${e.printer.name}`, `${e.fabric}${e.sizeKey ? ' ' + e.sizeKey : ' (running cloth)'}`, `${e.qty > 0 && type === 'adjustment' ? '+' : ''}${nf(e.qty)} ${e.unit} on ${e.date}`,
-    e.reason ? `Why: ${e.reason}` : '', !plgFabricKnown(e.fabric) ? 'This fabric name is not in the Master data list. Check the spelling.' : ''].filter(Boolean).join('\n');
+    e.reason ? `Why: ${e.reason}` : '', PLG_LEDGER_ONLY[type] || '', !plgFabricKnown(e.fabric) ? 'This fabric name is not in the Master data list. Check the spelling.' : ''].filter(Boolean).join('\n');
 }
 
 /** One hand entry of any kind, saved through the core's single compare-and-set. */
@@ -260,7 +281,7 @@ async function plgGuardedSave(work) {
   if (PLG.saving) return 'Still saving the last change. Wait a moment, then look at the list before trying again.';
   PLG.saving = true;
   try { await work(); return ''; }
-  catch (e) { console.warn('[Printer ledger] not saved:', e && e.message || e); return 'Not saved. ' + (e && e.message || e); }
+  catch (e) { console.warn('[Printer ledger] not saved:', e && e.message || e); return (e && e.partial ? '' : 'Not saved. ') + (e && e.message || e); }   // a half-saved opening list says how far it got
   finally { PLG.saving = false; }
 }
 async function plgReloadPrinter(code) {
@@ -281,7 +302,7 @@ async function plgCommit(type, right, doing, built) {
 function plgOpenAdd() {
   const printers = plgPrinters();
   ptOpenDialog({ title: 'Add entry', subtitle: 'Cloth or cut pieces that are now with a printer',
-    note: 'Leave Size empty for running cloth and enter Metres. Give a size such as 60*90 or 60-R for cut pieces and enter Pieces.',
+    note: 'Leave Size empty for running cloth and enter Metres. Give a size such as 60*90 or 60-R for cut pieces and enter Pieces. ' + PLG_LEDGER_ONLY.receipt,
     fields: [{ key: 'date', label: 'Date', type: 'date', value: dToday() },
       { key: 'printer', label: 'Printer', type: 'select', options: [['', 'Choose…']].concat(printers.map(p => [p.code, p.name])), value: PLG.f.printer },
       { key: 'fabric', label: 'Fabric', list: plgFabricNames(), value: '' },
@@ -300,7 +321,7 @@ function plgOpenAdjust(row) {
   plgOpenRowForm(row, 'adjustment', { title: 'Adjust the count', label: `Correction (${row.unit}, + adds, - takes away; ${nf(row.sent)} on hand now)`, saveLabel: 'Review and save' });
 }
 function plgOpenRowForm(row, type, o) {
-  ptOpenDialog({ title: o.title, subtitle: `${row.printer} · ${row.fabric} ${plgSizeWords(row)}`, onCancel: () => plgOpenHistory(row.key),
+  ptOpenDialog({ title: o.title, subtitle: `${row.printer} · ${row.fabric} ${plgSizeWords(row)}`, note: PLG_LEDGER_ONLY[type], onCancel: () => plgOpenHistory(row.key),
     fields: [{ key: 'date', label: 'Date', type: 'date', value: dToday() }, { key: 'qty', label: o.label, type: 'number', step: row.unit === 'm' ? '0.01' : 1, min: o.min, value: '' },
       { key: 'reason', label: 'Reason (required)', value: '', span: true }],
     saveLabel: o.saveLabel, onSave: v => plgCommitThenBack(row, type, v) });
@@ -330,7 +351,7 @@ function plgOpenHistory(key) {
   if (!row) return;
   PLG.histKey = key;
   const entry = PLG.entries.find(e => e.printer.code === row.code);
-  const moves = entry.book.moves.filter(m => plBucketOf(m) === key);
+  const moves = plgWithState(entry.book.moves, entry.book.copies).filter(m => plBucketOf(m) === key);
   ptOpenDialog({ title: `${row.printer} · ${row.fabric}`, subtitle: plgSizeWords(row), wide: true, html: plgHistoryHtml(row, moves, plgRights()) });
 }
 /** A button inside the open movements pop-up. */
@@ -349,7 +370,8 @@ function plgDryRunHtml(res) {
   const c = res.counts, problems = res.problems;
   const list = problems.slice(0, PLG_PROBLEMS_SHOWN).map(p => `<li>${esc(p)}</li>`).join('') + (problems.length > PLG_PROBLEMS_SHOWN ? `<li>…and ${esc(nf(problems.length - PLG_PROBLEMS_SHOWN))} more.</li>` : '');
   return `<div>This sheet would add <b>${esc(nf(c.receipts))}</b> opening lines: <b>${esc(nf(c.pcs))}</b> pcs and <b>${esc(nf(c.metres))}</b> m, with <b>${esc(nf(c.sizes))}</b> size Average(s). `
-    + `${esc(nf(c.skipped))} row(s) had nothing at printers and are left out. Nothing is saved yet.</div>`
+    + `${esc(nf(c.skipped))} row(s) had nothing at printers and are left out. ${esc(nf(res.already || 0))} line(s) are already loaded. Nothing is saved yet.</div>`
+    + ((res.different || []).length ? `<div class="err" style="margin-top:8px"><b>${esc(nf(res.different.length))} line(s) are in the ledger with another quantity:</b><ul style="margin:6px 0 0 18px">${res.different.slice(0, PLG_PROBLEMS_SHOWN).map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>` : '')
     + ((res.unlisted || []).length ? `<div style="margin-top:8px">Not in Master data, loaded as written: ${esc(res.unlisted.join(', '))}.</div>` : '')
     + (problems.length ? `<div class="err" style="margin-top:10px"><b>${esc(nf(problems.length))} problem(s) to fix in the sheet first:</b><ul style="margin:6px 0 0 18px">${list}</ul></div>` : '');
 }
@@ -361,10 +383,11 @@ async function plgReadOpening(file) {
     saveLabel: 'Save opening balances', onSave: res.problems.length ? null : () => plgSaveOpening(res) });
 }
 async function plgSaveOpening(res) {
-  if (!(await flowAskBox(`Save ${nf(res.counts.receipts)} opening lines (${nf(res.counts.pcs)} pcs, ${nf(res.counts.metres)} m)?\nRunning this again adds nothing that is already there.`, { yes: 'Save', no: 'Go back' }))) return 'Not saved.';
+  const fresh = res.fresh || res.moves, sum = unit => fresh.filter(m => m.unit === unit).reduce((a, m) => a + m.qty, 0);
+  if (!(await flowAskBox(`Save ${nf(fresh.length)} new opening lines (${nf(sum('pcs'))} pcs, ${nf(plR2(sum('m')))} m)?\nRunning this again adds nothing that is already there.`, { yes: 'Save', no: 'Go back' }))) return 'Not saved.';
   let out;
   const failed = await plgGuardedSave(async () => { out = await plImportSave(res); });
-  if (failed) return failed;
+  if (failed) { await plgRefresh(); return failed; }   // the printers saved before the stop are on the page already
   PLG.note = `Opening list saved: ${nf(out.added)} new line(s), ${nf(out.sizesAdded)} new size Average(s).`;
   await plgRefresh();
   return '';

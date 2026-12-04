@@ -27,7 +27,7 @@ function makeWorld(admin) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(INV, 'printer-ledger-core.js'), 'utf8') + '\n' + fs.readFileSync(IMPORT_FILE, 'utf8')
     + '\n;globalThis.__PL = { plOpeningFromGrid, plImportDryRun, plImportSave };', ctx);
-  return { PL: ctx.__PL, get, db, GD: ctx.GD };
+  return { PL: ctx.__PL, get, db, GD: ctx.GD, ctx };
 }
 
 /* The made-up sheet: same layout as the store's, invented numbers. Column A is empty; Stock (E) is deliberately large. */
@@ -46,7 +46,7 @@ const SHEET = () => [[null, null, null, null, null, null, null, null], HEAD.slic
   [null, null, '98*98', null, null, null, 2, null]];
 const PRINTERS = [{ code: 'P1', name: 'Alpha' }, { code: 'P2', name: 'Beta' }];
 const read = (grid, extra) => makeWorld(true).PL.plOpeningFromGrid(grid || SHEET(), Object.assign({ date: '2026-12-03', printers: PRINTERS }, extra));
-const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPEN-${code}-${fabKey}-${sizeKey}-${unit}`);
+const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPEN-${code}-${fabKey.replace(/"/g, '')}-${sizeKey}-${unit}`);   // the id carries the fabric without its inch mark
 
 (async () => {
   console.log('== reading the sheet ==');
@@ -110,7 +110,7 @@ const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPE
   { const w = makeWorld(true), res = w.PL.plOpeningFromGrid(SHEET(), { date: '2026-12-03', printers: PRINTERS });
     const first = await w.PL.plImportSave(res);
     ok('first save: 8 receipts and 3 Averages written', first.added === 8 && first.sizesAdded === 3, JSON.stringify(first));
-    ok('stored under each printer, with who and when', Object.keys(w.get('pt_printerLedger/byPrinter/P1/moves')).length === 4 && w.get('pt_printerLedger/sizes/60×90').metresPerPc === 2.36 && w.get('pt_printerLedger/byPrinter/P1/moves').hasOwnProperty('OPEN-P1-SHEETING 62"-60×90-pcs'));
+    ok('stored under each printer, with who and when', Object.keys(w.get('pt_printerLedger/byPrinter/P1/moves')).length === 4 && w.get('pt_printerLedger/sizes/60×90').metresPerPc === 2.36 && w.get('pt_printerLedger/byPrinter/P1/moves').hasOwnProperty('OPEN-P1-SHEETING 62-60×90-pcs'));
     const second = await w.PL.plImportSave(w.PL.plOpeningFromGrid(SHEET(), { date: '2026-12-03', printers: PRINTERS }));
     ok('the same sheet again adds nothing: 0 receipts, 0 Averages', second.added === 0 && second.sizesAdded === 0, JSON.stringify(second));
     ok('nothing doubled: still 4 + 4 receipts', Object.keys(w.get('pt_printerLedger/byPrinter/P1/moves')).length === 4 && Object.keys(w.get('pt_printerLedger/byPrinter/P2/moves')).length === 4);
@@ -132,6 +132,36 @@ const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPE
   { const w = makeWorld(true); w.GD.master = n => (/^(Sheeting|Voil)/.test(n) ? { rfd: n } : null);   // Master lists no Runner
     const d = await w.PL.plImportDryRun(SHEET());
     ok('a fabric Master does not list loads as the sheet writes it, and the dry run names it', d.problems.length === 0 && d.moves.length === 8 && d.unlisted.join() === 'Runner' && d.moves.some(m => m.fabric === 'Runner'), d.problems.join('|') + d.unlisted); }
+
+  console.log('\n== reload after Master changed a spelling (4 Dec review) ==');
+  { const w = makeWorld(true);
+    const first = await w.PL.plImportDryRun(SHEET());
+    await w.PL.plImportSave(first);
+    const before = Object.keys(w.get('pt_printerLedger/byPrinter/P1/moves')).length + Object.keys(w.get('pt_printerLedger/byPrinter/P2/moves')).length;
+    w.GD.master = n => (/^(Sheeting|Voil|Runner)/.test(n) && !/"$/.test(n) ? { rfd: n } : null);   // Master now leaves the inch mark off: Sheeting 62 instead of Sheeting 62"
+    const again = await w.PL.plImportDryRun(SHEET());
+    ok('the ledger is read: every line is "already loaded", none is new, whatever Master calls the fabric now', again.already === 8 && again.fresh.length === 0 && again.different.length === 0 && !again.problems.length, JSON.stringify([again.already, again.fresh.length, again.problems]));
+    await w.PL.plImportSave(again);
+    ok('saving it again adds nothing: the stock is not doubled', Object.keys(w.get('pt_printerLedger/byPrinter/P1/moves')).length + Object.keys(w.get('pt_printerLedger/byPrinter/P2/moves')).length === before); }
+  { const w = makeWorld(true);
+    await w.PL.plImportSave(await w.PL.plImportDryRun(SHEET()));
+    const g = SHEET(); g[2][5] = 210;   // the sheet now says 210, not 200, for Alpha's Sheeting 62" 60*90
+    const d = await w.PL.plImportDryRun(g);
+    ok('a line held with ANOTHER quantity is listed, in words, and is not overwritten', d.different.length === 1 && /Alpha, Sheeting 62" 60×90: the ledger holds 200 pcs, the sheet says 210/.test(d.different[0]) && d.already === 7 && d.fresh.length === 0, JSON.stringify([d.different, d.already]));
+    await w.PL.plImportSave(d);
+    ok('…and the ledger still holds 200', w.get('pt_printerLedger/byPrinter/P1/moves/OPEN-P1-SHEETING 62-60×90-pcs').qty === 200); }
+  { const w = makeWorld(true), real = w.ctx.ptGet;
+    w.ctx.ptGet = async p => { if (/printerLedger\/byPrinter/.test(p)) throw new Error('permission denied'); return real(p); };
+    const d = await w.PL.plImportDryRun(SHEET());
+    ok('the ledger cannot be read: a problem line (never taken for an empty ledger), so nothing can be saved', d.problems.some(x => /could not be read, so what is already loaded cannot be checked/.test(x)) && await throwsLike(() => w.PL.plImportSave(d), /problem/)); }
+
+  console.log('\n== a list saved only in part says how far it got (4 Dec review) ==');
+  { const w = makeWorld(true), res = w.PL.plOpeningFromGrid(SHEET(), { date: '2026-12-03', printers: PRINTERS });
+    const cas = w.ctx.ptCas;
+    w.ctx.ptCas = async (p, expect, next) => { if (/byPrinter\/P2/.test(p)) throw new Error('network down'); return cas(p, expect, next); };
+    let err = null; try { await w.PL.plImportSave(res); } catch (e) { err = e; }
+    ok('Alpha saved, Beta did not: "1 of 2 printers saved", and it says to press Save again', err && /^1 of 2 printers saved before it stopped \(P2: network down\)\. Press Save again/.test(err.message) && err.partial === true, err && err.message);
+    ok('…Alpha\'s lines really are in the ledger, and nothing of Beta\'s', Object.keys(w.get('pt_printerLedger/byPrinter/P1/moves')).length === 4 && !w.get('pt_printerLedger/byPrinter/P2')); }
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

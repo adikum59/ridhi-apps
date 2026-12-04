@@ -142,7 +142,8 @@ async function flowUnplan(s) {
 
 /* ---- challans ---- */
 const flowChHasRecv = c => Object.keys(c.receipts || {}).length > 0;
-/** A held challan whose copy at the printer is marked received: the printer has already used the fabric it was told to use. */
+/** A quick hint, from the printers' copies the page read earlier (an unread list answers "not used"): the cancel window is not even opened
+ *  for a held challan whose copy shows received. The real check is plCopyMark, on a fresh read, when Cancel is pressed. */
 const flowChHeldUsed = c => !flowChFromShelf(c) && !!(((FLOW.cloth || {})[(c.vendor || {}).code] || {})[c.no] || {}).received;
 
 /** The most pieces a challan line can say: what it holds now and what its order line still owes besides. */
@@ -227,8 +228,12 @@ function flowChallanCancelOpen(no) {
       const g = await flowGuard('ch_' + no); if (g) return g;
       const val = { at: new Date().toISOString(), by: ME.email || '', why };
       const patch = { [`pt_flowChallans/${no}/cancelled`]: val };
-      /* a held challan's copy at the printer is cancelled too: that is what sets its fabric free again in the Printer ledger (plReleased) */
-      if (!flowChFromShelf(c) && c.vendor && c.vendor.code) patch[`pt_vendorChallans/${c.vendor.code}/${no}/cancelled`] = val;
+      /* a held challan's copy at the printer is cancelled FIRST, on a fresh read in one check-and-write (plCopyMark): if the printer pressed
+       * Received meanwhile it refuses, and the challan stays. That cancelled copy is what sets the fabric free again in the Printer ledger (plReleased) */
+      if (!flowChFromShelf(c) && c.vendor && c.vendor.code) {
+        try { const refused = await plCopyMark(c.vendor.code, no, 'cancelled', val); if (refused) return refused; }
+        catch (e) { return `Could not check the printer's copy of ${no}, so nothing was cancelled: ${e.message || e}`; }
+      }
       (c.lines || []).filter(l => !l.ruffleOnly).forEach(l => { const fr = FLOW.dem && FLOW.dem[l.key] && FLOW.dem[l.key].fabricReady;
         if (fr && fr.challan === no) patch[`pt_flowDemand/${l.key}/fabricReady`] = null; });
       try { await ptPatch(patch); } catch (e) { return 'Could not save: ' + (e.message || e); }

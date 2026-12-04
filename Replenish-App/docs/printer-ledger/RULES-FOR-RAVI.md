@@ -20,10 +20,17 @@ has gone or was cancelled) and by Send to printers (to see what is already set a
 So people who hold only `fldem` (Send to printers), or only a ledger right, need it too;
 without it their read fails and no held challan can be made.
 
-Writing stays on `$other` (staff yes, printer logins no), which is what we want:
-a printer can only press Received on its own challan copy under
-`pt_vendorChallans/<code>`, and the ledger reads that copy to count the held
-fabric as used up.
+Writing stays on `$other` (staff yes, printer logins no): a printer can only press
+Received on its own challan copy under `pt_vendorChallans/<code>`, and the ledger
+reads that copy to count the held fabric as used up.
+
+**What this does NOT lock (be clear about it):** because writes stay on `$other`, the
+rules do **not** enforce `pledadd` (add an entry) or `pledfix` (return, adjust, void).
+Any staff sign-in could write `pt_printerLedger` straight to the database. Those two
+rights are kept by the Printer Ledger page alone (buttons hidden, each action refuses
+in words). That stops a stale page and an honest user, not a determined one. If it
+must be locked, `pt_printerLedger` needs its own write rule naming `pledadd` / `pledfix`
+(Pricing-App, Ravi's decision); nothing there has been edited.
 
 ## New ERP rights (ERP side only, added the way `gdcut` was)
 

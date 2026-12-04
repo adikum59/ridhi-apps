@@ -160,8 +160,8 @@ const stamp = m => Object.assign({ at: 'x', by: 'y' }, m);
     ok('…or voided', await save(w2, [], [{ id: w2.PL.plAllocId('RFD-6', 'L1'), why: 'challan not made' }]) === 0 && !!w2.get('pt_printerLedger/byPrinter/P1/moves/' + w2.PL.plAllocId('RFD-6', 'L1')).void); }
   { const { PL } = makeWorld(), R = stamp(receipt(PL, 100)), A = stamp(alloc(PL, 30, 'RFD-7'));
     const both = { 'RFD-7': { kind: 'held', no: 'RFD-7', received: { at: 'x' }, cancelled: { at: 'y', why: 'wrong' } } };
-    ok('a copy both received and cancelled never used the fabric: not dispatched, released; on hand 100, available 100',
-      PL.plDispatched([A], both).length === 0 && PL.plReleased([A], [], both).length === 1 && PL.plOnHand([R, A], BUCKET, both) === 100 && PL.plAvailable([R, A], BUCKET, both) === 100);
+    ok('a copy both received and cancelled is a conflict: neither gone nor freed -- still set aside (on hand 100, available 70), never quietly released (4 Dec review)',
+      PL.plDispatched([A], both).length === 0 && PL.plReleased([A], [], both).length === 0 && PL.plOnHand([R, A], BUCKET, both) === 100 && PL.plAvailable([R, A], BUCKET, both) === 70);
     ok('a copy only received is still dispatched (the cloth has gone)', PL.plDispatched([A], { 'RFD-7': { kind: 'held', received: { at: 'x' } } }).length === 1); }
 
   console.log('== the page switches: one rule for every screen ==');

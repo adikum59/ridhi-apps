@@ -123,7 +123,8 @@ async function pclReceive(no) {
   if (c.received) return '';
   if (!pclMayReceive()) return 'Only the printer marks cloth received.';
   const rec = { at: new Date().toISOString(), by: ME.email || '' };
-  try { await ptPut(`pt_vendorChallans/${code}/${no}/received`, rec); }
+  /* check and write in one step on a fresh read: if the store cancelled the challan a moment ago, the cancel wins (plCopyMark) */
+  try { const refused = await plCopyMark(code, no, 'received', rec); if (refused) return refused; }
   catch (e) { return `Challan ${no} was not marked received: ${e.message || e}. Try again.`; }
   PCL.rows = PCL.rows.map(x => (x.no === no ? Object.assign({}, x, { received: rec }) : x));
   if (typeof FLOW !== 'undefined' && FLOW && FLOW.cloth && FLOW.cloth[code] && FLOW.cloth[code][no]) FLOW.cloth[code][no] = Object.assign({}, FLOW.cloth[code][no], { received: rec });

@@ -134,6 +134,31 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('metres with no Average stay metres: nothing is guessed, the tick stays off', JSON.stringify(w3.run('plcCovers(FLOW_SH)')) === '{}' && /disabled/.test(w3.run('flowShRowHtml(FLOW_SH, FLOW_SH.lines[0], [])')));
   }
 
+  console.log('\n== running cloth (Duck, Wuffle, Voil): metres turn into pieces by the line\'s own cloth per piece ==');
+  {
+    /* a running line: printed on rolls (not on its SKU), counted in metres, 0.5 m a piece, and no size Average anywhere */
+    const run = (key, pcs) => line(key, pcs, { perPc: 0.5, metres: pcs * 0.5, print: { kind: 'roll', code: key, label: 'x' },
+      x: { r: { orderNo: 'AMZ-1', sku: key, size: '', qty: pcs }, s: { key, plan: { fabric: { name: FAB }, printer: { code: 'P1' } }, fabSent: 0, fabUnit: 'm' } } });
+    const w = makeWorld(); await printerHolds(w, 500, 'm', ''); w.ctx.flowShLines = () => [run('A', 400)];
+    await loadBooks(w); openWindow(w, [run('A', 400)]);
+    ok('the line is running cloth, and the size has no Average', w.run('flowShKind(FLOW_SH.lines[0])') === 'run' && w.run('plAverageOf(FLOW_SH_BOOKS.P1.sizes, "")') === 0);
+    ok('the tick is open although only "500 m" is held (not "holds none")', !/data-pluse="A"[^>]* disabled/.test(w.run('flowShRowHtml(FLOW_SH, FLOW_SH.lines[0], [])')));
+    const c = w.run('plcCovers(FLOW_SH)').A;
+    ok('400 pieces at 0.5 m need 200 m: all from the printer, 200 m set aside, none from the shelf', c && c.printer === 400 && c.shelf === 0 && c.metres === 200, JSON.stringify(c));
+    const er = await w.ctx.flowShCommit();
+    const al = moves(w).filter(m => m.type === 'allocate'), held = w.challans[0];
+    ok('Yes: one held challan, and the metres set aside equal the challan\'s metres (200 m)', er === '' && w.challans.length === 1 && held.fromPrinterStock && al.length === 1 && al[0].unit === 'm' && al[0].qty === 200 && held.lines[0].metres === 200, er + JSON.stringify([al.map(m => m.qty), held && held.lines.map(l => l.metres)]));
+    ok('300 m are still free', w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, '', 0.5).metres === 300);
+    const part = makeWorld(); await printerHolds(part, 50, 'm', ''); part.ctx.flowShLines = () => [run('A', 400)];
+    await loadBooks(part); openWindow(part, [run('A', 400)]);
+    const p = part.run('plcCovers(FLOW_SH)').A;
+    ok('the printer holds only 50 m: 100 pieces from the printer, 300 from the shelf', p && p.printer === 100 && p.metres === 50 && p.shelf === 300, JSON.stringify(p));
+    ok('the shelf metres are for the 300 pieces only (150 m)', part.run('plcShelfMetres(plcCovers(FLOW_SH), FLOW_SH.lines[0])') === 150);
+    const cut = makeWorld(); await printerHolds(cut, 500, 'm', ''); cut.ctx.flowShLines = () => [run('A', 400)];
+    await loadBooks(cut); openWindow(cut, [run('A', 400)]);
+    ok('a cut-piece line of the same fabric still needs its size Average for metres (the cut rule is untouched)', JSON.stringify(cut.run('plcCovers(Object.assign({}, FLOW_SH, { lines: [Object.assign({}, FLOW_SH.lines[0], { print: { kind: "sku" } })] }))')) === '{}');
+  }
+
   console.log('\n== Yes: set aside first, then the held challan ==');
   {
     const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];
@@ -210,7 +235,64 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     const w3 = makeWorld(); await printerHolds(w3, 8); w3.ctx.flowShLines = () => [line('A', 10)];
     await loadBooks(w3); openWindow(w3, [line('A', 10)]); w3.failChallan = 'down';
     const e3 = await w3.ctx.flowCpCardSave(w3.run('FLOW_SH'));
-    ok('the held challan fails: released, and the cutting list still covers only the shelf part (2 pcs)', JSON.stringify(w3.holds) === '[["A:2"]]' && (await free(w3)).total === 8, JSON.stringify(w3.holds));
+    ok('the held challan fails: released, and the shelf part waits too (nothing goes on the cutting list, so the line is not left half cut)', JSON.stringify(w3.holds) === '[]' && (await free(w3)).total === 8 && /held challan was not made/.test(e3), JSON.stringify(w3.holds) + e3);
+    /* two printers: one fails, the other still goes */
+    const w4 = makeWorld(); await printerHolds(w4, 8); await w4.ctx.plSave('P2', () => ({ add: [w4.ctx.plMove('receipt', { id: 'R2', vendor: { code: 'P2', name: 'Sanganer Prints' }, fabric: FAB, sizeKey: SIZE, unit: 'pcs', qty: 8, date: '2026-12-02' })] }));
+    const two = [line('A', 10), line('B', 10, { printer: 'P2', printerName: 'Sanganer Prints', x: { r: { orderNo: 'AMZ-1', sku: 'B', size: SIZE, qty: 10 }, s: { key: 'B', plan: { fabric: { name: FAB }, printer: { code: 'P2' } }, fabSent: 0, fabUnit: 'pcs' } } })];
+    w4.ctx.flowShLines = () => two; await w4.run('plcLoadBooks(' + JSON.stringify(FAB) + ')'); openWindow(w4, two);
+    const origWrite = w4.ctx.flowChallanWrite; w4.ctx.flowChallanWrite = async (ch, v, how) => (v.code === 'P1' ? 'P1 down' : origWrite(ch, v, how));
+    const e4 = await w4.ctx.flowCpCardSave(w4.run('FLOW_SH'));
+    ok("P1's held challan fails, P2's is made: only P2's shelf part (2 pcs of B) goes on the cutting list, P1's waits", JSON.stringify(w4.holds) === '[["B:2"]]' && w4.challans.length === 1, JSON.stringify(w4.holds) + w4.challans.length + e4);
+  }
+
+  console.log('\n== the words, the count, the printing, and a set-aside whose answer was lost (4 Dec review) ==');
+  {
+    /* a running line (printed on rolls, in metres) carrying a size: the bar draws its printer chips and challan count only for those */
+    const rl = (key, pcs) => line(key, pcs, { print: { kind: 'roll', code: key, label: 'x' }, x: { r: { orderNo: 'AMZ-1', sku: key, size: SIZE, qty: pcs }, s: { key, plan: { fabric: { name: FAB }, printer: { code: 'P1' } }, fabSent: 0, fabUnit: 'm' } } });
+    const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [rl('A', 10)];
+    await loadBooks(w); openWindow(w, [rl('A', 10)]);
+    w.run('FLOW_SH.covers = plcCovers(FLOW_SH)');
+    const bar = w.run('flowShSumHtml(FLOW_SH)');
+    ok('one printer, one line split in two: the bar says 2 challans, not "one per printer"', /2 challans/.test(bar) && !/one per printer/.test(bar) && !/One challan/.test(bar), bar);
+    const w1 = makeWorld(); await printerHolds(w1, 10); w1.ctx.flowShLines = () => [rl('A', 10)]; await loadBooks(w1); openWindow(w1, [rl('A', 10)]); w1.run('FLOW_SH.covers = plcCovers(FLOW_SH)');
+    ok('…all covered by the printer: One challan', /One challan/.test(w1.run('flowShSumHtml(FLOW_SH)')));
+    const w0 = makeWorld(); w0.ctx.flowShLines = () => [rl('A', 10)]; await loadBooks(w0); openWindow(w0, [rl('A', 10)], { use: [] }); w0.run('FLOW_SH.covers = plcCovers(FLOW_SH)');
+    ok('…nothing from a printer: One challan, as before the ledger', /One challan/.test(w0.run('flowShSumHtml(FLOW_SH)')));
+    w.ctx.__none = { A: { printer: 0, shelf: 5, need: 5, pcs: 0, viaMetres: 0, metres: 0 } }; w.ctx.__go = w.run('flowShGoing(FLOW_SH)');
+    ok('a line the printer covers none of is not counted in "0 pcs use fabric the printers hold" (bar and review)', w.run('plcSumHtml(Object.assign({}, FLOW_SH, { covers: __none }), __go)') === '' && w.run('plcReviewNote(__none)') === '');
+  }
+  {
+    const quiet = makeWorld(); quiet.ctx.ptGet = async () => { throw new Error('permission denied'); };
+    quiet.ctx.flowShLines = () => [line('A', 10)]; await loadBooks(quiet); openWindow(quiet, [line('A', 10)]);
+    const why = quiet.run('plcUseWhy(FLOW_SH, FLOW_SH.lines[0])');
+    ok("the printer's stock could not be read: the tick says so, not \"holds none\"", /could not be read/.test(why) && !/holds none/.test(why), why);
+    const w = makeWorld(); w.ctx.flowShLines = () => [line('A', 10)]; await loadBooks(w); openWindow(w, [line('A', 10)]);
+    ok('…read fine and empty: it still says the printer holds none', /holds none/.test(w.run('plcUseWhy(FLOW_SH, FLOW_SH.lines[0])')));
+  }
+  {
+    const w = makeWorld(); await printerHolds(w, 10); w.ctx.flowShLines = () => [line('A', 10)];
+    const printed = []; w.ctx.flowChallanPrint = no => { printed.push(no); return ''; };
+    await loadBooks(w); openWindow(w, [line('A', 10)]);
+    ok('Cut pieces tab: the held challan is printed, as on the Send window', await w.ctx.flowCpCardSave(w.run('FLOW_SH')) === '' && printed.length === 1 && printed[0] === w.challans[0].no, printed.join());
+  }
+  {
+    /* the answer to the set-aside save is lost although it landed: the challan goes on (stable ids), and nothing says "no fabric was set aside" */
+    const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];
+    await loadBooks(w); openWindow(w, [line('A', 10)]);
+    const real = w.ctx.plSave; let first = true;
+    w.ctx.plSave = async (code, build) => { const r = await real(code, build); if (first) { first = false; throw new Error('connection dropped'); } return r; };
+    const er = await w.ctx.flowShCommit();
+    ok('the set-aside landed but its answer was lost: the held challan is still made, under the number the set-aside carries', er === '' && w.challans.some(c => c.fromPrinterStock) && moves(w).filter(m => m.type === 'allocate').length === 1, er);
+    const w2 = makeWorld(); await printerHolds(w2, 8); w2.ctx.flowShLines = () => [line('A', 10)];
+    await loadBooks(w2); openWindow(w2, [line('A', 10)]);
+    w2.ctx.plSave = async () => { throw new Error('connection dropped'); };
+    const e2 = await w2.ctx.flowShCommit();
+    ok('it did not land and the ledger reads fine: "no fabric was set aside", nothing made', /no fabric was set aside, nothing was made — connection dropped/.test(e2) && w2.challans.length === 0, e2);
+    const w3 = makeWorld(); await printerHolds(w3, 8); w3.ctx.flowShLines = () => [line('A', 10)];
+    await loadBooks(w3); openWindow(w3, [line('A', 10)]);
+    w3.ctx.plSave = async () => { throw new Error('connection dropped'); }; w3.ctx.plLoad = async () => ({ moves: [], copies: {}, sizes: {}, failed: true });
+    const e3 = await w3.ctx.flowShCommit();
+    ok('it cannot even be read again: it says it could not tell, and to look at the Printer Ledger — never "no fabric was set aside"', /could not tell whether the fabric was set aside/.test(e3) && !/no fabric was set aside/.test(e3) && w3.challans.length === 0, e3);
   }
 
   console.log('\n== the switch OFF: the window is as before ==');
@@ -283,7 +365,7 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     const ctx = { console, esc, nf: n => String(+n || 0), VP: { code: 'P1' }, ME: { admin: true }, NAV_IS_VENDOR: true, toast() {}, renderVp() {}, ptList: o => Object.values(o || {}),
       flowKey: (o, s) => (String(o).toUpperCase() + '__' + String(s).toUpperCase()).replace(/[.#$\[\]\/]/g, '_'), ptGet: async () => ({}), ptPut: async () => {}, document: undefined };
     vm.createContext(ctx);
-    let puts = 0; ctx.ptPut = async () => { puts++; };
+    let puts = 0; ctx.plCopyMark = async () => { puts++; return ''; };   // the real check-and-write is tested in printer-copy-race-test.js
     vm.runInContext(src + '\n;globalThis.__P = { pclCopies, pclLineHtml, pclReceive, pclRow, pclShown, pclSentTxt, PCL };', ctx);
     const held = { kind: 'held', no: 'RFD-202612-009', date: '2026-12-03', vendor: P1, lines: [{ orderNo: 'AMZ-1', sku: 'A', fabric: FAB, sizeKey: SIZE, pcs: 8, metres: 2 }] };
     const shelf = { kind: 'cloth', no: 'RFD-202612-010', date: '2026-12-03', vendor: P1, lines: [{ orderNo: 'AMZ-1', sku: 'A', fabric: FAB, pcs: 2, metres: 0.5, unit: 'pcs' }] };

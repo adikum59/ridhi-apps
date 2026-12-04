@@ -112,7 +112,8 @@ const row = (G, fabric) => G.invAll().filter(r => r.fabric === fabric)[0];
   ok('a piece wider than the cloth is a problem', checked.problems.some(p => /Row 4 .*62" wide, a 70" piece is wider than the cloth/.test(p)));
   ok('90*60 on 62" cloth is read as 60 wide, 90 long', checked.rows.some(r => r.rowNo === 5 && r.w === 60 && r.l === 90));
   ok('the same fabric and size twice is a problem (rows 5 and 6 are both 60x90 on 62")', checked.problems.some(p => /Row 6 .*appears twice/.test(p)) && checked.problems.some(p => /Row 7 .*appears twice/.test(p)));
-  ok('ids are stable and path-safe: OPEN-CUT-SHEETING-62IN-60x90', O.ocsId({ fabric: F62, w: 60, l: 90 }) === 'OPEN-CUT-SHEETING-62IN-60X90', O.ocsId({ fabric: F62, w: 60, l: 90 }));
+  ok('ids are stable and path-safe, and the inch mark of the Master spelling is not in them: OPEN-CUT-SHEETING-62-60X90', O.ocsId({ fabric: F62, w: 60, l: 90 }) === 'OPEN-CUT-SHEETING-62-60X90', O.ocsId({ fabric: F62, w: 60, l: 90 }));
+  ok('Sheeting 58 and Sheeting 58" (Master adds the inch mark later) are one id, so a reload cannot load the stock twice', O.ocsId({ fabric: 'Sheeting 58', w: 55, l: 90 }) === O.ocsId({ fabric: 'Sheeting 58"', w: 55, l: 90 }) && O.ocsId({ fabric: 'sheeting  58', w: 55, l: 90 }) === O.ocsId({ fabric: 'Sheeting 58', w: 55, l: 90 }));
 
   console.log('== the dry run writes nothing ==');
   const dry = await O.ocsDryRun(SHEET());
@@ -159,6 +160,15 @@ const row = (G, fabric) => G.invAll().filter(r => r.fabric === fabric)[0];
   console.log('== loading the same sheet again adds nothing ==');
   const again = await G.OCS.ocsDryRun(SHEET());
   ok('the dry run says all 3 are already loaded: 0 new', again.counts.fresh === 0 && again.counts.rows === 3, JSON.stringify(again.counts));
+  {
+    /* the 14 lines loaded on 3 Dec carry the old id (…-62IN-…): the new id must still find them */
+    const fab = get('pt_gdTest/fab'), old = {};
+    Object.keys(fab).forEach(k => { const id = /^OPEN-CUT-/.test(k) ? k.replace(/-(\d+)-/, '-$1IN-') : k; old[id] = Object.assign({}, fab[k], { id }); });
+    put('pt_gdTest/fab', old);
+    const g = world(true); await g.GD.ensure();
+    const legacy = await g.OCS.ocsDryRun(SHEET());
+    ok('lines already loaded under the old inch-mark id are still found: 0 new, nothing loaded twice', Object.keys(old).some(k => /62IN/.test(k)) && legacy.counts.fresh === 0 && legacy.counts.rows === 3, JSON.stringify(legacy.counts) + Object.keys(old).join());
+  }
   ok('pressing Save on it adds 0 and writes nothing', (await G.OCS.ocsSave(again)).added === 0 && casWrites === 3 && Object.values(get('pt_gdTest/fab')).filter(r => r.txnType === 'OPENING_CUT').length === 3);
   ok('a second screen holding an old copy of the dry run adds nothing either (ids already there)', (await G.OCS.ocsSave(dry)).added === 0 && casWrites === 3 && G.getDB().fab.filter(r => r.txnType === 'OPENING_CUT').length === 3);
   ok('the rows come back from the database for another PC (a fresh read finds the 3)', await (async () => { const g = world(true); g.ctx.ME = { name: 'Ravi', email: 'r@t', admin: true }; await g.GD.ensure(); return g.GD.openingCutHeld().length === 3; })());

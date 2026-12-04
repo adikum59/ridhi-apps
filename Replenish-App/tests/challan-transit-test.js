@@ -77,6 +77,8 @@ async function portal() {
       ptList: o => Object.keys(o || {}).map(k => Object.assign({ id: k }, o[k])),
       ptGet: async p => (p === 'pt_vendorChallans/P1' ? JSON.parse(JSON.stringify(branch)) : null),
       ptPut: async (p, v) => { writes.push([p, v]); }, renderVp: () => drawn.push(1), toast() {}, document: undefined };
+    /* the real check-and-write (plCopyMark) is tested in printer-copy-race-test.js; here it only writes the mark where it belongs */
+    ctx.plCopyMark = async (code, no, what, stamp) => { await ctx.ptPut(`pt_vendorChallans/${code}/${no}/${what}`, stamp); return ''; };
     vm.createContext(ctx);
     vm.runInContext(src + '\n;globalThis.__P = { pclSection, pclShown, pclReceive, pclLoad, pclMayReceive, pclLineHtml, pclForLine, PCL, listOn: v => { PCL_LIST_SHOWN = v; } };', ctx);
     ctx.__P.listOn(true);   // the checks of the old list (off on the page since 24 Nov) see it

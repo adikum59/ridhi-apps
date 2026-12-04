@@ -41,6 +41,8 @@ function load(opts) {
     bdMaterialsFor: (sku, pcs) => { const m = (opts.mdb || {})[sku]; return m && m.chainLength ? [{ kind: 'zip', what: m.chainLength + '" zip', qty: pcs, unit: 'pcs' }] : []; },
     ptPatch: async p => { if (opts.writeFails) throw new Error('denied'); writes.push(p); },
     ptGet: async node => (opts.db || {})[node] || null,
+    /* the printer's copy marked in one check-and-write on a fresh read (tested in printer-copy-race-test.js): here it records the call and may refuse (opts.markRefuses) or fail (opts.markThrows) */
+    __opts: opts, plCopyMark: async (...a) => { (ctx.__marks = ctx.__marks || []).push(a); if (opts.markThrows) throw new Error('network down'); return opts.markRefuses || ''; },
     ptOpenDialog: cfg => { ctx.__dlg = cfg; }, ptFillSelect: (id, pairs) => { (ctx.__fills = ctx.__fills || {})[id] = pairs; }, ptImgOf: () => '', ptImgSrc: u => u, showTab: () => {},
     ptLoadGates: async () => {},
     showTab: t => { (ctx.__tabs = ctx.__tabs || []).push(t); if (ctx.__onShowTab) ctx.__onShowTab(t); }, ensureCutForm: async () => {}, cutSkuTyped: () => {}, renderCutForm: () => {}, renderCutFab: () => {},
@@ -1556,8 +1558,19 @@ const K = 'AMZ-1__S1';
     ok('a held challan cannot be edited: it says cancel and make it again, and no window opens', /cannot be edited — cancel it and make it again/.test((A.els.flMsg || {}).textContent) && !A.ctx.__dlg);
     A.flowChallanCancelOpen('RFD-202610-001'); A.els.flccWhy = { value: 'wrong printer' };
     er = await A.ctx.__dlg.onSave();
-    ok('cancelling a held challan also writes cancelled on the copy at the printer (that is what frees the fabric in the Printer ledger)',
-      !er && (A.writes[0]['pt_vendorChallans/P1/RFD-202610-001/cancelled'] || {}).why === 'wrong printer' && A.writes[0]['pt_flowChallans/RFD-202610-001/cancelled'].why === 'wrong printer', JSON.stringify(Object.keys(A.writes[0] || {})));
+    const marks = A.ctx.__marks || [];
+    ok('cancelling a held challan marks the copy at the printer cancelled (that is what frees the fabric in the Printer ledger), in one check-and-write, and cancels the challan',
+      !er && marks.length === 1 && marks[0][0] === 'P1' && marks[0][1] === 'RFD-202610-001' && marks[0][2] === 'cancelled' && marks[0][3].why === 'wrong printer'
+      && A.writes[0]['pt_flowChallans/RFD-202610-001/cancelled'].why === 'wrong printer' && !Object.keys(A.writes[0]).some(k => k.startsWith('pt_vendorChallans/')), JSON.stringify([marks, Object.keys(A.writes[0] || {})]));
+    /* the printer pressed Received a moment ago (the page's cached list does not know): the fresh check refuses, and the challan stays */
+    A = mkHeld(); A.ctx.__opts.markRefuses = 'RFD-202610-001 cannot be cancelled: the printer has already used the fabric it tells it to use.';
+    A.flowChallanCancelOpen('RFD-202610-001'); A.els.flccWhy = { value: 'wrong printer' };
+    er = await A.ctx.__dlg.onSave();
+    ok('…if the printer has just pressed Received, the cancel is refused in words and nothing is written: the challan stays', /already used the fabric/.test(er) && !A.writes.length && !A.FLOW().ch['RFD-202610-001'].cancelled, er);
+    A = mkHeld(); A.ctx.__opts.markThrows = true;
+    A.flowChallanCancelOpen('RFD-202610-001'); A.els.flccWhy = { value: 'wrong printer' };
+    er = await A.ctx.__dlg.onSave();
+    ok('…if the copy at the printer cannot be read, nothing is cancelled on a guess, and it says so', /Could not check the printer's copy of RFD-202610-001, so nothing was cancelled/.test(er) && !A.writes.length && !A.FLOW().ch['RFD-202610-001'].cancelled, er);
     A = mkHeld({ P1: { 'RFD-202610-001': { kind: 'held', no: 'RFD-202610-001', received: { at: '2026-10-12T10:00:00Z', by: 'p1@x' } } } });
     A.flowChallanCancelOpen('RFD-202610-001');
     ok('a held challan whose fabric the printer has already used cannot be cancelled, and it says why', /already used the fabric/.test((A.els.flMsg || {}).textContent) && !A.ctx.__dlg && !A.writes.length);

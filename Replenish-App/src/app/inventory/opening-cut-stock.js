@@ -26,8 +26,11 @@ const OCS = { saving: false };
 
 /** A key safe inside a database path: capitals and digits, the inch mark as IN, anything else a dash. */
 const ocsKey = text => plCell(text).toUpperCase().replace(/"/g, 'IN').replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '');
-/** The id one line is saved under: the same fabric and size always give the same id. */
-const ocsId = line => `OPEN-CUT-${ocsKey(line.fabric)}-${ocsKey(`${line.w}x${line.l}`.replace(/\./g, 'p'))}`;
+/** The id one line is saved under: the same fabric and size always give the same id, however Master spells the fabric (Sheeting 58 and
+ *  Sheeting 58" are one cloth, plFabSame): a reload after Master adds the inch mark must not load the stock twice (4 Dec review). */
+const ocsId = line => `OPEN-CUT-${ocsKey(plFabSame(line.fabric))}-${ocsKey(`${line.w}x${line.l}`.replace(/\./g, 'p'))}`;
+/** An id as it is compared with the desk's: lines loaded on 3 Dec carry the inch mark of the Master spelling (…-62IN-…); it is dropped. */
+const ocsIdBase = id => String(id).replace(/(\d)IN(?=-)/g, '$1');
 
 /**
  * The cut stock on the sheet. grid = the sheet's rows as arrays of cells.
@@ -98,7 +101,8 @@ async function ocsDryRun(grid) {
   const sheet = ocsRowsFromGrid(grid), held = await ocsHeldIds();
   const checked = held === null ? { rows: [], problems: ['The fabric Master data could not be loaded, so the fabrics cannot be checked. Open the Greige Desk once, then try again.'] }
     : ocsCheckLines(sheet.rows, { rfdName: name => plMasterFabric(name) || ocsWidthName(name), widthOf: name => GD.rfdWidth(name) || ocsWidthIn(name) });
-  const fresh = checked.rows.filter(r => !(held || []).includes(r.id));
+  const heldBase = new Set((held || []).map(ocsIdBase));
+  const fresh = checked.rows.filter(r => !heldBase.has(ocsIdBase(r.id)));
   return { rows: checked.rows, fresh, rounds: sheet.rounds, skipped: sheet.skipped, problems: sheet.problems.concat(checked.problems),
     counts: { rows: checked.rows.length, pcs: ocsPcs(checked.rows), fresh: fresh.length, freshPcs: ocsPcs(fresh), rounds: sheet.rounds.length, roundPcs: ocsPcs(sheet.rounds) } };
 }

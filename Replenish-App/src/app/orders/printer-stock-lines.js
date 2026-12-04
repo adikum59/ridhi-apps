@@ -48,12 +48,13 @@ function pslSlot(line) {
 const pslOrderOpen = o => !o.cancelled && !o.chargeback && !o.shippedAt && !o.mcfDone;
 /** A cancelled or charged-back order that never shipped: the stock set aside for it may still stand at a printer. A shipped order shows nothing. */
 const pslOrderCancelled = o => !!(o.cancelled || o.chargeback) && !o.shippedAt && !o.mcfDone;
-/** One empty sentence per item of an open Shopify order (o = a row of the Shopify Orders list), each starting with its SKU;
+/** One empty sentence per item of an open Shopify order (o = a row of the Shopify Orders list), each starting with its SKU and keyed by the
+ *  order's production number (SHP-<no>, shpOrderNo) -- the number its set-asides carry, not the shop's own #1001 (4 Dec review);
  *  for a cancelled order the same items with only the empty red note. */
 function pslOrderSlots(o) {
   const closed = pslOrderCancelled(o);
   if (!pslShows() || !(pslOrderOpen(o) || closed)) return '';
-  return o.items.slice(0, PSL_ITEMS_SHOWN).map(i => pslSlot({ orderNo: o.no, sku: i.sku, size: '', qty: i.qty, prefix: i.sku + ': ', closed })).join('');
+  return o.items.slice(0, PSL_ITEMS_SHOWN).map(i => pslSlot({ orderNo: shpOrderNo(o.no), sku: i.sku, size: '', qty: i.qty, prefix: i.sku + ': ', closed })).join('');
 }
 
 /* ---------- filling them ---------- */

@@ -42,6 +42,7 @@ function world(opt) {
   ctx.GD = { parseSize: sz, sizeKey: x => x.w + '×' + x.l, lineSize, master: () => ({}) };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(APP, 'inventory/printer-ledger-core.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(APP, 'shopify/orders-to-make.js'), 'utf8').split(/\r?\n/).find(l => l.startsWith('const shpOrderNo = ')), ctx);   // the real rule that names a Shopify order's production number
   vm.runInContext(fs.readFileSync(file('B2BPS_FILE', 'orders/b2b-printer-stock.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(file('PSL_FILE', 'orders/printer-stock-lines.js'), 'utf8') + '\n;globalThis.__P = { pslOn, pslSaveFlag, pslShows, pslSlot, pslOrderSlots, pslFill };', ctx);
   return { P: ctx.__P, ctx, db, reads, writes, warns, store };
@@ -49,7 +50,7 @@ function world(opt) {
 const move = (type, f) => Object.assign({ type, date: '2026-12-01', vendor: { code: 'P1', name: 'Ar Textile' }, fabric: 'bagru', fabKey: 'BAGRU', sizeKey: '60×90', unit: 'pcs', reason: '', note: '', ref: { challan: '', lineKey: '', orderNo: '', allocId: '' }, at: '2026-12-01T00:00:00Z', by: 't' }, f);
 function put(w, code, m) { const b = w.db.pt_printerLedger.byPrinter[code] = w.db.pt_printerLedger.byPrinter[code] || { moves: {} }; b.moves[m.id] = m; }
 const receipt = (w, id, qty, extra) => put(w, 'P1', move('receipt', Object.assign({ id, qty }, extra)));
-const setAside = (w, id, qty, challan) => put(w, 'P1', move('allocate', { id, qty, ref: { challan, lineKey: 'SO-1__S1', orderNo: 'SO-1', allocId: '' } }));
+const setAside = (w, id, qty, challan, orderNo) => put(w, 'P1', move('allocate', { id, qty, ref: { challan, lineKey: (orderNo || 'SO-1') + '__S1', orderNo: orderNo || 'SO-1', allocId: '' } }));
 const on = w => { w.store.printerLedgerLines = '1'; };
 
 /* The empty sentences in a drawn html piece, as the page would find them: one fake element per slot, its dataset read from the attributes. */
@@ -131,7 +132,8 @@ const openOrder = items => ({ no: 'SO-1', items });
   const copy = (w, no, extra) => { const all = w.db.pt_vendorChallans.P1 = w.db.pt_vendorChallans.P1 || {}; all[no] = Object.assign({ kind: 'held' }, extra); };
   const NOTE = 'Stock still set aside at Ar Textile (40 pcs, challan C1) — tell store to cancel the challan.';
   /* 100 pcs on the shelf, 40 of them set aside for SO-1 / S1 on challan C1, whose copy at the printer stands */
-  const standing = opt => { const w = world(Object.assign({ admin: true }, opt)); on(w); receipt(w, 'R1', 100); setAside(w, 'AL-C1-SO-1__S1', 40, 'C1'); copy(w, 'C1'); return w; };
+  const standing = (opt, orderNo) => { const w = world(Object.assign({ admin: true }, opt)); on(w); receipt(w, 'R1', 100); setAside(w, 'AL-C1-' + (orderNo || 'SO-1') + '__S1', 40, 'C1', orderNo); copy(w, 'C1'); return w; };
+  const SHOP_NO = 'SHP-1001';   // the production number of Shopify order #1001: what its set-asides carry
   async function drawn(w, l) { const els = slotsIn(w.P.pslSlot(l)); await w.P.pslFill(rootOf(els)); return els.length ? { sentence: els[0].textContent, note: els[0].nextElementSibling.textContent } : null; }
   {
     const w = standing();
@@ -168,18 +170,19 @@ const openOrder = items => ({ no: 'SO-1', items });
   }
   console.log('== Shopify: cancelled and shipped orders ==');
   {
-    const items = [{ sku: 'S1', qty: 40 }, { sku: 'S2', qty: 1 }], order = extra => Object.assign({ no: 'SO-1', items }, extra);
+    const items = [{ sku: 'S1', qty: 40 }, { sku: 'S2', qty: 1 }], order = extra => Object.assign({ no: '#1001', items }, extra);
     const fillAll = async (w, o) => { const els = slotsIn(w.P.pslOrderSlots(o)); await w.P.pslFill(rootOf(els)); return els; };
     for (const k of ['cancelled', 'chargeback']) {
-      const els = await fillAll(standing(), order({ [k]: true }));
+      const els = await fillAll(standing({}, SHOP_NO), order({ [k]: true }));
       ok('a ' + k + ' order with stock still set aside: its item says so (SKU first), and no sentence anywhere',
         els.length === 2 && els[0].nextElementSibling.textContent === 'S1: ' + NOTE && els[1].nextElementSibling.textContent === '' && els.every(e => e.textContent === ''), els.map(e => e.nextElementSibling.textContent).join(' | '));
     }
-    const clean = await fillAll(standing({}), order({ cancelled: true, items: [{ sku: 'S2', qty: 1 }] }));
+    const clean = await fillAll(standing({}, SHOP_NO), order({ cancelled: true, items: [{ sku: 'S2', qty: 1 }] }));
     ok('a cancelled order with nothing set aside: nothing shown (not "Not in printer ledger")', clean.length === 1 && clean[0].textContent === '' && clean[0].nextElementSibling.textContent === '');
-    const w = standing();
+    const w = standing({}, SHOP_NO);
+    ok('the Shopify slot is keyed by the production number SHP-1001, not the shop number #1001', /data-psl-order="SHP-1001"/.test(w.P.pslOrderSlots(order({}))) && !/#1001/.test(w.P.pslOrderSlots(order({}))));
     ok('a shipped order, or one MCF-done, shows nothing even with stock still set aside', ['shippedAt', 'mcfDone', 'cancelled+shipped'].every(k => w.P.pslOrderSlots(k === 'cancelled+shipped' ? order({ cancelled: true, shippedAt: '2026-12-02' }) : order({ [k]: k === 'shippedAt' ? '2026-12-02' : true })) === ''));
-    const open = await fillAll(standing(), order({ items: [{ sku: 'S1', qty: 30 }] }));
+    const open = await fillAll(standing({}, SHOP_NO), order({ items: [{ sku: 'S1', qty: 30 }] }));
     ok('an open order whose item was made smaller (30 of the 40 set aside): sentence and note, each starting with the SKU', open[0].textContent.startsWith('S1: Held at printer') && open[0].nextElementSibling.textContent === 'S1: ' + NOTE);
     const off = world({ admin: true }); off.store.printerLedgerLines = '0';
     ok('switch off: a cancelled order draws nothing', off.P.pslOrderSlots(order({ cancelled: true })) === '');

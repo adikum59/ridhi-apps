@@ -165,6 +165,9 @@ const b2bpsReleaseMoves = (groups, why) => groups.flatMap(g => g.allocs.map(a =>
  *  was released ('' when nothing was), and one sentence per live challan that still holds a quantity the change frees. Throws when the ledger refuses. */
 async function b2bpsRelease(c) {
   const books = await b2bpsLoadBooks();
+  /* a book that could not be read is not "nothing set aside": stop, so b2bpsReleaseQuietly writes the red "tell store" line (4 Dec review) */
+  const unread = books.filter(b => b.book.failed).map(b => b.name);
+  if (unread.length) throw new Error(`the printer ledger of ${unread.join(', ')} could not be read`);
   const fabric = b2bpsFabricOf(c.orderNo, c.sku), why = b2bpsWhy(c);
   let pieces = 0;
   const where = [], waiting = [];
