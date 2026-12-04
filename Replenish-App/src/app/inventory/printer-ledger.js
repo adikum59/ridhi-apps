@@ -5,9 +5,11 @@
  * file; the opening-list reading in printer-ledger-import.js. This file only asks them.
  *
  * Switch and rights
- *   - Switch config/flags.printerLedger, OFF unless it is on. core/auth.js reads it once at sign-in (plgSaveFlag) and it applies from the
- *     NEXT page load; localStorage printerLedger '1' / '0' overrides on one device. OFF = no menu link, nothing drawn in the pane, no
- *     reads. Nothing here runs while the page file loads.
+ *   - Switch config/flags.printerLedger, ON by default (Ravi asked on 3 Dec to have it open for good). The way back is
+ *     config/flags.printerLedger = false, or localStorage printerLedger = '0' on one device ('1' forces it on there). core/auth.js reads
+ *     the flag once at sign-in (plgSaveFlag) and it applies from the NEXT page load; a missing flag means on, and a failed read leaves
+ *     the last known answer alone. OFF = no menu link, nothing drawn in the pane, no reads. Nothing here runs while the page file loads.
+ *     The other three Printer Ledger switches (card, orders, lines) stay OFF by default.
  *   - Three rights, ERP side: pled (see it, Excel), pledadd (add an entry), pledfix (return, correct, void). Admin always holds all
  *     three. Setting cloth aside is done by the Send to printers window, with the rights it already needs; this page has no button for it.
  *   - Hiding a button is not the lock: the Firebase rules are. The buttons are hidden, and each action also refuses in words
@@ -17,11 +19,13 @@
  *   - SAVES (add, return, correct, void, the opening list) fail loudly: the dialog stays open and says in plain words what was refused
  *     and why (the core's sentences name the printer, fabric and size). Nothing is written when a rule refuses; the save button stays
  *     disabled while a save runs, and a second press while it runs is answered "still saving".
+ *   - The SWITCH falls back quietly to its last known answer (on when none was ever kept, or when the browser keeps nothing).
  *   - READS fail quietly: the core's plLoad never throws and answers an empty book marked failed with a console line saying why; a book
  *     marked failed, or a printer list that cannot be read, is shown as a red line over the table, with a console line.
  *   - Excel failing says so on the page and logs to the console; nothing else depends on it.
  * Outside services (Firebase, Excel files) are reached only through the core, pkReadXlsx and flowRepXlsx. */
-const PLG_FLAG = 'printerLedger';             // config/flags.printerLedger; plFlagOn / plFlagSave keep it per device
+const PLG_FLAG = 'printerLedger';             // config/flags.printerLedger; a device's own '0' / '1' under this name beats the kept answer
+const PLG_OFF_KEY = 'printerLedgerOff';      // '1' = the last sign-in read config/flags.printerLedger === false
 const PLG_SEARCH_WAIT_MS = 250;              // typing in the search box waits this long before the table is redrawn
 const PLG_RUNNING = 'running';               // the Size filter's word for running cloth (a row with no size)
 const PLG_PROBLEMS_SHOWN = 40;               // the opening-list dialog lists this many problems, then says how many more
@@ -34,8 +38,19 @@ let PLG = { entries: null, busy: false, err: '', note: '', f: plgNoFilter(), pag
 function plgNoFilter() { return { printer: '', fabric: '', size: '', from: '', to: '', avail: false, q: '' }; }
 
 /* ---------- switch, menu link, rights ---------- */
-function plgOn() { return plFlagOn(PLG_FLAG); }
-function plgSaveFlag(on) { plFlagSave(PLG_FLAG, on); }
+/** On unless this device says '0' or the last sign-in found the flag explicitly false. Unlike the other three Printer Ledger switches. */
+function plgOn() {
+  try {
+    const own = localStorage.getItem(PLG_FLAG);
+    if (own === '0') return false;
+    if (own === '1') return true;
+    return localStorage.getItem(PLG_OFF_KEY) !== '1';
+  } catch (e) { return true; }   // no storage: the default, on
+}
+/** Keeps the flag's answer for the NEXT page load (core/auth.js calls it at sign-in); only an explicit off is written down. */
+function plgSaveFlag(on) {
+  try { if (on) localStorage.removeItem(PLG_OFF_KEY); else localStorage.setItem(PLG_OFF_KEY, '1'); } catch (e) { console.warn('[printer ledger] switch answer not kept', e); }
+}
 /** The menu link shows only with the switch on AND the right to see the page. */
 function plgNavShow() {
   const link = $('tabPled');

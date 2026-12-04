@@ -41,7 +41,7 @@ function load(world) {
   const els = {}, listeners = {}, dialogs = [], asked = [], reads = [], xlsx = [];
   const el = id => els[id] || (els[id] = { id, innerHTML: '', textContent: '', className: '', style: {}, value: '', files: [], clicks: 0, click() { this.clicks++; },
     addEventListener(t, f) { (listeners[id] = listeners[id] || []).push([t, f]); } });
-  const store = { printerLedger: w.on, printerLedgerLast: w.last };
+  const store = { printerLedger: w.on, printerLedgerOff: w.off };
   const ctx = { console: { log() {}, warn() {}, error() {} }, Promise, Set, Map, Math, JSON, Object, Array, String, Number, Date, Error, Blob: function Blob() {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
     setTimeout, clearTimeout, ME: w.me, $: el, localStorage: { getItem: k => (store[k] == null ? null : store[k]), setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } },
     esc: s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])), nf: v => (v == null || v === '' ? '' : Number(v).toLocaleString('en-US')),
@@ -70,15 +70,22 @@ const forRow = (T, f) => { T.setF(f); return T.plgKeep(T.plgAllRows(T.PLG().entr
 (async () => {
   console.log('== the switch: off draws nothing and reads nothing ==');
   {
-    const off = load({ on: undefined });
-    ok('with no flag stored the switch is off', off.T.plgOn() === false);
+    const off = load({ on: '0' });
+    ok('a device-own 0 switches it off', off.T.plgOn() === false);
+    ok('with nothing stored the page is on (default)', load({ on: undefined }).T.plgOn() === true);
     off.T.plgNavShow(); ok('off: the menu link is hidden, even for an admin', off.els.tabPled.style.display === 'none');
     off.T.plgOpen(); await settle();
     ok('off: the pane stays empty and no ledger path is read', off.els.panePled.innerHTML === '' && off.reads.length === 0, JSON.stringify(off.reads));
-    const last = load({ on: undefined, last: '1' });
-    ok('the last answer of config/flags (read at sign-in) switches it on for the next load', last.T.plgOn() === true);
-    ok('this device\'s own 0 beats the stored answer', load({ on: '0', last: '1' }).T.plgOn() === false);
-    const sv = load({ on: undefined }); sv.T.plgSaveFlag(true); ok('plgSaveFlag(true) keeps it for the next load; plgSaveFlag(false) clears it', sv.T.plgOn() === true && (sv.T.plgSaveFlag(false), sv.T.plgOn() === false));
+    ok('an explicit false read at sign-in switches it off for the next load', load({ on: undefined, off: '1' }).T.plgOn() === false);
+    ok('a device-own 0 beats everything; a device-own 1 beats a stored off', load({ on: '0' }).T.plgOn() === false && load({ on: '1', off: '1' }).T.plgOn() === true);
+    const sv = load({ on: undefined }); sv.T.plgSaveFlag(false); const offNow = sv.T.plgOn() === false; sv.T.plgSaveFlag(true);
+    ok('plgSaveFlag(false) keeps the off for the next load; plgSaveFlag(true) (flag missing or on) clears it', offNow && sv.T.plgOn() === true);
+    const authLines = read('core/auth.js').split('\n'), ledgerLine = authLines.find(l => /plgSaveFlag/.test(l) && /d\.printerLedger/.test(l)) || '';
+    ok('sign-in passes on unless config/flags.printerLedger is explicitly false', /plgSaveFlag\(!\(d && d\.printerLedger === false\)\)/.test(ledgerLine), ledgerLine);
+    const catchLine = authLines.find(l => /\.catch\(\(\) => \{ dmSaveFlag/.test(l)) || '';
+    ok('a failed flags read leaves the last known answer alone (the catch does not call plgSaveFlag)', catchLine.length > 0 && !/plgSaveFlag/.test(catchLine));
+    const other = load({ on: undefined }).ctx;
+    ok('the other three switches still default off', ['printerLedgerCard', 'printerLedgerOrders', 'printerLedgerLines'].every(n => other.plFlagOn(n) === false));
     const on = load({ on: '1' }); on.T.plgNavShow(); ok('on, with the right (admin): the link shows', on.els.tabPled.style.display === '');
     const plain = load({ on: '1', me: { admin: false, email: 's@x', tabs: ['fab'] } }); plain.T.plgNavShow(); ok('on, without the pled right: no link', plain.els.tabPled.style.display === 'none');
     plain.T.plgOpen(); await settle();
