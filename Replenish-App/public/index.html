@@ -107263,7 +107263,11 @@ function p1DrawInv() {
   if (!P1.escOn) { P1.escOn = true; document.addEventListener('keydown', e => { if (e.key === 'Escape' && P1.hist && P1.shown) { P1.hist = ''; p1Draw(); } }); }
   on('[data-p1plan]', b => { const r = R(b.dataset.p1plan); if (!r) return; const i = b.dataset.p1line;
     const xs = p1ToPlan(i === '' ? r.lines : [r.lines[+i]]); if (xs.length) p1Do('PLAN', xs); });
-  on('[data-p1xlout]', () => { try { flowPpcXlOut(p1Waiting('PLAN'), 'ppc-plan'); } catch (e) { const m = $('p1XlMsg'); if (m) { m.className = 'err'; m.textContent = 'Could not make the sheet: ' + (e.message || e); } } });
+  /* THE SHEET FOLLOWS THE SEARCH (4 Dec, Ravi: "yaha me jo select karu only bahi data download ho"): the button used to
+   * download every line waiting for a plan, ignoring the search box and the channel/printer/karigar/due filters above
+   * it — `rows` is that same filtered list (before the 300-row page limit), so the sheet always matches what the screen
+   * is showing right now. Typing nothing still downloads everything, as before. */
+  on('[data-p1xlout]', () => { try { flowPpcXlOut(rows.reduce((xs, r) => xs.concat(p1ToPlan(r.lines)), []), 'ppc-plan'); } catch (e) { const m = $('p1XlMsg'); if (m) { m.className = 'err'; m.textContent = 'Could not make the sheet: ' + (e.message || e); } } });
   on('[data-p1xlin]', () => { if ($('p1XlFile')) $('p1XlFile').click(); });
   if ($('p1XlFile')) $('p1XlFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) flowPpcXlIn(f, 'p1XlMsg'); };
   on('[data-p1xlnext]', () => p1XlOpenNext());
