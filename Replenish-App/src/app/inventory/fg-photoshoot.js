@@ -1,6 +1,7 @@
 /* ================= PHOTOSHOOT PIECES (Ravi, 3 Dec) =================
  * The Photoshoot column of the Finished Goods stock list: pieces of a SKU kept for the photo shoot. Two things decide it.
- *   The cap      the most a SKU may keep for the shoot. pt_fgiSettings/_photoshoot = { at, by, skus: { SKU key: pieces } } is
+ *   The cap      the most a SKU may keep for the shoot. The sheet's caps are fixed in the code (fg-photoshoot-list.js); an admin list
+ *                saved in the database replaces them. pt_fgiSettings/_photoshoot = { at, by, skus: { SKU key: pieces } } is
  *                loaded from the shoot sheet by an admin (Photoshoot list button). A SKU added to the Master Database in a shoot
  *                size, or a Dish Cloth, Kitchen Towel, Border Napkin or lampshade, has SHOOT_NEW_PCS for SHOOT_NEW_DAYS days
  *                from the day it was added (addedAt), then SHOOT_PCS. Not on the list and not new: no cap, so nothing to allot.
@@ -62,6 +63,12 @@ function shootProductOf(master) {
   return !!hit && hit[1].includes(size);
 }
 
+/** The list in force: the one an admin saved with the Photoshoot list button, else the caps fixed in the code (fg-photoshoot-list.js). */
+function shootListNode() {
+  const saved = (FGI.set || {})._photoshoot;
+  return Object.keys((saved || {}).skus || {}).length ? saved : { at: '', skus: SHOOT_FIXED_SKUS };
+}
+
 /** The most a SKU may keep for the shoot at this moment. node: the saved list; master: its Master Database row. */
 function shootCap(key, node, master, now) {
   const m = master || {}, added = Date.parse(m.addedAt), product = shootProductOf(m);
@@ -88,7 +95,7 @@ function shootAutoSince(key, node, master) {
  *  shoot since the allotment began. 0 with the switch off. */
 function shootPcs(sku) {
   if (!shootOn()) return 0;
-  const key = shpHoldKey(sku), node = (FGI.set || {})._photoshoot, master = fgiMaster(sku);
+  const key = shpHoldKey(sku), node = shootListNode(), master = fgiMaster(sku);
   const cap = shootCap(key, node, master, Date.now()), allot = ((FGI.set || {})._photoshootAllot || {})[key];
   const target = allot ? Math.min(fgiNum(allot.pcs), cap) : cap;
   const since = allot ? Date.parse(allot.at) || 0 : shootAutoSince(key, node, master);
@@ -125,14 +132,14 @@ function shootParse(text) {
 }
 
 function shootListText() {
-  const skus = (((FGI.set || {})._photoshoot) || {}).skus || {};
+  const skus = shootListNode().skus;
   return Object.keys(skus).sort().map(k => k + '\t' + skus[k]).join('\n');
 }
 
 /** The Photoshoot list button: an admin pastes the SKU and pieces columns of the sheet; it replaces the list. */
 function shootOpenList() {
   if (!ME.admin) { $('fgMsg').className = 'err'; $('fgMsg').textContent = 'Only an admin can change the Photoshoot list.'; return; }
-  const node = (FGI.set || {})._photoshoot || {}, count = Object.keys(node.skus || {}).length;
+  const node = shootListNode(), count = Object.keys(node.skus || {}).length;
   ptOpenDialog({
     title: 'Photoshoot list',
     note: `${nf(count)} SKU(s) on the list now${node.at ? ' (saved ' + String(node.at).slice(0, 10) + ')' : ''}. Paste one SKU per line, with its pieces after a tab `
@@ -159,7 +166,7 @@ function shootOpenList() {
  *  blank puts it back to automatic (its cap). */
 function shootOpenAllot() {
   if (!fgiCanEntry()) { $('fgMsg').className = 'err'; $('fgMsg').textContent = 'Only store staff can allot pieces to the photoshoot.'; return; }
-  const node = (FGI.set || {})._photoshoot, onList = Object.keys((node || {}).skus || {});
+  const onList = Object.keys(shootListNode().skus);
   ptOpenDialog({
     title: 'Allot to photoshoot',
     note: 'Every SKU on the Photoshoot list is allotted its cap by itself; stock that comes in fills it first, then Custom, FBA and Excess. '
@@ -173,7 +180,7 @@ function shootOpenAllot() {
     onSave: async v => {
       const sku = obUC(v.sku), key = shpHoldKey(sku), want = String(v.pcs).trim() === '' ? null : Number(v.pcs);
       if (!sku || !fgiMaster(sku).sku) return `${sku || 'That SKU'} is not in the Master Database.`;
-      const why = shootAllotWhy(sku, want, shootCap(key, node, fgiMaster(sku), Date.now()));
+      const why = shootAllotWhy(sku, want, shootCap(key, shootListNode(), fgiMaster(sku), Date.now()));
       if (why) return why;
       const rec = want === null ? null : { pcs: want, at: new Date().toISOString(), by: ME.email };
       try { await ptPatch({ [SHOOT_ALLOT_PATH + '/' + key]: rec }, { timeoutMs: SHOOT_SAVE_MS }); }

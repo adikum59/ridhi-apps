@@ -11,6 +11,7 @@ function shootStore(o) {
   const masters = o.masters || {};
   S.ctx.fgiMaster = sku => masters[String(sku).toUpperCase()] || {};
   S.ctx.fgiNum = n => Number(n) || 0;
+  S.run(appFile('inventory/fg-photoshoot-list.js'));
   S.run(appFile('inventory/fg-photoshoot.js'));
   if (o.list) S.ctx.FGI.set._photoshoot = o.list;
   if (o.allot) S.ctx.FGI.set._photoshootAllot = Object.fromEntries(Object.entries(o.allot).map(([k, pcs]) => [k, { pcs, at: iso(NOW - DAY), by: 'staff@test' }]));
@@ -187,6 +188,17 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     ok('a failed save says nothing was changed, and keeps the old list', /Nothing was changed/.test(offline.said) && offline.S.ctx.FGI.set._photoshoot === undefined);
     ok('an unreadable line is refused, nothing saved', /Could not read 1 line/.test((await save({ text: 'A B\t2' })).said));
     ok('an empty paste is refused', /empty/.test((await save({ text: '\n' })).said));
+  }
+  console.log('== the caps fixed in the code ==');
+  {
+    const cap = (sku, o) => shootStore(o).run('shootCap(shpHoldKey("' + sku + '"), shootListNode(), {}, Date.now())');
+    ok('the sheet\x27s SKUs are capped with no list saved', cap('RCNE508') === 2 && cap('CPC011-06') === 2);
+    ok('a SKU not on the sheet has no cap', cap('NOT-ON-THE-SHEET') === 0);
+    ok('the sheet has 1,302 SKUs, 2 pieces each', shootStore({}).run('Object.keys(SHOOT_FIXED_SKUS).length') === 1302
+      && shootStore({}).run('Object.values(SHOOT_FIXED_SKUS).every(n => n === 2)') === true);
+    ok('the two sheet rows with a space are left out', shootStore({}).run('Object.keys(SHOOT_FIXED_SKUS).every(k => !/\s/.test(k))') === true);
+    ok('a list an admin saved replaces the fixed one', cap('RCNE508', { list: list({ ZZ: 3 }) }) === 0 && cap('ZZ', { list: list({ ZZ: 3 }) }) === 3);
+    ok('the stock list keeps 2 of a sheet SKU with no list saved', shootStore({ masters: { RCNE508: {} } }).run('shootPcs("RCNE508")') === 2);
   }
   const { pass, fail } = counts();
   console.log('\n' + pass + ' passed, ' + fail + ' failed');

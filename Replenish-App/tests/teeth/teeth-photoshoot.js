@@ -2,7 +2,7 @@
  *   node tests/teeth/teeth-photoshoot.js */
 const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
 const APP = path.join(__dirname, '..', '..', 'src', 'app');
-const P = 'inventory/fg-photoshoot.js', A = 'inventory/fg-store-alloc.js', V = 'orders/vendor-holdings.js';
+const L = 'inventory/fg-photoshoot-list.js', P = 'inventory/fg-photoshoot.js', A = 'inventory/fg-store-alloc.js', V = 'orders/vendor-holdings.js';
 const breaks = {
   'on for everybody': [P, "return typeof window !== 'undefined' && !!window.__TEST_ERP;", 'return true;'],
   'no need for the store shares': [P, 'if (!fgaOn()) return false;', ''],
@@ -51,6 +51,10 @@ const breaks = {
   'anybody changes the list': [P, "if (!ME.admin) {", 'if (false) {'],
   'a failed save is shown as saved': [P, "return 'The list could not be saved. Nothing was changed. Try again.'; }", "}"],
   'the list is kept even when the save failed': [P, "try { await ptPatch({ [SHOOT_PATH]: next }, { timeoutMs: SHOOT_SAVE_MS }); }\n      catch (e) { console.warn('Photoshoot list: save failed —', e);", "FGI.set = Object.assign({}, FGI.set, { _photoshoot: next });\n      try { await ptPatch({ [SHOOT_PATH]: next }, { timeoutMs: SHOOT_SAVE_MS }); }\n      catch (e) { console.warn('Photoshoot list: save failed —', e);"],
+  'the fixed list is ignored': [P, 'skus: SHOOT_FIXED_SKUS }', 'skus: {} }'],
+  'a list an admin saved is ignored': [P, 'return Object.keys((saved || {}).skus || {}).length ? saved :', 'return false ? saved :'],
+  'the fixed list loses a SKU': [L, '"RCNE508": 2,', ''],
+  'the fixed list gives 3 pieces': [L, '"CPC011-06": 2,', '"CPC011-06": 3,'],
   'an empty list replaces the old one': [P, "if (!Object.keys(got.skus).length) return 'The list is empty. Paste the SKUs first.';", ''],
 };
 let caught = 0, missed = [];
