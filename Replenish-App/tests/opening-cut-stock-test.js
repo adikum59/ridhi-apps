@@ -123,8 +123,11 @@ const row = (G, fabric) => G.invAll().filter(r => r.fabric === fabric)[0];
   const hostile = SHEET(); hostile[2][2] = '<img src=x onerror=alert(1)>';
   const hot = O.ocsDryRunHtml(await O.ocsDryRun(hostile));
   ok('a hostile text from the sheet is shown as text: no tag survives into the dialog', !/<img/i.test(hot) && /&lt;img src=x/.test(hot), hot.slice(0, 200));
-  const unknown = await O.ocsDryRun(SHEET().concat([[null, '58"', '58*90', 2, 4, null, null, null]]));
-  ok('a fabric the Master does not hold is shown as a problem, with the whole load blocked', unknown.problems.some(p => /Sheeting 58"" is not in the Master data/.test(p)));
+  const wide = await O.ocsDryRun(SHEET().concat([[null, '58"', '58*90', 2, 4, null, null, null]]));
+  ok('a fabric Master does not list but that ends in its width (Sheeting 58) loads as written, without the inch mark', wide.problems.length === 0 && wide.rows.some(r => r.fabric === 'Sheeting 58' && r.pcs === 4), wide.problems.join('|'));
+  ok('a piece wider than that cloth is still refused (width 58 from the name)', (await O.ocsDryRun(SHEET().concat([[null, '58"', '70*90', 2, 4, null, null, null]]))).problems.some(p => /58" wide/.test(p)));
+  const unknown = await O.ocsDryRun(SHEET().concat([[null, '58"', '58*90', 2, 'four', null, null, null]]));   // a Stock that is not a number blocks the whole load
+  ok('a Stock that is not a number is shown as a problem, with the whole load blocked', unknown.problems.some(p => /not a number/.test(p)), unknown.problems.join('|'));
   ok('with a problem standing, saving is refused and nothing is written', await throwsLike(() => O.ocsSave(unknown), /problem\(s\); nothing was saved/) && casWrites === 0);
   ok('only an admin may read the sheet for loading', await (async () => { const g = await openDesk(false); return throwsLike(() => g.OCS.ocsDryRun(SHEET()), /Only an admin/); })());
   ok('…and only an admin may save through the desk', await (async () => { const g = await openDesk(false); return throwsLike(() => g.GD.openingCutSave([]), /Only an admin/); })());

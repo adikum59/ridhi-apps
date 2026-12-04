@@ -82,6 +82,11 @@ function ocsCheckLines(rows, look) {
   return out;
 }
 
+/* A fabric Master does not list but whose name ends in its width (Sheeting 58) is loaded as written, without the inch mark, the way
+ * the desk already names that cloth (Ravi, 3 Dec). A name with no width at the end is still refused. */
+const ocsWidthName = name => (/\s\d+(?:\.\d+)?$/.test(String(name).replace(/"\s*$/, '')) ? String(name).replace(/"\s*$/, '') : '');
+const ocsWidthIn = name => { const m = ocsWidthName(name).match(/(\d+(?:\.\d+)?)$/); return m ? parseFloat(m[1]) : 0; };
+
 /* ---------- admin: look, then load ---------- */
 const ocsAdminOnly = () => { if (!(typeof ME !== 'undefined' && ME && ME.admin)) throw new Error('Only an admin may load the opening cut stock.'); };
 const ocsPcs = list => list.reduce((sum, x) => sum + x.pcs, 0);
@@ -92,7 +97,7 @@ async function ocsDryRun(grid) {
   ocsAdminOnly();
   const sheet = ocsRowsFromGrid(grid), held = await ocsHeldIds();
   const checked = held === null ? { rows: [], problems: ['The fabric Master data could not be loaded, so the fabrics cannot be checked. Open the Greige Desk once, then try again.'] }
-    : ocsCheckLines(sheet.rows, { rfdName: plMasterFabric, widthOf: name => GD.rfdWidth(name) });
+    : ocsCheckLines(sheet.rows, { rfdName: name => plMasterFabric(name) || ocsWidthName(name), widthOf: name => GD.rfdWidth(name) || ocsWidthIn(name) });
   const fresh = checked.rows.filter(r => !(held || []).includes(r.id));
   return { rows: checked.rows, fresh, rounds: sheet.rounds, skipped: sheet.skipped, problems: sheet.problems.concat(checked.problems),
     counts: { rows: checked.rows.length, pcs: ocsPcs(checked.rows), fresh: fresh.length, freshPcs: ocsPcs(fresh), rounds: sheet.rounds.length, roundPcs: ocsPcs(sheet.rounds) } };
