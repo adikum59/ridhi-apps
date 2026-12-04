@@ -41,13 +41,16 @@ const PL_RETRIES = 3;
 const PL_TYPES = ['receipt', 'allocate', 'release', 'dispatch', 'return_to_store', 'adjustment'];
 const PL_NEEDS_REASON = ['return_to_store', 'adjustment'];
 const PL_DATE_FORM = /^\d{4}-\d{2}-\d{2}$/;
-const PL_ROUND_SIZE = /^\s*(\d+(?:\.\d+)?)\s*-?\s*(?:R|Round)\s*$/i;   // the store writes 60-R, the Send window writes 90 Round: one size
+const PL_ROUND_SIZE = /^\s*(?:(\d+(?:\.\d+)?)\s*-?\s*(?:R|Round)|Round\s*-?\s*(\d+(?:\.\d+)?))\s*$/i;   // the store writes 60-R, the Send window writes 90 Round: one size
 
 /* ---------- keys, sizes and stable ids ---------- */
 const plR2 = n => Math.round((+n || 0) * 100) / 100;
 const plKey = s => String(s == null ? '' : s).replace(/[.#$\[\]\/]/g, '_');   // Firebase keys may not hold . # $ [ ] /
 const plBranchPath = code => PL_ROOT + '/byPrinter/' + plKey(code);
-const plBucketKey = (code, fabKey, sizeKey, unit) => [code, fabKey, sizeKey, unit].join('|');
+/** A fabric as the ledger compares it: any case, no inch mark, one space between words -- Sheeting 62", sheeting  62 and Sheeting 62 are one cloth
+ *  (the sheet, Master data and the plan each write it their own way; Ravi, 3 Dec). Used only to compare, never stored. */
+const plFabSame = k => String(k == null ? '' : k).toUpperCase().replace(/["″”“]/g, '').replace(/\s+/g, ' ').trim();
+const plBucketKey = (code, fabKey, sizeKey, unit) => [code, plFabSame(fabKey), sizeKey, unit].join('|');
 const plBucketOf = m => plBucketKey(m.vendor.code, m.fabKey, m.sizeKey, m.unit);
 const plOpeningId = (code, fabKey, sizeKey, unit) => plKey(['OPEN', code, fabKey, sizeKey, unit].join('-'));
 const plAllocId = (challanNo, lineKey) => plKey('AL-' + challanNo + '-' + lineKey);
@@ -75,7 +78,7 @@ function plSizeKey(text) {
   const t = String(text == null ? '' : text).trim();
   if (!t) return '';
   const round = t.match(PL_ROUND_SIZE);
-  if (round) return parseFloat(round[1]) + 'R';
+  if (round) return parseFloat(round[1] || round[2]) + 'R';
   const wl = GD.parseSize(t);
   return wl ? GD.sizeKey({ w: Math.min(wl[0], wl[1]), l: Math.max(wl[0], wl[1]) }) : '';
 }

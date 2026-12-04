@@ -40,7 +40,7 @@ function makeWorld() {
 }
 
 const P1 = { code: 'P1', name: 'Bagru Prints' };
-const FAB = 'Sheeting 62"', SZ = '60×90', BUCKET = 'P1|SHEETING 62"|60×90|pcs';
+const FAB = 'Sheeting 62"', SZ = '60×90', BUCKET = 'P1|SHEETING 62|60×90|pcs';   // a bucket is compared without the inch mark
 const mv = (PL, type, f) => PL.plMove(type, Object.assign({ vendor: P1, fabric: FAB, sizeKey: SZ, unit: 'pcs', date: '2026-12-03' }, f));
 const receipt = (PL, qty, id) => mv(PL, 'receipt', { id: id || 'R' + qty, qty });
 const alloc = (PL, qty, challan) => mv(PL, 'allocate', { id: PL.plAllocId(challan, 'L1'), qty, ref: { challan, lineKey: 'L1' } });
@@ -53,6 +53,9 @@ const stamp = m => Object.assign({ at: 'x', by: 'y' }, m);
     ok('60*90 and "60 x 90" are the cutting desk\'s 60×90', PL.plSizeKey('60*90') === '60×90' && PL.plSizeKey('60 x 90') === '60×90');
     ok('a round size 60-R / 60 R / 60R is 60R', ['60-R', '60 R', '60R', '60-r'].every(t => PL.plSizeKey(t) === '60R'));
     ok('the Send window writes "90 Round", which is the ledger 90R, so a round line finds the pieces the store counted', PL.plSizeKey('90 Round') === '90R' && PL.plSizeKey('90 round') === '90R' && PL.plSizeKey('90-Round') === '90R');
+    { const book = { moves: [stamp(mv(PL, 'receipt', { id: 'N1', qty: 10 }))], copies: {}, sizes: {} };
+      ok('a plan that writes Sheeting 62, or sheeting  62, finds cloth the ledger holds as Sheeting 62"', ['Sheeting 62', 'sheeting  62', ' SHEETING 62" '].every(f => PL.plFreeFor(book, 'P1', f, '60*90').pcs === 10));
+      ok('Round 90 and 90 Round are one size', PL.plSizeKey('Round 90') === '90R' && PL.plSizeKey('round-90') === '90R'); }
     ok('blank is blank (running metres)', PL.plSizeKey('') === '' && PL.plSizeKey(null) === '');
     ok('90x60 and 60×90 are one size (shorter side first, as the cutting desk treats them)', PL.plSizeKey('90x60') === '60×90' && PL.plSizeKey('60×90') === '60×90' && PL.plSizeKey('60.5*90') === '60.5×90' && PL.plSizeKey('90 * 60.5') === '60.5×90');
     ok('a round size keeps its own key whatever the order of digits', PL.plSizeKey('90-R') === '90R' && PL.plSizeKey('7.5 R') === '7.5R'); }
@@ -81,9 +84,9 @@ const stamp = m => Object.assign({ at: 'x', by: 'y' }, m);
     ok('a voided allocation counts for nothing; plLive drops it', PL.plLive([R, voided]).length === 1 && PL.plReserved([R, voided], BUCKET) === 0);
     const adj = stamp(mv(PL, 'adjustment', { id: 'A1', qty: -4, reason: 'count' })), back = stamp(mv(PL, 'return_to_store', { id: 'RT1', qty: 6, reason: 'not needed' })), out = stamp(mv(PL, 'dispatch', { id: 'D1', qty: 10 }));
     ok('on hand = receipts + signed adjustments - hand dispatches - returns (100 - 4 - 6 - 10 = 80)', PL.plOnHand([R, adj, back, out], BUCKET) === 80);
-    ok('another printer / size / unit is another bucket', PL.plOnHand([R], 'P2|SHEETING 62"|60×90|pcs') === 0 && PL.plOnHand([R], 'P1|SHEETING 62"||m') === 0);
+    ok('another printer / size / unit is another bucket', PL.plOnHand([R], 'P2|SHEETING 62|60×90|pcs') === 0 && PL.plOnHand([R], 'P1|SHEETING 62||m') === 0);
     const m1 = stamp(mv(PL, 'receipt', { id: 'M1', unit: 'm', sizeKey: '', qty: 10.1 })), m2 = stamp(mv(PL, 'receipt', { id: 'M2', unit: 'm', sizeKey: '', qty: 20.2 }));
-    ok('metres do not drift: 10.1 + 20.2 = 30.3', PL.plOnHand([m1, m2], 'P1|SHEETING 62"||m') === 30.3); }
+    ok('metres do not drift: 10.1 + 20.2 = 30.3', PL.plOnHand([m1, m2], 'P1|SHEETING 62||m') === 30.3); }
 
   console.log('\n== free pieces for a size (pieces plus metres only with an Average) ==');
   { const { PL } = makeWorld();
