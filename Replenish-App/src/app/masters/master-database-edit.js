@@ -210,6 +210,8 @@ function mdbAddNew() {
        * kept; only the blanks are filled, and the screen says which. */
       const filled = recipeFill(mdbRecord(v, false));
       const rec = filled.rec;
+      /* The day a SKU is added starts its new-product shoot pieces (fg-photoshoot.js). */
+      rec.addedAt = new Date().toISOString();
       const key = 'mdb_' + Date.now();
       await ptPut('pt_masterDB/' + key, rec);
       PTG.mdb = (PTG.mdb || []).concat(Object.assign({ _key: key }, rec));

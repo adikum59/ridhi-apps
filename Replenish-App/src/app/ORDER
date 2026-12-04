@@ -148,6 +148,7 @@ inventory/fg-external-orders.js
 inventory/fg-scanning.js
 inventory/fg-shop-hold.js
 inventory/fg-store-alloc.js
+inventory/fg-photoshoot.js
 inventory/fg-custom-issue.js
 inventory/fg-store-newdev.js
 inventory/fg-fba-repeat.js

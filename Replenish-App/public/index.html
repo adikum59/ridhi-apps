@@ -3938,6 +3938,7 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
           <button id="fgEntry">+ Stock entry</button>
           <!-- Receive / Issue from Excel taken off (Ravi, 2026-09-29: "excel se remove kro bas excel me export kar pay"). -->
           <button id="fgOpening" class="ghost">Opening stock</button>
+          <button id="fgShoot" class="ghost" title="The SKUs kept for the photo shoot and how many pieces each (admin)">Photoshoot list</button>
           <button id="fgExport" class="ghost">Export</button>
           <button id="fgRefresh" class="ghost" title="Read the stock again: shows what other computers have saved">Refresh</button>
           <button id="fgLstRefresh" class="ghost hide" title="Ask Amazon for every listing of both brands — takes several minutes">Refresh Amazon listings</button>
@@ -26551,6 +26552,8 @@ function mdbAddNew() {
        * kept; only the blanks are filled, and the screen says which. */
       const filled = recipeFill(mdbRecord(v, false));
       const rec = filled.rec;
+      /* The day a SKU is added starts its new-product shoot pieces (fg-photoshoot.js). */
+      rec.addedAt = new Date().toISOString();
       const key = 'mdb_' + Date.now();
       await ptPut('pt_masterDB/' + key, rec);
       PTG.mdb = (PTG.mdb || []).concat(Object.assign({ _key: key }, rec));
@@ -27299,6 +27302,7 @@ $('ptmImpGo').onclick = async () => {
        * colour of a size already in the catalogue should not need every figure repeated in the file. */
       const rec = recipeFill(mdbRecord(v, false)).rec;
       if (v.imageUrl) rec.imageUrl = v.imageUrl;
+      rec.addedAt = new Date().toISOString();   // starts the new-product shoot pieces (fg-photoshoot.js)
       const key = 'mdb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       await ptPut('pt_masterDB/' + key, rec);
       PTG.mdb.push(Object.assign({ _key: key }, rec));
@@ -29565,13 +29569,20 @@ function fgiOutAlloc(sku, qty, type, first, taken) {
 function fgiOutOrderCheck(v, taken) {
   const sku = obUC(v.sku), qty = parseInt(v.qty, 10) || 0, type = v.type;
   const ord = String(v.order == null ? '' : v.order).trim(), why = String(v.why || '').trim();
-  const none = ord === '__none' || /^(no order|none|not for an order)$/i.test(ord) || (!ord && !!why && v.whyMeansNone !== false);
+  const shoot = ord === '__shoot';
+  const none = !shoot && ord === '__none' || /^(no order|none|not for an order)$/i.test(ord) || (!ord && !!why && v.whyMeansNone !== false);
   const fields = {};
   if (type === 'ISSUE') {
     const inv = String(v.inv || '').trim(), tr = String(v.trans || '').trim(), lr = String(v.lr || '').trim();
     if (inv) fields.invoiceNo = inv;
     if (tr) fields.transporter = tr;
     if (lr) fields.lrNo = lr;
+  }
+  if (shoot) {
+    /* For the photo shoot (3 Dec): no order, and the pieces come off the SKU's Photoshoot pieces (fg-photoshoot.js). */
+    fields.noOrderWhy = 'Photo shoot';
+    fields.forShoot = true;
+    return { fields, alloc: { orders: [], loose: qty } };
   }
   if (none) {
     if (!why) return { err: 'Say why these pieces are not for an order — a sample, damaged, a photo shoot…' };
@@ -69482,13 +69493,15 @@ function fgiEntryOpen(type, sku) {
       const cand = s ? fgiOutOrders(s, t) : [], was = $('fgmOutOrd').value || '';
       $('fgmOutOrd').innerHTML = '<option value="">Auto — oldest orders first</option>'
         + cand.map(x => `<option value="${esc(x.orderNo)}">${esc(x.orderNo)} · ${nf(x.store)} in store${x.ext ? ' · external' : ''}</option>`).join('')
-        + '<option value="__none">Not for an order (sample, damaged…)</option>';
-      $('fgmOutOrd').value = was === '__none' || cand.some(x => x.orderNo === was) ? was : '';
+        + '<option value="__none">Not for an order (sample, damaged…)</option>'
+        + (typeof shootOn === 'function' && shootOn() && t === 'ISSUE' ? '<option value="__shoot">Photo shoot (uses the shoot pieces)</option>' : '');
+      $('fgmOutOrd').value = was === '__none' || was === '__shoot' || cand.some(x => x.orderNo === was) ? was : '';
       const none = $('fgmOutOrd').value === '__none';
       if ($('fgmOutWhyWrap')) $('fgmOutWhyWrap').classList.toggle('hide', !none);
       const q = parseInt(($('fgmQty') || {}).value, 10) || 0, box = $('fgmOutPlan');
       if (box) {
-        if (none) box.innerHTML = 'These pieces will be recorded as for <b>no order</b>, with the reason you give.';
+        if ($('fgmOutOrd').value === '__shoot') box.innerHTML = s ? `These pieces are for the <b>photo shoot</b>: ${nf(shootPcs(s))} piece(s) are kept for it.` : 'Put in the SKU to see its shoot pieces.';
+        else if (none) box.innerHTML = 'These pieces will be recorded as for <b>no order</b>, with the reason you give.';
         else if (!s) box.innerHTML = 'Put in the SKU to see which orders have pieces in the store.';
         else if (!cand.length) box.innerHTML = '<span style="color:var(--bad)">No order has pieces of this SKU in the store</span> — they will leave as stock that is on no order.';
         else if (!q) box.innerHTML = nf(cand.length) + ' order(s) have pieces of this SKU in the store. Put in the pieces to see where they go.';
@@ -69696,7 +69709,7 @@ async function fgiEntrySave() {
     out = fgiOutOrderCheck({ sku, qty, type, order: ($('fgmOutOrd') || {}).value, why: ($('fgmOutWhy') || {}).value,
       inv: ($('fgmInv') || {}).value, trans: ($('fgmTrans') || {}).value, lr: ($('fgmLr') || {}).value });
     if (out.err) return out.err;
-    const kept = type === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty, orders: out.fields.orders }]) : '';
+    const kept = type === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty, orders: out.fields.orders, shoot: out.fields.forShoot === true }]) : '';
     if (kept) return kept;
   }
   // Day-first, like every other date this database keeps.
@@ -73954,8 +73967,8 @@ function fgiReleaseOpen(sku) {
 }
 /* ============================== FILE: src/app/inventory/fg-store-alloc.js ============================== */
 /* ================= INDIA STORE: WHO EACH PIECE IS FOR =================
- * Business rule (27 Nov, agreed): each SKU's stock in the India store is shared in this order — Photoshoot (no figures yet,
- * always 0), Custom (open orders other than Amazon, and what website orders need), FBA Air, FBA Sea, FBA AWD; the rest is
+ * Business rule (27 Nov, agreed): each SKU's stock in the India store is shared in this order — Photoshoot (the pieces kept for the
+ * photo shoot, fg-photoshoot.js, 3 Dec), Custom (open orders other than Amazon, and what website orders need), FBA Air, FBA Sea, FBA AWD; the rest is
  * Excess. New receipts follow the same order by themselves.
  *   Custom  = order-book lines still open (not a Shopify order's own line, not closed, not handed over), less pieces already
  *             issued to each, plus the Shopify website hold (fg-shop-hold.js).
@@ -74205,7 +74218,7 @@ function fgaShares(sku, current, hold, book, stores = SHP_HOLD_STORES) {
   const take = wanted => { const n = Math.min(left, Math.max(0, wanted)); left -= n; return n; };
   const kept = shpListsOn() ? { listed: take((book.allotted[shpHoldKey(sku)] || {}).total || 0) } : {};
   const lanes = fgaJoinLanes(fgaNewDevLanes(sku, book), fgaReplLanes(sku, book, stores));
-  const photo = take(0);                                  // no Photoshoot figures yet
+  const photo = take(typeof shootPcs === 'function' ? shootPcs(sku) : 0);   // kept for the photo shoot (fg-photoshoot.js); 0 with its switch off
   const custom = take((book.ordered[shpHoldKey(sku)] || 0) + fgiHeld(sku, hold));
   const air = take(lanes.air), sea = take(lanes.sea), awd = take(lanes.awd);
   return Object.assign({ photo, custom, air, sea, awd, excess: left }, kept);
@@ -74248,6 +74261,7 @@ function fgaBySku(wants) {
     const key = shpHoldKey(w.sku), had = out.get(key) || { sku: obUC(w.sku), current: w.current, qty: 0, orders: new Map() };
     had.qty += fgiNum(w.qty);
     (w.orders || []).forEach(p => had.orders.set(obUC(p.orderNo), (had.orders.get(obUC(p.orderNo)) || 0) + fgiNum(p.qty)));
+    had.shoot = had.shoot || w.shoot === true;
     out.set(key, had);
   });
   return [...out.values()];
@@ -74256,6 +74270,7 @@ function fgaBySku(wants) {
 function fgaIssueShortWhy(w, hold, book) {
   const current = w.current === undefined ? fgiOf(w.sku).current : w.current;
   const shares = fgaShares(w.sku, current, hold, book), old = fgiFbaAgeWhy(hold);
+  if (w.shoot) return shootIssueWhy(w.sku, w.qty, shares.photo);   // pieces issued for the shoot come out of its own pieces only
   const forOrders = [...w.orders].reduce((n, [orderNo, qty]) => n + Math.min(qty, fgaPendingOf(orderNo, w.sku, book, hold)), 0);
   const own = Math.min(forOrders, shares.custom), excess = old ? 0 : shares.excess;
   if (w.qty <= own + excess) return '';
@@ -74277,10 +74292,10 @@ function fgaIssueEditWants(was, now) {
   const named = qty => shpHoldPartsOf(now).map(p => ({ orderNo: p.orderNo, qty }));
   if (sameSku && was.txnType === 'ISSUE') {
     const more = fgiNum(now.qty) - fgiNum(was.qty);
-    return more > 0 ? [{ sku, qty: more, orders: named(more), current: fgiOf(sku).current }] : [];
+    return more > 0 ? [{ sku, qty: more, orders: named(more), current: fgiOf(sku).current, shoot: now.forShoot === true }] : [];
   }
   const qty = fgiNum(now.qty);
-  return [{ sku, qty, orders: named(qty), current: fgiOf(sku).current - (sameSku ? fgiEffect(was) : 0), without: was._id || was.id }];
+  return [{ sku, qty, orders: named(qty), current: fgiOf(sku).current - (sameSku ? fgiEffect(was) : 0), without: was._id || was.id, shoot: now.forShoot === true }];
 }
 
 /* ---- on the Finished Goods stock list ---- */
@@ -74467,6 +74482,143 @@ function fgaTrimViews() {
   const opt = $('fgPendOpt');
   if (opt) opt.hidden = opt.disabled = fgaOn();   // disabled too: an iPhone still shows a hidden choice
 }
+/* ============================== FILE: src/app/inventory/fg-photoshoot.js ============================== */
+/* ================= PHOTOSHOOT PIECES (Ravi, 3 Dec) =================
+ * Each SKU on the shoot list keeps a few pieces in the India store for the photo shoot. On the stock list they show in the
+ * Photoshoot column and are given out first, before Custom and FBA (fg-store-alloc.js), so nobody else can take them.
+ *   The list     pt_fgiSettings/_photoshoot = { at, by, skus: { SKU key: pieces } } — loaded once from the shoot sheet by an
+ *                admin (Photoshoot list button on the stock tab), changed the same way afterwards.
+ *   New products A SKU added to the Master Database in a shoot size — or any Dish Cloth, Kitchen Towel, Border Napkin or
+ *                lampshade — keeps SHOOT_NEW_PCS pieces for SHOOT_NEW_DAYS days from the day it was added (its addedAt),
+ *                then the usual SHOOT_PCS. A SKU added before addedAt existed is not new; it keeps what the list says.
+ *   Used up      stock issued with "Photo shoot" (Issue → For which order) is marked forShoot and comes off the SKU's pieces,
+ *                counted from the day the pieces were given (the list's date, or the day the SKU was added).
+ *   Away from the shoot list and the new-product rule a SKU keeps 0, as before.
+ *
+ * WHEN SOMETHING GOES WRONG:
+ *   loud, to the user — the list cannot be saved (nothing changes); a shoot issue of more pieces than are kept (refused).
+ *   quiet, with a console line — the switch (storage blocked: off). A list that cannot be read gives 0 pieces, so the
+ *   stock list falls back to today's figures.
+ *
+ * BEHIND SWITCH shootHold, which needs storeAlloc on. On by itself on the test website only, OFF everywhere else.
+ * localStorage shootHold = '1' turns it on for one computer, '0' off. The way back is that same '0'. */
+const SHOOT_PATH = 'pt_fgiSettings/_photoshoot';
+const SHOOT_PCS = 2;          // pieces a shoot SKU keeps
+const SHOOT_NEW_PCS = 4;      // pieces a new product keeps for its first months
+const SHOOT_NEW_DAYS = 90;    // "3 months" for a new product
+const SHOOT_SAVE_MS = 30 * 1000;
+const SHOOT_DAY_MS = 24 * 60 * 60 * 1000;
+/* Products that are shot in every size. */
+const SHOOT_ANY_SIZE = /dish ?cloth|kitchen towel|border napkin|lamp ?shade/i;
+/* The shoot sizes of the other products (the Product Shoot Sizes sheet), each size written smaller side first. */
+const SHOOT_SIZES = [
+  [/table ?cloth/i, ['60x90', '70x108', '90 round']],
+  [/pillow|sham/i, ['12x20', '14x36', '20x20', '20x54']],
+  [/runner/i, ['16x90']],
+  [/napkin/i, ['18x18']],
+  [/place ?mat/i, ['15 round']],
+  [/tree skirt/i, ['60 round']],
+];
+
+function shootOn() {
+  if (!fgaOn()) return false;
+  try { const v = localStorage.getItem('shootHold'); if (v === '1') return true; if (v === '0') return false; }
+  catch (e) { console.warn('Photoshoot pieces: this browser blocks saved settings, so the switch uses its default.'); }
+  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+}
+
+/** "60X90", "90 inch Round" and "20x12" all written the way the table above has them: smaller side first. */
+function shootSizeOf(size) {
+  const t = String(size || '').toLowerCase().replace(/inch(es)?|["”]/g, '').replace(/\s+/g, ' ').trim();
+  const sides = t.match(/^(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)$/);
+  if (sides) return [Number(sides[1]), Number(sides[2])].sort((a, b) => a - b).join('x');
+  const round = t.match(/^(\d+)\s*round$/) || t.match(/^round\s*(\d+)$/);
+  return round ? round[1] + ' round' : t;
+}
+
+/** Is a Master Database row a product that is shot? master: { articleType, subtype, size }. */
+function shootProductOf(master) {
+  const m = master || {}, type = [m.articleType, m.subtype].filter(Boolean).join(' ');
+  if (SHOOT_ANY_SIZE.test(type)) return true;
+  const size = shootSizeOf(m.size), hit = SHOOT_SIZES.find(([word]) => word.test(type));
+  return !!hit && hit[1].includes(size);
+}
+
+/** The pieces a SKU keeps for the shoot at this moment, before anything issued. node: the saved list; master: its row. */
+function shootGiven(key, node, master, now) {
+  const m = master || {}, added = Date.parse(m.addedAt);
+  const isNew = shootProductOf(m) && added > 0 && now - added < SHOOT_NEW_DAYS * SHOOT_DAY_MS;
+  if (isNew) return { pcs: SHOOT_NEW_PCS, since: added };
+  const listed = Number(((node || {}).skus || {})[key]) || 0;
+  if (listed > 0) return { pcs: listed, since: Date.parse((node || {}).at) || 0 };
+  /* A new product past its first months is still a shoot product: it keeps the usual pieces. */
+  if (shootProductOf(m) && added > 0) return { pcs: SHOOT_PCS, since: added + SHOOT_NEW_DAYS * SHOOT_DAY_MS };
+  return { pcs: 0, since: 0 };
+}
+
+/** Pieces issued for the shoot since a moment. rows: the ledger. */
+function shootUsed(key, rows, since) {
+  return (rows || []).reduce((n, r) => n + (r && r.txnType === 'ISSUE' && r.forShoot === true && shpHoldKey(r.sku) === key
+    && !(Date.parse(r.createdAt) < since) ? fgiNum(r.qty) : 0), 0);
+}
+
+/** The pieces a SKU still keeps for the shoot: what was given, less what was issued for it. 0 with the switch off. */
+function shootPcs(sku) {
+  if (!shootOn()) return 0;
+  const key = shpHoldKey(sku), given = shootGiven(key, (FGI.set || {})._photoshoot, fgiMaster(sku), Date.now());
+  return Math.max(0, given.pcs - shootUsed(key, FGI.rows, given.since));
+}
+
+/** Why a shoot issue of this many pieces cannot be made, or ''. current: the SKU's stock. */
+function shootIssueWhy(sku, qty, kept) {
+  if (qty <= kept) return '';
+  return `${obUC(sku)} keeps ${nf(kept)} piece(s) for the photo shoot, not ${nf(qty)}. Issue fewer, or ask an admin to change the Photoshoot list.`;
+}
+
+/* ---- the list: a paste from the sheet ---- */
+/** "SKU[tab or comma]pieces" lines → { skus: { KEY: pieces }, bad: [lines it could not read] }. Pieces left out = SHOOT_PCS. */
+function shootParse(text) {
+  const skus = {}, bad = [];
+  String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).forEach(line => {
+    const [code, count] = line.split(/[\t,;]+/).map(s => s.trim());
+    const pcs = count === undefined || count === '' ? SHOOT_PCS : parseInt(String(count).replace(/units?/i, ''), 10);
+    if (!code || /^sku$/i.test(code)) return;
+    if (!(pcs >= 0) || /\s/.test(code)) { bad.push(line); return; }
+    skus[shpHoldKey(code)] = pcs;
+  });
+  return { skus, bad };
+}
+
+function shootListText() {
+  const skus = (((FGI.set || {})._photoshoot) || {}).skus || {};
+  return Object.keys(skus).sort().map(k => k + '\t' + skus[k]).join('\n');
+}
+
+/** The Photoshoot list button: an admin pastes the SKU and pieces columns of the sheet; it replaces the list. */
+function shootOpenList() {
+  if (!ME.admin) { $('fgMsg').className = 'err'; $('fgMsg').textContent = 'Only an admin can change the Photoshoot list.'; return; }
+  const node = (FGI.set || {})._photoshoot || {}, count = Object.keys(node.skus || {}).length;
+  ptOpenDialog({
+    title: 'Photoshoot list',
+    note: `${nf(count)} SKU(s) on the list now${node.at ? ' (saved ' + String(node.at).slice(0, 10) + ')' : ''}. Paste one SKU per line, with its pieces after a tab `
+      + '(copy the SKU and Inv For PhotoShoot columns from the sheet). Saving replaces the whole list; pieces left out are ' + SHOOT_PCS + '.',
+    wide: true,
+    html: `<textarea id="shootText" rows="14" style="width:100%;font-family:ui-monospace,monospace" placeholder="RCNE508\t2">${esc(shootListText())}</textarea>`,
+    saveLabel: 'Replace the list',
+    onSave: async () => {
+      const got = shootParse($('shootText').value);
+      if (got.bad.length) return `Could not read ${nf(got.bad.length)} line(s), the first is "${got.bad[0]}". A line is a SKU, a tab and the pieces.`;
+      if (!Object.keys(got.skus).length) return 'The list is empty. Paste the SKUs first.';
+      const next = { at: new Date().toISOString(), by: ME.email, skus: got.skus };
+      try { await ptPatch({ [SHOOT_PATH]: next }, { timeoutMs: SHOOT_SAVE_MS }); }
+      catch (e) { console.warn('Photoshoot list: save failed —', e); return 'The list could not be saved. Nothing was changed. Try again.'; }
+      FGI.set = Object.assign({}, FGI.set, { _photoshoot: next });
+      renderFgi();
+      return '';
+    },
+  });
+}
+if ($('fgShoot')) $('fgShoot').onclick = shootOpenList;
 /* ============================== FILE: src/app/inventory/fg-custom-issue.js ============================== */
 /* ================= FINISHED GOODS: ISSUE A CUSTOM ORDER FROM THE PIECES KEPT FOR IT =================
  * Ravi, 2 Dec: "if the product is available in the finished goods and alloted for the custom product it can be issued from there
@@ -76310,7 +76462,7 @@ const FGT_MOVES = 10;   // the article panel shows this many of the latest movem
 /** The tabs. views: the old page's views (the fgView choices) a tab holds. controls: the ids of the old page's controls it
  *  keeps. kpi: the movements it narrows to (FGI_KPI_ROWS). entry: the kind of stock entry its entry button opens on. */
 const FGT_TABS = [
-  { key: 'stock', label: 'Stock', views: ['stock'], controls: ['fgQ', 'fgBrand', 'fgFilters', 'fgaView', 'fgExport', 'fgRefresh'] },
+  { key: 'stock', label: 'Stock', views: ['stock'], controls: ['fgQ', 'fgBrand', 'fgFilters', 'fgaView', 'fgShoot', 'fgExport', 'fgRefresh'] },
   { key: 'receive', label: 'Receive', views: ['flow', 'pending'], controls: ['fgQ', 'fgEntry', 'fgScan', 'fgOpening', 'fgExport', 'fgRefresh'] },
   { key: 'issue', label: 'Issue', views: ['ledger'], kpi: 'out', entry: 'ISSUE',
     controls: ['fgQ', 'fgFilters', 'fgD1', 'fgD2', 'fgEntry', 'fgScan', 'fgPack', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
