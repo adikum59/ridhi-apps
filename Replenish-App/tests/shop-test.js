@@ -218,6 +218,8 @@ const ctx = { AUDIT_OFF: true, BASE_SPLIT_OFF: true,
   obPcsPerPack: sku => { const m = String(sku || '').match(/-(\d{1,2})$/); return m ? +m[1] : 1; }, ptPatch, ptPut, ptDelete, obCutQty, obPressQty, ptList,
   ORD, ORD_THRESHOLD, ordLines, ordCutReq, ptImgCell, ptImgFill, ptEmpty, ptFill, ptDownload, ptGet,
   ptCi, ordFilters, mdbOf: () => null,
+  /* orders/printer-stock-lines.js (Printer Ledger, 3 Dec) comes before this slice; shop-test does not load it, so stub its two hooks here. */
+  pslOrderSlots: () => '', pslFill: () => {},
   Set, Map, Date, Number, String, Object, Array, JSON, Math, isFinite, isNaN, parseInt, parseFloat,
   encodeURIComponent, RegExp, Promise, Boolean, Error, Infinity, NaN,
 };
