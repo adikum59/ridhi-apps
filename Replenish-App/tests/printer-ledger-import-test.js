@@ -88,7 +88,10 @@ const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPE
   { const g = SHEET(); g.push([null, '62"', '60*90', 2.36, 0, 1, '-', null]);
     ok('the same fabric and size twice for one printer is a problem, not a silent merge', /appears twice/.test(read(g).problems.join())); }
   { const g = SHEET(); g.push([null, 'Duck', null, null, 5, 7, '-', null]);
-    ok('a stock-only group that does have pieces at a printer but no size is a problem', /no size/.test(read(g).problems.join())); }
+    const r = read(g), duck = r.moves.find(m => m.fabric === 'Duck');
+    ok('a fabric with no width and no size (Duck) held at a printer is running metres of that cloth, not a problem', !/no size/.test(r.problems.join()) && duck && duck.unit === 'm' && duck.sizeKey === '' && duck.qty === 7, r.problems.join('|')); }
+  { const g = SHEET(); g.push([null, null, null, null, 5, 7, '-', null]);
+    ok('a row with no fabric of its own, no size and pieces at a printer is still a problem', /no size/.test(read(g).problems.join())); }
   ok('a sheet with no heading row is a problem', /no "Fabric Name/.test(read([[1, 2]]).problems[0]));
 
   console.log('\n== one size however it is written ==');

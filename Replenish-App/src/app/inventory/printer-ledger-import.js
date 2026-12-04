@@ -52,7 +52,9 @@ function plHeaderColumns(row) {
 }
 
 /** What one data row is: the fabric, the unit and the size key; or a problem line for it. */
-function plRowKind(group, sizeText) {
+function plRowKind(group, sizeText, ownFabric) {
+  // a fabric with no width in its name and no size (Duck, Wuffle ...) is running metres of that cloth (Ravi, 3 Dec)
+  if (!sizeText) return ownFabric && !PL_CUT_GROUP.test(group) ? { fabric: group, unit: 'm', sizeKey: '' } : { empty: true };
   if (PL_WIDTH_ONLY.test(sizeText)) return { fabric: `${group} ${sizeText.replace(/\s+/g, '')}`, unit: 'm', sizeKey: '' };
   const sizeKey = plSizeKey(sizeText);
   if (!sizeKey) return { problem: `size "${sizeText}" cannot be read` };
@@ -77,12 +79,12 @@ function plOpeningFromGrid(grid, opts) {
     const rowNo = headerAt + i + 2;   // the sheet's own row number, for the problem lines
     if (plCell(row[cols.fabric])) group = plCell(row[cols.fabric]);
     const sizeText = plCell(row[cols.size]);
-    if (!sizeText && !plCell(row[cols.fabric])) return;   // a blank spacer row
     const qtys = printers.map(x => ({ x, qty: plNum(row[x.h.col]) }));
+    if (!sizeText && !plCell(row[cols.fabric]) && !qtys.some(q => q.qty || Number.isNaN(q.qty))) return;   // a blank spacer row: nothing at any printer
     const bad = qtys.find(q => Number.isNaN(q.qty));
     if (bad) return void out.problems.push(`Row ${rowNo} (${group} ${sizeText}): "${plCell(row[bad.x.h.col])}" under ${bad.x.h.heading} is not a number.`);
-    if (!sizeText) return void (qtys.some(q => q.qty) ? out.problems.push(`Row ${rowNo} (${group}): pieces or metres at a printer but no size.`) : out.counts.skipped++);
-    const kind = plRowKind(group, sizeText);
+    const kind = plRowKind(group, sizeText, !!plCell(row[cols.fabric]));
+    if (kind.empty) return void (qtys.some(q => q.qty) ? out.problems.push(`Row ${rowNo} (${group}): pieces or metres at a printer but no size.`) : out.counts.skipped++);
     if (kind.problem) return void out.problems.push(`Row ${rowNo} (${group}): ${kind.problem}.`);
     plTakeAverage(out, row[cols.average], kind, rowNo);
     if (!qtys.some(q => q.qty)) return void out.counts.skipped++;
