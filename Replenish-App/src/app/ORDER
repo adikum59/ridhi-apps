@@ -175,6 +175,7 @@ inventory/store-ops.js
 inventory/printer-ledger-core.js
 inventory/printer-ledger-import.js
 inventory/printer-ledger.js
+inventory/opening-cut-stock.js
 orders/b2b-printer-stock.js
 orders/printer-stock-lines.js
 masters/cloth-per-piece.js

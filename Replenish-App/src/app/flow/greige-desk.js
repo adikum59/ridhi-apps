@@ -141,14 +141,14 @@ var FAB_SIGN = {
 var FAB_LABEL = {
   RECEIVE_GREIGE: 'Greige received', ISSUE_TO_RFD: 'Greige sent for RFD', RECEIVE_RFD: 'RFD received',
   OPENING_RFD: 'RFD opening stock', PURCHASE_RFD: 'RFD bought (received ready)',
-  ISSUE_TO_CUTTING: 'RFD to cutting', CUT_TO_PRINTER: 'Cut pieces to printer',
+  ISSUE_TO_CUTTING: 'RFD to cutting', CUT_TO_PRINTER: 'Cut pieces to printer', OPENING_CUT: 'Opening cut stock',
   DAMAGE: 'Damaged \u2014 written off',
   RFD_TO_PRINTER: 'RFD to printer', RFD_BACK_FROM_PRINTER: 'RFD back from printer (unprinted)',
 };
 /* The state a movement leaves the cloth in -- a receipt of RFD makes RFD, whatever the row says. */
 var FAB_TXN_STATE = {
   RECEIVE_GREIGE: 'GREIGE', ISSUE_TO_RFD: 'GREIGE', RECEIVE_RFD: 'RFD',
-  OPENING_RFD: 'RFD', PURCHASE_RFD: 'RFD', ISSUE_TO_CUTTING: 'RFD', CUT_TO_PRINTER: 'RFD',
+  OPENING_RFD: 'RFD', PURCHASE_RFD: 'RFD', ISSUE_TO_CUTTING: 'RFD', CUT_TO_PRINTER: 'RFD', OPENING_CUT: 'RFD',
 };
 var FAB_STATE_LABEL = { GREIGE: 'Greige', RFD: 'RFD', PRINTED: 'Printed' };
 
@@ -506,6 +506,8 @@ function fabFlowRows(rows) {
   (rows || []).forEach(function (r) {
     if (!fabCounts(r)) return;
     var n = fabLineOf(r); if (!n) return;
+    /* OPENING_CUT (cut pieces already on our shelf at the start) and CUT_TO_PRINTER add to no metre figure here: the pieces are
+     * counted by ctsOf. The row still makes the fabric a line of the Inventory (bump), so its Cut to size cell has a home. */
     var g = bump(n), q = fabQty(r);
     if (r.txnType === 'RECEIVE_GREIGE') g.greigeIn += q;
     else if (r.txnType === 'ISSUE_TO_RFD') g.toRfd += q;
@@ -546,7 +548,8 @@ function fabFlowRows(rows) {
  * was on), so the last closing is always the figure the Inventory page shows. Reading only; nothing is saved. */
 var FAB_SHELF_MOVES = {
   greige: { RECEIVE_GREIGE: 1, ISSUE_TO_RFD: -1 },
-  /* RFD_TO_PRINTER / RFD_BACK_FROM_PRINTER are not register rows: invHistRows adds them from the flow's RFD challans */
+  /* RFD_TO_PRINTER / RFD_BACK_FROM_PRINTER are not register rows: invHistRows adds them from the flow's RFD challans.
+   * OPENING_CUT and CUT_TO_PRINTER are left out on purpose: they are pieces, and the cloth under them left this shelf when it was cut. */
   rfd: { RECEIVE_RFD: 1, OPENING_RFD: 1, PURCHASE_RFD: 1, ISSUE_TO_CUTTING: -1, RFD_TO_PRINTER: -1, RFD_BACK_FROM_PRINTER: 1 },
 };
 /** +1 when the entry puts cloth on this shelf, -1 when it takes cloth off, 0 when it is not this shelf's. */
@@ -591,6 +594,8 @@ function fabLots(rows) {
   var by = {}, order = [];
   (rows || fabRows()).forEach(function (r) {
     if (!fabCounts(r)) return;
+    /* Cut pieces are not cloth of a lot: an opening cut stock row or a send of pieces must not make a lot of its own. */
+    if (r.txnType === 'OPENING_CUT' || r.txnType === 'CUT_TO_PRINTER') return;
     var lot = String(r.lot || '').trim(); if (!lot) return;
     if (!by[lot]) {
       by[lot] = { lot: lot, fabricType: '', rfdFabric: '', mill: '', processor: '', bill: '', date: '',
@@ -3010,10 +3015,10 @@ function ctsApprovalsHtml() {
 }
 
 /* ---- what is cut, what went to a printer, what is left (the Inventory's Cut to size column) ---- */
-/** Every cut-to-size entry of one RFD fabric, whatever its approval says. */
+/** Every cut-to-size entry of one RFD fabric, whatever its approval says: cuts made from the shelf and opening cut stock. */
 function ctsRowsOf(fabric) {
   var F = String(fabric || '').trim().toUpperCase();
-  return (DB.fab || []).filter(function (r) { return r.cutToSize === true && r.txnType === 'ISSUE_TO_CUTTING' && fabLineOf(r).toUpperCase() === F; });
+  return (DB.fab || []).filter(function (r) { return r.cutToSize === true && (r.txnType === 'ISSUE_TO_CUTTING' || r.txnType === 'OPENING_CUT') && fabLineOf(r).toUpperCase() === F; });
 }
 /** Cut pieces already sent to a printer, for one RFD fabric. */
 function ctsSentRowsOf(fabric) {
@@ -3150,6 +3155,42 @@ function ctsSentRows(fabric, z, pcs, party, challanNo) {
   });
   return rows;
 }
+/* ---- OPENING CUT STOCK (Ravi, 3 Dec): the cut pieces already on our shelf when counting began ----
+ * Loaded from his sheet by inventory/opening-cut-stock.js, which hands the rows here; this desk owns the ledger write. One row
+ * per fabric and size, all in one lot, already approved by the admin loading, dated the counting day. They count as cut pieces
+ * (ctsOf) but take nothing off RFD on the shelf: the cloth was cut before counting began. Never ISSUE_TO_CUTTING, which would.
+ * Errors: this is stock, so a refusal or a failed save is said in words and the rows already written stay written (each row
+ * is its own compare-and-set, so loading again adds only the rest). */
+var OCS_LOT = 'OPENING-2026-12-03', OCS_DAY = '2026-12-03';
+/** The ledger row for one opening line { id, fabric, w, l, pcs }. */
+function gdOpeningCutRow(line, who, at) {
+  var metres = ctsMetres(line.pcs, line.l);
+  return { id: line.id, date: OCS_DAY, lot: OCS_LOT, fabricType: line.fabric, txnType: 'OPENING_CUT', qty: metres, party: '', bill: '', orderNo: '',
+    done: true, doneBy: who, doneAt: at, by: who, size: { w: line.w, l: line.l }, pcs: line.pcs, cutToSize: true, remark: 'Opening cut stock',
+    approval: { status: 'approved', ask: 'Opening cut stock: ' + line.pcs + ' pcs of ' + ctsSizeText(line), by: who, at: at } };
+}
+/** The ids of opening cut rows already in the desk. */
+function gdOpeningCutHeld() { return (DB && DB.fab ? DB.fab : []).filter(function (r) { return r.txnType === 'OPENING_CUT'; }).map(function (r) { return r.id; }); }
+/** Writes the lines not yet in the desk; answers { added, already } (already = another PC wrote that line first). Admin only; throws, in
+ *  words, when it cannot, and says how many lines were saved before it stopped. */
+async function gdOpeningCutSave(lines) {
+  if (!isAdmin()) throw new Error('Only an admin may load the opening cut stock.');
+  if (GD_STATE !== 'ok' || !DB) throw new Error('The Greige Desk could not be read, so nothing was saved.');
+  var who = meUser().name, at = new Date().toISOString(), done = { added: 0, already: 0 };
+  try {
+    for (var i = 0; i < lines.length; i++) {
+      if (gdOpeningCutHeld().indexOf(lines[i].id) >= 0) continue;
+      var row = gdOpeningCutRow(lines[i], who, at);
+      if (await ptCas(GD_NODE + '/fab/' + row.id, null, row)) { done.already++; continue; }   // another PC wrote this line first: theirs stays
+      DB.fab.push(row); if (GD_SNAP) GD_SNAP.fab[row.id] = JSON.stringify(row);   // already in the database: not written again
+      done.added++;
+    }
+  } catch (e) {
+    throw new Error(done.added + ' of ' + lines.length + ' lines were saved before the database stopped (' + ((e && e.message) || e) + '). Press Load again to save the rest; lines already saved are skipped.');
+  }
+  return done;
+}
+
 /** The RFD challan for a plan, then the desk's rows. Returns { err } when refused or failed, else { no }. */
 async function ctsSendWrite(v, fabric, plan, note) {
   var picks = plan.picks, z = plan.size;
@@ -4422,6 +4463,7 @@ function renderInv() {
     + (INV_ACT[UI.invShow] ? '<span class="pill pill-sea">Showing: ' + esc(INV_SHOW_LABEL[UI.invShow]) + ' <button type="button" class="link" data-invshow="all" style="padding:0 0 0 4px" aria-label="Show all">✕</button></span>' : '')
     + '<span style="margin-left:auto"></span>'
     + (canLedgerEdit() ? '<button type="button" class="ghost" data-act="OPENING_RFD" title="RFD already on the floor: its own lot, so it is issued like any other and never counted as cloth back from a processor.">+ RFD opening stock</button>' : '')
+    + (isAdmin() && typeof ocsPick === 'function' ? '<button type="button" class="ghost" data-ocsload="1" title="Read the store\'s stock sheet and load the cut pieces on our shelf. You see what it would add before anything is saved.">Load opening cut stock</button>' : '')
     + (withPpc ? '<button type="button" class="ghost" data-invview="custom" title="The made-to-order lines of the SHP board and the Online board, waiting for RFD">Custom orders · SHP / Online</button>' : '')
     + (withPpc ? '<button type="button" class="ghost" data-gdflow="drfd" title="Open the flow’s Demand → RFD">Demand → RFD</button>' : '')
     + '</div>';
@@ -4631,7 +4673,8 @@ function invOpenPo(poNo, chId) {
 }
 function wireInventory() {
   document.addEventListener('click', function (ev) {
-    var d = ev.target.closest ? ev.target.closest('[data-invd],[data-openpo],[data-invh],[data-histshelf],[data-histday],[data-histpo],#histAll,#histXlsx,[data-invshow],[data-invview],[data-invboard],[data-invgo]') : null;
+    var d = ev.target.closest ? ev.target.closest('[data-invd],[data-openpo],[data-invh],[data-histshelf],[data-histday],[data-histpo],#histAll,#histXlsx,[data-invshow],[data-invview],[data-invboard],[data-invgo],[data-ocsload]') : null;
+    if (d && d.getAttribute('data-ocsload')) { ocsPick(); return; }
     if (d && d.getAttribute('data-invgo')) { UI.tab = d.getAttribute('data-invgo'); UI.invOpen = ''; render(); return; }
     if (d && d.getAttribute('data-invd')) { var k = d.getAttribute('data-invd'); UI.invOpen = UI.invOpen === k ? '' : k; render(); return; }
     if (d && d.getAttribute('data-openpo')) { invOpenPo(d.getAttribute('data-openpo')); return; }
@@ -4972,7 +5015,8 @@ function renderLedger() {
   var parties = uniq(all.map(function (r) { return r.party; })).sort();
   var pos = uniq(all.map(function (r) { return r.orderNo; })).sort();
   var kinds = Object.keys(FAB_SIGN);
-  var lfKinds = kinds.concat(all.some(function (r) { return r.flow; }) ? ['RFD_TO_PRINTER', 'RFD_BACK_FROM_PRINTER'] : []);   // the filter only; nobody adds these by hand
+  var lfKinds = kinds.concat(all.some(function (r) { return r.flow; }) ? ['RFD_TO_PRINTER', 'RFD_BACK_FROM_PRINTER'] : [])
+    .concat(all.some(function (r) { return r.txnType === 'OPENING_CUT'; }) ? ['OPENING_CUT'] : []);   // the filter only; nobody adds these by hand
 
   var inM = rows.reduce(function (a, r) { return a + (ledSign(r) > 0 ? fabQty(r) : 0); }, 0);
   var outM = rows.reduce(function (a, r) { return a + (ledSign(r) < 0 ? fabQty(r) : 0); }, 0);
@@ -6556,7 +6600,7 @@ function gdSendToPrinter(fabric) {
     if (GD_STATE === 'ok' && typeof gdLinkMasters === 'function') gdLinkMasters();
   }
   /* The Printer Ledger and the Send to printers window read cut sizes and the fabric Master through these, as the desk does. */
-  return { open: open, cutFresh: cutFresh, parseSize: ctsParseSize, sizeKey: ctsSizeKey, lineSize: ctsLineSize, master: mstOf, cutCheck: gdCutCheck, cutIssue: gdCutIssue, cutReturn: gdCutReturn, ensure: function () { return gdLoad(); }, dateAsks: function () { return GD_STATE === 'ok' && DB ? gdDateAskItems() : []; },
+  return { open: open, cutFresh: cutFresh, parseSize: ctsParseSize, sizeKey: ctsSizeKey, lineSize: ctsLineSize, master: mstOf, rfdWidth: ctsRfdWidth, openingCutLot: OCS_LOT, openingCutHeld: gdOpeningCutHeld, openingCutSave: gdOpeningCutSave, cutCheck: gdCutCheck, cutIssue: gdCutIssue, cutReturn: gdCutReturn, ensure: function () { return gdLoad(); }, dateAsks: function () { return GD_STATE === 'ok' && DB ? gdDateAskItems() : []; },
     /* the same, from the ledger rows alone as the bell reads them (pt_gdTest/fab) when the desk itself was never opened */
     dateAsksIn: function (fabNode) { return gdDateAskItems(Object.keys(fabNode || {}).map(function (k) { return Object.assign({ id: k }, fabNode[k]); })); }, fabNode: function () { return GD_NODE + '/fab'; }, dateDecide: function (id, ok, why) { return gdDateDecide(id, ok, why); }, rfdKnown: function (n) { return !!mstOf(n); }, rfdShelf: function (n) { return gdRfdShelf(n); }, rfdOpened: function (n) { return gdRfdOpened(n); }, state: function () { return GD_STATE; },
     /* Read the desk again (the flow's Refresh): what is on screen stays until the new read answers. */
