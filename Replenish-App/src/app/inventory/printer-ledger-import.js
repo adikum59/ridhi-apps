@@ -131,7 +131,12 @@ async function plImportDryRun(grid) {
   plAdminOnly();
   if (!await plMasterLoaded()) return plMasterMissingResult();
   const printers = flowPrinters().map(v => ({ code: v.code, name: v.desc || v.name }));
-  return plOpeningFromGrid(grid, { date: PL_OPENING_DAY, printers, fabricName: plMasterFabric });
+  const unlisted = new Set();
+  // Ravi, 3 Dec: a fabric Master does not list (Sheeting 58, Canvas, Runner ...) is loaded as the sheet writes it, without the inch mark,
+  // the way the Send to printers window names that cloth; the dry run says which ones.
+  const fabricName = name => plMasterFabric(name) || (unlisted.add(name), name.replace(/"\s*$/, ''));
+  const res = plOpeningFromGrid(grid, { date: PL_OPENING_DAY, printers, fabricName });
+  return Object.assign(res, { unlisted: [...unlisted].sort() });
 }
 /** True once the Greige Desk has the fabric Master. A failed read is logged and answers false: the dry run then stops with a
  * plain problem line, so unknown fabrics are never passed just because the Master was not there to check them. */

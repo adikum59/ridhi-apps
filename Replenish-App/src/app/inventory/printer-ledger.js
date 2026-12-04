@@ -350,6 +350,7 @@ function plgDryRunHtml(res) {
   const list = problems.slice(0, PLG_PROBLEMS_SHOWN).map(p => `<li>${esc(p)}</li>`).join('') + (problems.length > PLG_PROBLEMS_SHOWN ? `<li>…and ${esc(nf(problems.length - PLG_PROBLEMS_SHOWN))} more.</li>` : '');
   return `<div>This sheet would add <b>${esc(nf(c.receipts))}</b> opening lines: <b>${esc(nf(c.pcs))}</b> pcs and <b>${esc(nf(c.metres))}</b> m, with <b>${esc(nf(c.sizes))}</b> size Average(s). `
     + `${esc(nf(c.skipped))} row(s) had nothing at printers and are left out. Nothing is saved yet.</div>`
+    + ((res.unlisted || []).length ? `<div style="margin-top:8px">Not in Master data, loaded as written: ${esc(res.unlisted.join(', '))}.</div>` : '')
     + (problems.length ? `<div class="err" style="margin-top:10px"><b>${esc(nf(problems.length))} problem(s) to fix in the sheet first:</b><ul style="margin:6px 0 0 18px">${list}</ul></div>` : '');
 }
 async function plgReadOpening(file) {

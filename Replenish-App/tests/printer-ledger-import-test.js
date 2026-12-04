@@ -126,6 +126,10 @@ const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPE
     ok('a Master that leaves the inch mark off still matches, and the receipts are saved under its own spelling',
       d.problems.length === 0 && d.moves.length === 8 && d.moves.every(m => !/"/.test(m.fabric)), d.problems.join('|')); }
 
+  { const w = makeWorld(true); w.GD.master = n => (/^(Sheeting|Voil)/.test(n) ? { rfd: n } : null);   // Master lists no Runner
+    const d = await w.PL.plImportDryRun(SHEET());
+    ok('a fabric Master does not list loads as the sheet writes it, and the dry run names it', d.problems.length === 0 && d.moves.length === 8 && d.unlisted.join() === 'Runner' && d.moves.some(m => m.fabric === 'Runner'), d.problems.join('|') + d.unlisted); }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('  FAIL threw ' + (e.stack || e)); process.exit(1); });
