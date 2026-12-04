@@ -16,6 +16,37 @@
  * On for everybody, no switch (Vishesh, 27 Nov).
  * Errors: every save is stock, so a refusal or failure is said in words and nothing is guessed. The priority reads are quiet
  * (console line; lines then show "No priority"). */
+/* THE APP'S OWN YES / NO BOX (Vishesh, 3 Dec: pressing "Make cutting list" gave "No cutting list was made." with no box to answer):
+ * the browser's own confirm box can be blocked by the browser or the window the ERP sits in, and then answers "no" without
+ * showing anything. Every question and notice of the cutting list is asked in a box the app draws itself. Resolves true on the
+ * yes button, false on no / Escape; with no: '' it is a notice with one button and always resolves true.
+ * Errors: if the page cannot draw (no document) it resolves false, which only ever means "do nothing". */
+function flowAskBox(text, o) {
+  const opt = Object.assign({ yes: 'Yes', no: 'No' }, o);
+  if (typeof document === 'undefined' || !document.body || !document.createElement) return Promise.resolve(false);
+  return new Promise(resolve => {
+    const shade = document.createElement('div'), box = document.createElement('div'), msg = document.createElement('div'), row = document.createElement('div');
+    shade.setAttribute('role', 'alertdialog'); shade.setAttribute('aria-modal', 'true');
+    shade.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+    box.style.cssText = 'background:#fff;color:#0f172a;border-radius:12px;padding:18px 20px;max-width:460px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3);font:14px/1.5 system-ui,sans-serif';
+    msg.style.cssText = 'white-space:pre-wrap;margin-bottom:16px'; msg.textContent = String(text);
+    row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end';
+    const done = yes => { document.removeEventListener('keydown', key, true); shade.remove(); resolve(yes); };
+    const key = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); done(!opt.no); } };
+    const button = (words, yes, primary) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = words; b.onclick = () => done(yes);
+      b.style.cssText = 'padding:8px 16px;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;font:inherit;' + (primary ? 'background:#0f172a;color:#fff;border-color:#0f172a' : 'background:#fff;color:#0f172a');
+      return b;
+    };
+    if (opt.no) row.appendChild(button(opt.no, false, false));
+    const yes = button(opt.yes, true, true); row.appendChild(yes);
+    box.appendChild(msg); box.appendChild(row); shade.appendChild(box); document.body.appendChild(shade);
+    document.addEventListener('keydown', key, true); yes.focus();
+  });
+}
+/** A notice with one button. */
+const flowSayBox = text => flowAskBox(text, { yes: 'OK', no: '' });
+
 /* ---- priority: the order line's own P1–P4, else the SKU's tag, else none (which goes last) ---- */
 async function flowPriLoad() {
   try {
@@ -65,7 +96,7 @@ function flowCpLineCut(key) {
 /** A send that was cut short (page closed): gone if its challan was written, else 'cut' again after ten minutes. */
 const FLOW_CP_SEND_MS = 600e3;
 function flowCpSending(key, r) {
-  const written = Object.values(FLOW.ch || {}).some(c => c && !c.cancelled && c.fromCut === r.no && c.at >= r.sendingAt && (c.lines || []).some(l => l.key === key));
+  const written = Object.values(FLOW.ch || {}).some(c => c && !c.cancelled && (c.fromCut === r.no || (c.fromCutNos || []).includes(r.no)) && c.at >= r.sendingAt && (c.lines || []).some(l => l.key === key));
   if (written) return null;
   return Date.now() - Date.parse(r.sendingAt) > FLOW_CP_SEND_MS ? Object.assign({}, r, { status: 'cut' }) : r;
 }
@@ -189,7 +220,7 @@ async function flowCpAllot(fabric, lines, note) {
 async function flowCpCardSave(S) {
   const picked = flowCpPicked(S); if (picked.err) return picked.err;
   const pcs = picked.lines.reduce((a, l) => a + l.pcs, 0), m = flowR2(picked.lines.reduce((a, l) => a + l.metres, 0));
-  if (!window.confirm(`Put ${picked.lines.length} product(s), ${nf(pcs)} pcs, ${nf(m)} m on the cutting list? The cloth leaves RFD on shelf now.`)) return 'No cutting list was made.';
+  if (!(await flowAskBox(`Put ${picked.lines.length} product(s), ${nf(pcs)} pcs, ${nf(m)} m on the cutting list? The cloth leaves RFD on shelf now.`, { yes: 'Yes, make the cutting list', no: 'Cancel' }))) return 'No cutting list was made — you pressed Cancel.';
   const made = await flowCpAllot(S.fabric, picked.lines, S.note); if (made.err) return made.err;
   FLOW_SH = null;
   const said = `${made.rows.length} product(s) are yet to be cut.`;
@@ -216,25 +247,65 @@ async function flowCpTakeBack(key) {
   const er = await flowCpPut(key, null);
   return er || GD.cutReturn(r.no, key, r.noPrint ? { was: r.was || null } : null);
 }
-/** One cut piece goes to its printer on the usual RFD challan. Claimed first, so two people cannot both send it. */
+/** One cut piece goes to its printer on the usual RFD challan. */
 async function flowCpSend(key) {
+  const sent = await flowCpSendMany([key]);
+  return sent.errs.length ? { err: sent.errs[0] } : { no: sent.made[0].no };
+}
+/* ONE CHALLAN FOR MANY CUT PIECES (Vishesh, 3 Dec: "give an option of make challan after cutting list was made and send to printer
+ * from the cut to size list"): the pieces ticked in Cut to size go on ONE RFD challan to each printer they belong to (a challan
+ * has one printer). Each piece is claimed first (status 'sending'), so two people cannot both send it; the challan takes no more
+ * cloth (ch.fromCut), and a piece leaves Cut to size when its challan is written.
+ * Errors: a refusal is said in words per printer and nothing of that printer's is left half-claimed; a challan that was saved
+ * counts as sent even if marking a piece failed (sending again would make a second one), and that is said. */
+async function flowCpSendMany(keys) {
   await flowEnsureData();
-  const r = flowCpActive(key);
-  if (!r || r.status !== 'cut') return { err: 'Only a cut piece can be sent — press Refresh.' };
-  const x = flowRows().find(y => y.s.key === key);
-  if (!x) return { err: `${r.orderNo} ${r.sku}: the order line is no longer open, so no challan was made.` };
-  const v = flowShVen(r.printer.code);
-  if (!v) return { err: `${r.printer.name} is not a printer in the vendor master any more.` };
-  const claim = await flowCpPut(key, Object.assign({}, r, { status: 'sending', sendingAt: new Date().toISOString() }));
-  if (claim) return { err: claim };
-  const line = Object.assign(flowShLine(x), { pcs: r.pcs, metres: r.metres, to: r.printer.code });
-  const made = await flowShMake(v, [line], 'Cut pieces', r.fabric, { fromCut: r.no });
+  const made = [], errs = [], byPrinter = new Map();
+  [...new Set(keys)].forEach(key => {
+    const r = flowCpActive(key);
+    if (!r || r.status !== 'cut') { errs.push('Only a cut piece can be sent — press Refresh.'); return; }
+    const x = flowRows().find(y => y.s.key === key);
+    if (!x) { errs.push(`${r.orderNo} ${r.sku}: the order line is no longer open, so no challan was made.`); return; }
+    const code = String((r.printer || {}).code || '');
+    if (!flowShVen(code)) { errs.push(`${(r.printer || {}).name || 'The printer'} is not a printer in the vendor master any more.`); return; }
+    if (!byPrinter.has(code)) byPrinter.set(code, []);
+    byPrinter.get(code).push({ key, r, x });
+  });
+  for (const [code, pieces] of byPrinter) {
+    const sent = await flowCpSendTo(code, pieces);
+    if (sent.err) errs.push(sent.err); else made.push(sent);
+  }
+  return { made, errs };
+}
+/** The pieces of one printer: claimed, on one challan, marked sent. { no, printer, pieces } or { err }. */
+async function flowCpSendTo(code, pieces) {
+  const v = flowShVen(code), claimed = [], stamp = new Date().toISOString();
+  for (const p of pieces) {
+    const claim = await flowCpPut(p.key, Object.assign({}, p.r, { status: 'sending', sendingAt: stamp }));
+    if (claim) { await flowCpRelease(claimed); return { err: claim }; }
+    claimed.push(p);
+  }
+  const lines = pieces.map(p => Object.assign(flowShLine(p.x), { pcs: p.r.pcs, metres: p.r.metres, to: code }));
+  const nos = [...new Set(pieces.map(p => p.r.no))];
+  const made = await flowShMake(v, lines, 'Cut pieces', pieces[0].r.fabric, { fromCut: nos[0], fromCutNos: nos });
   /* a challan that was saved counts as sent even if marking the lines failed: sending again would make a second one */
   const no = made.no || made.claimed;
-  const now = (FLOW.dem[key] || {}).cutPc;
-  const er = await flowCpPut(key, Object.assign({}, now, no ? { status: 'sent', challan: no } : { status: 'cut' }));
+  if (!no) await flowCpRelease(claimed);
+  const failed = [];
+  for (const p of (no ? pieces : [])) {
+    const now = (FLOW.dem[p.key] || {}).cutPc;
+    const er = await flowCpPut(p.key, Object.assign({}, now, { status: 'sent', challan: no }));
+    if (er) failed.push(`${p.r.sku}: ${er}`);
+  }
   if (made.err) return { err: made.err };
-  return er ? { err: `Challan ${no} is made, but the piece could not be marked sent: ${er}` } : { no };
+  return failed.length ? { err: `Challan ${no} is made, but these pieces could not be marked sent: ${failed.join(' ')}` } : { no, printer: (pieces[0].r.printer || {}).name || '', pieces };
+}
+/** Puts claimed pieces back to Cut done (the challan was not made). Quiet: the next Refresh shows the truth. */
+async function flowCpRelease(claimed) {
+  for (const p of claimed) {
+    const now = (FLOW.dem[p.key] || {}).cutPc;
+    if (now && now.status === 'sending') await flowCpPut(p.key, Object.assign({}, now, { status: 'cut' }));
+  }
 }
 
 /* ---- yet to be cut, and cut: the two lists of the desk ---- */
@@ -254,23 +325,26 @@ const flowCpDay = at => (at ? new Date(at).toLocaleDateString('en-GB', { timeZon
 const FLOW_CP_FILTERS = [['', 'All'], ['wait', 'Waiting'], ['cut', 'Cut done']];
 function flowCpRowHtml(r) {
   const sub = t => `<div class="muted" style="font-size:11px">${esc(t)}</div>`;
-  return `<tr data-cprow="1" data-cpkey="${esc(r.key)}" data-cpst="${flowCpUncut(r) ? 'wait' : 'cut'}"><td><b>${esc(flowPriText(r.priority))}</b></td>`
+  const tick = r.status === 'cut' ? `<input type="checkbox" data-cptick="${esc(r.key)}" aria-label="Tick ${esc(r.sku)} to send to its printer">` : '';
+  return `<tr data-cprow="1" data-cpkey="${esc(r.key)}" data-cpst="${flowCpUncut(r) ? 'wait' : 'cut'}"><td>${tick}</td><td><b>${esc(flowPriText(r.priority))}</b></td>`
     + `<td class="gdx-keep">${esc(r.orderNo)}${sub(r.orderDate || '')}</td><td class="gdx-wrap"><b>${esc(r.sku)}</b>${sub([r.article, r.item].filter(Boolean).join(' · '))}</td>`
     + `<td>${esc(r.size || '—')}</td><td class="num">${nf(r.pcs)}</td><td class="num">${nf(r.perPc)} m</td><td class="num">${nf(r.metres)} m</td>`
     + `<td>${esc(r.noPrint ? 'No printing' : (r.printer || {}).name || '')}</td><td class="gdx-keep">${esc(flowCpDay(r.at))}</td><td>${esc(FLOW_CP_LABEL[r.status] || r.status)}</td>`
     + `<td>${flowCpButtons(r)}</td></tr>`;
 }
 function flowCpTableHtml(rows) {
-  const heads = ['Priority', 'Order', 'SKU / product', 'Piece size', 'Pieces to cut', 'Length of each piece', 'Total length', 'Printer', 'Allotted', 'Status', 'Next step'];
+  const anyCut = rows.some(r => r.status === 'cut');
+  const heads = [anyCut ? '<input type="checkbox" data-cptickall="1" aria-label="Tick every cut piece">' : '', 'Priority', 'Order', 'SKU / product', 'Piece size', 'Pieces to cut', 'Length of each piece', 'Total length', 'Printer', 'Allotted', 'Status', 'Next step'];
   const filters = FLOW_CP_FILTERS.filter(([k]) => !k || rows.some(r => (k === 'wait') === flowCpUncut(r)));
   const total = flowR2(rows.reduce((a, r) => a + r.metres, 0)), pcs = rows.reduce((a, r) => a + r.pcs, 0);
   return `<div data-cpwrap="${esc((rows[0] || {}).fabric || '')}"><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 6px">`
     + '<button type="button" class="jw-btn" data-cpdl="1" style="width:auto">Download List</button>'
+    + (anyCut ? '<button type="button" class="jw-btn jw-primary" data-cp="many" style="width:auto" title="One challan to each printer for the cut pieces ticked">Make challan for ticked</button><span class="muted" data-cpsel="1" style="font-size:12px"></span>' : '')
     + (filters.length > 2 ? filters : []).map(([k, words]) => `<button type="button" class="jw-btn${k ? '' : ' jw-primary'}" data-cpf="${k}" aria-pressed="${!k}" style="width:auto">${words}</button>`).join('')
     + '<input type="search" data-cpq="1" placeholder="Search order, SKU or printer" aria-label="Search cut to size" style="width:auto;flex:0 1 280px"></div>'
-    + `<div class="box scroll"><table class="ct li"><thead><tr>${heads.map(h => `<th${/Pieces|length/i.test(h) ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>`
+    + `<div class="box scroll"><table class="ct li"><thead><tr>${heads.map(h => `<th${/^(Pieces|Length|Total)/i.test(h) ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>`
     + rows.map(flowCpRowHtml).join('')
-    + `<tr><td colspan="4"><b>Total · ${nf(rows.length)} product${rows.length === 1 ? '' : 's'}</b></td><td class="num"><b>${nf(pcs)}</b></td><td></td><td class="num"><b>${nf(total)} m</b></td><td colspan="4"></td></tr>`
+    + `<tr><td colspan="5"><b>Total · ${nf(rows.length)} product${rows.length === 1 ? '' : 's'}</b></td><td class="num"><b>${nf(pcs)}</b></td><td></td><td class="num"><b>${nf(total)} m</b></td><td colspan="4"></td></tr>`
     + '</tbody></table></div></div>';
 }
 /** Shows the rows that match the status picked and every word typed. */
@@ -314,11 +388,32 @@ function flowCpResultOpen(fabric, no, said, after) {
 function flowCpDraw() { const box = $('flcpBody'); if (box && FLOW_CP) box.innerHTML = flowCpTableHtml(flowCpShownRows()); }
 
 /** One press of a Cut to size button. Returns { ok, text } to say; null when the person said no. */
-async function flowCpPress(act, key) {
+/** Ticks: the header box ticks or clears every cut piece on screen; the line beside the buttons says what is ticked. */
+function flowCpTick(box) {
+  const wrap = box.closest('[data-cpwrap]'); if (!wrap) return;
+  if (box.hasAttribute('data-cptickall')) wrap.querySelectorAll('[data-cprow]:not([hidden]) [data-cptick]').forEach(b => { b.checked = box.checked; });
+  const keys = [...wrap.querySelectorAll('[data-cptick]:checked')].map(b => b.getAttribute('data-cptick'));
+  const rows = keys.map(k => flowCpActive(k)).filter(Boolean), say = wrap.querySelector('[data-cpsel]');
+  if (say) say.textContent = rows.length ? ` ${nf(rows.length)} ticked · ${nf(rows.reduce((a, r) => a + r.pcs, 0))} pcs · ${nf(flowR2(rows.reduce((a, r) => a + r.metres, 0)))} m` : '';
+}
+/** Make challan for the ticked pieces: asks first, then one challan per printer, each opened to print. null when the person said no. */
+async function flowCpPressMany(wrap) {
+  const keys = wrap ? [...wrap.querySelectorAll('[data-cptick]:checked')].map(b => b.getAttribute('data-cptick')) : [];
+  const rows = keys.map(k => flowCpActive(k)).filter(r => r && r.status === 'cut');
+  if (!rows.length) return { ok: false, text: 'Tick the cut pieces to send first.' };
+  const by = new Map(); rows.forEach(r => { const n = (r.printer || {}).name || '—'; by.set(n, (by.get(n) || []).concat(r)); });
+  const lines = [...by].map(([n, rs]) => `• ${n}: ${nf(rs.length)} product(s) · ${nf(rs.reduce((a, r) => a + r.pcs, 0))} pcs · ${nf(flowR2(rs.reduce((a, r) => a + r.metres, 0)))} m`);
+  if (!(await flowAskBox(`Make ${by.size > 1 ? by.size + ' challans, one to each printer' : 'the challan'}?\n\n${lines.join('\n')}\n\nThe pieces go to the printer and show as in transit until it presses "Cloth received".`, { yes: 'Yes, make the challan', no: 'Cancel' }))) return null;
+  const sent = await flowCpSendMany(keys);
+  const made = sent.made.map(m => { const pe = flowChallanPrint(m.no); return `Challan ${m.no} made: ${nf(m.pieces.length)} piece(s) in transit to ${m.printer}. ${pe}`.trim(); });
+  return { ok: !sent.errs.length, text: made.concat(sent.errs).join(' ') };
+}
+async function flowCpPress(act, key, wrap) {
   if (!flowScreenAllowed().some(b => b[0] === 'drfd')) return { ok: false, text: 'Cut to size needs Demand → RFD access.' };
+  if (act === 'many') return flowCpPressMany(wrap);
   const r = flowCpActive(key) || {}, what = `${r.orderNo || ''} · ${r.sku || ''} · ${nf(r.pcs || 0)} pcs ${r.size || ''}`;
-  if (act === 'send' && !window.confirm(`Send ${what} to ${(r.printer || {}).name}?`)) return null;
-  if (act === 'back' && !window.confirm(`Take back ${what} from Cut to size? The cloth goes back on RFD on shelf.`)) return null;
+  if (act === 'send' && !(await flowAskBox(`Send ${what} to ${(r.printer || {}).name}?`, { yes: 'Yes, make the challan', no: 'Cancel' }))) return null;
+  if (act === 'back' && !(await flowAskBox(`Take back ${what} from Cut to size? The cloth goes back on RFD on shelf.`, { yes: 'Yes, take it back', no: 'Cancel' }))) return null;
   if (act === 'send') {
     const sent = await flowCpSend(key);
     if (sent.err) return { ok: false, text: sent.err };
@@ -334,13 +429,14 @@ let FLOW_CP_WIRED = false;
 function flowCpWire() {
   if (FLOW_CP_WIRED) return; FLOW_CP_WIRED = true;
   document.addEventListener('input', ev => { if (ev.target && ev.target.matches && ev.target.matches('[data-cpq]')) flowCpFilter(ev.target.closest('[data-cpwrap]')); });
+  document.addEventListener('change', ev => { if (ev.target && ev.target.matches && ev.target.matches('[data-cptick],[data-cptickall]')) flowCpTick(ev.target); });
   document.addEventListener('click', async ev => {
     const t = ev.target && ev.target.closest ? ev.target.closest('[data-cp],[data-cpf],[data-cpdl]') : null; if (!t || !FLOW_CP) return;
     if (t.hasAttribute('data-cpf')) { flowCpPickStatus(t); return; }
-    if (t.hasAttribute('data-cpdl')) { const er = flowCpDownload(t.closest('[data-cpwrap]')); if (er) window.alert(er); return; }
+    if (t.hasAttribute('data-cpdl')) { const er = flowCpDownload(t.closest('[data-cpwrap]')); if (er) flowSayBox(er); return; }
     t.disabled = true;
-    const said = await flowCpPress(t.dataset.cp, t.dataset.cpkey);
-    if (said && !said.ok) window.alert(said.text);
+    const said = await flowCpPress(t.dataset.cp, t.dataset.cpkey, t.closest('[data-cpwrap]'));
+    if (said && !said.ok) await flowSayBox(said.text);
     flowCpDraw();
     if (typeof FLOW_CP.after === 'function') FLOW_CP.after('', said ? said.text : '');
   });

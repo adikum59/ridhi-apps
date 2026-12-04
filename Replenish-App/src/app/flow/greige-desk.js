@@ -4000,6 +4000,39 @@ function cuWhyNot(c) {
   /* cut pieces can be ticked too (Ravi, 1 Dec: "kanhi kanhi tick freeze aa rhe h"): Make challan puts them on the cutting list, as Demand → RFD does (cuMake) */
   return flowShWhyNot(CU_S, c.ln);
 }
+/* BY PRINTER, THEN BY FABRIC (Vishesh, 3 Dec: "allocate all the sheetings against these orders of a specific printer and give that as a
+ * complete list to that printer collectively"): with one printer picked, the lines sit under their fabric (Sheeting 62, Sheeting 72 ...),
+ * each fabric with its metres needed, what is on the RFD shelf, and one tick for the whole fabric. A fabric whose lines need more
+ * than the shelf holds cannot be ticked as a whole; its lines may still be ticked one by one up to the shelf, and Make challan refuses
+ * a fabric ticked beyond it. One Make challan covers every fabric ticked: ONE challan to the printer. */
+function cuShelfOf(fabric) { return typeof flowRfdStock === 'function' ? flowRfdStock(fabric) : 0; }
+/** The rows of the chosen printer grouped by fabric, in fabric order: [{ fabric, rows, can (rows that can go), need (their metres), shelf }].
+ *  Cut-piece lines never go in a group (they go through the cutting list, not the RFD shelf): never counted here. */
+function cuGroups(rows) {
+  var by = {};
+  rows.filter(function (c) { return flowShKind(c.ln) !== 'cut'; }).forEach(function (c) { var k = c.fabric || ''; (by[k] = by[k] || []).push(c); });
+  return Object.keys(by).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); }).map(function (f) {
+    var can = by[f].filter(function (c) { return !c.why; });
+    return { fabric: f, rows: by[f], can: can, need: r2(can.reduce(function (a, c) { return a + c.ln.metres; }, 0)), shelf: f ? cuShelfOf(f) : 0 };
+  });
+}
+/** The metres ticked of one fabric. */
+function cuTickedM(g) { return r2(g.rows.reduce(function (a, c) { return a + (UI.cuSel[c.ln.key] ? c.ln.metres : 0); }, 0)); }
+/** The fabrics ticked beyond their shelf: [{ fabric, ticked, shelf }]. */
+function cuOver(groups) {
+  return groups.filter(function (g) { return g.fabric && cuTickedM(g) > g.shelf + 0.05; }).map(function (g) { return { fabric: g.fabric, ticked: cuTickedM(g), shelf: g.shelf }; });
+}
+/** One fabric's header row: its tick, lines, metres needed against the shelf, and what to do when the shelf is short. */
+function cuGroupHtml(g) {
+  var ticked = cuTickedM(g), fits = g.need <= g.shelf + 0.05, all = g.can.length && g.can.every(function (c) { return UI.cuSel[c.ln.key]; });
+  var say = !g.fabric ? '<span class="muted">no RFD fabric set in PPC</span>'
+    : !g.can.length ? '<span class="muted">nothing here can go yet</span>'
+    : fits ? '<span style="color:var(--ok-ink);font-weight:700">' + m1(g.need) + ' m needed · ' + m1(g.shelf) + ' m on the shelf · enough</span>'
+    : '<span style="color:var(--bad);font-weight:700">needs ' + m1(g.need) + ' m · only ' + m1(g.shelf) + ' m on the shelf · cannot go as a whole</span>';
+  var over = g.fabric && ticked > g.shelf + 0.05 ? '<div style="font-size:11.5px;color:var(--bad)">' + m1(ticked) + ' m ticked, the shelf holds ' + m1(g.shelf) + ' m — untick lines first.</div>' : '';
+  return '<tr class="cugrp" style="background:var(--soft)"><td class="frz" style="width:30px"><input type="checkbox" data-cugrp="' + esc(g.fabric) + '"' + (all ? ' checked' : '') + (g.can.length && fits ? '' : ' disabled')
+    + ' aria-label="Tick every line of ' + esc(g.fabric || 'no fabric') + ' that can go"></td><td class="tl" colspan="9"><b>' + esc(g.fabric || 'No fabric') + '</b> <span class="muted">· ' + plural(g.rows.length, 'line') + '</span> &nbsp; ' + say + over + '</td></tr>';
+}
 /** The lines under the filters on screen: board, date range, printer, search. */
 function cuFiltered(all) {
   return all.filter(function (c) {
@@ -4048,7 +4081,7 @@ function cuHtml() {
   tb += '<span style="margin-left:auto"></span><span style="font-size:12.5px;font-weight:700">' + cuSelText(sel.length, spcs, sm) + '</span>'
     + '<button type="button" class="jw-btn jw-primary" data-cumake="1"' + (sel.length ? '' : ' disabled') + ' style="height:34px">Make challan</button></div>';
   var nOk = Object.keys(okKeys).length;
-  var body = rows.map(function (c) {
+  var rowHtml = function (c) {
     var l = c.ln, r = l.x.r, cv = c.cover, short = cv ? cv.short : l.metres, ready = cv && cv.short <= 0.05 && cv.name;
     return '<tr><td class="frz" style="width:30px">' + (c.why ? '<input type="checkbox" disabled title="' + esc(c.why) + '">' : '<input type="checkbox" data-cusel="' + esc(l.key) + '"' + (UI.cuSel[l.key] ? ' checked' : '') + ' aria-label="Send ' + esc(r.orderNo + ' ' + r.sku) + '">') + '</td>'
       + '<td class="tl b">' + esc(r.orderNo) + '</td><td class="tl"><span class="pill pill-sea">' + esc(CU_BOARDS[c.board]) + '</span></td>'
@@ -4057,7 +4090,10 @@ function cuHtml() {
       + '<td class="num">' + nf(l.pcs) + '</td><td class="num">' + m1(l.metres) + ' m</td>'
       + '<td class="tl">' + (!c.fabric ? '<span class="muted">—</span>' : ready ? '<span class="pill pill-ok">RFD on shelf</span>' : '<span style="color:var(--bad);font-weight:700">short ' + m1(short) + ' m</span>') + '</td>'
       + '<td class="tl">' + (l.printerName ? esc(l.printerName) : '<span class="muted">not chosen</span>') + (c.why ? '<div style="font-size:10.5px;color:var(--bad)">' + esc(c.why) + '</div>' : '') + '</td></tr>';
-  }).join('');
+  };
+  var oneP = !!UI.cuPrn && UI.cuPrn !== '-', groups = oneP ? cuGroups(rows) : null;   // a printer is picked: its running-cloth lines by fabric
+  var cutRows = oneP ? rows.filter(function (c) { return flowShKind(c.ln) === 'cut'; }) : [];   // cut pieces are never in a group: shown plain, same as with no printer picked
+  var body = groups ? groups.map(function (g) { return cuGroupHtml(g) + g.rows.map(rowHtml).join(''); }).join('') + cutRows.map(rowHtml).join('') : rows.map(rowHtml).join('');
   var head = th(['', 'Order', 'Board', 'Order date', 'SKU', 'RFD fabric', 'Pcs to make', 'RFD needed', 'RFD for it', 'Printer'], [6, 7])
     .replace('<th class="frz"></th>', '<th class="frz"><input type="checkbox" data-cuall="1" aria-label="Select all that can be sent"' + (nOk && sel.length === nOk ? ' checked' : '') + (nOk ? '' : ' disabled') + '></th>');
   var tp = 0, tm = 0; rows.forEach(function (c) { tp += c.ln.pcs; tm += c.ln.metres; });
@@ -4131,6 +4167,10 @@ function cuMake() {
     if (typeof flowCpCardSave !== 'function') { alert('The cutting list is not in this app.'); return; }
     cuCutGo(cut); return;
   }
+  /* RUNNING-CLOTH-ONLY SHELF CHECK (asked for by the printer side, consolidating one printer's challan by fabric): cut pieces never
+   * reach here (they returned above via cuCutGo), so cuGroups/cuOver below count running cloth, against the RFD shelf, only. */
+  var over = cuOver(cuGroups(cuFiltered(all).map(function (c) { c.why = cuWhyNot(c); return c; })));
+  if (over.length) { lmSay('err', over.map(function (o) { return o.fabric + ': ' + m1(o.ticked) + ' m ticked, the shelf holds ' + m1(o.shelf) + ' m'; }).join(' · ') + ' — untick lines first.'); return; }
   var fabs = uniq(sel.map(function (c) { return c.fabric; }));
   FLOW_SH = { fabric: fabs[0], lines: sel.map(function (c) { return c.ln; }), tick: new Set(sel.map(function (c) { return c.ln.key; })), prn: {}, qty: {}, q: '', kind: '', show: '', pri: '', note: '',
     review: { note: '' }, after: function () { UI.cuSel = {}; if (UI.tab === 'inv') render(); } };
@@ -4157,6 +4197,12 @@ document.addEventListener('change', function (ev) {
   var t = ev.target; if (!t || !t.getAttribute || UI.invView !== 'custom') return;
   var f = t.getAttribute('data-cuf');
   if (f) { UI[f] = t.value; render(); return; }
+  var grp = t.getAttribute('data-cugrp');
+  if (grp !== null) {
+    var every = cuLines(); if (!every) return;
+    cuFiltered(every).forEach(function (c) { if (c.fabric === grp && !cuWhyNot(c)) { if (t.checked) UI.cuSel[c.ln.key] = true; else delete UI.cuSel[c.ln.key]; } });
+    render(); return;
+  }
   var one = t.getAttribute('data-cusel');
   if (one) { if (t.checked) UI.cuSel[one] = true; else delete UI.cuSel[one]; render(); return; }
   if (t.getAttribute('data-cuall')) {
@@ -4603,12 +4649,13 @@ function wireInventory() {
     if (t.hasAttribute('data-cpf')) { flowCpPickStatus(t); return; }
     if (t.hasAttribute('data-cpdl')) { var bad = flowCpDownload(t.closest('[data-cpwrap]')); if (bad) lmSay('err', bad); return; }
     t.disabled = true;
-    flowCpPress(t.getAttribute('data-cp'), t.getAttribute('data-cpkey')).then(function (said) {
+    flowCpPress(t.getAttribute('data-cp'), t.getAttribute('data-cpkey'), t.closest('[data-cpwrap]')).then(function (said) {
       render(); if (said) lmSay(said.ok ? 'ok' : 'err', said.text);
     }, function (e) { console.error('Cut to size button failed:', e); render(); lmSay('err', 'Not saved: ' + ((e && e.message) || e)); });
   });
   document.addEventListener('input', function (ev) { if (ev.target.getAttribute && ev.target.getAttribute('data-cpq')) flowCpFilter(ev.target.closest('[data-cpwrap]')); });
   document.addEventListener('change', function (ev) {
+    if (ev.target.hasAttribute && (ev.target.hasAttribute('data-cptick') || ev.target.hasAttribute('data-cptickall'))) { flowCpTick(ev.target); return; }
     if (ev.target.id === 'invType') { UI.inv = ev.target.value || 'all'; UI.invOpen = ''; render(); return; }
     if (ev.target.id !== 'histFrom' && ev.target.id !== 'histTo') return;
     INV_HIST.from = $('histFrom').value; INV_HIST.to = $('histTo').value; invHistDraw();

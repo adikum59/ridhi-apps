@@ -7,7 +7,7 @@
  *   - the printer challan of cut pieces takes no more cloth; once sent the piece leaves Cut to size; a cancelled challan brings it back
  * Loads the real source files with a fake database. Made-up fabrics, lots and orders only.
  *   node tests/cut-pieces-test.js
- *   CP_FILE=<a broken copy> node tests/cut-pieces-test.js   (the teeth check) */
+ *   CP_FILE=<a broken flow-cutpiece.js> / CH_FILE=<a broken flow-challan.js> node tests/cut-pieces-test.js   (the teeth check) */
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const APP = path.join(__dirname, '..', 'src', 'app', 'flow');
 const CP = process.env.CP_FILE ? path.resolve(process.env.CP_FILE) : path.join(APP, 'flow-cutpiece.js');
@@ -35,10 +35,10 @@ const ctx = {
   GD: { cutFresh: async () => {}, state: () => 'ok', cutCheck: () => '', cutIssue: async (f, no, rows) => { if (stockSays) return stockSays; taken.push({ no, rows }); return ''; }, cutReturn: async (no, key, back) => { returned.push(no + ' ' + key + (back ? ' back' : '')); return ''; } },
 };
 vm.createContext(ctx);
-const challan0 = fs.readFileSync(path.join(APP, 'flow-challan.js'), 'utf8').replace(/\r\n/g, '\n');
+const challan0 = fs.readFileSync((process.env.CH_FILE ? path.resolve(process.env.CH_FILE) : path.join(APP, 'flow-challan.js')), 'utf8').replace(/\r\n/g, '\n');
 const history = fs.readFileSync(path.join(APP, '..', 'core', 'history.js'), 'utf8');
 const slice = (src, a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('moved: ' + a); return src.slice(i, j); };
-vm.runInContext(slice(history, 'function ptSame(', '/** SAVE A WHOLE RECORD') + fs.readFileSync(CP, 'utf8') + '\nglobalThis.T = { flowPri, flowPriSort, flowCpAllot, flowCpCutDone, flowCpTakeBack, flowCpSend, flowCpActive, flowCpList, flowCpPicked };', ctx);
+vm.runInContext(slice(history, 'function ptSame(', '/** SAVE A WHOLE RECORD') + fs.readFileSync(CP, 'utf8') + '\nglobalThis.T = { flowPri, flowPriSort, flowCpAllot, flowCpCutDone, flowCpTakeBack, flowCpSend, flowCpSendMany, flowCpPressMany, flowAskBox, flowSayBox, flowCpActive, flowCpList, flowCpPicked };', ctx);
 const T = ctx.T;
 const line = (key, sku, pcs) => ({ key, pcs, perPc: 0.25, metres: pcs * 0.25, to: 'V1',
   x: { r: { orderNo: 'AMZ-1', orderDate: '2026-10-20', sku, item: 'Round mat' }, s: { plan: { fabric: { name: 'Canvas' } } } } });
@@ -172,6 +172,72 @@ const rec = key => ((ctx.FLOW.dem[key] || {}).cutPc) || null;
   const from = demand.indexOf('function flowRfdChallanMoves'), to = demand.indexOf('function flowRfdStock');
   vm.runInContext(demand.slice(from, to) + '\nglobalThis.M = flowRfdChallanMoves;', mv);
   ok('the cut pieces\' printer challan takes no cloth from the shelf', mv.M('Canvas', '').map(x => x.no + x.metres).join() === 'B5', mv.M('Canvas', ''));
+  console.log('== one challan for many cut pieces (Vishesh, 3 Dec) ==');
+  ctx.FLOW.ch = {}; sent.length = 0; ctx.flowShMake = async (v, go, note, fabric, extra) => { if (sendSays) return { err: sendSays }; sent.push({ v, go, extra }); return { no: 'RFD-' + (100 + sent.length) }; };
+  const owners = { m1: 'V1', m2: 'V1', m3: 'V2', m4: 'V1' };
+  ctx.flowRows = () => Object.keys(owners).map(k => ({ s: { key: k }, r: line(k, 'MAT1', 10).x.r }));
+  for (const k of Object.keys(owners)) { await T.flowCpAllot('Canvas', [Object.assign(line(k, 'MAT1', 10), { to: owners[k] })], ''); }
+  for (const k of ['m1', 'm2', 'm3']) await T.flowCpCutDone(k);   // m4 stays waiting to cut
+  const many = await T.flowCpSendMany(['m1', 'm2', 'm3', 'm4']);
+  ok('two printers: two challans (one each), the waiting piece refused in words',
+    many.made.length === 2 && sent.length === 2 && many.errs.length === 1 && /Only a cut piece/.test(many.errs[0]), { made: many.made.length, errs: many.errs });
+  const toV1 = sent.find(s => s.v.code === 'V1');
+  ok('the printer\'s two pieces are on ONE challan, which takes no more cloth from the shelf', toV1.go.map(l => l.key).join() === 'm1,m2' && !!toV1.extra.fromCut && toV1.extra.fromCutNos.length >= 1, toV1.extra);
+  ok('every piece on a challan leaves Cut to size, marked with its challan', ['m1', 'm2', 'm3'].every(k => rec(k).status === 'sent' && /^RFD-/.test(rec(k).challan)) && T.flowCpActive('m1') === null);
+  ok('the piece not yet cut is untouched', rec('m4').status === 'wait');
+  /* a piece changed by somebody else meanwhile: nothing of that printer is left half-claimed */
+  for (const k of ['m5', 'm6']) { owners[k] = 'V1'; await T.flowCpAllot('Canvas', [Object.assign(line(k, 'MAT1', 10), { to: 'V1' })], ''); await T.flowCpCutDone(k); }
+  db['pt_flowDemand/m6/cutPc'] = inOrder(Object.assign({}, rec('m6'), { note: 'edited by someone' }));
+  const before = sent.length, clash = await T.flowCpSendMany(['m5', 'm6']);
+  ok('a piece changed meanwhile: no challan, the other piece goes back to Cut done (not stuck "sending")', clash.made.length === 0 && sent.length === before && /Somebody changed/.test(clash.errs[0]) && rec('m5').status === 'cut', { errs: clash.errs, m5: rec('m5').status });
+  ok('a refused challan leaves every claimed piece cut', (sendSays = 'refused', (await T.flowCpSendMany(['m5'])).errs[0] === 'refused') && rec('m5').status === 'cut');
+  sendSays = '';
+
+  console.log('== the app\'s own yes / no box ==');
+  const mk = tag => { const e = { tag, children: [], style: {}, attrs: {}, set textContent(v) { this._t = v; }, get textContent() { return this._t; }, appendChild(c) { this.children.push(c); return c; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() {}, remove() { this.gone = true; } }; return e; };
+  const listeners = [], body = mk('body'), fakeDoc = { body, createElement: mk, addEventListener: (t, f) => listeners.push(f), removeEventListener: (t, f) => { const i = listeners.indexOf(f); if (i >= 0) listeners.splice(i, 1); } };
+  ctx.document = fakeDoc;
+  const buttons = () => { const out = []; (function walk(e) { e.children.forEach(c => { if (c.tag === 'button') out.push(c); walk(c); }); })(body); return out; };
+  let pending = T.flowAskBox('Put 3 products on the cutting list?', { yes: 'Yes, make it', no: 'Cancel' });
+  ok('a box is drawn with the question and two buttons, Cancel first', buttons().map(b => b.textContent).join() === 'Cancel,Yes, make it' && body.children.length === 1);
+  buttons()[1].onclick(); ok('the yes button answers true and the box goes away', (await pending) === true && body.children[0].gone === true && listeners.length === 0);
+  body.children.length = 0;
+  pending = T.flowAskBox('Take it back?', { yes: 'Yes', no: 'Cancel' }); buttons()[0].onclick();
+  ok('the no button answers false', (await pending) === false);
+  body.children.length = 0;
+  pending = T.flowAskBox('Take it back?', { yes: 'Yes', no: 'Cancel' }); listeners[0]({ key: 'Escape', stopPropagation() {} });
+  ok('Escape answers no', (await pending) === false);
+  body.children.length = 0;
+  pending = T.flowSayBox('Nothing to send.');
+  ok('a notice has one OK button and always answers true (even on Escape)', buttons().map(b => b.textContent).join() === 'OK' && (listeners[0]({ key: 'Escape', stopPropagation() {} }), (await pending) === true));
+  ctx.document = undefined;
+  ok('a page that cannot draw answers no, so nothing is done', (await T.flowAskBox('Sure?', { yes: 'Yes', no: 'No' })) === false);
+
+  console.log('== Make challan for the ticked pieces ==');
+  ctx.document = fakeDoc; body.children.length = 0;
+  const tickBox = k => ({ getAttribute: () => k, checked: true });
+  const wrap = { querySelectorAll: () => ['m5'].map(tickBox) };
+  ctx.flowChallanPrint = () => '';
+  const pm = T.flowCpPressMany(wrap);
+  await new Promise(r => setTimeout(r, 0));
+  ok('it asks first, naming the printer, the pieces and the metres', /Make the challan/.test(buttons().length ? body.children[0].children[0].children[0].textContent : '') && /Printer V1: 1 product\(s\) · 10 pcs · 2\.5 m/.test(body.children[0].children[0].children[0].textContent), body.children[0] && body.children[0].children[0].children[0].textContent);
+  const nsent = sent.length; buttons()[1].onclick(); const said = await pm;
+  ok('yes: the challan is made and said in words', said.ok === true && sent.length === nsent + 1 && /Challan RFD-\d+ made: 1 piece\(s\) in transit to Printer V1/.test(said.text), said);
+  const none = await T.flowCpPressMany({ querySelectorAll: () => [] });
+  ok('nothing ticked: it says so and makes nothing', none.ok === false && /Tick the cut pieces/.test(none.text) && sent.length === nsent + 1);
+
+  console.log('== lines on the cutting list leave the Send to printer list ==');
+  const shLines = slice(challan0, 'function flowShLines(', '/** The open card');
+  ctx.flowInView = () => true; ctx.flowClothOrder = () => 0; ctx.flowShpFirst = l => l; ctx.flowCpNoPrintLines = () => [];
+  ctx.flowRows = () => ['q1', 'q2', 'q3'].map(k => ({ s: { key: k, route: 'cut', plan: { fabric: { name: 'Canvas' } } }, r: line(k, 'MAT1', 10).x.r }));
+  ctx.flowShLine = x => ({ x, key: x.s.key, pcs: 10, priority: '' });
+  vm.runInContext(shLines + '\nglobalThis.shLines = flowShLines;', ctx);
+  ok('before any cutting list: every line of the fabric is on the card', ctx.shLines('Canvas').map(l => l.key).join() === 'q1,q2,q3');
+  await T.flowCpAllot('Canvas', [Object.assign(line('q2', 'MAT1', 10), { to: 'V1' })], '');
+  ok('the line put on the cutting list is gone from the card (it lives in Cut to size now)', ctx.shLines('Canvas').map(l => l.key).join() === 'q1,q3');
+  await T.flowCpCutDone('q2');
+  ok('…and stays gone once cut, until it is sent', ctx.shLines('Canvas').map(l => l.key).join() === 'q1,q3');
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

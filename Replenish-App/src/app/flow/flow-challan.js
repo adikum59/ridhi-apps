@@ -530,6 +530,7 @@ async function flowChallanWrite(ch, v, how) {
   const inCut = !how.fromCut && typeof flowCpActive === 'function' && (ch.lines || []).find(l => !l.ruffleOnly && flowCpActive(l.key));
   if (inCut) return `${inCut.sku} is in Cut to size — send it from the Greige Desk's Cut to size.`;
   if (how.fromCut) ch.fromCut = how.fromCut;
+  if (how.fromCutNos) ch.fromCutNos = how.fromCutNos;
   const tooMuch = flowClothOver(ch.lines || []);
   if (tooMuch) return wpRefuse(tooMuch);
   let no = await flowServerNo(flowChallanNo(ch.date, how.isTest)); ch.no = no;   // the number comes from the server counter (27 Nov), the same format; the local number if the server does not answer
@@ -662,6 +663,8 @@ function flowShLines(fabric) {
     .map(flowShLine).filter(l => l.pcs > 0)
     /* and the lines with no printing: cutting is allotted from this card (flow-cutpiece.js) */
     .concat(typeof flowCpCardSave === 'function' ? flowCpNoPrintLines(fabric) : [])
+    /* a line already on the cutting list lives in Cut to size now, and one with a challan has left Demand: neither stays here (Vishesh, 3 Dec) */
+    .filter(l => !(typeof flowCpActive === 'function' && flowCpActive(l.key)))
     .sort((a, b) => flowClothOrder(a.x.r, b.x.r));
   if (typeof flowPriSort !== 'function') return oldest;
   /* most urgent first: P1 → P4 → no priority (Vishesh, 27 Nov) */

@@ -1,13 +1,13 @@
 /* Greige Desk Inventory → Custom orders: only SHP / ONL / Etsy lines of Demand → RFD, a date range, a printer filter, a tick on the lines that can go, and Make challan for the ticked
- * ones through the Send-to-printer card's own review. Made-up lines only.   node tests/greige-custom-orders-test.js */
+ * ones through the Send-to-printer card's own review. Made-up lines only.   node tests/greige-custom-orders-test.js   (GD_FILE=<a broken greige-desk.js> for the teeth check) */
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
-const src = fs.readFileSync(__dirname + '/../src/app/flow/greige-desk.js', 'utf8');
+const src = fs.readFileSync(process.env.GD_FILE || __dirname + '/../src/app/flow/greige-desk.js', 'utf8');
 const b = src.indexOf("/** What PPC's demand asks of this fabric");
 const mk = (rows, ready) => {
   const listeners = {}, calls = { review: 0, alerts: [] };
   const ctx = { UI: { invBoard: 'all', cuFrom: '', cuTo: '', cuPrn: '', cuSel: {}, invView: 'custom', tab: 'inv' }, INV_CSS: '', esc: x => String(x == null ? '' : x), nf: x => String(x), m1: x => (+x).toFixed(1),
     plural: (n, o) => n + ' ' + o + (n === 1 ? '' : 's'), uniq: a => [...new Set(a)], lmMatch: () => true, th: l => '<thead>' + l.map(h => (h === '' ? '<th class="frz"></th>' : '<th>' + h + '</th>')).join('') + '</thead>',
-    emptyRow: (c, w) => '<tr>' + w + '</tr>', gdFlowReady: () => ready, render() { calls.rendered = (calls.rendered || 0) + 1; }, alert(m) { calls.alerts.push(m); },
+    emptyRow: (c, w) => '<tr>' + w + '</tr>', gdFlowReady: () => ready, render() { calls.rendered = (calls.rendered || 0) + 1; }, alert(m) { calls.alerts.push(m); }, lmSay(k, m) { calls.alerts.push(m); }, r2: x => Math.round((x || 0) * 100) / 100, flowRfdStock: n => ({ 'Sheeting 62': 20, Percale: 100 }[n] || 0),
     document: { addEventListener: (k, f) => { listeners[k] = f; } }, flowScreenAllowed: () => [['drfd']],
     flowRows: () => rows, flowInView: () => true, flowCpActive: () => false,
     flowRfdCover: () => ({ line: { k1: { name: 'Sheeting 62', short: 0 }, k2: { name: 'Sheeting 62', short: 12.5 }, k5: { name: 'Percale', short: 0 } } }),
@@ -99,4 +99,35 @@ t(/Loading the custom orders/.test(vm.runInContext('cuHtml()', mk([], false))), 
   t(/RFD-2/.test(hh) && !/data-cuprint="RFD-1"/.test(hh), 'the printer filter works on History');
   vm.runInContext("UI.cuPrn=''; UI.cuTo='2026-11-29'", hc); hh = vm.runInContext('cuHtml()', hc);
   t(/data-cuprint="RFD-1"/.test(hh) && !/data-cuprint="RFD-2"/.test(hh), 'the date range works on the challan date'); }
+// ---- one printer picked: its running-cloth lines by fabric (Vishesh, 3 Dec) ----
+vm.runInContext("UI.cuSel={}; UI.cuPrn='p1'", c); h = vm.runInContext('cuHtml()', c);
+t(!/data-cugrp/.test(vm.runInContext("UI.cuPrn=''; cuHtml()", c)), 'no printer picked: the flat list, no fabric headers');
+vm.runInContext("UI.cuPrn='p1'", c); h = vm.runInContext('cuHtml()', c);
+t(/data-cugrp="Sheeting 62"/.test(h) && /data-cugrp="Percale"/.test(h) && h.indexOf('data-cugrp="Sheeting 62"') < h.indexOf('data-cusel="k1"'), 'a printer picked: each fabric has its own header row, lines under it');
+t(/8.0 m needed · 20.0 m on the shelf · enough/.test(h), 'the header says the metres needed against the shelf: enough');
+t(/nothing here can go yet/.test(h) && /data-cugrp="Percale"[^>]* disabled/.test(h), 'a fabric with no line that can go: said, and its tick is off');
+c.listeners.change({ target: { getAttribute: k => (k === 'data-cugrp' ? 'Sheeting 62' : null), checked: true } });
+t(Object.keys(vm.runInContext('UI.cuSel', c)).join() === 'k1', 'one tick for the whole fabric ticks its lines that can go (p1 only: k2 is another printer)');
+c.listeners.change({ target: { getAttribute: k => (k === 'data-cugrp' ? 'Sheeting 62' : null), checked: false } });
+t(Object.keys(vm.runInContext('UI.cuSel', c)).length === 0, '…and the same tick clears them');
+// a fabric whose lines need more than the shelf holds
+c.flowRfdStock = n => ({ 'Sheeting 62': 5, Percale: 100 }[n] || 0);
+h = vm.runInContext('cuHtml()', c);
+t(/needs 8.0 m · only 5.0 m on the shelf · cannot go as a whole/.test(h) && /data-cugrp="Sheeting 62"[^>]* disabled/.test(h), 'short of cloth: the whole-fabric tick is off and the header says why');
+vm.runInContext("UI.cuSel={k1:true}", c); h = vm.runInContext('cuHtml()', c); const before = c.calls.review;
+t(/8.0 m ticked, the shelf holds 5.0 m/.test(h), 'ticking beyond the shelf is said at the fabric');
+vm.runInContext('cuMake()', c); t(c.calls.review === before && /Sheeting 62: 8.0 m ticked, the shelf holds 5.0 m/.test(c.calls.alerts[c.calls.alerts.length - 1]), 'Make challan refuses a fabric ticked beyond the shelf, in words');
+c.flowRfdStock = n => ({ 'Sheeting 62': 20 }[n] || 0); vm.runInContext('cuMake()', c);
+t(c.calls.review === before + 1, 'with enough on the shelf the same ticks go through to the review');
+t(/Loading the custom orders/.test(vm.runInContext('cuHtml()', mk([], false))), 'loading state');
+// the tick of one fabric ticks that fabric only, not the printer's other fabrics
+const k6 = R('SHP-5', 'k6', 1); k6.s.plan.fabric.name = 'Percale';
+const c2 = mk([R('SHP-7862', 'k1', 4), k6], true); vm.runInContext("UI.cuPrn='p1'", c2); vm.runInContext('cuHtml()', c2);
+c2.listeners.change({ target: { getAttribute: k => (k === 'data-cugrp' ? 'Sheeting 62' : null), checked: true } });
+t(Object.keys(vm.runInContext('UI.cuSel', c2)).join() === 'k1', 'the tick of Sheeting 62 leaves the Percale line alone');
+// a cut-piece line is never in a fabric group, even when a printer is picked (requirement: cuGroups/cuOver count running cloth only)
+const k7 = R('SHP-6', 'k7', 5, { cut: true }); k7.s.plan.fabric.name = 'Sheeting 62';
+const c3 = mk([R('SHP-7862', 'k1', 4), k7], true); vm.runInContext("UI.cuPrn='p1'", c3); const h3 = vm.runInContext('cuHtml()', c3);
+t(/8.0 m needed · 20.0 m on the shelf · enough/.test(h3), "the fabric group's needed metres are k1's 8.0 m only — k7 (cut, 10.0 m) is not folded in");
+t(h3.indexOf('data-cugrp="Sheeting 62"') < h3.indexOf('data-cusel="k7"') && /data-cusel="k7"/.test(h3), 'the cut-piece line still shows, plain, after the fabric group — not inside it');
 console.log(ok + ' passed, 0 failed'); })().catch(e => { console.error(e); process.exit(1); });
