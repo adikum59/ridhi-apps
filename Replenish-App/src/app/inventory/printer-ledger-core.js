@@ -41,7 +41,7 @@ const PL_RETRIES = 3;
 const PL_TYPES = ['receipt', 'allocate', 'release', 'dispatch', 'return_to_store', 'adjustment'];
 const PL_NEEDS_REASON = ['return_to_store', 'adjustment'];
 const PL_DATE_FORM = /^\d{4}-\d{2}-\d{2}$/;
-const PL_ROUND_SIZE = /^\s*(\d+(?:\.\d+)?)\s*-?\s*R\s*$/i;
+const PL_ROUND_SIZE = /^\s*(\d+(?:\.\d+)?)\s*-?\s*(?:R|Round)\s*$/i;   // the store writes 60-R, the Send window writes 90 Round: one size
 
 /* ---------- keys, sizes and stable ids ---------- */
 const plR2 = n => Math.round((+n || 0) * 100) / 100;
@@ -69,7 +69,7 @@ function plFlagSave(name, on) {
   try { if (on) localStorage.setItem(name + 'Last', '1'); else localStorage.removeItem(name + 'Last'); } catch (e) { /* no storage: stays off */ }
 }
 
-/** The size as the ledger keeps it: '60*90' or '60 x 90' -> '60×90' (the cutting desk's own key), '60-R' -> '60R', '' -> ''.
+/** The size as the ledger keeps it: '60*90' or '60 x 90' -> '60×90' (the cutting desk's own key), '60-R' and '90 Round' -> '60R' and '90R', '' -> ''.
  *  The shorter side comes first, so '90x60' and '60×90' are one size (the cutting desk treats them the same). */
 function plSizeKey(text) {
   const t = String(text == null ? '' : text).trim();

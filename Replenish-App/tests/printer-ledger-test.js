@@ -52,6 +52,7 @@ const stamp = m => Object.assign({ at: 'x', by: 'y' }, m);
   { const { PL } = makeWorld();
     ok('60*90 and "60 x 90" are the cutting desk\'s 60×90', PL.plSizeKey('60*90') === '60×90' && PL.plSizeKey('60 x 90') === '60×90');
     ok('a round size 60-R / 60 R / 60R is 60R', ['60-R', '60 R', '60R', '60-r'].every(t => PL.plSizeKey(t) === '60R'));
+    ok('the Send window writes "90 Round", which is the ledger 90R, so a round line finds the pieces the store counted', PL.plSizeKey('90 Round') === '90R' && PL.plSizeKey('90 round') === '90R' && PL.plSizeKey('90-Round') === '90R');
     ok('blank is blank (running metres)', PL.plSizeKey('') === '' && PL.plSizeKey(null) === '');
     ok('90x60 and 60×90 are one size (shorter side first, as the cutting desk treats them)', PL.plSizeKey('90x60') === '60×90' && PL.plSizeKey('60×90') === '60×90' && PL.plSizeKey('60.5*90') === '60.5×90' && PL.plSizeKey('90 * 60.5') === '60.5×90');
     ok('a round size keeps its own key whatever the order of digits', PL.plSizeKey('90-R') === '90R' && PL.plSizeKey('7.5 R') === '7.5R'); }
