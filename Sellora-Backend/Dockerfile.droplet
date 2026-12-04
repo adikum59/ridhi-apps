@@ -1,0 +1,10 @@
+# Sellora's ticks as one small container for the DigitalOcean droplet (src/standalone.ts).
+# No packages needed: the code uses only Node 24's own fetch and runs the TypeScript directly.
+# Secrets come from the server's .env at run time (the same names as the Firebase secrets, see src/config.ts).
+FROM node:24-alpine
+WORKDIR /app
+COPY package.json ./
+COPY src ./src
+ENV NODE_ENV=production
+USER node
+CMD ["node", "src/standalone.ts"]
