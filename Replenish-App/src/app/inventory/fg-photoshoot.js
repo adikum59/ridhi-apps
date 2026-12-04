@@ -4,12 +4,12 @@
  *                loaded from the shoot sheet by an admin (Photoshoot list button). A SKU added to the Master Database in a shoot
  *                size, or a Dish Cloth, Kitchen Towel, Border Napkin or lampshade, has SHOOT_NEW_PCS for SHOOT_NEW_DAYS days
  *                from the day it was added (addedAt), then SHOOT_PCS. Not on the list and not new: no cap, so nothing to allot.
- *   The allotment staff say how many they want kept (Allot to photoshoot button), never above the cap:
- *                pt_fgiSettings/_photoshootAllot/<SKU key> = { pcs, at, by }. It stays a target: stock accepted later fills
- *                Photoshoot first up to it (the stock list shares stock in that order, fg-store-alloc.js), then Custom, FBA, Excess.
- *                No allotment, no pieces: loading the list holds nothing back by itself.
+ *   The allotment every SKU with a cap is allotted its cap by itself (auto allot, Ravi 3 Dec): it is a target, so stock accepted
+ *                later fills Photoshoot first up to it (the stock list shares stock in that order, fg-store-alloc.js), then Custom,
+ *                FBA, Excess. Staff can change one with the Allot to photoshoot button, never above the cap:
+ *                pt_fgiSettings/_photoshootAllot/<SKU key> = { pcs, at, by } — pcs 0 keeps a SKU out of the shoot; no record = auto.
  *   Used up      stock issued with "Photo shoot" (Issue → For which order) is marked forShoot and comes off the allotment,
- *                counted from the day it was allotted. Allotting again starts a new count.
+ *                counted from the day the allotment began: staff's allotment day, else the day the list was loaded or the SKU added.
  *
  * WHEN SOMETHING GOES WRONG:
  *   loud, to the user — a list or an allotment that cannot be saved (nothing changes); an allotment above the cap, or for a SKU
@@ -78,18 +78,26 @@ function shootUsed(key, rows, since) {
     && !(Date.parse(r.createdAt) < since) ? fgiNum(r.qty) : 0), 0);
 }
 
-/** The pieces a SKU keeps for the shoot: what staff allotted (never above the cap), less what was issued for the shoot since.
- *  0 with the switch off, and 0 until staff allot. */
-function shootPcs(sku) {
-  if (!shootOn()) return 0;
-  const key = shpHoldKey(sku), allot = ((FGI.set || {})._photoshootAllot || {})[key];
-  if (!allot) return 0;
-  const cap = shootCap(key, (FGI.set || {})._photoshoot, fgiMaster(sku), Date.now());
-  return Math.max(0, Math.min(fgiNum(allot.pcs), cap) - shootUsed(key, FGI.rows, Date.parse(allot.at) || 0));
+/** The day an automatic allotment began: the day the list was loaded with the SKU on it, or the day a shoot product was added. */
+function shootAutoSince(key, node, master) {
+  const onList = Number(((node || {}).skus || {})[key]) > 0, m = master || {};
+  return Math.max(onList ? Date.parse((node || {}).at) || 0 : 0, shootProductOf(m) ? Date.parse(m.addedAt) || 0 : 0);
 }
 
-/** Why this many pieces cannot be allotted to a SKU, or ''. cap: shootCap. */
+/** The pieces a SKU keeps for the shoot: its cap, or what staff set instead (never above the cap), less what was issued for the
+ *  shoot since the allotment began. 0 with the switch off. */
+function shootPcs(sku) {
+  if (!shootOn()) return 0;
+  const key = shpHoldKey(sku), node = (FGI.set || {})._photoshoot, master = fgiMaster(sku);
+  const cap = shootCap(key, node, master, Date.now()), allot = ((FGI.set || {})._photoshootAllot || {})[key];
+  const target = allot ? Math.min(fgiNum(allot.pcs), cap) : cap;
+  const since = allot ? Date.parse(allot.at) || 0 : shootAutoSince(key, node, master);
+  return Math.max(0, target - shootUsed(key, FGI.rows, since));
+}
+
+/** Why this many pieces cannot be allotted to a SKU, or ''. cap: shootCap. A blank want (null) is the way back to auto. */
 function shootAllotWhy(sku, want, cap) {
+  if (want === null) return '';
   if (!(want >= 0) || want !== Math.floor(want)) return 'Put in a whole number of pieces, 0 or more.';
   if (cap <= 0) return `${obUC(sku)} is not on the Photoshoot list, so no pieces can be allotted. Ask an admin to add it to the list.`;
   if (want > cap) return `${obUC(sku)} can have at most ${nf(cap)} piece(s) for the photo shoot, not ${nf(want)}.`;
@@ -147,25 +155,27 @@ function shootOpenList() {
 }
 
 /* ---- allotting ---- */
-/** The Allot to photoshoot button: staff say how many pieces of a SKU to keep, up to its cap. 0 clears the allotment. */
+/** The Allot to photoshoot button: staff change how many pieces of a SKU are kept, up to its cap. 0 keeps it out of the shoot;
+ *  blank puts it back to automatic (its cap). */
 function shootOpenAllot() {
   if (!fgiCanEntry()) { $('fgMsg').className = 'err'; $('fgMsg').textContent = 'Only store staff can allot pieces to the photoshoot.'; return; }
   const node = (FGI.set || {})._photoshoot, onList = Object.keys((node || {}).skus || {});
   ptOpenDialog({
     title: 'Allot to photoshoot',
-    note: 'Pieces stay allotted: stock that comes in later fills them first, then Custom, FBA and Excess. A SKU can have at most its cap '
-      + '(Photoshoot list; a new product ' + SHOOT_NEW_PCS + ' for its first ' + SHOOT_NEW_DAYS + ' days). Put 0 to take an allotment off.',
+    note: 'Every SKU on the Photoshoot list is allotted its cap by itself; stock that comes in fills it first, then Custom, FBA and Excess. '
+      + 'Use this to keep fewer: at most its cap (a new product ' + SHOOT_NEW_PCS + ' for its first ' + SHOOT_NEW_DAYS + ' days). '
+      + 'Put 0 to keep a SKU out of the shoot, or leave pieces blank to go back to the cap.',
     fields: [
       { key: 'sku', label: 'SKU', list: onList, span: true },
-      { key: 'pcs', label: 'Pieces to allot', type: 'number', min: 0, step: 1, value: SHOOT_PCS },
+      { key: 'pcs', label: 'Pieces to keep (blank = its cap)', type: 'number', min: 0, step: 1, value: '' },
     ],
-    saveLabel: 'Allot',
+    saveLabel: 'Save',
     onSave: async v => {
-      const sku = obUC(v.sku), key = shpHoldKey(sku), want = Number(v.pcs);
+      const sku = obUC(v.sku), key = shpHoldKey(sku), want = String(v.pcs).trim() === '' ? null : Number(v.pcs);
       if (!sku || !fgiMaster(sku).sku) return `${sku || 'That SKU'} is not in the Master Database.`;
       const why = shootAllotWhy(sku, want, shootCap(key, node, fgiMaster(sku), Date.now()));
       if (why) return why;
-      const rec = want > 0 ? { pcs: want, at: new Date().toISOString(), by: ME.email } : null;
+      const rec = want === null ? null : { pcs: want, at: new Date().toISOString(), by: ME.email };
       try { await ptPatch({ [SHOOT_ALLOT_PATH + '/' + key]: rec }, { timeoutMs: SHOOT_SAVE_MS }); }
       catch (e) { console.warn('Photoshoot allotment: save failed for ' + sku + ' —', e); return 'The allotment could not be saved. Nothing was changed. Try again.'; }
       const next = Object.assign({}, (FGI.set || {})._photoshootAllot);

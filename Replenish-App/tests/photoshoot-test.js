@@ -80,25 +80,31 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
   console.log('== on the stock list ==');
   {
     const L = list({ A: 2 }), got = (o, current) => shootStore(Object.assign({ list: L }, o));
-    ok('the list alone holds nothing back', same(got({}).shares(), split(0, 0, 0, 0, 0, 10)) && got({}).run('shootPcs("A")') === 0);
+    ok('a listed SKU is allotted its cap by itself', same(got({}).shares(), split(2, 0, 0, 0, 0, 8)) && got({}).run('shootPcs("A")') === 2);
+    ok('a listed SKU with no stock shows nothing, and fills first when stock comes', same(got({}).shares(0), split(0, 0, 0, 0, 0, 0)) && same(got({}).shares(1), split(1, 0, 0, 0, 0, 0)));
+    ok('auto: issued for the shoot since the list was loaded comes off', got({ rows: [row('O', 'OPENING', 10), row('S', 'ISSUE', 1, { forShoot: true, createdAt: iso(NOW - 3 * DAY) })] }).run('shootPcs("A")') === 1);
+    ok('auto: issued before the list was loaded does not', got({ rows: [row('O', 'OPENING', 10), row('S', 'ISSUE', 2, { forShoot: true, createdAt: iso(NOW - 40 * DAY) })] }).run('shootPcs("A")') === 2);
+    ok('staff can keep fewer', got({ allot: { A: 1 } }).run('shootPcs("A")') === 1 && same(got({ allot: { A: 1 } }).shares(), split(1, 0, 0, 0, 0, 9)));
+    ok('staff can keep none', got({ allot: { A: 0 } }).run('shootPcs("A")') === 0 && same(got({ allot: { A: 0 } }).shares(), split(0, 0, 0, 0, 0, 10)));
     const S = got({ allot: { A: 2 } });
-    ok('allotted: Photoshoot first, then the rest as before', same(S.shares(), split(2, 0, 0, 0, 0, 8)), JSON.stringify(S.shares()));
+    ok('allotted by staff: Photoshoot first, then the rest as before', same(S.shares(), split(2, 0, 0, 0, 0, 8)), JSON.stringify(S.shares()));
     ok('short stock goes to the shoot first', same(S.shares(1), split(1, 0, 0, 0, 0, 0)));
     ok('no stock, none shown', same(S.shares(0), split(0, 0, 0, 0, 0, 0)));
-    ok('stock accepted later fills the allotment first', same(S.shares(0), split(0, 0, 0, 0, 0, 0)) && same(S.shares(1), split(1, 0, 0, 0, 0, 0)) && same(S.shares(2), split(2, 0, 0, 0, 0, 0)) && same(S.shares(3), split(2, 0, 0, 0, 0, 1)));
+    ok('stock accepted later fills the allotment first', same(S.shares(1), split(1, 0, 0, 0, 0, 0)) && same(S.shares(2), split(2, 0, 0, 0, 0, 0)) && same(S.shares(3), split(2, 0, 0, 0, 0, 1)));
     ok('the shoot is served before Custom', same(got({ allot: { A: 2 }, lines: [{ orderNo: 'B2B-1', sku: 'A', qty: 9 }] }).shares(), split(2, 8, 0, 0, 0, 0)));
     ok('an allotment above the cap counts only the cap', got({ allot: { A: 9 } }).run('shootPcs("A")') === 2);
-    ok('an allotment below the cap counts as allotted', got({ allot: { A: 1 } }).run('shootPcs("A")') === 1);
-    ok('a SKU with no cap shows nothing even if allotted', shootStore({ allot: { A: 2 } }).run('shootPcs("A")') === 0);
-    ok('an allotment is only for its own SKU', got({ allot: { B: 2 } }).run('shootPcs("A")') === 0);
+    ok('a SKU with no cap shows nothing, allotted or not', shootStore({ allot: { A: 2 } }).run('shootPcs("A")') === 0 && shootStore({}).run('shootPcs("A")') === 0);
+    ok('a different SKU being allotted does not change this one', got({ allot: { B: 0 } }).run('shootPcs("A")') === 2);
     const after = got({ allot: { A: 2 }, rows: [row('O', 'OPENING', 10), row('S', 'ISSUE', 1, { forShoot: true })] });
     ok('one issued for the shoot: one piece left', after.run('shootPcs("A")') === 1);
     ok('both issued: nothing left', got({ allot: { A: 2 }, rows: [row('O', 'OPENING', 10), row('S', 'ISSUE', 2, { forShoot: true })] }).run('shootPcs("A")') === 0);
     ok('issued before the allotment does not count against it', got({ allot: { A: 2 }, rows: [row('O', 'OPENING', 10), row('S', 'ISSUE', 2, { forShoot: true, createdAt: iso(NOW - 3 * DAY) })] }).run('shootPcs("A")') === 2);
-    const fresh = shootStore({ masters: { A: { articleType: 'Dish Cloth', size: '12x12', addedAt: iso(NOW - 5 * DAY) } }, allot: { A: 4 } });
-    ok('a new product can be allotted up to 4', fresh.run('shootPcs("A")') === 4);
+    const fresh = shootStore({ masters: { A: { articleType: 'Dish Cloth', size: '12x12', addedAt: iso(NOW - 5 * DAY) } } });
+    ok('a new product is allotted 4 by itself', fresh.run('shootPcs("A")') === 4);
     const lapsed = shootStore({ masters: { A: { articleType: 'Dish Cloth', size: '12x12', addedAt: iso(NOW - 100 * DAY) } }, allot: { A: 4 } });
     ok('…after its first months the cap falls to 2', lapsed.run('shootPcs("A")') === 2);
+    const usedNew = shootStore({ masters: { A: { articleType: 'Dish Cloth', size: '12x12', addedAt: iso(NOW - 5 * DAY) } }, rows: [row('O', 'OPENING', 10), row('S', 'ISSUE', 3, { forShoot: true, createdAt: iso(NOW - 2 * DAY) })] });
+    ok('a new product counts issues since it was added', usedNew.run('shootPcs("A")') === 1);
   }
 
   console.log('== allotting ==');
@@ -123,11 +129,11 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     const good = await allot({}, 'a', 2);
     ok('store staff allot; it is kept and counts', good.said === '' && good.S.run('shootPcs("A")') === 2 && good.S.ctx.FGI.set._photoshootAllot.A.pcs === 2);
     ok('…saved at its own place, with who and when', !!good.S.writes[0]['pt_fgiSettings/_photoshootAllot/A'] && good.S.ctx.FGI.set._photoshootAllot.A.by === 'store@test');
-    ok('nothing is held before they allot', shootStore({ list: list({ A: 2 }) }).run('shootPcs("A")') === 0);
     ok('above the cap is refused, nothing saved', /at most 2/.test((await allot({}, 'A', 3)).said) && (await allot({}, 'A', 3)).S.writes.length === 0);
     ok('a SKU not in the Master is refused', /not in the Master/.test((await allot({}, 'ZZ', 1)).said));
     ok('a SKU off the list is refused', /not on the Photoshoot list/.test((await allot({ masters: { Q: { sku: 'Q' } } }, 'Q', 1)).said));
-    ok('0 takes the allotment off', (await (async () => { const r = await allot({ allot: { A: 2 } }, 'A', 0); return r.said === '' && r.S.ctx.FGI.set._photoshootAllot.A === undefined && r.S.writes[0]['pt_fgiSettings/_photoshootAllot/A'] === null; })()));
+    ok('0 keeps a SKU out of the shoot, and is remembered', (await (async () => { const r = await allot({}, 'A', 0); return r.said === '' && r.S.run('shootPcs("A")') === 0 && r.S.ctx.FGI.set._photoshootAllot.A.pcs === 0; })()));
+    ok('blank puts a SKU back to its cap', (await (async () => { const r = await allot({ allot: { A: 0 } }, 'A', ''); return r.said === '' && r.S.run('shootPcs("A")') === 2 && r.S.ctx.FGI.set._photoshootAllot.A === undefined && r.S.writes[0]['pt_fgiSettings/_photoshootAllot/A'] === null; })()));
     ok('only store staff: no dialog opens', (await allot({ noEntry: true }, 'A', 1)).said === 'no dialog');
     const offline = await allot({ writeFails: true }, 'A', 2);
     ok('a failed save says nothing was changed and keeps the old state', /Nothing was changed/.test(offline.said) && offline.S.ctx.FGI.set._photoshootAllot === undefined);
@@ -139,7 +145,7 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     const why = (qty, shoot) => S.run(`fgaIssueRefusal([{ sku: "A", qty: ${qty}, orders: [], shoot: ${!!shoot} }])`);
     ok('a shoot issue up to its pieces goes through', why(2, true) === '' && why(1, true) === '');
     ok('…more than its pieces is refused, saying how many', /keeps 2 piece\(s\) for the photo shoot, not 3/.test(why(3, true)), why(3, true));
-    ok('with nothing allotted a shoot issue is refused', /keeps 0 piece/.test(shootStore({ list: list({ A: 2 }) }).run('fgaIssueRefusal([{ sku: "A", qty: 1, orders: [], shoot: true }])')));
+    ok('with the SKU kept out of the shoot, a shoot issue is refused', /keeps 0 piece/.test(shootStore({ list: list({ A: 2 }), allot: { A: 0 } }).run('fgaIssueRefusal([{ sku: "A", qty: 1, orders: [], shoot: true }])')));
     ok('a shoot issue is not stopped by Custom orders', shootStore({ list: list({ A: 2 }), allot: { A: 2 }, lines: [{ orderNo: 'B2B-1', sku: 'A', qty: 9 }] }).run('fgaIssueRefusal([{ sku: "A", qty: 2, orders: [], shoot: true }])') === '');
     ok('an ordinary issue cannot take the shoot pieces', why(9, false) !== '' && why(8, false) === '', why(9, false));
     ok('FBA cannot take them either', S.run('fgaFbaShare("A", 10, fgiHoldNode(), fgaBook())') === 0);
