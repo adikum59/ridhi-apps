@@ -176,6 +176,25 @@ async function gateTests() {
 }
 
 function afterPortal() {
+console.log('A cloth line standing for several sizes, only one sent (4 Dec, Vishesh: RPC9 20x20 held challan, printer saw nothing)');
+{
+  /* the portal's own what-was-given lookup (vpRawCtx / vpLineRaw), not a fake: a merged line keeps its sizes in flowPart joined by "+" */
+  const vp = read('vendors/portal/vendor-portal.js'), fn = vp.slice(vp.indexOf('function vpRawCtx'), vp.indexOf('/* WHAT THE PRINTER SAYS IT SENT'));
+  const key = s => 'AMZ-1__RPC9-' + s, sizes = ['1616', '1818', '2020', '2424'];
+  const voParts = l => (Array.isArray(l.parts) ? l.parts : String(l.flowPart || '').split('+').filter(Boolean));
+  const raw = new Function('voLines', 'voParts', 'rfdReqsOf', 'obUC', 'FLOW_RUF', fn + '\n;return { vpRawCtx, vpLineRaw };')(
+    o => o.lines, voParts, () => [], s => String(s).toUpperCase(), '~ruffle');
+  const order = flowProg => ({ id: 'o', vendorCode: 'P1', orderType: 'running', flowProg,
+    lines: [{ lineId: 'a', sku: 'RBP-CANVAS-9', meters: 419, rfdGate: true, flowPart: sizes.map(s => key(s) + '|body').join('+') }] });
+  const sent = which => order({ items: { [key(which)]: { given: 194.6, back: 0 } } });
+  ['1616', '2020', '2424'].forEach(s => {
+    const o = sent(s), r = raw.vpLineRaw(o, o.lines[0], raw.vpRawCtx(o));
+    ok(`only the ${s} size sent: the line counts the ${s} metres given, whichever size comes first in the line`, r.raw === 194.6, JSON.stringify(r));
+  });
+  const o2 = order({ items: { [key('1616')]: { given: 42.92 }, [key('2020')]: { given: 194.6 } } });
+  ok('two sizes sent: both are added up', raw.vpLineRaw(o2, o2.lines[0], raw.vpRawCtx(o2)).raw === 237.52);
+}
+
 console.log('Releasing the hold');
 {
   const A = load({ ls: { printerHold: '1' } });
