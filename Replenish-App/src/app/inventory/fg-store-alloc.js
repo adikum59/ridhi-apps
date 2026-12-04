@@ -224,7 +224,7 @@ function fgaBook(without, lists = shpListsOn() ? fblLists() : {}) {
   const rows = without && without.size ? (FGI.rows || []).filter(r => !without.has(r._id || r.id)) : (FGI.rows || []);
   const lines = fgaSplitNewDev(ordLines()), open = fgaOpenLines(lines.rest), newDevLines = lines.newDev.filter(fgaIsOpen);
   const allotted = shpListsOn() ? fblAllotted(lists) : {}, newDev = fgaNewDevOrders(newDevLines, rows, allotted);
-  return { rows, open, need, onTheWay: fgaOnTheWay(rows, need), allotted,
+  return { rows, open, need, onTheWay: fgaOnTheWay(rows, need), allotted, issued: fgaIssuedBySku(rows),
     ordered: shpHoldBuild(fgaBookClaims(open), rows), newDev, fromLists: fgaListMet(newDevLines, { rows, need, newDev }) };
 }
 
@@ -251,7 +251,7 @@ function fgaShares(sku, current, hold, book, stores = SHP_HOLD_STORES) {
   const kept = shpListsOn() ? { listed: take((book.allotted[shpHoldKey(sku)] || {}).total || 0) } : {};
   const lanes = fgaJoinLanes(fgaNewDevLanes(sku, book), fgaReplLanes(sku, book, stores));
   const photo = take(typeof shootPcs === 'function' ? shootPcs(sku) : 0);   // kept for the photo shoot (fg-photoshoot.js); 0 with its switch off
-  const custom = take((book.ordered[shpHoldKey(sku)] || 0) + fgiHeld(sku, hold));
+  const custom = take((book.ordered[shpHoldKey(sku)] || 0) + fgaHeldNow(sku, hold, book));
   const air = take(lanes.air), sea = take(lanes.sea), awd = take(lanes.awd);
   return Object.assign({ photo, custom, air, sea, awd, excess: left }, kept);
 }
@@ -435,7 +435,7 @@ function fgaBookOrders(key, book) {
 }
 /** One store's website orders waiting for a SKU, as noted with its figure. A figure whose orders are not noted, or do not
  *  add up to it, is one line with no order details, so the pieces still match the figure. */
-function fgaWebOrders(key, store, hold) {
+function fgaWebOrders(key, store, hold, rows = FGI.rows) {
   const figure = (hold || {})[store] || {}, total = Number((figure.skus || {})[key]) || 0;
   if (!total) return [];
   const channel = 'Shopify ' + soAcctName(store);
@@ -443,8 +443,25 @@ function fgaWebOrders(key, store, hold) {
     .map(o => ({ no: o.no, channel, on: o.on || '', ordered: Number(o.of || o.pcs), pending: Number(o.pcs), web: true }));
   if (fgaSum(noted, 'pending') !== total) return [{ no: FGA_NO_DETAIL, channel, on: '', ordered: null, pending: total }];
   /* Pieces issued to an order since the figure was noted are not in it yet: take them off, so a second press cannot issue them again. */
-  const since = shpHoldIssued((FGI.rows || []).filter(r => r && Date.parse(r.createdAt) > (Number(figure.at) || 0)));
+  const since = shpHoldIssued((rows || []).filter(r => r && Date.parse(r.createdAt) > (Number(figure.at) || 0)));
   return noted.map(o => Object.assign({}, o, { pending: Math.max(0, o.pending - (since.get(obUC(o.no) + '|' + key) || 0)) })).filter(o => o.pending > 0);
+}
+/** The issues of each SKU key, from one pass over the ledger, so a stock list of many SKUs does not read it once per SKU. */
+function fgaIssuedBySku(rows) {
+  const out = new Map();
+  (rows || []).forEach(r => {
+    if (!r || r.txnType !== 'ISSUE') return;
+    const key = shpHoldKey(r.sku);
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push(r);
+  });
+  return out;
+}
+/** Pieces the website orders still hold of a SKU: the noted figure less what was issued to those orders after it was noted. The
+ *  figure is only noted again when Shopify Orders is opened, so until then an issued piece would still be held back from Custom. */
+function fgaHeldNow(sku, hold, book) {
+  const key = shpHoldKey(sku), issues = (book.issued || new Map()).get(key) || [];
+  return SHP_HOLD_STORES.reduce((n, store) => n + fgaSum(fgaWebOrders(key, store, hold, issues), 'pending'), 0);
 }
 /** The orders behind a SKU's Custom figure, oldest first, each with the pieces of today's stock counted for it. */
 function fgaCustomOrders(sku, current, hold = fgiHoldNode(), book = fgaBook()) {

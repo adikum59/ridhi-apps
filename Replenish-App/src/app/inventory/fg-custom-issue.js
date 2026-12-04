@@ -81,7 +81,8 @@ function fgcIssueForm(l, ask) {
 /** '' when issued, else why not (nothing saved). ask: as fgcIssueForm's. */
 async function fgcIssueSave(l, v, ask) {
   if (!fgiCanEntry()) return FGI_NO_ENTRY;
-  const pcs = parseInt(v.pcs, 10);
+  const pcs = fgigPieces(v.pcs);
+  if (!(pcs >= 1)) return FGIG_PIECES_WHY;
   if (pcs > ask.most) return `Only ${nf(ask.most)} piece(s) in stock are counted for ${l.orderNo}. Issue fewer.`;
   const stop = l.web ? '' : await fgcStillAllowed(l, ask); if (stop) return stop;
   const write = l.web ? fgcWebWrite : ordFromStockWrite;
@@ -93,16 +94,17 @@ async function fgcIssueSave(l, v, ask) {
 /** The store gives pieces to a Shopify website order that is not on the order book: ONE issue row naming the order, which the held
  *  figure counts against it (shpHoldIssued). The same checks as every stock-out save. '' when saved, else why not (nothing saved). */
 async function fgcWebWrite(l, v) {
-  const pcs = parseInt(v.pcs, 10);
-  if (!(pcs > 0)) return 'Type how many pieces to issue.';
+  const pcs = v.pcs;   // already a whole number of 1 or more: fgcIssueSave checked it
   const unread = await fgiStockReread(); if (unread) return unread;
   const short = fgiOutCheck(l.sku, pcs, 'ISSUE', 0); if (short) return short;
   const kept = fgaIssueRefusal([{ sku: l.sku, qty: pcs, orders: [{ orderNo: l.orderNo, qty: pcs }] }]); if (kept) return kept;
   const d = new Date(), p2 = x => String(x).padStart(2, '0');
   const issue = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: l.sku, qty: pcs, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
     issuedFor: 'Shopify order ' + l.orderNo, reason: v.reason, remarks: String(v.note || '').trim(), shpOrderNo: l.orderNo, createdAt: d.toISOString(), createdBy: ME.email };
-  try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue }); }
-  catch (x) { return `Not saved: ${l.orderNo} · ${l.sku} (${x.message || x})`; }
+  try {
+    const lost = await fgigIssue(issue, fgigRowSaves(issue, () => ptPatch({ ['pt_fgiLedger/' + issue._id]: issue })));
+    if (lost) return lost;
+  } catch (x) { return `Not saved: ${l.orderNo} · ${l.sku} (${x.message || x})`; }
   FGI.rows = (FGI.rows || []).concat(issue);
   return '';
 }

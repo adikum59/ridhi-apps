@@ -6,8 +6,13 @@
  * fifth row of an order sees the four before it.
  *
  * ALL OR NOTHING. A file with one bad row writes nothing: writing the good ones and asking for the rest
- * again invites the whole file back, and then the good ones are in twice.
+ * again invites the whole file back, and then the good ones are in twice. Each row has an id of its own
+ * (file, sheet row, SKU, date, pieces), so a save pressed again writes the same rows over themselves.
+ * A big sheet goes in patches of FGI_XL_CHUNK rows. If the connection drops part-way, the dialog says which sheet
+ * rows are in the store and which are not (a failure that loud, never "nothing saved" when some were); the
+ * screen shows the saved ones, and pressing Save again finishes the rest.
  */
+const FGI_XL_CHUNK = 400;
 const FGI_XL_COLS = [
   ['date', 'Date', ['date', 'receive date', 'received on']],
   ['sku', 'SKU', ['sku']],
@@ -96,10 +101,12 @@ function fgiRecvXlPlan(list, fileName) {
     const it = { v, err: '', warn: '' };
     const date = v.date ? fgsDate(v.date) : today;
     const qty = /^\d+$/.test(String(v.qty).replace(/\.0+$/, '')) ? parseInt(v.qty, 10) : NaN;
+    const dateWhy = v.date && date ? fgiXlDateWhy(v, date) : '';
     if (!v.sku) it.err = 'Put in the SKU.';
     else if (!known.has(v.sku)) it.err = `${v.sku} is not in the master database.`;
     else if (!isFinite(qty) || qty < 1) it.err = 'Put in how many pieces — a whole number, 1 or more.';
     else if (!date) it.err = `"${v.date}" is not a date — write it as DD-MM-YYYY.`;
+    else if (dateWhy) it.err = dateWhy;
     else if (!String(v.who || '').trim()) it.err = 'Say where these came from.';
     if (it.err) return it;
     const o = fgiRecvOrderCheck(Object.assign({}, v, { qty }), batch);
@@ -112,7 +119,7 @@ function fgiRecvXlPlan(list, fileName) {
     const otherWay = (FGI.rows || []).find(r => r && r.date === date && obUC(r.sku) === v.sku && FGI_KINDS[r.txnType] && FGI_KINDS[r.txnType].dir < 0);
     if (twin) it.warn = `already received from "${who}" on ${date} (${nf(fgiNum(twin.qty))} pcs)`;
     else if (otherWay) it.warn = `already sent out on ${date} (${nf(fgiNum(otherWay.qty))} pcs)`;
-    it.rec = { _id: fgiNewId('RCP'), txnType: 'RECEIVE', sku: v.sku, qty, date, reason: String(v.reason || '').trim(),
+    it.rec = { _id: fgiXlRowId('RCP', fileName, v, date), txnType: 'RECEIVE', sku: v.sku, qty, date, reason: String(v.reason || '').trim(),
       orderNo: o.orderNo, orderSource: o.orderSource,
       ...(o.orderSource === 'external' ? { extOrderFrom: o.extFrom, ...(o.extQty ? { extOrderQty: o.extQty } : {}) } : {}),
       ...(o.overQty ? { overQty: o.overQty, overReason: o.overReason, overOrdered: o.overOrdered, overStatus: 'open' } : {}),
@@ -137,10 +144,12 @@ function fgiIssXlPlan(list, fileName) {
     const date = v.date ? fgsDate(v.date) : today;
     const qty = /^\d+$/.test(String(v.qty).replace(/\.0+$/, '')) ? parseInt(v.qty, 10) : NaN;
     const who = String(v.who || '').trim();
+    const dateWhy = v.date && date ? fgiXlDateWhy(v, date) : '';
     if (!v.sku) it.err = 'Put in the SKU.';
     else if (!known.has(v.sku)) it.err = `${v.sku} is not in the master database.`;
     else if (!isFinite(qty) || qty < 1) it.err = 'Put in how many pieces — a whole number, 1 or more.';
     else if (!date) it.err = `"${v.date}" is not a date — write it as DD-MM-YYYY.`;
+    else if (dateWhy) it.err = dateWhy;
     else if (!who) it.err = 'Say who or what these are for — a movement with nobody on it cannot be traced.';
     else it.err = fgiOutCheck(v.sku, qty, 'ISSUE', took.get(v.sku) || 0);
     if (it.err) return it;
@@ -157,7 +166,7 @@ function fgiIssXlPlan(list, fileName) {
     const otherWay = (FGI.rows || []).find(r => r && r.date === date && obUC(r.sku) === v.sku && FGI_KINDS[r.txnType] && FGI_KINDS[r.txnType].dir > 0);
     if (twin) it.warn = `already issued to "${who}" on ${date} (${nf(fgiNum(twin.qty))} pcs)`;
     else if (otherWay) it.warn = `already received on ${date} (${nf(fgiNum(otherWay.qty))} pcs)`;
-    it.rec = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: v.sku, qty, date, reason: String(v.reason || '').trim(),
+    it.rec = { _id: fgiXlRowId('ISS', fileName, v, date), txnType: 'ISSUE', sku: v.sku, qty, date, reason: String(v.reason || '').trim(),
       ...oc.fields,
       issuedFor: who, remarks: String(v.remarks || '').trim(), source: 'excel: ' + (fileName || 'sheet'),
       createdAt: now, createdBy: ME.email };
@@ -167,19 +176,37 @@ function fgiIssXlPlan(list, fileName) {
   return { kind: 'ISSUE', items, bad: items.filter(x => x.err), good: items.filter(x => x.rec) };
 }
 
-/** Excel keeps a date as days since 1899-12-30; a sheet saved as CSV may keep the text instead. */
+/** Excel keeps a date as days since 1899-12-30; a sheet saved as CSV may keep the text instead.
+ *  Answers DD/MM/YYYY, or '' when the cell holds no date or a day the calendar does not have (31/02, or a month 25). */
 function fgsDate(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s) return '';
   const n = parseFloat(s);
   if (isFinite(n) && n > 20000 && n < 80000 && !/[/-]/.test(s)) {
-    const d = new Date(Math.round((n - 25569) * 86400000)), p = x => String(x).padStart(2, '0');
-    return p(d.getUTCDate()) + '/' + p(d.getUTCMonth() + 1) + '/' + d.getUTCFullYear();
+    const d = new Date(Math.round((n - 25569) * 86400000));
+    return fgsRealDay(d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCFullYear());
   }
   const m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
-  if (m) return String(+m[1]).padStart(2, '0') + '/' + String(+m[2]).padStart(2, '0') + '/' + m[3];
+  if (m) return fgsRealDay(+m[1], +m[2], +m[3]);
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return iso ? iso[3] + '/' + iso[2] + '/' + iso[1] : '';
+  return iso ? fgsRealDay(+iso[3], +iso[2], +iso[1]) : '';
+}
+/** DD/MM/YYYY for a day the calendar has, else ''. */
+function fgsRealDay(day, month, year) {
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return '';
+  const two = x => String(x).padStart(2, '0');
+  return two(day) + '/' + two(month) + '/' + year;
+}
+/** Why a sheet row's date (DD/MM/YYYY, a real day) cannot be saved, naming the row and SKU, or ''. A receipt or issue
+ *  records something that has happened, so a day after today (India) is refused; ptDateErr's 'fixed' rule is exactly that. */
+function fgiXlDateWhy(v, dmy) {
+  return ptDateErr(ptIsoDate(dmy), `Row ${v.line} (${v.sku}) date`, 'fixed');
+}
+/** A sheet row's own ledger id: the same row of the same file always gets the same id, so a save pressed again after a
+ *  failure writes those rows over themselves instead of receiving or issuing them twice. */
+function fgiXlRowId(prefix, fileName, v, dmy) {
+  return lstKey(`${prefix}-XL-${fileName || 'sheet'}-R${v.line}-${v.sku}-${dmy}-${v.qty}`);
 }
 
 let FGI_XL = null;
@@ -254,18 +281,17 @@ async function fgiRecvXlSave() {
   if (p.kind === 'ISSUE') {
     const unread = await fgiStockReread();
     if (unread) return unread;
-    const by = new Map(); p.good.forEach(x => by.set(x.rec.sku, (by.get(x.rec.sku) || 0) + x.rec.qty));
+    /* rows an earlier press already saved are in the ledger now: counting them again would refuse the retry */
+    const pending = fgiXlUnsaved(p.good.map(x => x.rec));
+    const by = new Map(); pending.forEach(rec => by.set(rec.sku, (by.get(rec.sku) || 0) + rec.qty));
     for (const [sku, q] of by) { const short = fgiOutCheck(sku, q, 'ISSUE'); if (short) return short + ' Nothing has been saved — choose the sheet again.'; }
-    const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal(p.good.map(x => x.rec)) : '';
+    const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal(pending) : '';
     if (kept) return kept + ' Nothing has been saved — choose the sheet again.';
   }
   const recs = p.good.map(x => x.rec);
-  for (let i = 0; i < recs.length; i += 400) {
-    const chunk = {};
-    recs.slice(i, i + 400).forEach(r => { chunk['pt_fgiLedger/' + r._id] = r; });
-    await ptPatch(chunk);
-  }
-  FGI.rows = (FGI.rows || []).concat(recs);
+  const wrote = await fgiXlWrite(recs);
+  FGI.rows = fgiXlMerge(recs.slice(0, wrote.saved));
+  if (wrote.err) { renderFgi(); return fgiXlPartWhy(p, wrote); }
   FGI_XL = null;
   renderFgi();
   const over = recs.filter(r => r.overQty);
@@ -283,6 +309,38 @@ async function fgiRecvXlSave() {
     if (line) { $('fgMsg').className = 'err'; $('fgMsg').textContent += line; }
   }
   return '';
+}
+
+/** Rows of a sheet not yet in the ledger (the ledger is as last read). */
+function fgiXlUnsaved(recs) {
+  const have = new Set((FGI.rows || []).map(fgiRowId));
+  return recs.filter(r => !have.has(r._id));
+}
+/** The ledger rows with these written ones in, each id once. */
+function fgiXlMerge(recs) {
+  const ids = new Set(recs.map(r => r._id));
+  return (FGI.rows || []).filter(r => !ids.has(fgiRowId(r))).concat(recs);
+}
+/** Write the sheet's rows, FGI_XL_CHUNK to a patch, in order. Answers { saved: rows written, err: why it stopped or '' }. */
+async function fgiXlWrite(recs) {
+  let saved = 0;
+  try {
+    for (let i = 0; i < recs.length; i += FGI_XL_CHUNK) {
+      const chunk = recs.slice(i, i + FGI_XL_CHUNK), patch = {};
+      chunk.forEach(r => { patch['pt_fgiLedger/' + r._id] = r; });
+      await ptPatch(patch);
+      saved += chunk.length;
+    }
+    return { saved, err: '' };
+  } catch (e) { return { saved, err: e.message || String(e) }; }
+}
+/** What to tell the person when a write stopped part-way: which sheet rows are in the store and which are not. */
+function fgiXlPartWhy(plan, wrote) {
+  const total = plan.good.length;
+  if (!wrote.saved) return `Nothing was saved: ${wrote.err} — check the connection and press Save again.`;
+  const first = plan.good[0].v.line, last = plan.good[wrote.saved - 1].v.line;
+  return `Only part of the sheet was saved (${wrote.err}): ${nf(wrote.saved)} of ${nf(total)} row(s), sheet rows ${first} to ${last}, are in the store `
+    + `and the other ${nf(total - wrote.saved)} are NOT. Press Save again — the rows already saved are written over themselves, not added twice.`;
 }
 
 /* ---- what each SKU is worth, and when to worry ----

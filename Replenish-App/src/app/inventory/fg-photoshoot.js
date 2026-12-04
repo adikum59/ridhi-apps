@@ -16,7 +16,9 @@
  *
  * WHEN SOMETHING GOES WRONG:
  *   loud, to the user — a list, an allotment or an issue that cannot be saved (nothing changes); an allotment above the cap, or for a SKU
- *   with no cap (refused, with the cap); a shoot issue of more pieces than are kept (refused).
+ *   with no cap (refused, with the cap); a shoot issue of more pieces than are kept (refused); an issue whose list or allotments cannot
+ *   be read again just before it is saved (refused: another admin may have reserved the pieces since this screen was opened); an issue
+ *   that another PC took the same pieces for first (its row is taken away again, fg-issue-guard.js); pieces typed that are not a whole number.
  *   quiet, with a console line — the switch (storage blocked: uses its default). Nothing read gives 0 pieces, so the stock list
  *   falls back to today's figures.
  *
@@ -111,6 +113,14 @@ function shootAllotWhy(sku, want, cap) {
   if (cap <= 0) return `${obUC(sku)} is not on the Photoshoot list, so no pieces can be allotted. Ask an admin to add it to the list.`;
   if (want > cap) return `${obUC(sku)} can have at most ${nf(cap)} piece(s) for the photo shoot, not ${nf(want)}.`;
   return '';
+}
+
+/** The list and the allotments as the database holds them now, read before an issue is judged: another admin may have reserved
+ *  pieces since this screen was opened. Nothing is read with the switch off. Throws when unreadable: stock saves fail loudly. */
+async function shootReread() {
+  if (!shootOn()) return;
+  const [list, allot] = await Promise.all([ptGetFresh(SHOOT_PATH), ptGetFresh(SHOOT_ALLOT_PATH)]);
+  FGI.set = Object.assign({}, FGI.set, { _photoshoot: list || undefined, _photoshootAllot: allot || {} });
 }
 
 /** Why a shoot issue of this many pieces cannot be made, or ''. current: the SKU's stock. */
@@ -217,9 +227,9 @@ function shootOpenIssue() {
 /** '' when issued, else why not (nothing saved). v: { sku, pcs, who, why } from the box. */
 async function shootIssueSave(v) {
   if (!fgiCanEntry()) return FGI_NO_ENTRY;
-  const sku = obUC(v.sku), qty = parseInt(v.pcs, 10), who = String(v.who || '').trim(), why = String(v.why || '').trim();
+  const sku = obUC(v.sku), qty = fgigPieces(v.pcs), who = String(v.who || '').trim(), why = String(v.why || '').trim();
   if (!sku || !fgiMaster(sku).sku) return `${sku || 'That SKU'} is not in the Master Database.`;
-  if (!(qty >= 1)) return 'Put in how many pieces.';
+  if (!(qty >= 1)) return FGIG_PIECES_WHY;
   if (!who) return 'Say who takes the pieces — an issue with nobody on it cannot be traced.';
   if (!why) return 'Say which shoot or why the pieces are taken.';
   const unread = await fgiStockReread(); if (unread) return unread;
@@ -230,8 +240,10 @@ async function shootIssueSave(v) {
   const d = new Date(), p2 = x => String(x).padStart(2, '0');
   const rec = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku, qty, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
     reason: why, ...out.fields, issuedFor: who, remarks: '', createdAt: d.toISOString(), createdBy: ME.email };
-  try { await ptPut('pt_fgiLedger/' + rec._id, rec); }
-  catch (e) { console.warn('Photoshoot issue: save failed for ' + sku + ' —', e); return 'The issue could not be saved. Nothing was changed. Try again.'; }
+  try {
+    const lost = await fgigIssue(rec, fgigRowSaves(rec, () => ptPut('pt_fgiLedger/' + rec._id, rec)));
+    if (lost) return lost;
+  } catch (e) { console.warn('Photoshoot issue: save failed for ' + sku + ' —', e); return 'The issue could not be saved. Nothing was changed. Try again.'; }
   FGI.rows = (FGI.rows || []).concat(rec);
   renderFgi();
   $('fgMsg').className = 'muted';

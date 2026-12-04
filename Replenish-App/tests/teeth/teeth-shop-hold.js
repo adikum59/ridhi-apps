@@ -19,7 +19,7 @@ const breaks = {
   'sign-in ignores the flag': ['core/auth.js', 'fgNewPageSaveFlag(!(d && (d.fgNewPage === false', 'fgNewPageSaveFlag(!(false && (d.fgNewPage === false'],
   'sign-in misses "off"': ['core/auth.js', " || d.fgNewPage === 'off')));", ')));'],
   'a reversed issue still counts': [H, ' || r.reversed === true) return;', ') return;'],
-  'issued pieces are held twice': [H, "pieces: n.asked - Math.round(issued.get(n.orderNo + '|' + n.key) || 0) }))", 'pieces: n.asked }))'],
+  'issued pieces are held twice': [H, 'pieces: n.asked - Math.round(shpHoldGiven(n, issued)) }))', 'pieces: n.asked }))'],
   'one store is enough': [H, 'if (times.some(t => !t))', 'if (times.every(t => !t))'],
   'the newer store sets the age': [H, 'Math.min(...times)', 'Math.max(...times)'],
   'a release is swallowed by a need beyond the stock': [H, 'Math.max(0, have - fgiHeld(sku, hold)) + fgiReleased(sku, hold)', 'Math.max(0, have - fgiHeld(sku, hold) + fgiReleased(sku, hold))'],

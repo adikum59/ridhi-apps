@@ -27,7 +27,7 @@
  * Camera: the phone's own reader where it reads code_128, else ZXing from this site (the Scan to pack loader). */
 
 let PKV = { p: null, box: 1, hist: [], last: { code: '', at: 0 }, tab: 'order', cam: { stream: null, det: null, timer: 0, seen: null, busy: false },
-  saveT: 0, dirty: false, saving: false, err: '' };
+  saveT: 0, dirty: false, saving: null, err: '' };   // saving: the save that is running now (a promise), else null
 const PKV_DEBOUNCE_MS = 1000, PKV_SAVE_MS = 3000;
 
 const pkvOpenLists = () => (PK || []).filter(p => p && p.status !== 'done' && p.scan && !(p.scan.ledgerIds || []).length && packFbaStillOpen(p));
@@ -212,14 +212,21 @@ function pkvTab(t) {
 
 /* ---- saving: batched, never between two scans; the empty box at the end is never saved ---- */
 function pkvMark() { PKV.dirty = true; clearTimeout(PKV.saveT); PKV.saveT = setTimeout(pkvSaveNow, PKV_SAVE_MS); pkvSavedSay('pending'); }
+/** Save what is scanned. A save already running may have been taken before the last scans, so this waits for it and then saves
+ *  what is still unsaved: when it answers, everything scanned before the call is saved, or PKV.err says why not (Finish relies on it). */
 async function pkvSaveNow() {
   clearTimeout(PKV.saveT);
-  if (!PKV.p || PKV.saving || !PKV.dirty) return;
-  PKV.saving = true; PKV.dirty = false;
+  while (PKV.saving) await PKV.saving;
+  if (!PKV.p || !PKV.dirty) return;
+  PKV.saving = pkvSaveRun();
+  await PKV.saving;
+}
+async function pkvSaveRun() {
+  PKV.dirty = false;
   const p = Object.assign({}, PKV.p, { boxes: (PKV.p.boxes || []).filter(b => (b.items || []).length || +b.n < PKV.box) });
   try { await savePkOne(p); PKV.err = ''; pkvSavedSay('saved'); }
   catch (e) { PKV.err = e.message || String(e); PKV.dirty = true; pkvSavedSay('not saved — ' + PKV.err); }
-  PKV.saving = false;
+  PKV.saving = null;
   if (PKV.dirty && !PKV.err) pkvMark();
 }
 function pkvSavedSay(t) { const el = $('pkvSaved'); if (el) { el.textContent = t; el.style.color = /not saved/.test(t) ? 'var(--bad)' : ''; } }

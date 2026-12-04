@@ -18,6 +18,8 @@
  * asked. If the row has been changed since, the approver is told before anything is applied.
  */
 let FGC = { rows: null };
+/** Requests whose "changed since asked" warning has been shown — one tick per request, so answering one never skips the warning on another. */
+const FGC_MOVED_SEEN = new Set();
 
 const fgiCorrCanAsk = r => !!r && fgiCanEntry() && !fgiCanEdit()
   && String(r.createdBy || '').toLowerCase() === String(ME.email || '').toLowerCase()
@@ -39,6 +41,21 @@ function fgiCorrBadge() {
   el.classList.toggle('hide', !n);
 }
 
+/** A row's edit history as a list, oldest first. Older rows hold it as a list; since 4 Dec each edit is its own child
+ *  (edits/<id>), because two people editing one row at once used to rewrite the whole list and drop each other's line. */
+const fgiEditsOf = r => {
+  const e = r && r.edits;
+  if (!e) return [];
+  return (Array.isArray(e) ? e : Object.values(e)).filter(Boolean).sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+};
+/** Put one history line into an update as a child of its own — nobody else's line is touched. Returns its key. */
+function fgiEditAdd(updates, id, entry) {
+  const key = fgiNewId('E');
+  updates['pt_fgiLedger/' + id + '/edits/' + key] = entry;
+  return key;
+}
+/** The row's history with that line added, for the copy on screen. */
+const fgiEditsWith = (r, key, entry) => Object.assign({}, r.edits, { [key]: entry });
 /* ---- the one path every edit takes ----
  *
  * fgiEditSave reads the edit dialog; an approved correction hands in the values it carries. Both land
@@ -48,8 +65,9 @@ function fgiCorrBadge() {
  */
 async function fgiEditApply(id, input) {
   if (!fgiCanEdit()) return FGI_NO_EDIT;
-  /* Stock shared out (fg-store-alloc.js): judged on what is in the database now, read before the row is picked up. */
-  if (typeof fgaOn === 'function' && fgaOn()) { const unread = await fgaReread(); if (unread) return unread; }
+  /* Judged on the ledger as it is in the database now, read before the row is picked up: an edit worked out on an old copy
+   * could take a SKU below zero, or leave a transfer counted in on another PC looking as if it were still waiting. */
+  const unread = await fgiStockReread(); if (unread) return unread;
   const r = (FGI.rows || []).find(x => fgiRowId(x) === id); if (!r) return 'That movement is gone — somebody deleted it.';
   if (fgiIsMarker(r)) return 'That row is a marker for a transfer and cannot be edited.';
   /* An FBA dispatch is the one row somebody ELSE writes to — read it again, or an edit made on a
@@ -76,6 +94,7 @@ async function fgiEditApply(id, input) {
     next.qty = has('qty') ? parseInt(input.qty, 10) : fgiNum(r.qty);
     if (!next.sku) return 'Put in the SKU.';
     if (next.txnType !== 'OPENING' && !FGI_KINDS[next.txnType]) return 'Pick what kind of movement this is.';
+    if (next.sku !== obUC(r.sku)) await fgiNeedMaster();
     if (next.sku !== obUC(r.sku) && !(PTG.mdb || []).some(x => x && obUC(x.sku) === next.sku))
       return `${next.sku} is not in the master database.`;
     if (!isFinite(next.qty) || (next.txnType === 'OPENING' ? next.qty === 0 : next.qty < 1))
@@ -101,6 +120,9 @@ async function fgiEditApply(id, input) {
 
   /* The balance after, for every SKU the edit touches. */
   const after = Object.assign({}, r, next);
+  const over = fgiEditOverFlag(r, after);
+  if (over.err) return over.err;
+  Object.assign(next, over.fields); Object.assign(after, over.fields);
   const hit = new Map();
   hit.set(obUC(r.sku), -fgiEffect(r));
   hit.set(obUC(after.sku), (hit.get(obUC(after.sku)) || 0) + fgiEffect(after));
@@ -126,9 +148,8 @@ async function fgiEditApply(id, input) {
     }
   }
   if (!Object.keys(was).length) return 'Nothing was changed.';
-  const edits = (Array.isArray(r.edits) ? r.edits : []).concat(Object.assign({ at: new Date().toISOString(), by: ME.email, was },
-    input._reqBy ? { requestedBy: input._reqBy } : {}));
-  updates['pt_fgiLedger/' + id + '/edits'] = edits;
+  const entry = Object.assign({ at: new Date().toISOString(), by: ME.email, was }, input._reqBy ? { requestedBy: input._reqBy } : {});
+  const editKey = fgiEditAdd(updates, id, entry);
   if (input._extra) Object.assign(updates, input._extra);
   const kept = typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal(fgaIssueEditWants(r, after)) : '';
   if (kept) return kept;
@@ -140,14 +161,38 @@ async function fgiEditApply(id, input) {
     if (refused) return refused;
   } else await write();
   Object.keys(updates).forEach(p => {
-    if (!/^pt_fgiLedger\//.test(p) || p.split('/')[1] !== id) return;
-    const f = p.split('/').pop(); if (updates[p] === null) delete r[f]; else r[f] = updates[p];
+    const parts = p.split('/');
+    if (parts[0] !== 'pt_fgiLedger' || parts[1] !== id || parts.length !== 3) return;
+    const f = parts[2]; if (updates[p] === null) delete r[f]; else r[f] = updates[p];
   });
+  r.edits = fgiEditsWith(r, editKey, entry);
+  fgiSrvStale();
   renderFgi();
   $('fgMsg').className = 'muted';
   $('fgMsg').textContent = `Changed: ${Object.keys(was).join(', ')} on ${obUC(r.sku)}`
     + ` · ${obUC(r.sku)} now reads ${nf(fgiOf(r.sku).current)}.`;
   return '';
+}
+
+/** A receipt's "more than ordered" flag after an edit, judged by the same check the receive form runs (fgiRecvOrderCheck) on the
+ *  order as it stands without this receipt's old pieces. Receive 120 against an order of 100, edit it to 100: the "Extra 20"
+ *  goes. Only when the edit touches the pieces, SKU, order or type, so a note change never re-judges other people's receipts.
+ *  Returns { fields } to write, or { err } when the edit would newly take the order past what it asked for with no reason. */
+function fgiEditOverFlag(r, after) {
+  const had = fgiNum(r.overQty);
+  const touched = fgiNum(after.qty) !== fgiNum(r.qty) || obUC(after.sku) !== obUC(r.sku)
+    || obUC(after.orderNo) !== obUC(r.orderNo) || after.txnType !== r.txnType;
+  if (!touched || r.txnType !== 'RECEIVE') return { fields: {} };
+  if (after.txnType !== 'RECEIVE' || !obUC(after.orderNo)) return { fields: had ? { overQty: 0 } : {} };
+  const ownPieces = (no, sku) => (no === obUC(r.orderNo) && sku === obUC(r.sku) ? -fgiNum(r.qty) : 0);
+  const check = fgiRecvOrderCheck({ sku: after.sku, qty: after.qty, orderNo: after.orderNo, extQty: after.extOrderQty || '',
+    over: r.overReason || '', flow: true }, ownPieces);
+  if (check.needOver) return { err: `That would take ${obUC(after.orderNo)} past what it ordered, and a receipt above its order needs a reason. `
+    + 'Add the extra as a new receipt with the reason, then change this one.' };
+  if (check.err) return { err: check.err };
+  const now = check.overQty || 0;
+  if (now === had) return { fields: {} };
+  return { fields: Object.assign({ overQty: now, overOrdered: check.overOrdered || fgiNum(r.overOrdered) }, now > had ? { overStatus: 'open' } : {}) };
 }
 
 async function fgiEditSave(id) {
@@ -300,12 +345,11 @@ async function fgiCorrApprove(id) {
   }
   /* Changed since it was asked? Then what the request says it "was" is no longer true. */
   const moved = ['txnType', 'sku', 'qty'].some(f => String((q.snapshot || {})[f]) !== String(r[f]));
-  if (moved && !FGC._ok) { FGC._ok = true; return 'That entry has been changed since the request was made. Press Approve again to apply the request on top of it.'; }
-  FGC._ok = false;
+  if (moved && !FGC_MOVED_SEEN.has(id)) { FGC_MOVED_SEEN.add(id); return 'That entry has been changed since the request was made. Press Approve again to apply the request on top of it.'; }
+  FGC_MOVED_SEEN.delete(id);
   if (q.kind === 'delete') {
-    const plan = fgiDeletePlan([id]);
+    const plan = fgiDeletePlan([id], answer);
     if (!plan.gone.length) return 'It cannot be removed: ' + ((plan.refused[0] || {}).why || 'unknown') + '.';
-    Object.assign(plan.updates, answer);
     const why = await fgiDeleteRun(plan);
     if (why) return why;
   } else {

@@ -16,6 +16,9 @@ function shootStore(o) {
   S.run(appFile('inventory/fg-photoshoot.js'));
   if (o.list) S.ctx.FGI.set._photoshoot = o.list;
   if (o.allot) S.ctx.FGI.set._photoshootAllot = Object.fromEntries(Object.entries(o.allot).map(([k, pcs]) => [k, { pcs, at: iso(NOW - DAY), by: 'staff@test' }]));
+  /* the database holds what the screen holds, so a save that reads them again finds the same */
+  S.db._photoshoot = S.ctx.FGI.set._photoshoot;
+  S.db._photoshootAllot = S.ctx.FGI.set._photoshootAllot;
   return S;
 }
 const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', skus });
@@ -25,7 +28,7 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
   {
     const on = o => shootStore(o).run('shootOn()');
     ok('on by itself on the test website', on({ ls: null }) === true);
-    ok('off away from the test website', on({ ls: null, testSite: false }) === false);
+    ok('off away from the test website', on({ testSite: false }) === false);
     ok('turned off for one computer', (() => { const S = shootStore({}); S.saved.shootHold = '0'; return S.run('shootOn()'); })() === false);
     ok('turned on for one computer', (() => { const S = shootStore({ testSite: false }); S.saved.shootHold = '1'; return S.run('shootOn()'); })() === true);
     ok('needs the store shares on', on({ ls: '0' }) === false);
@@ -163,6 +166,9 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
   {
     const give = async (v, o) => {
       const S = shootStore(Object.assign({ list: list({ A: 2 }), masters: { A: { sku: 'A' } } }, o));
+      /* o.dbAllot / o.dbList: what another admin saved since this screen was opened (the screen still shows the old figures) */
+      if (o && o.dbAllot) S.db._photoshootAllot = Object.fromEntries(Object.entries(o.dbAllot).map(([k, pcs]) => [k, { pcs, at: iso(NOW - DAY), by: 'other@test' }]));
+      if (o && o.dbList) S.db._photoshoot = o.dbList;
       S.ctx.FGI_NO_ENTRY = 'no entry';
       S.box('fgMsg');
       S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/vendor-holdings.js', 'fgiOutOrderCheck'));
@@ -177,10 +183,27 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     const more = await give({ pcs: '3' });
     ok('more than are kept is refused, nothing saved', /keeps 2 piece/.test(more.said) && more.S.writes.length === 0, more.said);
     ok('pieces must be a whole number of 1 or more', /how many pieces/.test((await give({ pcs: '0' })).said) && /how many pieces/.test((await give({ pcs: '' })).said));
+    const fraction = await give({ pcs: '2.5' }), junk = await give({ pcs: '1abc' });
+    ok('2.5 or 1abc pieces are refused with a clear message, not read as 2 or 1', /whole number/.test(fraction.said) && /whole number/.test(junk.said) && !fraction.S.writes.length && !junk.S.writes.length, fraction.said + ' | ' + junk.said);
     ok('somebody must take them', /Say who/.test((await give({ who: ' ' })).said));
     ok('a purpose is needed', /which shoot or why/.test((await give({ why: '' })).said));
     ok('a SKU outside the Master Database is refused', /not in the Master Database/.test((await give({ sku: 'ZZ' })).said));
     ok('a SKU with its pieces allotted to 0 is refused', /keeps 0 piece/.test((await give({}, { allot: { A: 0 } })).said));
+    const other = [row('O', 'OPENING', 10), row('S', 'ISSUE', 2, { forShoot: true, createdAt: iso(NOW - 1000) })];
+    const busy = await give({}, { lineHold: true, later: other });
+    ok('another PC issued the same shoot pieces at the same moment: told so, its row taken away', /Another PC issued the same pieces first/.test(busy.said) && busy.S.patches.some(p => p['pt_fgiLedger/ISS-new'] === null), busy.said);
+    const alone = await give({}, { lineHold: true, later: [row('O', 'OPENING', 10)] });
+    ok('nobody else: the issue stands', alone.said === '' && !alone.S.patches.some(p => p['pt_fgiLedger/ISS-new'] === null), alone.said);
+    const reserved = await give({}, { dbAllot: { A: 0 } });
+    ok('another admin kept the pieces out of the shoot since this screen was opened: the save reads that again and refuses', /keeps 0 piece/.test(reserved.said) && reserved.S.writes.length === 0, reserved.said);
+    const cut = await give({}, { dbList: list({ A: 1 }) });
+    ok('…and a list another admin replaced counts too', /keeps 1 piece/.test(cut.said) && cut.S.writes.length === 0, cut.said);
+    const quiet = shootStore({ ls: '0', list: list({ A: 2 }), allot: { A: 2 } });
+    quiet.db._photoshootAllot = { A: { pcs: 0, at: iso(NOW - DAY), by: 'other@test' } };
+    await quiet.run('shootReread()');
+    ok('switch off: nothing is read again, the screen keeps its figures', quiet.ctx.FGI.set._photoshootAllot.A.pcs === 2);
+    const down = await give({}, { unread: '_photoshoot' });
+    ok('the list cannot be read again: nothing is saved, and it says why', /could not be checked/.test(down.said) && down.S.writes.length === 0, down.said);
     const offline = await give({}, { writeFails: true });
     ok('a failed save says nothing was changed and keeps no row', /Nothing was changed/.test(offline.said) && !offline.S.ctx.FGI.rows.some(r => r.forShoot));
     ok('only somebody who may enter stock', await (async () => { const S = shootStore({ list: list({ A: 2 }), masters: { A: { sku: 'A' } } }); S.ctx.fgiCanEntry = () => false; S.ctx.FGI_NO_ENTRY = 'no entry'; return S.run('shootIssueSave({ sku: "A", pcs: "1", who: "M", why: "w" })'); })() === 'no entry');
