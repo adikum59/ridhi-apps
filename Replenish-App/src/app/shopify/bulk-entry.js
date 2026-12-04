@@ -1109,7 +1109,7 @@ function renderOrd() {
       + (bkPick ? `<td class="frz"><input type="checkbox" data-sppick="${k}"${
           (ORD.pick || new Set()).has(pk) ? ' checked' : ''} style="width:auto;margin:0"></td>` : '')
       + ordOrderCell(r, !bkPick)
-      + ordItemCell(r)
+      + ordItemCell(r, null, r.open ? pslSlot({ orderNo: r.orderNo, sku: r.sku, size: r.size, qty: r.qty }) : '')
       + `<td class="num" style="font-weight:700">${nf(r.qty)}</td>`
       + `<td class="num">${cutCell}</td>`
       + `<td class="num">${nf(r.issued)}</td>`
@@ -1173,6 +1173,7 @@ function renderOrd() {
       + '</tr>';
   }).join('');
   $('odTable').innerHTML = head + '<tbody>' + body + '</tbody>';
+  pslFill($('odTable'));
   const bar = $('odPickBar');
   if (bar) {
     const n = (ORD.pick || new Set()).size;

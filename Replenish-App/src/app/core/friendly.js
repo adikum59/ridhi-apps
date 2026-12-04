@@ -414,7 +414,7 @@ function frWire(cards, bulk, ticked) {
 /* ROLES (admins) — the ready-made roles (roles.js, made from R-one's own access): each one's screens and permissions,
  * in the menu's words. "View as" shows this page as that role. */
 const FR_TAB_NAMES = { flppc: 'PPC', fldem: 'Demand', flacc: 'Accessories (flow)', flchl: 'Challans', flcut: 'To cut', flraw: 'Raw cutting',
-  flwip: 'WIP', flprn: 'Approve printer change', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals',
+  flwip: 'WIP', flprn: 'Approve printer change', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
   qcalt: 'QC — alteration out', qcret: 'QC — alteration back', vend: 'Vendor portal', mst: 'Masters', shopret: 'Shopify returns', shopbkt: 'Shopify production bucket' };
 function frRoles() {
   const menu = Object.fromEntries(frScreens().map(s => [s.tab, s.name]));

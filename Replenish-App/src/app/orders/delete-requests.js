@@ -196,7 +196,7 @@ async function odrDeleteRun(ids) {
       soNext.set(no, { lines: soLines(so), removed: Array.isArray(so.removedLines) ? so.removedLines.slice() : [], changed: false });
   });
 
-  const now = new Date().toISOString(), updates = {}, goneKeys = new Set();
+  const now = new Date().toISOString(), updates = {}, goneKeys = new Set(), goneLines = [];
   let rowsGone = 0, soPieces = 0;
   const notes = [];
   reqs.forEach(r => {
@@ -215,6 +215,7 @@ async function odrDeleteRun(ids) {
         s.removed.push({ sku, qty: q, at: now, by: ME.email, reqId: r.id, why: r.why || '', askedBy: r.by || '' });
         s.changed = true;
         soPieces += q;
+        goneLines.push({ orderNo: no, sku, from: q, to: 0 });
       }
     } else notes.push(`${no} is not a sales order in this app, so only its order-book row was removed`);
     /* ONE PATH, NOT SIX (4 Dec): the status and the time it was answered at used to be patched as separate sibling
@@ -235,6 +236,7 @@ async function odrDeleteRun(ids) {
     updates['pt_salesOrders/' + no + '/updatedAt'] = now;
   });
   await ptPatch(updates);
+  for (const line of goneLines) await b2bpsReleaseOnChange(line);
 
   /* A new array, so every index built on the order book knows it moved. */
   if (PTG.ob) PTG.ob = PTG.ob.filter(x => !(x && goneKeys.has(x._key)));

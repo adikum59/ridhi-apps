@@ -1053,7 +1053,7 @@ function vpRawCtx(o) {
   const items = o && o.flowProg && o.flowProg.items;
   if (items) {
     const cnt = {}, keyOf = p => { const [k, part] = String(p || '').split('|'); return part === 'ruffle' ? k + FLOW_RUF : k; };
-    voLines(o).forEach(l => (Array.isArray(l.parts) ? l.parts : (l.flowPart ? [l.flowPart] : [])).forEach(p => { const k = keyOf(p); cnt[k] = (cnt[k] || 0) + 1; }));
+    voLines(o).forEach(l => voParts(l).forEach(p => { const k = keyOf(p); cnt[k] = (cnt[k] || 0) + 1; }));
     ctx.flow = { items, cnt, keyOf };
   }
   (typeof rfdReqsOf === 'function' ? rfdReqsOf(o) : []).forEach(r => {
@@ -1070,7 +1070,9 @@ function vpRawCtx(o) {
 function vpLineRaw(o, l, ctx) {
   if (ctx.flow) {
     let given = 0, back = 0;
-    (Array.isArray(l.parts) ? l.parts : (l.flowPart ? [l.flowPart] : [])).forEach(p => {
+    /* A line that stands for several sizes keeps them in flowPart joined by "+" (4 Dec, Vishesh: a held challan for the 20x20 of a
+     * four-size cloth line showed the printer nothing — only the first size was ever looked up). */
+    voParts(l).forEach(p => {
       const k = ctx.flow.keyOf(p), it = ctx.flow.items[k], n = ctx.flow.cnt[k] || 1;
       if (it) { given += (+it.given || 0) / n; back += (+it.back || 0) / n; }
     });

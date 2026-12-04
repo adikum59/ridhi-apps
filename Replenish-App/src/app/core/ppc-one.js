@@ -41,7 +41,7 @@ const p1May = () => !!(ME && (ME.admin || (typeof flowScreenAllowed === 'functio
 /* the movements of the ledger: label, colour class, which way the SKU's balance moves */
 const P1_MV = { IN: ['Order in', 'mv-in'], PLAN: ['Planned', 'mv-plan'], BACK: ['Sent back to sales', 'mv-bad'], RFD: ['Fabric to printer', 'mv-mat'], PRN: ['Printed back', 'mv-mat'],
   CUT: ['Cut', 'mv-make'], ISS: ['Given to karigar', 'mv-make'], REC: ['Back from karigar', 'mv-make'], KREJ: ['Rejected at karigar', 'mv-bad'], QC: ['QC passed', 'mv-qc'], REJ: ['QC rejected', 'mv-bad'],
-  PRESS: ['Pressed', 'mv-qc'], FG: ['Into Finished Goods', 'mv-done'], REPLAN: ['Re-planned', 'mv-plan'], FBA: ['Dispatched to FBA', 'mv-done'], SHIP: ['Handed to shipping', 'mv-done'] };
+  PRESS: ['Pressed', 'mv-qc'], FG: ['Into Finished Goods', 'mv-done'], REPLAN: ['Re-planned', 'mv-plan'], FBA: ['Dispatched to FBA', 'mv-done'], SHIP: ['Handed to shipping', 'mv-done'], HELD: ['Printer told to use fabric it holds', 'mv-mat'] };
 /* leaving production: into Finished Goods, or handed to shipping. A dispatch to FBA leaves Finished Goods, not production —
  * counting it too took the same pieces off twice (review, 26 Oct). */
 const P1_END = new Set(['FG', 'SHIP']);
@@ -77,7 +77,7 @@ const p1LotOf = (orderNo, sku) => p1Lots().byLine.get(flowKey(orderNo, sku)) || 
 /** The lot as the floor says it — 001-GR; one from another month with its month in front (Sep 014-GR). */
 const p1LotTxt = l => l ? (l.month === p1Local().slice(0, 7) ? l.no : l.mon + ' ' + l.no) : '';
 /** Where each step is done — the ledger's Process column (the WIP sheet's PROCESS). */
-const P1_PROC = { IN: 'Order', BACK: 'Order', PLAN: 'Planning', REPLAN: 'Planning', RFD: 'Printing', PRN: 'Printing', CUT: 'Cutting', ISS: 'Stitching', REC: 'Stitching', KREJ: 'Stitching', PRESS: 'Press', QC: 'QC', REJ: 'QC', FG: 'Finished Goods', FBA: 'Finished Goods', SHIP: 'Shipping' };
+const P1_PROC = { IN: 'Order', BACK: 'Order', PLAN: 'Planning', REPLAN: 'Planning', RFD: 'Printing', HELD: 'Printing', PRN: 'Printing', CUT: 'Cutting', ISS: 'Stitching', REC: 'Stitching', KREJ: 'Stitching', PRESS: 'Press', QC: 'QC', REJ: 'QC', FG: 'Finished Goods', FBA: 'Finished Goods', SHIP: 'Shipping' };
 const p1Vr = r => String((r && (r.vrNo || r.challanNo || r.slipNo || r.entryNo || r.id || r._id || r.key)) || '');
 
 /** One karigar, one name: the register holds some more than once, differing only in capitals or spaces ("Ikram Khan",
@@ -129,7 +129,7 @@ function p1Events() {
   const chLine = (c, l) => lineOf.get(l.key) || { orderNo: l.orderNo || String(l.key || '').split('__')[0] || c.orderNo, sku: l.sku };
   Object.values(FLOW.ch || {}).forEach(c => { if (!c || c.cancelled) return;
     (c.lines || []).forEach(l => { if (!l || l.ruffleOnly) return; const u = flowChUnit(l);
-      add('RFD', c.date || c.at, chLine(c, l), flowChSent(l), c.by, c.vendor && c.vendor.name, 'Challan ' + c.no + (u === 'm' && l.fabric ? ' · ' + l.fabric : ''), u, c.no); });
+      add(flowChFromShelf(c) ? 'RFD' : 'HELD', c.date || c.at, chLine(c, l), flowChSent(l), c.by, c.vendor && c.vendor.name, 'Challan ' + c.no + (u === 'm' && l.fabric ? ' · ' + l.fabric : ''), u, c.no); });
     Object.values(c.receipts || {}).forEach(rc => Object.entries((rc && rc.items) || {}).forEach(([key, q]) => { const l = (c.lines || []).find(x => x && x.key === key); if (!l || l.ruffleOnly) return;
       add('PRN', rc.at || rc.date, chLine(c, l), q, rc.by, c.vendor && c.vendor.name, 'Challan ' + c.no + (rc.note ? ' · ' + rc.note : ''), flowChUnit(l), c.no); })); });
   /* cutting, job work, press */
@@ -303,6 +303,7 @@ function p1PrinterWork(from, to) {
   const lines = new Map(), onChallans = new Map();
   Object.values(FLOW.ch || {}).forEach(c => {
     if (!c || c.cancelled) return;
+    if (!flowChFromShelf(c)) return;   // a held challan only tells the printer to use fabric it already holds: no cloth given, none on the way, none unbooked
     const v = c.vendor || {}, e = party(v.code, v.name), d = day(c.date, c.at), recv = flowChRecv(c), seen = new Set();
     (c.lines || []).forEach(l => {
       if (!l) return;
@@ -798,7 +799,7 @@ function p1DrawInv() {
       ${P1_COLS.map(([k]) => p1StageCell(r.stg[k], r.D[k], k)).join('')}<td class="stc">${status(r.at, r.due, r.over, p1Outside(r.lines))}</td><td class="nx"><button type="button" class="p1-hbtn" data-p1hist="${esc(r.gk)}" title="Every step of this lot — by whom and when">History</button>${p1PlanBtn(r.lines, r.gk, '')}</td></tr>`;
     if (open) h += r.ln.map((l, i) => { const od = l.due && l.due < today ? p1Days(l.due) : 0;
       return `<tr class="p1l"><td class="lc"><a class="p1-ord" data-p1hist="${esc(r.gk)}" data-p1ho="${esc(l.x.r.orderNo)}" title="This order's history">${esc(l.x.r.shopOrderNo || l.x.r.orderNo)}</a><span class="ch">${esc(l.chan)}</span></td>
-        <td class="it muted sm">${esc(p1Day(p1Iso(l.x.r.orderDate) || l.x.r.openIso || ''))}${rejNote([(r.wl || [])[i]])}${overNote([l.x])}</td><td class="num">${p1N(l.st.q)}</td><td class="pr">${l.printer ? esc(l.printer) : l.st.planned ? '<span class="muted">—</span>' : '<b class="np">not planned</b>'}</td>
+        <td class="it muted sm">${esc(p1Day(p1Iso(l.x.r.orderDate) || l.x.r.openIso || ''))}${rejNote([(r.wl || [])[i]])}${overNote([l.x])}${pslSlot({ orderNo: l.x.r.orderNo, sku: l.x.r.sku, size: l.x.r.size, qty: ((r.wl || [])[i] || {}).bal })}</td><td class="num">${p1N(l.st.q)}</td><td class="pr">${l.printer ? esc(l.printer) : l.st.planned ? '<span class="muted">—</span>' : '<b class="np">not planned</b>'}</td>
         ${P1_COLS.map(([k]) => p1StageCell(l.st[k], l.D[k], k)).join('')}<td class="stc sm">${status(l.at, l.due, od, p1Outside([l.x]))}</td><td class="nx">${p1PlanBtn([l.x], r.gk, i)}</td></tr>`; }).join('');
     return h; };
   const shown = rows.slice(0, P1.lim), R0 = gk => all.find(r => r.gk === gk);
@@ -818,6 +819,7 @@ function p1DrawInv() {
       : shown.map(lotRow).join('') || `<tr><td colspan="${P1_COLS.length + 6}" class="empty">${P1.tab === 'late' ? 'No lot is late.' : P1.tab === 'stuck' ? 'No lot is stuck.' : P1.stage ? 'No lot is waiting there.' : 'Nothing here.'}</td></tr>`}
     </tbody></table>${P1.tab !== 'done' && rows.length > P1.lim ? `<button type="button" class="lg-more" data-p1lim>Show all ${p1N(rows.length)} lots</button>` : ''}${P1.tab === 'done' && done.length > P1.lim ? `<button type="button" class="lg-more" data-p1lim>Show all ${p1N(done.length)} lots</button>` : ''}</div>
     ${P1.hist && R0(P1.hist) ? `<div class="p1-modal" data-p1modal><div class="p1-mcard" role="dialog" aria-label="Lot history">${p1History(R0(P1.hist))}</div></div>` : ''}`;
+  pslFill(el);   // the printers' stock under each open line (orders/printer-stock-lines.js); does nothing while its switch is off
   const on = (sel, fn, ev2 = 'onclick') => el.querySelectorAll(sel).forEach(b => { b[ev2] = e => fn(b, e); });
   const R = gk => all.find(r => r.gk === gk), redraw = () => { P1.lim = 300; p1Draw(); };
   on('[data-p1st]', b => { P1.stage = P1.stage === b.dataset.p1st ? '' : b.dataset.p1st; if (P1.tab === 'done') P1.tab = ''; P1.inv = ''; redraw(); });
@@ -886,7 +888,7 @@ function p1HistPlaces(wl, ordered, D) {
   return { rows, over: Math.max(0, -rest) };
 }
 /** The steps the movements record, in the order the work goes, each with the stage it belongs to (p1SumStages). */
-const P1_HPASS = [['RFD', 'Cloth sent to printer', 'rfd'], ['PRN', 'Printed, back from printer', 'prn'], ['CUT', 'Cut', 'cut'], ['ISS', 'Given to karigar', 'iss'],
+const P1_HPASS = [['RFD', 'Cloth sent to printer', 'rfd'], ['HELD', 'Printer told to use fabric it holds', ''], ['PRN', 'Printed, back from printer', 'prn'], ['CUT', 'Cut', 'cut'], ['ISS', 'Given to karigar', 'iss'],
   ['REC', 'Back from karigar', 'kar'], ['KREJ', 'Rejected at karigar', ''], ['QC', 'Passed QC', 'qc'], ['REJ', 'Rejected at QC', ''], ['FG', 'Into Finished Goods', 'rdy'], ['SHIP', 'Handed to shipping', '']];
 /** What passed each step: its pieces (or metres of cloth) and the days they passed on, oldest first. A step on the lot's
  *  way with no entry yet is listed as "none yet"; a step off its way only when something is on record. */

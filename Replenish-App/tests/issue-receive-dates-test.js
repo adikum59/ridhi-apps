@@ -20,7 +20,7 @@ function desk() {
   const names = ['gdRecvDateErr', 'rrSentOn', 'rrOpen', 'cutOpen', 'ctsSave', 'lmToday', 'openDrawer', 'rdSave', 'rrSave', 'rrDraw', 'rrSums', 'rrLotCloses', 'gdDateDecide', 'gdDateAskItems', 'gdDateAsksHtml', 'fabLot', 'rrApprovalsHtml', 'rrDecide', 'chList', 'gdDateAskNote'];
   const opened = code.replace(rootLine, '  var GD_ROOT = globalThis.__ROOT;').replace(anchor, '  globalThis.__GDT = { ' + names.map(n => n + ': typeof ' + n + ' === "function" ? ' + n + ' : null').join(', ')
     + ', setDB: function (v) { DB = v; GD_STATE = "ok"; GD_SNAP = gdSnap(); }, getCUT: function () { return CUT; }, getDB: function () { return DB; }, getRD: function () { return RD; }, getRR: function () { return RR; } };\n' + anchor);
-  const ctx = { console, window: { document: {} }, __ROOT: root, ptPatch: async p => { (ctx.__writes = ctx.__writes || []).push(p); }, ptPut: async () => {}, setTimeout: () => 0, clearTimeout: () => {},
+  const ctx = { console, window: { document: {} }, __ROOT: root, ptPatch: async p => { (ctx.__writes = ctx.__writes || []).push(p); }, ptPut: async () => {}, setTimeout: () => 0, clearTimeout: () => {}, pslSlot: () => '', pslFill: () => {} /* the printer-stock line is not part of this desk test */,
     ME: { email: 'ramesh@example.test', name: 'Ramesh', admin: true, tabs: [] } };
   vm.createContext(ctx);
   vm.runInContext(opened, ctx);

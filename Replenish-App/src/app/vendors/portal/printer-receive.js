@@ -239,11 +239,30 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   const less = t.closest('a[data-vprless]'); if (less) { e.preventDefault(); VPR.less = less.getAttribute('data-vprless'); renderVp(); return; }
   if (t.closest('[data-vprx]')) { e.preventDefault(); VPR.less = ''; renderVp(); return; }
   const go = t.closest('[data-vprgo]'); if (!go || go.disabled) return;
-  e.preventDefault(); go.disabled = true;
+  e.preventDefault();
   const id = go.getAttribute('data-vprgo'), box = document.querySelector(`input[data-vprbox="${CSS.escape(id)}"]`);
-  const er = await vprReceive(id, flowR2(+(box ? box.value : go.getAttribute('data-q')) || 0));
+  const q = flowR2(+(box ? box.value : go.getAttribute('data-q')) || 0), held = vprHeldOf(id);
+  if (held.length) { vprAskHeld(id, q, held); return; }
+  go.disabled = true;
+  const er = await vprReceive(id, q);
   renderVp(); vprSay(er);
 });
+/* RECEIVING PRINTED CLOTH MADE FROM THE PRINTER'S OWN FABRIC (4 Dec, Vishesh): when the line's cloth is fabric the printer already held
+ * (a held challan, Printer Ledger), Receive first says so, so nobody thinks new cloth was sent. What the printer owns, per held challan. */
+function vprHeldOf(id) {
+  const [oid, i] = String(id).split('|'), o = (VP.rows || []).find(r => r && r.id === oid), l = o && voLines(o)[+i];
+  return !l ? [] : pclForLine(o, l).filter(x => pclIsHeld(x.c) && !x.c.received).map(x => `${x.txt} · ${x.c.no}`);
+}
+function vprAskHeld(id, q, held) {
+  ptOpenDialog({
+    title: 'Receive from the fabric you already hold?',
+    subtitle: 'Nothing is saved until you press Yes.',
+    html: `<div style="font-size:13px">You are using the fabric you already had from Ridhi Block Prints:<ul style="margin:6px 0 8px 18px">${held.map(h => `<li><b>${esc(h)}</b></li>`).join('')}</ul>`
+      + 'No new cloth was sent for this line; the printed cloth you receive now is made from that fabric.</div>',
+    saveLabel: 'Yes, receive',
+    onSave: async () => { const er = await vprReceive(id, q); renderVp(); vprSay(er); return ''; },
+  });
+}
 /* A typed figure comes back down to what may still come (the box's max). */
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('input', e => {
   const t = e.target; if (!t || !t.dataset || t.dataset.vprbox == null || !t.max) return;

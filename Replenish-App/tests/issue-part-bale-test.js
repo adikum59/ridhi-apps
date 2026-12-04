@@ -17,7 +17,8 @@ function desk(me) {
   const names = ['lotBales', 'issOpen', 'issSave', 'issDraw', 'issBaleErr', 'fabLot', 'piecesHtml', 'chList', 'renderLedger', 'rfdPoDocBody', 'rfdPoShow', 'rfdPoWaText'];
   const opened = code.replace(rootLine, '  var GD_ROOT = globalThis.__ROOT;').replace(anchor, '  globalThis.__GDT = { ' + names.map(n => n + ': ' + n).join(', ')
     + ', setDB: function (v) { DB = v; GD_STATE = "ok"; GD_SNAP = gdSnap(); }, getDB: function () { return DB; }, getISS: function () { return ISS; } };\n' + anchor);
-  const ctx = { console, window: { document: {} }, __ROOT: root, ptPatch: async () => {}, ptPut: async () => {}, setTimeout: () => 0, clearTimeout: () => {}, ME: me };
+  const ctx = { console, window: { document: {} }, __ROOT: root, ptPatch: async () => {}, ptPut: async () => {}, setTimeout: () => 0, clearTimeout: () => {}, ME: me,
+    pslSlot: () => '', pslFill: () => {} /* the printer-stock line (orders/printer-stock-lines.js) is not part of this desk test */ };
   vm.createContext(ctx); vm.runInContext(opened, ctx);
   return ctx.__GDT;
 }

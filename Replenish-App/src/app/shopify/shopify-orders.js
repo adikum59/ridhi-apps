@@ -2077,7 +2077,7 @@ function renderShopDense(rows, COLS, arrow, money, esc) {
       + sub([r.carrier ? esc(r.carrier) : '', r.note ? esc(String(r.note).slice(0, 24)) : ''].filter(Boolean).join(' · ')) + '</td>'
     + '<td>' + (r.channel === 'Shopify' ? '<span class="muted">Shopify</span>' : '<span class="st st-draft">' + esc(r.channel) + '</span>') + '</td>'
     + '<td class="wrap" title="' + esc(r.items.map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + '">'
-      + esc(r.items.slice(0, 4).map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + (r.items.length > 4 ? ' <span class="muted">+' + (r.items.length - 4) + ' more</span>' : '') + '</td>'
+      + esc(r.items.slice(0, 4).map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + (r.items.length > 4 ? ' <span class="muted">+' + (r.items.length - 4) + ' more</span>' : '') + pslOrderSlots(r) + '</td>'
     + '</tr>';
 
   /* 100 (14 Oct; 200 before), and the rest by search or "show more" — 400 rows of three lines each was 550 KB of table to lay out on every
@@ -2090,6 +2090,7 @@ function renderShopDense(rows, COLS, arrow, money, esc) {
   $('soTable').innerHTML = head + '<tbody>' + (body
     || '<tr><td colspan="' + DC.length + '" class="muted" style="padding:14px">Nothing here' + (SO_GRP ? ' — pick another step above, or All' : ' matches that filter') + '.</td></tr>') + more + '</tbody>';
   if ($('soMore')) $('soMore').onclick = e => { e.stopPropagation(); SO_DENSE_CAP += SO_CAP_STEP; renderShop(); };
+  pslFill($('soTable'));   // the printers' stock under each open order's items (orders/printer-stock-lines.js); nothing while its switch is off
   if ($('soAll')) $('soAll').checked = drawn.length > 0 && drawn.every(r => SO_PICKED.has(r.id));
 }
 if ($('soDense')) $('soDense').onclick = () => { try { localStorage.setItem('soDense', soDense() ? '0' : '1'); } catch (e) { /* not remembered */ } renderShop(); };
@@ -2305,7 +2306,7 @@ function renderShop() {
     + '<td>' + (r.carrier ? esc(r.carrier) : '<span class="muted">—</span>') + '</td>'
     + '<td title="' + esc(r.items.map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + '"'
       + ' style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
-      + esc(r.items.map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + '</td>'
+      + esc(r.items.map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + pslOrderSlots(r) + '</td>'
     + '</tr>').join('');
 
   const more = rows.length > drawn.length
@@ -2314,6 +2315,7 @@ function renderShop() {
     || '<tr><td colspan="' + COLS.length + '" class="muted" style="padding:14px">Nothing matches that filter.</td></tr>')
     + more + '</tbody>';
   if ($('soMore')) $('soMore').onclick = e => { e.stopPropagation(); SO_DENSE_CAP += SO_CAP_STEP; renderShop(); };
+  pslFill($('soTable'));   // the printers' stock under each open order's items (orders/printer-stock-lines.js)
   soWireTable();
 }
 
@@ -2348,13 +2350,14 @@ function soCards(rows, money, esc) {
       + (r.mcfDone ? '<span class="st st-approved">Done</span>' : '')
       + soFfTag(r.ff)
       + (r.status ? '<span class="muted" style="font-size:12px">' + esc(r.status) + '</span>' : '') + '</span>'
-    + '<span class="so-mc-items">' + esc(r.items.map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + '</span>'
+    + '<span class="so-mc-items">' + esc(r.items.map(i => `${i.sku || i.name} × ${i.qty}`).join(' · ')) + pslOrderSlots(r) + '</span>'
     + '</td></tr>').join('');
   const more = rows.length > drawn.length
     ? '<tr><td><button type="button" class="ghost so-mc-more" id="soMore">Show ' + nf(Math.min(SO_CAP_STEP, rows.length - drawn.length))
       + ' more · ' + nf(drawn.length) + ' of ' + nf(rows.length) + ' shown</button></td></tr>' : '';
   $('soTable').innerHTML = '<tbody>' + (body || '<tr><td class="muted" style="padding:14px">Nothing matches that filter.</td></tr>') + more + '</tbody>';
   if ($('soMore')) $('soMore').onclick = e => { e.stopPropagation(); SO_DENSE_CAP += SO_CAP_STEP; renderShop(); };
+  pslFill($('soTable'));   // the printers' stock under each open order's items (orders/printer-stock-lines.js)
 }
 
 /** Sort headings, a click on an order opens it, the ticks — for whichever table is on screen. */

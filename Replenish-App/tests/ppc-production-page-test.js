@@ -15,7 +15,9 @@ const ctx = {
   ME: { admin: true, tabs: [] }, document: { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} }, $: () => page,
 };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1DrawInv };', ctx);
+/* the printers' stock under a line (orders/printer-stock-lines.js, the B2B file whose rights check it shares, and the ledger core that holds its switch) is part of the page's code */
+const APP = path.join(__dirname, '..', 'src', 'app'), shared = ['inventory/printer-ledger-core.js', 'orders/b2b-printer-stock.js', 'orders/printer-stock-lines.js'].map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n');
+vm.runInContext(shared + '\n' + fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1DrawInv };', ctx);
 
 const stages = {}; ['plan', 'rfd', 'prn', 'cut', 'iss', 'kar', 'qc', 'rdy'].forEach(k => { stages[k] = { w: k === 'prn' ? 48 : 0, m: 0, done: false, na: false }; });
 const line = { x: { r: { orderNo: 'AMZ-1', sku: 'CPC-01', qty: 48 }, s: { bucket: 'vendor', printed: true, given: 48, back: 0 } },st: Object.assign({ q: 48 }, stages), D: {}, due: '2020-01-01', at: 'prn', chan: 'Amazon', printer: 'SS Hand Block' };
@@ -36,6 +38,12 @@ const heads = (h.match(/<thead>[\s\S]*?<\/thead>/)[0].match(/<th[ >]/g) || []).l
 const rows = h.match(/<tr class="p1[rl][\s\S]*?<\/tr>/g) || [];
 ok('every row still has one cell under each heading', rows.length === 2 && rows.every(r => cells(r) === heads), JSON.stringify([heads, rows.map(cells)]));
 ok('a late lot is still marked at its left edge', /class="p1r lot open urgent"/.test(h));
+ok('printer stock switch off: no sentence slot on the page', !/data-psl-/.test(h));
+ctx.localStorage = { getItem: k => (k === 'printerLedgerLines' ? '1' : null) };
+ctx.__t.p1DrawInv();
+const hOn = page.innerHTML, slots = hOn.match(/data-psl-sku="[^"]*" data-psl-order="[^"]*"/g) || [];
+ok('printer stock switch on: the order line (not the lot row) carries one sentence slot, for its own order and SKU', slots.length === 1 && slots[0] === 'data-psl-sku="CPC-01" data-psl-order="AMZ-1"' && /<tr class="p1l">[\s\S]*data-psl-sku/.test(hOn), JSON.stringify(slots));
+delete ctx.localStorage;
 
 /* ---- the Plan button (Ravi, 27 Nov) ---- */
 ok('a line that has its plan gets no Plan button', !/data-p1plan/.test(h));

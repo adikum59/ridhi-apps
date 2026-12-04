@@ -123,7 +123,8 @@ function flowRfdChallanMoves(name, fromDay) {
     /* …nor a record of cloth given earlier without a challan (flowRecordEarlier) — it left the store then — unless asked to */
     let m = 0;
     /* …nor cut pieces: their cloth left when they were sent to Cut to size (flow-cutpiece.js) */
-    if (!c.standing && !c.fromCut && !(c.recordOnly && !c.deduct)) (c.lines || []).forEach(l => { if (l && flowFabKey(l.fabric) === k) m += +l.metres || 0; });
+    /* …nor a held challan ("use the fabric you already hold"): the cloth was the printer's own, set aside in the Printer ledger */
+    if (!c.standing && !c.fromCut && flowChFromShelf(c) && !(c.recordOnly && !c.deduct)) (c.lines || []).forEach(l => { if (l && flowFabKey(l.fabric) === k) m += +l.metres || 0; });
     if (m) out.push({ no: c.no || '', date: d, vendor, metres: flowR2(m) });
     if (back) out.push({ no: c.no || '', date: d, vendor, metres: -flowR2(back) });
   });
