@@ -91,7 +91,7 @@ function fgiEntryOpen(type, sku) {
           padding:10px;border:1px solid var(--line);border-radius:10px">
           <label style="grid-column:1/-1"><span>For which order <b style="color:var(--bad)">*</b></span><select id="fgmOutOrd"><option value="">Auto — oldest orders first</option></select></label>
           <label id="fgmOutWhyWrap" class="hide" style="grid-column:1/-1"><span>Why is it for no order? <b style="color:var(--bad)">*</b></span>
-            <input id="fgmOutWhy" type="text" placeholder="e.g. sample, damaged, photo shoot"></label>
+            <input id="fgmOutWhy" type="text" placeholder="e.g. sample, damaged"></label>
           <label id="fgmInvWrap" class="hide">Invoice no<input id="fgmInv" type="text" placeholder="if billed"></label>
           <label id="fgmTransWrap" class="hide">Transporter / courier<input id="fgmTrans" type="text" list="fgmTransList" placeholder="who carries it">
             <datalist id="fgmTransList">${fgiSeen('transporter').map(r => `<option value="${esc(r)}">`).join('')}</datalist></label>
@@ -141,15 +141,13 @@ function fgiEntryOpen(type, sku) {
       const cand = s ? fgiOutOrders(s, t) : [], was = $('fgmOutOrd').value || '';
       $('fgmOutOrd').innerHTML = '<option value="">Auto — oldest orders first</option>'
         + cand.map(x => `<option value="${esc(x.orderNo)}">${esc(x.orderNo)} · ${nf(x.store)} in store${x.ext ? ' · external' : ''}</option>`).join('')
-        + '<option value="__none">Not for an order (sample, damaged…)</option>'
-        + (typeof shootOn === 'function' && shootOn() && t === 'ISSUE' ? '<option value="__shoot">Photo shoot (uses the shoot pieces)</option>' : '');
-      $('fgmOutOrd').value = was === '__none' || was === '__shoot' || cand.some(x => x.orderNo === was) ? was : '';
+        + '<option value="__none">Not for an order (sample, damaged…)</option>';
+      $('fgmOutOrd').value = was === '__none' || cand.some(x => x.orderNo === was) ? was : '';
       const none = $('fgmOutOrd').value === '__none';
       if ($('fgmOutWhyWrap')) $('fgmOutWhyWrap').classList.toggle('hide', !none);
       const q = parseInt(($('fgmQty') || {}).value, 10) || 0, box = $('fgmOutPlan');
       if (box) {
-        if ($('fgmOutOrd').value === '__shoot') box.innerHTML = s ? `These pieces are for the <b>photo shoot</b>: ${nf(shootPcs(s))} piece(s) are kept for it.` : 'Put in the SKU to see its shoot pieces.';
-        else if (none) box.innerHTML = 'These pieces will be recorded as for <b>no order</b>, with the reason you give.';
+        if (none) box.innerHTML = 'These pieces will be recorded as for <b>no order</b>, with the reason you give.';
         else if (!s) box.innerHTML = 'Put in the SKU to see which orders have pieces in the store.';
         else if (!cand.length) box.innerHTML = '<span style="color:var(--bad)">No order has pieces of this SKU in the store</span> — they will leave as stock that is on no order.';
         else if (!q) box.innerHTML = nf(cand.length) + ' order(s) have pieces of this SKU in the store. Put in the pieces to see where they go.';
@@ -357,7 +355,7 @@ async function fgiEntrySave() {
     out = fgiOutOrderCheck({ sku, qty, type, order: ($('fgmOutOrd') || {}).value, why: ($('fgmOutWhy') || {}).value,
       inv: ($('fgmInv') || {}).value, trans: ($('fgmTrans') || {}).value, lr: ($('fgmLr') || {}).value });
     if (out.err) return out.err;
-    const kept = type === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty, orders: out.fields.orders, shoot: out.fields.forShoot === true }]) : '';
+    const kept = type === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty, orders: out.fields.orders }]) : '';
     if (kept) return kept;
   }
   // Day-first, like every other date this database keeps.

@@ -3,6 +3,7 @@
  * Loads src/app/inventory/fg-photoshoot.js into the made-up India store of the store-alloc suite. */
 const { same, whole, appFile, NOW, iso, row, store, split, counts, check: ok } = require('./india-store-harness');
 
+const fs = require('fs'), path = require('path');
 const DAY = 24 * 3600000;
 /* masters: { SKU: Master Database row }; node: the saved list; opts go to the store. */
 function shootStore(o) {
@@ -156,6 +157,36 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     ok('the form marks the row for the shoot, with no order', !r.err && r.fields.forShoot === true && r.fields.noOrderWhy === 'Photo shoot' && !r.fields.orders, JSON.stringify(r));
     const plain = out.run('fgiOutOrderCheck({ sku: "A", qty: 2, type: "ISSUE", order: "__none", why: "sample" })');
     ok('a sample is not marked for the shoot', plain.fields.forShoot === undefined && plain.fields.noOrderWhy === 'sample');
+  }
+
+  console.log('== the Issue to photoshoot box ==');
+  {
+    const give = async (v, o) => {
+      const S = shootStore(Object.assign({ list: list({ A: 2 }), masters: { A: { sku: 'A' } } }, o));
+      S.ctx.FGI_NO_ENTRY = 'no entry';
+      S.box('fgMsg');
+      S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/vendor-holdings.js', 'fgiOutOrderCheck'));
+      const said = await S.run('shootIssueSave(' + JSON.stringify(Object.assign({ sku: 'A', pcs: '2', who: 'Meena', why: 'Winter shoot' }, v)) + ')');
+      return { S, said, rec: S.writes.map(w => w['pt_fgiLedger/ISS-new']).filter(Boolean)[0] };
+    };
+    const good = await give({});
+    ok('pieces up to what is kept are issued, with one ledger row', good.said === '' && good.S.writes.length === 1, good.said);
+    ok('…marked for the shoot, with who took it and why, and no order', good.rec.forShoot === true && good.rec.txnType === 'ISSUE' && good.rec.issuedFor === 'Meena'
+      && good.rec.reason === 'Winter shoot' && good.rec.qty === 2 && !good.rec.orders && good.rec.noOrderWhy === 'Photo shoot', JSON.stringify(good.rec));
+    ok('…and they come off the pieces kept', good.S.run('shootPcs("A")') === 0);
+    const more = await give({ pcs: '3' });
+    ok('more than are kept is refused, nothing saved', /keeps 2 piece/.test(more.said) && more.S.writes.length === 0, more.said);
+    ok('pieces must be a whole number of 1 or more', /how many pieces/.test((await give({ pcs: '0' })).said) && /how many pieces/.test((await give({ pcs: '' })).said));
+    ok('somebody must take them', /Say who/.test((await give({ who: ' ' })).said));
+    ok('a purpose is needed', /which shoot or why/.test((await give({ why: '' })).said));
+    ok('a SKU outside the Master Database is refused', /not in the Master Database/.test((await give({ sku: 'ZZ' })).said));
+    ok('a SKU with its pieces allotted to 0 is refused', /keeps 0 piece/.test((await give({}, { allot: { A: 0 } })).said));
+    const offline = await give({}, { writeFails: true });
+    ok('a failed save says nothing was changed and keeps no row', /Nothing was changed/.test(offline.said) && !offline.S.ctx.FGI.rows.some(r => r.forShoot));
+    ok('only somebody who may enter stock', await (async () => { const S = shootStore({ list: list({ A: 2 }), masters: { A: { sku: 'A' } } }); S.ctx.fgiCanEntry = () => false; S.ctx.FGI_NO_ENTRY = 'no entry'; return S.run('shootIssueSave({ sku: "A", pcs: "1", who: "M", why: "w" })'); })() === 'no entry');
+    ok('the Stock entry box no longer has a Photo shoot choice', !/__shoot/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'inventory', 'fg-other-movements.js'), 'utf8')));
+    ok('the button is on the Issue tab', /key: 'issue'[^]*?'fgShootIssue'[^]*?key: 'send'/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'inventory', 'fg-tabs.js'), 'utf8'))
+      && /id="fgShootIssue"/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8')));
   }
 
   console.log('== the list ==');

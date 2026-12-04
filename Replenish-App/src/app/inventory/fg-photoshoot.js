@@ -12,8 +12,10 @@
  *   Used up      stock issued with "Photo shoot" (Issue → For which order) is marked forShoot and comes off the allotment,
  *                counted from the day the allotment began: staff's allotment day, else the day the list was loaded or the SKU added.
  *
+ *   Issuing    the Issue to photoshoot button on the Issue tab: SKU, pieces (no more than are kept), taken by, purpose.
+ *
  * WHEN SOMETHING GOES WRONG:
- *   loud, to the user — a list or an allotment that cannot be saved (nothing changes); an allotment above the cap, or for a SKU
+ *   loud, to the user — a list, an allotment or an issue that cannot be saved (nothing changes); an allotment above the cap, or for a SKU
  *   with no cap (refused, with the cap); a shoot issue of more pieces than are kept (refused).
  *   quiet, with a console line — the switch (storage blocked: uses its default). Nothing read gives 0 pieces, so the stock list
  *   falls back to today's figures.
@@ -193,5 +195,50 @@ function shootOpenAllot() {
     },
   });
 }
+/* ---- issuing to the photoshoot ---- */
+/** The Issue to photoshoot button (Issue tab): one SKU, how many pieces, who took them and what for. Its own box, not a choice
+ *  inside Stock entry (Ravi, 3 Dec). It writes the same ISSUE row as any issue, marked forShoot, so the pieces come off Photoshoot. */
+function shootOpenIssue() {
+  if (!fgiCanEntry()) { $('fgMsg').className = 'err'; $('fgMsg').textContent = FGI_NO_ENTRY; return; }
+  ptOpenDialog({
+    title: 'Issue to photoshoot',
+    note: 'Pieces kept for the photo shoot go to the person who takes them. Only SKUs with pieces left in the Photoshoot column can be issued.',
+    fields: [
+      { key: 'sku', label: 'SKU', list: Object.keys(shootListNode().skus).filter(k => shootPcs(k) > 0), span: true },
+      { key: 'pcs', label: 'Pieces', type: 'number', min: 1, step: 1, value: '1' },
+      { key: 'who', label: 'Taken by', placeholder: 'name of the person' },
+      { key: 'why', label: 'Shoot / purpose', placeholder: 'which shoot, or why', span: true },
+    ],
+    saveLabel: 'Issue them',
+    onSave: shootIssueSave,
+  });
+}
+
+/** '' when issued, else why not (nothing saved). v: { sku, pcs, who, why } from the box. */
+async function shootIssueSave(v) {
+  if (!fgiCanEntry()) return FGI_NO_ENTRY;
+  const sku = obUC(v.sku), qty = parseInt(v.pcs, 10), who = String(v.who || '').trim(), why = String(v.why || '').trim();
+  if (!sku || !fgiMaster(sku).sku) return `${sku || 'That SKU'} is not in the Master Database.`;
+  if (!(qty >= 1)) return 'Put in how many pieces.';
+  if (!who) return 'Say who takes the pieces — an issue with nobody on it cannot be traced.';
+  if (!why) return 'Say which shoot or why the pieces are taken.';
+  const unread = await fgiStockReread(); if (unread) return unread;
+  const kept = shootIssueWhy(sku, qty, shootPcs(sku)); if (kept) return kept;
+  const short = fgiOutCheck(sku, qty, 'ISSUE'); if (short) return short;
+  const out = fgiOutOrderCheck({ sku, qty, type: 'ISSUE', order: '__shoot' });
+  const refused = fgaIssueRefusal([{ sku, qty, orders: out.fields.orders, shoot: true }]); if (refused) return refused;
+  const d = new Date(), p2 = x => String(x).padStart(2, '0');
+  const rec = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku, qty, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
+    reason: why, ...out.fields, issuedFor: who, remarks: '', createdAt: d.toISOString(), createdBy: ME.email };
+  try { await ptPut('pt_fgiLedger/' + rec._id, rec); }
+  catch (e) { console.warn('Photoshoot issue: save failed for ' + sku + ' —', e); return 'The issue could not be saved. Nothing was changed. Try again.'; }
+  FGI.rows = (FGI.rows || []).concat(rec);
+  renderFgi();
+  $('fgMsg').className = 'muted';
+  $('fgMsg').textContent = `${nf(qty)} piece(s) of ${sku} issued to ${who} for the photo shoot · ${nf(shootPcs(sku))} still kept.`;
+  return '';
+}
+
 if ($('fgShoot')) $('fgShoot').onclick = shootOpenList;
+if ($('fgShootIssue')) $('fgShootIssue').onclick = shootOpenIssue;
 if ($('fgShootAllot')) $('fgShootAllot').onclick = shootOpenAllot;

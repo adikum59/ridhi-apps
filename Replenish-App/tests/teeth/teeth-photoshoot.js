@@ -55,6 +55,14 @@ const breaks = {
   'a list an admin saved is ignored': [P, 'return Object.keys((saved || {}).skus || {}).length ? saved :', 'return false ? saved :'],
   'the fixed list loses a SKU': [L, '"RCNE508": 2,', ''],
   'the fixed list gives 3 pieces': [L, '"CPC011-06": 2,', '"CPC011-06": 3,'],
+  'the issue may take more than is kept': [P, 'const kept = shootIssueWhy(sku, qty, shootPcs(sku)); if (kept) return kept;', ''],
+  'the issue has nobody on it': [P, "if (!who) return", "if (false) return"],
+  'the issue has no purpose': [P, "if (!why) return", "if (false) return"],
+  'the issue is not marked for the shoot': [P, "order: '__shoot' });\n  const refused", "order: '__none', why: why });\n  const refused"],
+  'a failed issue is shown as saved': [P, "return 'The issue could not be saved. Nothing was changed. Try again.'; }", "}"],
+  'a failed issue is kept on screen': [P, "try { await ptPut('pt_fgiLedger/' + rec._id, rec); }", "FGI.rows = (FGI.rows || []).concat(rec);\n  try { await ptPut('pt_fgiLedger/' + rec._id, rec); }"],
+  'anybody issues': [P, "async function shootIssueSave(v) {\n  if (!fgiCanEntry()) return FGI_NO_ENTRY;", "async function shootIssueSave(v) {"],
+  'the issue takes more than the store holds': [P, "const short = fgiOutCheck(sku, qty, 'ISSUE'); if (short) return short;", ""],
   'an empty list replaces the old one': [P, "if (!Object.keys(got.skus).length) return 'The list is empty. Paste the SKUs first.';", ''],
 };
 let caught = 0, missed = [];
