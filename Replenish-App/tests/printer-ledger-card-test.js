@@ -33,7 +33,7 @@ function makeWorld(opts) {
       sizeKey: s => s.w + '×' + s.l, lineSize: x => x.r.size || '' },
     FLOW: { ch: {}, dem: {}, cloth: null }, flowMay: () => true, voAllVendors: () => [{ code: 'P1', name: 'Bagru Prints', category: 'Printer' }, { code: 'P2', name: 'Sanganer Prints', category: 'Printer' }],
     flowServerNo: async n => n, FLOW_COMPANY: 'Test Co',
-    ptGet: async p => get(p),
+    ptGet: async p => get(p), ptGetFresh: async p => { if (world.freshFails) throw new Error('read 503'); return get(p); },
     ptCas: async (p, expect, next) => { if (JSON.stringify(get(p)) !== JSON.stringify(expect == null ? null : expect)) return 'changed'; put(p, next); return ''; },
     setTimeout: () => 0, window: { document: {} }, document: undefined,
   };
@@ -175,6 +175,29 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('the held challan carries the instruction on its print', /Use the fabric you already hold/.test(w.run('flowChallanHtml')(Object.assign({}, held, { vendor: { name: 'x' }, lines: [] }))));
     const again = await w.ctx.flowShCommit();
     ok('pressing again: the card is closed, nothing more is made or set aside', /closed/.test(again) && w.challans.length === 2 && moves(w).filter(m => m.type === 'allocate').length === 1, again);
+  }
+  console.log('\n== The held challan number: a number somebody already holds is never used ==');
+  {   // 4 Dec, test site: this page's copy of the challans was behind, so the number it picked (RFD-202612-017) was already made
+    const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];
+    w.put('pt_flowChallans/RFD-202612-001', { no: 'RFD-202612-001' }); w.put('pt_flowChallans/RFD-202612-002', { no: 'RFD-202612-002' });   // made by others; FLOW.ch does not know them
+    await loadBooks(w); openWindow(w, [line('A', 10)]);
+    const er = await w.ctx.flowShCommit();
+    const held = w.challans.find(c => c.fromPrinterStock), al = moves(w).filter(m => m.type === 'allocate');
+    ok('it still saves', er === '', er);
+    ok('the held challan takes the first free number (003), and the set-aside carries that same number', !!held && held.no === 'RFD-202612-003' && al.length === 1 && al[0].id === 'AL-RFD-202612-003-A', JSON.stringify([held && held.no, al.map(m => m.id)]));
+  }
+  {
+    const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];
+    for (let n = 1; n <= 15; n++) w.put('pt_flowChallans/RFD-202612-' + String(n).padStart(3, '0'), { no: 'x' });
+    await loadBooks(w); openWindow(w, [line('A', 10)]);
+    const er = await w.ctx.flowShCommit();
+    ok('fifteen numbers all taken: it says so, sets nothing aside and makes nothing', /free challan number/.test(er) && w.challans.length === 0 && moves(w).filter(m => m.type === 'allocate').length === 0, er);
+  }
+  {
+    const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];
+    await loadBooks(w); openWindow(w, [line('A', 10)]); w.freshFails = true;
+    const er = await w.ctx.flowShCommit();
+    ok('the numbers cannot be read: nothing is set aside, no challan, the words say so', /no fabric was set aside/.test(er) && /read 503/.test(er) && w.challans.length === 0 && moves(w).filter(m => m.type === 'allocate').length === 0, er);
   }
   {
     const w = makeWorld(); await printerHolds(w, 8); w.ctx.flowShLines = () => [line('A', 10)];

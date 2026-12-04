@@ -1403,10 +1403,26 @@ function plcAllocMoves(h, l) {
 const plcReleaseMove = a => plMove('release', { id: plReleaseId(a.id), vendor: a.vendor, fabric: a.fabric, sizeKey: a.sizeKey, unit: a.unit, qty: a.qty, date: a.date,
   reason: 'challan not made', ref: { challan: a.ref.challan, lineKey: a.ref.lineKey, orderNo: a.ref.orderNo, allocId: a.id } });
 
+const PLC_NO_TRIES = 15;   // as many numbers as the ordinary challan walks through before it gives up
+/** A challan number nobody holds yet, read from the database itself. A held challan's fabric is set aside under its number BEFORE the
+ *  challan exists, so the number cannot be changed afterwards (4 Dec, test site: this page's copy of the challans was behind, took
+ *  RFD-202612-017 that somebody had made, and the press failed). Taken: the next number, after reading the numbers the server holds. */
+async function plcFreeNo(date) {
+  const taken = [];
+  for (let k = 0; k < PLC_NO_TRIES; k++) {
+    const no = await flowServerNo(flowChallanNo(date, false, taken));
+    if (!(await ptGetFresh('pt_flowChallans/' + no))) return no;
+    taken.push(no);
+    if (k === 0) await flowChSeenFresh();
+  }
+  throw new Error('Could not get a free challan number — press Refresh and try again.');
+}
 /** One held challan for one printer: sets the fabric aside, then makes the challan under the number the set-aside carries.
  *  { no } when made, else { err } in words. */
 async function plcHoldAt(v, lines, S, note) {
-  const h = { vendor: { code: v.code, name: v.desc || v.name || v.code }, no: await flowServerNo(flowChallanNo(dToday(), false)), fabric: S.fabric };
+  const name = v.desc || v.name || v.code;
+  let no; try { no = await plcFreeNo(dToday()); } catch (e) { return { err: `${name}: no fabric was set aside, nothing was made — ${e.message || e}` }; }
+  const h = { vendor: { code: v.code, name }, no, fabric: S.fabric };
   const moves = lines.flatMap(l => plcAllocMoves(h, l));
   try { await plSave(v.code, () => ({ add: moves })); }
   catch (e) { const lost = await plcSetAsideLost(h, moves, e); if (lost) return { err: lost }; }   // '' = it landed anyway: go on and make the challan

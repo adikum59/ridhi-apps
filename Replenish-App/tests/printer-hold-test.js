@@ -187,9 +187,13 @@ console.log('Releasing the hold');
   ok('VO.rows shows the line open now, the other still held', !A.VO().rows[0].lines[0].awaitRfd && A.VO().rows[0].lines[1].awaitRfd === true);
   const merged = load({ ch: { [K1]: { no: 'R1' } } }); merged.VO().rows = [{ id: 'm', vendorCode: 'P1', lines: [{ flowPart: [K1 + '|body', K2 + '|body'].join('+'), awaitRfd: true }] }];
   const p2 = {}; merged.flowVoRelease([], p2);
-  ok('a merged line is released only when ALL its parts have a challan', Object.keys(p2).length === 0);
-  merged.flowVoRelease([K2], p2);
-  ok('...and is released once the last part is challaned', p2['pt_vendorOrders/P1/m/lines/0/awaitRfd'] === null);
+  ok('a merged line is released as soon as ANY of its parts has a challan (the portal then shows what was given)', p2['pt_vendorOrders/P1/m/lines/0/awaitRfd'] === null && Object.keys(p2).length === 1, JSON.stringify(p2));
+  const none = load({}); none.VO().rows = [{ id: 'm', vendorCode: 'P1', lines: [{ flowPart: [K1 + '|body', K2 + '|body'].join('+'), awaitRfd: true }] }];
+  const p3 = {}; none.flowVoRelease([], p3);
+  ok('...but a merged line with no challan on any part stays held', Object.keys(p3).length === 0 && none.VO().rows[0].lines[0].awaitRfd === true);
+  const ruf = load({ ch: {} }); ruf.VO().rows = [{ id: 'r', vendorCode: 'P1', lines: [{ flowPart: K1 + '|ruffle', awaitRfd: true }] }];
+  const p4 = {}; ruf.flowVoRelease([K1 + '~ruffle'], p4);
+  ok('a ruffle part is released by the ruffle challan (its own key)', p4['pt_vendorOrders/P1/r/lines/0/awaitRfd'] === null);
 }
 
 console.log('Access right');
