@@ -1,7 +1,8 @@
 /* Sellora's backend on Firebase (project price-research-48ff3, codebase "sellora-live").
  *
- *   selloraLiveTick   every 10 minutes: Amazon sales + ads, Shopify, Meta → Supabase schema "sellora" (see tick.ts).
- *                     Runs in us-central1, beside Amazon's US servers. One at a time (maxInstances 1).
+ *   selloraLiveTick   every 30 minutes (4 Dec, Firebase bill cost cut — was 10): Amazon sales + ads, Shopify, Meta →
+ *                     Supabase schema "sellora" (see tick.ts). Runs in us-central1, beside Amazon's US servers.
+ *                     One at a time (maxInstances 1).
  *
  * To run it by hand (a test): Google Cloud console → Cloud Scheduler → firebase-schedule-selloraLiveTick-… → Force run.
  * What each run did: sellora.fetch_runs in Supabase, and the function's logs in the Firebase console. */
@@ -18,7 +19,7 @@ const secrets = SECRET_NAMES.map(n => defineSecret(n));
 
 export const selloraLiveTick = onSchedule(
   {
-    schedule: 'every 10 minutes',
+    schedule: 'every 30 minutes',
     timeZone: 'America/Los_Angeles',
     region: 'us-central1',
     memory: '512MiB',
@@ -41,7 +42,10 @@ export const selloraLiveTick = onSchedule(
 
 /*   selloraMisTick    every hour: stock, traffic, returns, account health, inbound, sales rank, fees, Shopify customers
  *                     → sellora.mis_snapshot (see mis.ts). Its own function, so a slow Amazon report never delays the live
- *                     tick. Each step keeps its own pace (most hourly, some every 6 or 24 hours). */
+ *                     tick. Each step keeps its own pace (most hourly, some every 6 or 24 hours) — NOT safe to slow this
+ *                     wrapper down (4 Dec): mis_inventory/mis_reports/mis_shopify are paced hourly INSIDE mis.ts via
+ *                     due(), but that only fires if this function itself gets invoked at least that often. Slowing the
+ *                     schedule here would silently slow those three to match, not just the genuinely-6h/daily steps. */
 export const selloraMisTick = onSchedule(
   {
     schedule: 'every 60 minutes',

@@ -1,7 +1,7 @@
 {
   "name": "sellora-backend",
   "private": true,
-  "description": "Sellora's own backend: reads Amazon (Sales API, Ads API), Shopify and Meta every 10 minutes and keeps the figures in Supabase (schema sellora).",
+  "description": "Sellora's own backend: reads Amazon (Sales API, Ads API), Shopify and Meta every 30 minutes and keeps the figures in Supabase (schema sellora).",
   "type": "module",
   "main": "lib/index.js",
   "engines": { "node": "24" },

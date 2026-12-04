@@ -1,4 +1,4 @@
-/* THE HOURLY MIS RUN (Umesh, 30 Nov 2026: "get all the missing data"). Separate from the 10-minute live tick, so a slow
+/* THE HOURLY MIS RUN (Umesh, 30 Nov 2026: "get all the missing data"). Separate from the 30-minute live tick, so a slow
  * Amazon report never delays live sales. Writes sellora.mis_snapshot (one JSON row per brand × kind × day), read by the
  * MIS page through sellora.mis_data(). Each step runs on its own and leaves a row in sellora.fetch_runs (job mis_…).
  *

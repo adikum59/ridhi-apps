@@ -3,7 +3,7 @@
 -- Run AFTER sql/sellora_live.sql. Safe to run again.
 --
 -- The MIS page's Stock, Customers, Operations and the Amazon/Shopify detail cards. Filled HOURLY by the backend function
--- selloraMisTick (src/mis.ts), separate from the 10-minute live tick so a slow Amazon report never delays live sales.
+-- selloraMisTick (src/mis.ts), separate from the 30-minute live tick so a slow Amazon report never delays live sales.
 --
 -- One table, one row per brand × kind × day, the figures as JSON — each kind keeps its own shape (documented in mis.ts):
 --   kind              day means                       from

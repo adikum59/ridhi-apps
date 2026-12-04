@@ -1,6 +1,6 @@
 # Sellora backend
 
-Sellora's own backend. Every 10 minutes it reads Amazon (Sales API, Ads API), Shopify and Meta and keeps the figures
+Sellora's own backend. Every 30 minutes it reads Amazon (Sales API, Ads API), Shopify and Meta and keeps the figures
 in Supabase, schema `sellora`. Its first user is the **Live vs Last Year** page: today Apps Script feeds that page
 through a published Google Sheet, and this backend replaces that feed.
 
