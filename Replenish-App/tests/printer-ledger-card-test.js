@@ -317,6 +317,20 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('the ledger counts an allocation as dispatched once that copy carries received', w.ctx.plDispatched([al], book.copies).length === 1);
   }
 
+  console.log('== the "Use fabric at printer" tick ticks its line too (4 Dec) ==');
+  {
+    const w = makeWorld(); await printerHolds(w, 8);
+    w.ctx.flowShLines = () => [line('A', 10), line('B', 4)];
+    await loadBooks(w);
+    const S = openWindow(w, [line('A', 10), line('B', 4)], { use: [] });
+    S.tick.clear();
+    w.run('plcUseTick(FLOW_SH, "A", true)');
+    ok('ticking Use fabric at printer on a line not ticked ticks the line, so it is sent and its split shows', S.use.has('A') && S.tick.has('A') && !S.tick.has('B'));
+    ok('…and the printer then covers it', !!w.run('plcCovers(FLOW_SH)').A);
+    w.run('plcUseTick(FLOW_SH, "A", false)');
+    ok('unticking it leaves the line ticked: it goes from the shelf as before', !S.use.has('A') && S.tick.has('A') && !w.run('plcCovers(FLOW_SH)').A);
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log('  FAIL threw ' + (e.stack || e)); process.exit(1); });

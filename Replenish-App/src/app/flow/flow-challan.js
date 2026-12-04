@@ -1217,7 +1217,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
   const t = e.target, S = FLOW_SH; if (!S || !t || !t.closest || !t.closest('#flshShow,#flshPri,[data-shk],[data-shq],[data-shprn],[data-shgrp],[data-pluse]')) return;
   let said = '';
-  if (t.dataset && t.dataset.pluse) { if (t.checked) S.use.add(t.dataset.pluse); else S.use.delete(t.dataset.pluse); }
+  if (t.dataset && t.dataset.pluse) plcUseTick(S, t.dataset.pluse, t.checked);
   if (t.id === 'flshPri') S.pri = t.value;
   if (t.id === 'flshShow') S.show = t.value;
   if (t.dataset && t.dataset.shk) { if (t.checked) S.tick.add(t.dataset.shk); else S.tick.delete(t.dataset.shk); }
@@ -1351,6 +1351,14 @@ function plcChallanCount(covers, lines) {
   return (parts.held.length ? 1 : 0) + (parts.shelf.length ? 1 : 0);
 }
 
+/** The "Use fabric at printer" tick. Ticking it also ticks the line itself: a line not ticked is not sent, so the tick alone did
+ *  nothing (4 Dec, the Send Sheeting 58 window). Unticking it leaves the line ticked: it then goes from the shelf as before. */
+function plcUseTick(S, key, on) {
+  if (!on) { S.use.delete(key); return; }
+  S.use.add(key);
+  const l = S.lines.find(x => x.key === key);
+  if (l && !flowShWhyNot(S, l)) S.tick.add(key);
+}
 /** The two cells a line gets with the switch on: what its printer holds, and the tick to use it. */
 function plcCellsHtml(S, l) {
   const free = plcFreeOf(S, l), why = plcUseWhy(S, l), c = (S.covers || {})[l.key];
