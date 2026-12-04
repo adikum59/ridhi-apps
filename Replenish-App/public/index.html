@@ -71988,13 +71988,15 @@ async function odrDeleteRun(ids) {
         soPieces += q;
       }
     } else notes.push(`${no} is not a sales order in this app, so only its order-book row was removed`);
-    Object.assign(updates, {
-      ['pt_obDeleteReqs/' + r.id + '/status']: 'deleted',
-      ['pt_obDeleteReqs/' + r.id + '/answeredBy']: ME.email,
-      ['pt_obDeleteReqs/' + r.id + '/answeredAt']: now,
-      ['pt_obDeleteReqs/' + r.id + '/obRowsRemoved']: rows.length,
-      ['pt_obDeleteReqs/' + r.id + '/soQtyRemoved']: q,
-      ['pt_obDeleteReqs/' + r.id + '/workAtDelete']: { cut: w.cut || 0, issued: w.issued || 0, received: w.received || 0, pressed: w.pressed || 0 },
+    /* ONE PATH, NOT SIX (4 Dec): the status and the time it was answered at used to be patched as separate sibling
+     * paths. The sync engine applies one inbox row at a time, in the order they were written — status first — so it
+     * could validate "deleted" (stored as approved) before answeredAt had landed, and refuse the whole save with
+     * "answered without a time" even though every field was in the very same request. Writing the whole record at
+     * its own path is one inbox row, applied whole, so the engine never sees it half-written. */
+    const { _key, ...keep } = r;
+    updates['pt_obDeleteReqs/' + r.id] = Object.assign({}, keep, {
+      status: 'deleted', answeredBy: ME.email, answeredAt: now, obRowsRemoved: rows.length, soQtyRemoved: q,
+      workAtDelete: { cut: w.cut || 0, issued: w.issued || 0, received: w.received || 0, pressed: w.pressed || 0 },
     });
   });
   soNext.forEach((s, no) => {
@@ -72034,12 +72036,11 @@ async function odrKeepRun(ids) {
   const reqs = ids.map(id => odrPending().find(r => r.id === id)).filter(Boolean);
   if (!reqs.length) return 'Those requests are no longer waiting — somebody has answered them.';
   const now = new Date().toISOString(), updates = {};
-  reqs.forEach(r => Object.assign(updates, {
-    ['pt_obDeleteReqs/' + r.id + '/status']: 'kept',
-    ['pt_obDeleteReqs/' + r.id + '/answeredBy']: ME.email,
-    ['pt_obDeleteReqs/' + r.id + '/answeredAt']: now,
-    ['pt_obDeleteReqs/' + r.id + '/note']: note,
-  }));
+  /* ONE PATH, NOT FOUR — see odrDeleteRun: status and answeredAt must land together, not as separate inbox rows. */
+  reqs.forEach(r => {
+    const { _key, ...keep } = r;
+    updates['pt_obDeleteReqs/' + r.id] = Object.assign({}, keep, { status: 'kept', answeredBy: ME.email, answeredAt: now, note });
+  });
   await ptPatch(updates);
   const done = new Set(reqs.map(r => r.id));
   ODR.rows = (ODR.rows || []).map(r => (done.has(r.id) ? Object.assign({}, r, { status: 'kept', answeredBy: ME.email, answeredAt: now, note }) : r));

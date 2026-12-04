@@ -46,7 +46,7 @@ const FLOW_NODES = ['pt_accLedger', 'pt_accReserve', 'pt_amzListings', 'pt_appro
   'pt_fgiLedger', 'pt_fgiSettings', 'pt_flowChallans', 'pt_flowDemand', 'pt_flowFgSend', 'pt_flowPrintOrders', 'pt_flowRev',
   'pt_flowTest', 'pt_fnskuMap', 'pt_greigePOs', 'pt_issueRecipients', 'pt_jwCorrReqs', 'pt_listingAlerts', 'pt_masterDB',
   'pt_masters', 'pt_orderBook', 'pt_poSettings', 'pt_ppc', 'pt_pressInventory', 'pt_printers', 'pt_qcChecks', 'pt_qcIssuance',
-  'pt_qcReturns', 'pt_rfdDecisions', 'pt_rfdStock', 'pt_shopProd', 'pt_skuImages', 'pt_storeChecks', 'pt_storeLedger',
+  'pt_qcReturns', 'pt_rfdDecisions', 'pt_rfdStock', 'pt_shopProd', 'pt_skuImages', 'pt_storeAccept', 'pt_storeChecks', 'pt_storeLedger',
   'pt_vendorMap', 'pt_vendorOrders'];
 FLOW_NODES.forEach(n => { const h = BY_HAND[n] || (BY_HAND[n] = {}); h.tabs = (h.tabs || []).concat(FLOW_RIGHTS, GD_RIGHTS); });
 BY_HAND.pt_printerLedger = { tabs: ['pled', 'pledadd', 'pledfix'].concat(FLOW_RIGHTS, GD_RIGHTS) };

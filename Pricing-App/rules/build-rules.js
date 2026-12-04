@@ -88,6 +88,10 @@ const rules = {
    * is worked out from registers that have their own rules. */
   pt_storeLedger: { '.write': any(ADMIN, right('prodEdit')) },
   pt_storeChecks: { '.write': any(ADMIN, right('prodEdit')) },
+  /* ACCEPTANCE RECORDS (2026-12-04): never given their own rule, so a non-admin's save fell through to
+   * $other, whose write any staff passes but whose read is admin-only — their own accepted deliveries
+   * were unreadable to them, and kept showing as still "to accept". Same write rule as the shelf itself. */
+  pt_storeAccept: { '.write': any(ADMIN, right('prodEdit')) },
 
   /* PHASE 2 — the master lists, each by the right the app already asks for before writing it. */
   pt_masters: {
