@@ -34,7 +34,10 @@ import { SAVE_ROUTES } from './saves/index.ts';
 import { JOBS } from './jobs/index.ts';
 import { TIMERS } from './jobs/timers.ts';
 import { makeOrderAlertsJob, alertsMode as alertsModeOf } from './jobs/order-alerts-job.ts';
-import { livePageSource } from './erp/deployed-page.ts';
+import { livePageSource, livePageHttpSource } from './erp/deployed-page.ts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { RegistersCache } from './erp/registers-cache.ts';
 import { SOURCES, CONSOLE_SOURCES } from './erp/order-alerts.ts';
 import { OrderLinesService } from './erp/order-lines.ts';
@@ -107,8 +110,17 @@ const erpCache = pgdb && (alertsMode !== 'off' || linesOn || anyRead)
   ? new RegistersCache(pgdb, [...new Set([...SOURCES.map(s => s.path), 'pt_baseDone', 'pt_orderAlerts',
     ...(linesOn ? CONSOLE_SOURCES.map(s => s.path) : []),
     ...Object.values(READS).flatMap(r => (r.on ? r.paths : []))])]) : null;
-const erpPage = env('ERP_PAGE') ? env('ERP_PAGE') : livePageSource(fsPath('../..'), fsPath('../.erp-pages'),
-  { onError: e => log({ warn: 'could not read the live ERP release; using the last one', error: String((e as Error)?.message || e).slice(0, 200) }) });
+const pageWarn = (e: unknown) => log({ warn: 'could not read the live ERP release; using the last one', error: String((e as Error)?.message || e).slice(0, 200) });
+// the live page: ERP_PAGE (a fixed file, tests) > this repository's git (a PC with the repo) > GitHub over HTTPS (the Droplet: no git there)
+const repoRoot = fsPath('../..');
+const erpPage = env('ERP_PAGE') ? env('ERP_PAGE')
+  : !erpCache ? ''
+  : existsSync(join(repoRoot, '.git')) ? livePageSource(repoRoot, fsPath('../.erp-pages'), { onError: pageWarn })
+  : livePageHttpSource(join(tmpdir(), 'rone-erp-pages'), { onError: pageWarn });
+if (typeof erpPage === 'function' && 'ready' in erpPage) {
+  await erpPage.ready;
+  try { const p = erpPage(); log({ msg: 'live ERP page read', sha: p.sha.slice(0, 12) }); } catch (e) { pageWarn(e); }
+}
 const erpPageFn = () => (typeof erpPage === 'string' ? { path: erpPage, sha: '' } : erpPage());
 const erpStorage: Record<string, string> = env('ALERTS_LINE_HOLD') === '1' ? { lineHold: '1' } : {};
 /* ORDER CONSOLE READ (erp/order-lines.ts): POST /erp/read/order-lines answers only when ORDER_LINES=on. Read only. */
