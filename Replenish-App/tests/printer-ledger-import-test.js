@@ -20,7 +20,7 @@ function makeWorld(admin) {
   const put = (p, v) => { const ks = p.split('/'), last = ks.pop(); (ks.length ? walk(ks.join('/'), true) : db)[last] = JSON.parse(JSON.stringify(v)); };
   const ctx = { console, ME: { email: 'ravi@test', admin }, dToday: () => '2026-12-03', flowFabKey: s => String(s || '').trim().toUpperCase(),
     GD: { parseSize: t => { const m = String(t).match(/\d+(?:\.\d+)?/g); return m && m.length === 2 ? [parseFloat(m[0]), parseFloat(m[1])] : null; },
-      sizeKey: s => s.w + '×' + s.l, master: n => (/^(Sheeting|Voil|Runner)/.test(n) ? {} : null), ensure: async () => {}, state: () => 'ok' },
+      sizeKey: s => s.w + '×' + s.l, master: n => (/^(Sheeting|Voil|Runner)/.test(n) ? { rfd: n } : null), ensure: async () => {}, state: () => 'ok' },
     ptGet: async p => get(p),
     ptCas: async (p, expect, next) => { if (JSON.stringify(get(p)) !== JSON.stringify(expect == null ? null : expect)) return 'changed'; put(p, next); return ''; },
     flowPrinters: () => [{ code: 'P1', desc: 'Alpha' }, { code: 'P2', name: 'Beta' }] };
@@ -120,6 +120,11 @@ const find = (r, code, fabKey, sizeKey, unit) => r.moves.find(m => m.id === `OPE
   { const w = makeWorld(true); w.GD.state = () => 'loading'; w.GD.ensure = async () => { throw new Error('offline'); };
     const d = await w.PL.plImportDryRun(SHEET());
     ok('an unloaded Master stops the dry run with a plain problem, not a pass', d.problems.length === 1 && /Master data could not be loaded/.test(d.problems[0]) && d.moves.length === 0, d.problems.join('|')); }
+
+  { const w = makeWorld(true); w.GD.master = n => (/^(Sheeting|Voil|Runner)/.test(n) && !/"$/.test(n) ? { rfd: n } : null);   // Master keeps no inch mark: Sheeting 62
+    const d = await w.PL.plImportDryRun(SHEET());
+    ok('a Master that leaves the inch mark off still matches, and the receipts are saved under its own spelling',
+      d.problems.length === 0 && d.moves.length === 8 && d.moves.every(m => !/"/.test(m.fabric)), d.problems.join('|')); }
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

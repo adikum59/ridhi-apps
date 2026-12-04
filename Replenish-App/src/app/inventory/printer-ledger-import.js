@@ -86,7 +86,7 @@ function plOpeningFromGrid(grid, opts) {
     if (kind.problem) return void out.problems.push(`Row ${rowNo} (${group}): ${kind.problem}.`);
     plTakeAverage(out, row[cols.average], kind, rowNo);
     if (!qtys.some(q => q.qty)) return void out.counts.skipped++;
-    qtys.filter(q => q.qty).forEach(q => plTakeReceipt(out, q, kind, { date: opts.date, rowNo, fabricKnown: opts.fabricKnown }));
+    qtys.filter(q => q.qty).forEach(q => plTakeReceipt(out, q, kind, { date: opts.date, rowNo, fabricKnown: opts.fabricKnown, fabricName: opts.fabricName }));
   });
   out.counts.sizes = Object.keys(out.sizes).length;
   return out;
@@ -106,9 +106,11 @@ function plTakeAverage(out, cell, kind, rowNo) {
 /** Adds one printer's opening receipt, or the problem that stops it. */
 function plTakeReceipt(out, q, kind, ctx) {
   const where = `Row ${ctx.rowNo} (${kind.fabric} ${kind.sizeKey}, ${q.x.p.name})`;
+  const fabric = ctx.fabricName ? ctx.fabricName(kind.fabric) : kind.fabric;   // saved under Master's own spelling
   if (ctx.fabricKnown && !ctx.fabricKnown(kind.fabric)) return void out.problems.push(`${where}: fabric "${kind.fabric}" is not in the Master data.`);
-  const move = plMove('receipt', { id: plOpeningId(q.x.p.code, flowFabKey(kind.fabric), kind.sizeKey, kind.unit), no: PL_OPENING_NO, date: ctx.date,
-    vendor: { code: q.x.p.code, name: q.x.p.name }, fabric: kind.fabric, sizeKey: kind.sizeKey, unit: kind.unit, qty: q.qty, note: PL_OPENING_NOTE });
+  if (!fabric) return void out.problems.push(`${where}: fabric "${kind.fabric}" is not in the Master data.`);
+  const move = plMove('receipt', { id: plOpeningId(q.x.p.code, flowFabKey(fabric), kind.sizeKey, kind.unit), no: PL_OPENING_NO, date: ctx.date,
+    vendor: { code: q.x.p.code, name: q.x.p.name }, fabric, sizeKey: kind.sizeKey, unit: kind.unit, qty: q.qty, note: PL_OPENING_NOTE });
   const problem = plCheckShape(move) || (out.moves.some(m => m.id === move.id) ? 'the same fabric and size appears twice for this printer' : '');
   if (problem) return void out.problems.push(`${where}: ${problem}.`);
   out.moves.push(move);
@@ -118,12 +120,18 @@ function plTakeReceipt(out, q, kind, ctx) {
 }
 
 /* ---------- admin: look, then save ---------- */
+/** The name Master data holds a sheet's fabric under: "Sheeting 62\"" or, when Master leaves the inch mark off, "Sheeting 62"; '' when it has neither (Ravi, 3 Dec). */
+function plMasterFabric(name) {
+  const m = GD.master(name) || GD.master(String(name).replace(/"\s*$/, ''));
+  return m ? String(m.rfd || '') : '';
+}
+
 /** What importing this sheet would do, from the live Vendor and Master data. Reads nothing from the ledger and writes nothing. */
 async function plImportDryRun(grid) {
   plAdminOnly();
   if (!await plMasterLoaded()) return plMasterMissingResult();
   const printers = flowPrinters().map(v => ({ code: v.code, name: v.desc || v.name }));
-  return plOpeningFromGrid(grid, { date: PL_OPENING_DAY, printers, fabricKnown: name => !!GD.master(name) });
+  return plOpeningFromGrid(grid, { date: PL_OPENING_DAY, printers, fabricName: plMasterFabric });
 }
 /** True once the Greige Desk has the fabric Master. A failed read is logged and answers false: the dry run then stops with a
  * plain problem line, so unknown fabrics are never passed just because the Master was not there to check them. */

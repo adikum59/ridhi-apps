@@ -92,7 +92,7 @@ async function ocsDryRun(grid) {
   ocsAdminOnly();
   const sheet = ocsRowsFromGrid(grid), held = await ocsHeldIds();
   const checked = held === null ? { rows: [], problems: ['The fabric Master data could not be loaded, so the fabrics cannot be checked. Open the Greige Desk once, then try again.'] }
-    : ocsCheckLines(sheet.rows, { rfdName: name => (GD.master(name) || {}).rfd || '', widthOf: name => GD.rfdWidth(name) });
+    : ocsCheckLines(sheet.rows, { rfdName: plMasterFabric, widthOf: name => GD.rfdWidth(name) });
   const fresh = checked.rows.filter(r => !(held || []).includes(r.id));
   return { rows: checked.rows, fresh, rounds: sheet.rounds, skipped: sheet.skipped, problems: sheet.problems.concat(checked.problems),
     counts: { rows: checked.rows.length, pcs: ocsPcs(checked.rows), fresh: fresh.length, freshPcs: ocsPcs(fresh), rounds: sheet.rounds.length, roundPcs: ocsPcs(sheet.rounds) } };

@@ -48,7 +48,7 @@ function load(world) {
     dToday: () => TODAY, flowMay: tab => !!(ctxRef.ME.admin || (ctxRef.ME.tabs || []).includes(tab)),
     flowPrinters: () => [{ code: 'P1', desc: 'Sanganer Prints', category: 'Printer' }, { code: 'P2', name: 'Bagru Block', category: 'Printer' }],
     flowFabKey: n => String(n || '').trim().toUpperCase(), cutFabrics: () => ['Cambric', 'Voil 92"', 'Canvas'],
-    GD: { master: () => ({ rfd: 'x' }), ensure: async () => {}, state: () => 'ok',
+    GD: { master: n => ({ rfd: n }), ensure: async () => {}, state: () => 'ok',
       parseSize: t => { const m = String(t).match(/\d+(?:\.\d+)?/g); return m && m.length === 2 ? [parseFloat(m[0]), parseFloat(m[1])] : null; }, sizeKey: s => (+s.w) + '×' + (+s.l) },
     ptGet: async p => { reads.push(p); if (w.failReads) throw new Error('permission denied'); return w.nodes[p] == null ? null : JSON.parse(JSON.stringify(w.nodes[p])); },
     ptCas: async (p, expected, next) => { const now = w.nodes[p] == null ? null : w.nodes[p]; if (JSON.stringify(now) !== JSON.stringify(expected == null ? null : expected)) return true; w.nodes[p] = JSON.parse(JSON.stringify(next)); return false; },
