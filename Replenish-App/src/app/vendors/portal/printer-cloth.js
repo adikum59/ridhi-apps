@@ -82,8 +82,8 @@ function pclForLine(o, l) {
   return out;
 }
 const pclIsHeld = c => !!c && c.kind === 'held';
-/** What a held copy tells the printer to use, per line: "8 pcs 60×90". */
-const pclHeldTxt = ls => ls.map(x => `${nf(+x.pcs || 0)} pcs${x.sizeKey ? ' ' + x.sizeKey : ''}`).join(' · ');
+/** What a held copy says the printer owns, per line: "8 pcs 60×90 (5.2 m)". */
+const pclHeldTxt = ls => ls.map(x => `${nf(+x.pcs || 0)} pcs${x.sizeKey ? ' ' + x.sizeKey : ''}${+x.metres > 0 ? ` (${nf(Math.round(x.metres * 100) / 100)} m)` : ''}`).join(' · ');
 /** The "Cloth received" button of a challan on an order line. */
 const pclRecvButton = c => `<button type="button" data-pclrecv="${esc(c.no)}"${PCL.busy === c.no ? ' disabled' : ''} style="width:auto;height:28px;padding:0 10px;font-size:11.5px;margin-top:3px">${PCL.busy === c.no ? 'Saving…' : 'Cloth received'}</button>`;
 /** Under the order number on the order sheet: each challan that brought this line's cloth / cut pieces — in transit with
@@ -94,7 +94,7 @@ function pclLineHtml(o, l) {
     const done = c.received ? esc(String(c.received.at || '').slice(0, 10)) : '';
     if (pclIsHeld(c)) return c.received
       ? `<div style="font-size:10.5px;font-weight:600;color:#166534;margin-top:3px">✓ Used the fabric you hold: ${esc(txt)} · ${esc(c.no)} · received ${done}</div>`
-      : `<div style="font-size:10.5px;font-weight:600;color:#92400e;margin-top:3px">Use the fabric you already hold: ${esc(txt)} · ${esc(c.no)}</div>` + (may ? pclRecvButton(c) : '');
+      : `<div style="font-size:10.5px;font-weight:600;color:#92400e;margin-top:3px">You own ${esc(txt)} of this fabric · ${esc(c.no)}</div>` + (may ? pclRecvButton(c) : '');
     return c.received
       ? `<div style="font-size:10.5px;font-weight:600;color:#166534;margin-top:3px">✓ ${esc(txt)} received · ${esc(c.no)} · ${done}</div>`
       : `<div style="font-size:10.5px;font-weight:600;color:#92400e;margin-top:3px">${esc(txt)} sent to you · ${esc(c.no)} · ${esc(c.date || '')} · in transit</div>` + (may ? pclRecvButton(c) : '');

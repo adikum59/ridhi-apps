@@ -389,7 +389,7 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
       flowKey: (o, s) => (String(o).toUpperCase() + '__' + String(s).toUpperCase()).replace(/[.#$\[\]\/]/g, '_'), ptGet: async () => ({}), ptPut: async () => {}, document: undefined };
     vm.createContext(ctx);
     let puts = 0; ctx.plCopyMark = async () => { puts++; return ''; };   // the real check-and-write is tested in printer-copy-race-test.js
-    vm.runInContext(src + '\n;globalThis.__P = { pclCopies, pclLineHtml, pclReceive, pclRow, pclShown, pclSentTxt, PCL };', ctx);
+    vm.runInContext(src + '\n;globalThis.__P = { pclCopies, pclForLine, pclLineHtml, pclReceive, pclRow, pclShown, pclSentTxt, PCL };', ctx);
     const held = { kind: 'held', no: 'RFD-202612-009', date: '2026-12-03', vendor: P1, lines: [{ orderNo: 'AMZ-1', sku: 'A', fabric: FAB, sizeKey: SIZE, pcs: 8, metres: 2 }] };
     const shelf = { kind: 'cloth', no: 'RFD-202612-010', date: '2026-12-03', vendor: P1, lines: [{ orderNo: 'AMZ-1', sku: 'A', fabric: FAB, pcs: 2, metres: 0.5, unit: 'pcs' }] };
     const daily = { no: 'DC-P1-1', date: '2026-12-03', lines: [] };
@@ -397,11 +397,30 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('the copies list holds the cloth and the held copy, not the printer\'s own daily challan', rows.length === 2);
     ctx.__P.PCL.rows = rows; ctx.__P.PCL.code = 'P1';
     const html = ctx.__P.pclLineHtml({}, { flowPart: 'AMZ-1__A|x' });
-    ok('it says "Use the fabric you already hold: 8 pcs 60×90 · <challan no>"', html.includes('Use the fabric you already hold: 8 pcs 60×90 · RFD-202612-009'), html);
+    ok('it says "You own 8 pcs 60×90 (2 m) of this fabric · <challan no>"', html.includes('You own 8 pcs 60×90 (2 m) of this fabric · RFD-202612-009'), html);
     ok('with the Received button, which is not "in transit"', /data-pclrecv="RFD-202612-009"/.test(html) && !/8 pcs 60×90[^<]*in transit/.test(html));
     const er = await ctx.__P.pclReceive('RFD-202612-009');
     const after = ctx.__P.pclLineHtml({}, { flowPart: 'AMZ-1__A|x' });
-    ok('Received marks the copy, and the line then says it was used', er === '' && /Used the fabric you hold: 8 pcs 60×90 · RFD-202612-009 · received/.test(after), er + after);
+    ok('Received marks the copy, and the line then says it was used', er === '' && /Used the fabric you hold: 8 pcs 60×90 \(2 m\) · RFD-202612-009 · received/.test(after), er + after);
+    /* Receive on a line whose cloth is the printer's own fabric first says so (4 Dec, Vishesh) */
+    {
+      const rsrc = read('PRC_FILE', 'vendors/portal/printer-receive.js'), at = rsrc.indexOf('function vprHeldOf'), fn = rsrc.slice(at, rsrc.indexOf('/* A typed figure comes back down'));
+      const shown = [], done = [], line = { flowPart: 'AMZ-1__A|x' };
+      const rctx = { esc, VP: { rows: [{ id: 'o1', lines: [line] }] }, voLines: o => o.lines, pclForLine: (o, l) => ctx.__P.pclForLine(o, l), pclIsHeld: c => c.kind === 'held',
+        ptOpenDialog: cfg => shown.push(cfg), vprReceive: async (id, q) => { done.push([id, q]); return ''; }, renderVp() {}, vprSay() {} };
+      vm.createContext(rctx); vm.runInContext(fn + '\n;globalThis.__R = { vprHeldOf, vprAskHeld };', rctx);
+      ctx.__P.PCL.rows = rows;
+      const heldTxt = rctx.__R.vprHeldOf('o1|0');
+      ok('a line fed by a held copy not yet received is flagged, with what the printer owns and the challan', heldTxt.length === 1 && /8 pcs 60×90 \(2 m\) · RFD-202612-009/.test(heldTxt[0]), JSON.stringify(heldTxt));
+      rctx.__R.vprAskHeld('o1|0', 5, heldTxt);
+      ok('the pop-up says the fabric is what the printer already had from Ridhi Block Prints', shown.length === 1 && /already had from Ridhi Block Prints/.test(shown[0].html) && /RFD-202612-009/.test(shown[0].html), shown[0] && shown[0].html);
+      ok('nothing is received until Yes', done.length === 0);
+      await shown[0].onSave();
+      ok('Yes receives the amount that was asked', done.length === 1 && done[0][0] === 'o1|0' && done[0][1] === 5);
+      ctx.__P.PCL.rows = [shelf];
+      ok('a line whose cloth was sent (not held) gets no pop-up', rctx.__R.vprHeldOf('o1|0').length === 0);
+      ctx.__P.PCL.rows = rows;
+    }
     /* a challan the store cancelled: its copy says so */
     const gone = Object.assign({}, held, { no: 'RFD-202612-011', cancelled: { at: 'x', why: 'wrong printer' } });
     const goneRow = ctx.__P.pclRow(gone, true);
