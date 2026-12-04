@@ -219,16 +219,31 @@ async function flowCpAllot(fabric, lines, note) {
 /** Send to Cut to size pressed on the card: allots, then shows the list. '' closes the card. */
 async function flowCpCardSave(S) {
   const picked = flowCpPicked(S); if (picked.err) return picked.err;
-  const pcs = picked.lines.reduce((a, l) => a + l.pcs, 0), m = flowR2(picked.lines.reduce((a, l) => a + l.metres, 0));
-  if (!(await flowAskBox(`Put ${picked.lines.length} product(s), ${nf(pcs)} pcs, ${nf(m)} m on the cutting list? The cloth leaves RFD on shelf now.`, { yes: 'Yes, make the cutting list', no: 'Cancel' }))) return 'No cutting list was made — you pressed Cancel.';
-  const made = await flowCpAllot(S.fabric, picked.lines, S.note); if (made.err) return made.err;
+  /* "Use fabric at printer" (Printer ledger): the pieces a printer already holds are not cut again -- a held challan tells the
+   * printer to use them (flow-challan.js plcHoldAll); only the rest goes on the cutting list. With the switch off all of it does. */
+  const parts = plcParts(plcCovers(S), picked.lines);
+  if (!(await flowAskBox(flowCpCardQuestion(parts), { yes: parts.shelf.length ? 'Yes, make the cutting list' : 'Yes, tell the printers', no: 'Cancel' }))) return 'No cutting list was made — you pressed Cancel.';
+  const held = await plcHoldAll(S, parts.held, S.note);
+  const made = parts.shelf.length ? await flowCpAllot(S.fabric, parts.shelf, S.note) : { rows: [], said: '' };
+  if (!held.made.length && made.err) return [made.err].concat(held.errs).join(' ');
+  if (parts.held.length && !held.made.length && !made.rows.length) return held.errs.join(' ') || 'Nothing was saved.';
   FLOW_SH = null;
-  const said = `${made.rows.length} product(s) are yet to be cut.`;
+  const showsList = !parts.held.length || made.rows.length > 0;   // nothing held for printers: the result opens as it always did
+  const said = [made.err ? `The cutting list was not made: ${made.err}` : showsList ? `${made.rows.length} product(s) are yet to be cut.` : '',
+    ...held.made.map(h => `Challan ${h.no} to ${h.to}.`), ...held.errs].filter(Boolean).join(' ');
   setTimeout(() => {
     if (typeof S.after === 'function') S.after('', said);
-    flowCpResultOpen(S.fabric, made.no, made.said, S.after);
+    if (showsList) flowCpResultOpen(S.fabric, made.no, made.said, S.after);
   }, 0);   // the card closes when this returns
   return '';
+}
+/** The question before anything is saved: what goes on the cutting list, and what the printers are told to use from their own stock. */
+function flowCpCardQuestion(parts) {
+  const pcs = parts.shelf.reduce((a, l) => a + l.pcs, 0), m = flowR2(parts.shelf.reduce((a, l) => a + l.metres, 0));
+  const heldPcs = parts.held.reduce((a, l) => a + l.pcs, 0);
+  const forPrinters = heldPcs ? `${nf(heldPcs)} pcs use the fabric the printer already holds: it gets a challan telling it to use it.` : '';
+  if (!parts.shelf.length) return `${forPrinters} Nothing goes on the cutting list and nothing leaves RFD on shelf.`;
+  return `Put ${parts.shelf.length} product(s), ${nf(pcs)} pcs, ${nf(m)} m on the cutting list? The cloth leaves RFD on shelf now.${forPrinters ? ' ' + forPrinters : ''}`;
 }
 
 /* ---- the presses on a listed line ---- */

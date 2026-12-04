@@ -533,10 +533,13 @@ async function flowChallanWrite(ch, v, how) {
   if (how.fromCutNos) ch.fromCutNos = how.fromCutNos;
   const tooMuch = flowClothOver(ch.lines || []);
   if (tooMuch) return wpRefuse(tooMuch);
-  let no = await flowServerNo(flowChallanNo(ch.date, how.isTest)); ch.no = no;   // the number comes from the server counter (27 Nov), the same format; the local number if the server does not answer
+  if (how.fromPrinterStock) ch.fromPrinterStock = true;
+  /* a number reserved by the caller (the held challan, whose fabric at the printer was set aside under that number) is used as it is */
+  let no = how.reservedNo || await flowServerNo(flowChallanNo(ch.date, how.isTest)); ch.no = no;   // the number comes from the server counter (27 Nov), the same format; the local number if the server does not answer
   for (let k = 0, taken = []; ; k++) {
     let er = ''; try { er = await flowClaim('pt_flowChallans/' + no, ch); } catch (e) { return 'Could not save: ' + (e.message || e); }
     if (!er) break;
+    if (how.reservedNo) return `Challan number ${no} was taken at the same moment — press the button again.`;   // the fabric set aside carries that number, so it is not changed
     if (k === 0) await flowChSeenFresh();   // the number was taken: read the numbers the server holds (18 Nov)
     if (k >= 15) return 'Could not get a free challan number — press Refresh and try again.';
     taken.push(no); no = flowChallanNo(ch.date, how.isTest, taken); ch.no = no;
@@ -585,17 +588,26 @@ async function flowChallanWrite(ch, v, how) {
  * Errors: the copy goes in the same save as the challan's marks. A failed read of the copies shows nothing in transit and says so
  * on the console (it is a count to look at, not stock that is moved). */
 const FLOW_CLOTH = 'cloth';
+/* A HELD CHALLAN (Ravi, 3 Dec): "use the fabric you already hold" -- an instruction to a printer about cloth or cut pieces it has
+ * standing from earlier (the Printer ledger, inventory/printer-ledger-core.js). It is marked fromPrinterStock; its copy at the
+ * printer has kind 'held' and lines [{ orderNo, sku, fabric, sizeKey, pcs, metres }]. No cloth leaves our shelf and none is in transit;
+ * the printer's "Received" on that copy is what counts the set-aside fabric as used (plDispatched). */
+const FLOW_HELD = 'held';
+/** THE ONE RULE for "this challan took cloth off our shelf": false for a held challan. Every count of cloth leaving the shelf or
+ *  travelling to a printer asks this (flowRfdChallanMoves, flowClothFor). */
+const flowChFromShelf = c => !(c && c.fromPrinterStock);
 /** The printer's copy of a challan, or null when no cloth travels on it. */
 function flowClothFor(ch, how) {
   if ((how && how.isTest) || ch.standing || ch.recordOnly) return null;
   const orders = ch.orders || [];
   const orderOf = l => orders.find(o => flowKey(o, l.sku) === l.key) || orders[0] || ch.orderNo || '';
+  const fromShelf = flowChFromShelf(ch);
   const lines = (ch.lines || []).filter(l => +l.metres > 0 || +l.pcs > 0)
-    .map(l => ({ orderNo: orderOf(l), sku: l.sku || '', fabric: l.fabric || '', pcs: +l.pcs || 0, metres: flowR2(+l.metres || 0),
+    .map(l => Object.assign({ orderNo: orderOf(l), sku: l.sku || '', fabric: l.fabric || '', pcs: +l.pcs || 0, metres: flowR2(+l.metres || 0) },
       /* cut pieces (printed on the SKU itself) or running cloth: the printer is told in the unit it gets (24 Nov) */
-      unit: typeof flowChUnit === 'function' ? flowChUnit(l) : 'm' }));
+      fromShelf ? { unit: typeof flowChUnit === 'function' ? flowChUnit(l) : 'm' } : { sizeKey: l.sizeKey || '' }));
   if (!lines.length) return null;
-  return { kind: FLOW_CLOTH, no: ch.no, date: ch.date, vendor: ch.vendor, lines, metres: flowR2(lines.reduce((a, l) => a + l.metres, 0)), at: ch.at, by: ch.by || '' };
+  return { kind: fromShelf ? FLOW_CLOTH : FLOW_HELD, no: ch.no, date: ch.date, vendor: ch.vendor, lines, metres: flowR2(lines.reduce((a, l) => a + l.metres, 0)), at: ch.at, by: ch.by || '' };
 }
 /** Reads every printer's copies once (FLOW.cloth = { <code>: { <no>: copy } }). Never throws. */
 async function flowClothLoad() {
@@ -773,6 +785,7 @@ async function flowShelfChallanOpen(fabric, after) {
   if (!flowScreenAllowed().some(b => b[0] === 'drfd')) return 'Making an RFD challan needs Demand → RFD access.';
   await flowEnsureData();
   if (typeof flowPriLoad === 'function') await flowPriLoad();
+  await plcLoadBooks(fabric);   // what the printers hold, read once for the whole window
   return flowShelfChallanShow(fabric, after);
 }
 /* THE CARD'S LOOK (Vishesh, 23 Nov: "not good make better also show product images"): one line is one row-card -- a large
@@ -820,6 +833,14 @@ const FLOW_SH_CSS = `<style>
   .shc-m{text-align:right}
   .shc-m b{font-size:15px}
   .shc-m div{font-size:11px;color:var(--muted,#5A6472)}
+  /* with the Printer ledger switch on: "At printer" and "Use fabric at printer" sit between the printer and the pieces */
+  .shc-row.plc{grid-template-columns:28px 72px minmax(180px,1fr) 210px 120px 170px 112px 84px}
+  .plc-lab{font-size:10.5px;font-weight:700;color:var(--muted,#5A6472);text-transform:uppercase;letter-spacing:.3px}
+  .plc-at b{font-size:13px}
+  .plc-sub{font-size:11px;color:var(--muted,#5A6472);margin-top:2px}
+  .plc-use label{display:flex;align-items:center;gap:6px;margin:0;font-size:12px;font-weight:600;cursor:pointer}
+  .plc-split{font-size:11.5px;font-weight:700;color:#166534;margin-top:4px}
+  .plc-short{font-size:11px;color:var(--warn-ink,#8A5A12);margin-top:2px}
   .shc-foot{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;margin-top:12px;padding:12px 16px;border-radius:14px;background:var(--brand-bg,#E9EFF6)}
   .shc-tot{font-size:15px;font-weight:800;color:var(--brand-ink,#3A5573)}
   .shc-chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -835,6 +856,9 @@ const FLOW_SH_CSS = `<style>
     .shc-row{grid-template-columns:24px 64px minmax(0,1fr) auto;grid-template-areas:"c p i i" "c r r r" "c q q m";gap:8px 10px;padding:12px}
     .shc-row>:nth-child(1){grid-area:c;align-self:start;margin-top:4px}.shc-row>:nth-child(2){grid-area:p}.shc-row>:nth-child(3){grid-area:i}
     .shc-row>:nth-child(4){grid-area:r}.shc-row>:nth-child(5){grid-area:q;justify-self:start}.shc-row>:nth-child(6){grid-area:m;align-self:center}
+    .shc-row.plc{grid-template-columns:24px 64px minmax(0,1fr) auto;grid-template-areas:"c p i i" "c r r r" "c a a a" "c u u u" "c q q m"}
+    .shc-row.plc>:nth-child(5){grid-area:a;justify-self:stretch}.shc-row.plc>:nth-child(6){grid-area:u}
+    .shc-row.plc>:nth-child(7){grid-area:q;justify-self:start}.shc-row.plc>:nth-child(8){grid-area:m;align-self:center}
     .shc-ph,.shc-ph img{width:64px!important;height:64px!important}
     .shc-qty input{width:60px}
     .shc-bar>span[style*="flex:1"]{display:none}
@@ -848,7 +872,8 @@ function flowShelfChallanShow(fabric, after, keep) {
   if (!lines.length) return `No line is waiting for ${fabric} on Demand → RFD.`;
   FLOW_CH_COVER = flowRfdCover();
   FLOW_SH = keep ? Object.assign({}, keep, { lines, review: null })
-    : { fabric, lines, tick: new Set(), qty: {}, prn: {}, q: '', show: '', after, note: '', kind: lines.some(l => flowShKind(l) === 'cut') ? 'cut' : 'run' };
+    : { fabric, lines, tick: new Set(), qty: {}, prn: {}, q: '', show: '', after, note: '', kind: lines.some(l => flowShKind(l) === 'cut') ? 'cut' : 'run',
+      plc: plcOn(), use: new Set() };   // plc: the Printer ledger switch as this window opened; use: lines ticked "Use fabric at printer"
   const pr = flowPrinters(), S = FLOW_SH;
   ptOpenDialog({
     title: `Send ${fabric} to printers`,
@@ -893,6 +918,7 @@ function flowShDraw() {
     + flowPrinters().map(v => ({ v, n: count(v.code) })).filter(o => o.n || String(o.v.code) === String(S.show))
       .map(o => `<option value="${esc(o.v.code)}"${String(o.v.code) === String(S.show) ? ' selected' : ''}>${esc(o.v.desc || o.v.name || o.v.code)} (${nf(o.n)})</option>`).join('')
     + (none || S.show === '-' ? `<option value="-"${S.show === '-' ? ' selected' : ''}>No printer yet (${nf(none)})</option>` : '');
+  S.covers = plcCovers(S);   // before the rows: each row shows its own split
   $('flshBody').innerHTML = flowShTableHtml(S);
   const save = $('ptDlgSave');
   if (save && typeof flowCpCardSave === 'function') save.textContent = S.kind === 'cut' ? 'Make cutting list' : 'Make the challans';
@@ -927,14 +953,14 @@ function flowShRowHtml(S, l, pr) {
   else if (!flowShPrn(S, l)) tags.push(['i', l.noPrint ? 'No printing' : 'No printer yet']);
   if (as.planned) tags.push(['i', `Part: ${nf(as.pcs)} of ${nf(as.planned)}`]);
   const photo = typeof ptImgSpan === 'function' ? ptImgSpan(sku, 72) : '<span class="muted" style="font-size:11px">—</span>';
-  return `<div class="shc-row${on ? ' on' : ''}${why && why !== 'Pick its printer' ? ' off' : ''}">
+  return `<div class="shc-row${on ? ' on' : ''}${why && why !== 'Pick its printer' ? ' off' : ''}${S.plc ? ' plc' : ''}">
     <input type="checkbox" data-shk="${esc(l.key)}"${on ? ' checked' : ''}${why ? ` disabled title="${esc(why)}"` : ''} aria-label="Send ${esc(sku)}">
     <div class="shc-ph" data-shzoom="${esc(sku)}" title="Click to see it big">${photo}</div>
     <div style="min-width:0"><div><span class="shc-sku">${esc(sku)}</span><span class="shc-tags">${tags.map(t => `<span class="shc-tag ${t[0]}">${esc(t[1])}</span>`).join('')}</span></div>
       <div class="shc-what">${esc(flowChItem(l.x.r))}</div>
       ${l.print ? `<div class="shc-print">Print: ${flowPrintTxt(l.print)}</div>` : ''}
       ${why && why !== 'Pick its printer' && !wait ? `<div class="shc-why">${esc(why)}</div>` : ''}</div>
-    <div class="shc-prn">${flowShPrnCell(S, l, pr)}</div>
+    <div class="shc-prn">${flowShPrnCell(S, l, pr)}</div>${S.plc ? plcCellsHtml(S, l) : ''}
     <div>${flowShPcsCell(S, l, noCloth || !!wait || !!l.noPrint)}</div>
     <div class="shc-m">${noCloth ? '<b>—</b>' : `<b>${nf(as.metres)} m</b><div>${nf(l.perPc)} m / pc</div>`}</div></div>`;
 }
@@ -970,7 +996,7 @@ function flowShSumHtml(S) {
   /* cut pieces go to Cut to size first, so no printer challan is promised for them */
   const groups = typeof flowCpCardSave === 'function' && go.every(l => flowShKind(l) === 'cut') ? [] : flowShByPrinter(go.filter(l => !l.noPrint));
   /* cloth already held for a no-printing line is off the free figure, so it is not asked of the shelf twice */
-  const st = flowChStock(S.fabric, flowR2(go.reduce((a, l) => a + (l.noPrint && l.ready ? 0 : l.metres), 0)));
+  const st = flowChStock(S.fabric, flowR2(go.reduce((a, l) => a + (l.noPrint && l.ready ? 0 : plcShelfMetres(S.covers, l)), 0)));
   const stock = st.free == null ? '<span class="muted" style="font-size:11.5px">RFD on the shelf not known</span>'
     : st.short > 0.05 ? flowChPill(false, `${nf(st.free)} m on the shelf · ${nf(st.short)} m short`) : flowChPill(true, `${nf(st.free)} m on the shelf · enough`);
   const changes = S.lines.filter(l => flowShChanged(S, l)).length, stay = go.reduce((a, l) => a + (l.planned ? l.planned - l.pcs : 0), 0);
@@ -978,6 +1004,7 @@ function flowShSumHtml(S) {
       <span class="shc-tot">${go.length ? `${nf(go.length)} line${go.length === 1 ? '' : 's'} · ${nf(go.reduce((a, l) => a + l.pcs, 0))} pcs · ${nf(m)} m` : 'Nothing ticked yet'}</span>${stock}</div>`
     + (groups.length ? `<div class="shc-chips" style="margin-top:8px">${groups.map(g => `<span class="shc-chip">→ <b>${esc(g.name)}</b> · ${nf(g.lines.length)} line${g.lines.length === 1 ? '' : 's'} · ${nf(g.pcs)} pcs · ${nf(g.metres)} m</span>`).join('')}</div>`
       + `<div class="muted" style="font-size:11.5px;margin-top:6px">${groups.length === 1 ? 'One challan' : nf(groups.length) + ' challans, one per printer'} · ${esc(dToday())}</div>` : '')
+    + plcSumHtml(S, go)
     + (changes || stay > 0 ? `<div style="font-size:12px;color:var(--warn-ink,#8A5A12);margin-top:6px">${[changes ? `${nf(changes)} line${changes === 1 ? '' : 's'} change printer — ${flowPrnMay() ? 'the plan moves when you confirm' : 'sent for approval when you confirm'}` : '', stay > 0 ? `${nf(stay)} pcs fewer than planned stay on PPC, to send later` : ''].filter(Boolean).join(' · ')}</div>` : '');
 }
 /** A product photo, big, over everything; a click anywhere closes it. */
@@ -1073,10 +1100,11 @@ async function flowShMake(v, go, note, fabric, extra) {
   const orders = [...new Set(go.map(l => l.x.r.orderNo))];
   const ch = { no: '', date: dToday(), orderNo: orders.join(', '), orders, vendor: { code: v.code, name: v.desc || v.name || v.code },
     note, at: new Date().toISOString(), by: ME.email || '', from: 'Greige Desk inventory',
-    lines: go.map(l => ({ key: l.key, sku: obUC(l.x.r.sku), item: flowChItem(l.x.r), print: l.print,
+    lines: go.map(l => Object.assign({ key: l.key, sku: obUC(l.x.r.sku), item: flowChItem(l.x.r), print: l.print,
       /* the ruffle cloth goes once, on the first challan for the line — never when it has a printer of its own */
       extras: l.x.s.fabSent > 0 || flowRufflePrinter(l.x.s.plan) ? [] : flowPrintExtras(l.x.r, l.x.s.plan, flowPoRemOf(l.x.r, l.x.s)),
-      fabric: ((l.x.s.plan || {}).fabric || {}).name || fabric, pcs: l.pcs, metres: l.metres })) };
+      fabric: ((l.x.s.plan || {}).fabric || {}).name || fabric, pcs: l.pcs, metres: l.metres },
+      l.sizeKey ? { sizeKey: l.sizeKey } : {})) };   // a held line says which size the printer holds
   const how = Object.assign({ isTest: go.every(l => !!l.x.r.__t), unplanned: go.filter(l => !l.printer).map(l => l.key) }, extra);
   const err = await flowChallanWrite(ch, v, how);
   return err ? { err, claimed: how.claimedNo || '' } : { no: ch.no };
@@ -1100,21 +1128,22 @@ function flowShReviewOpen() {
   const S = FLOW_SH; if (!S || !S.review) return;
   const may = flowPrnMay(), go = flowShGoing(S), groups = flowShByPrinter(go);
   const cell = 'padding:5px 8px;text-align:left', th = h => `<th style="${cell}">${h}</th>`;
-  const pcs = l => `${nf(l.pcs)}${l.planned ? `<div style="font-size:10.5px;color:#b54708">of ${nf(l.planned)} — ${nf(l.planned - l.pcs)} stay on PPC</div>` : ''}`;
+  const covers = plcCovers(S);
+  const pcs = l => `${nf(l.pcs)}${l.planned ? `<div style="font-size:10.5px;color:#b54708">of ${nf(l.planned)} — ${nf(l.planned - l.pcs)} stay on PPC</div>` : ''}${covers[l.key] ? `<div style="font-size:10.5px;color:#166534">${esc(plcSplitText(covers[l.key]))}</div>` : ''}`;
   const tag = l => !flowShChanged(S, l) ? '' : `<div style="font-size:10.5px;color:#b54708;font-weight:600">from ${esc(l.printerName || l.printer)} — ${may ? 'the plan moves first' : 'waits for approval, not on this challan'}</div>`;
   let sends = 0;
   const blocks = groups.map(g => {
-    const now = g.lines.filter(l => may || !flowShChanged(S, l)); if (now.length) sends++;
+    const now = g.lines.filter(l => may || !flowShChanged(S, l)); sends += plcChallanCount(covers, now);
     return `<div style="margin:6px 0 14px"><div style="font-weight:700;margin-bottom:4px">→ ${esc(g.name)}${now.length ? '' : ' <span class="muted" style="font-weight:400">(no challan — only approvals asked)</span>'}</div>`
       + `<table class="xl" style="width:100%"><thead><tr>${th('SKU')}${th('Order')}<th>Pcs</th><th>Metres</th></tr></thead><tbody>`
       + g.lines.map(l => `<tr><td style="${cell}"><b>${esc(obUC(l.x.r.sku))}</b>${tag(l)}</td><td style="${cell}">${esc(l.x.r.orderNo)}</td><td class="num">${pcs(l)}</td><td class="num">${nf(l.metres)}</td></tr>`).join('')
       + (g.lines.length > 1 ? `<tr><td colspan="2" style="${cell}"><b>Total</b></td><td class="num"><b>${nf(g.pcs)}</b></td><td class="num"><b>${nf(g.metres)}</b></td></tr>` : '') + '</tbody></table></div>';
   }).join('');
-  const leaves = flowR2(go.filter(l => may || !flowShChanged(S, l)).reduce((a, l) => a + l.metres, 0));
+  const leaves = flowR2(go.filter(l => may || !flowShChanged(S, l)).reduce((a, l) => a + plcShelfMetres(covers, l), 0));
   ptOpenDialog({
     title: sends ? `Make ${sends === 1 ? 'this challan' : sends + ' challans'}?` : 'Ask for approval?',
     subtitle: `${S.fabric} · dated ${dToday()}. Nothing is saved until you press Yes.`, wide: true,
-    html: blocks + (leaves > 0 ? `<div class="muted" style="font-size:12px">${nf(leaves)} m leaves RFD on shelf and shows as in transit until each printer presses "Cloth received" in their portal.</div>` : '')
+    html: blocks + plcReviewNote(covers) + (leaves > 0 ? `<div class="muted" style="font-size:12px">${nf(leaves)} m leaves RFD on shelf and shows as in transit until each printer presses "Cloth received" in their portal.</div>` : '')
       + (!may && go.some(l => flowShChanged(S, l)) ? '<div class="muted" style="font-size:12px;margin-top:6px">A change of printer is approved by Ravi or anyone with \'Approve a change of printer\'. Once approved, the plan and its print order move and its challan is made.</div>' : ''),
     saveLabel: sends ? (sends === 1 ? 'Yes, make the challan' : `Yes, make ${sends} challans`) : 'Yes, ask for approval', onSave: flowShCommit,
     alt: { label: 'Go back', run: async () => { setTimeout(() => flowShelfChallanShow(S.fabric, S.after, S), 0); return ''; } },
@@ -1124,7 +1153,13 @@ function flowShReviewOpen() {
  *  One printer failing does not stop the others; everything done and not done is said (flowShCommit.said). */
 async function flowShCommit() {
   const S = FLOW_SH; if (!S || !S.review) return 'The card was closed — open it again.';
-  const may = flowPrnMay(), groups = flowShByPrinter(flowShGoing(S)), made = [], asked = [], errs = [];
+  if (S.saving) return 'Saving — wait a moment.';   // a second press while the first is still saving
+  S.saving = true;
+  try { return await flowShCommitAll(S); } finally { S.saving = false; }
+}
+/** The printers one after the other: see flowShCommit. */
+async function flowShCommitAll(S) {
+  const may = flowPrnMay(), groups = flowShByPrinter(flowShGoing(S)), covers = plcCovers(S), made = [], asked = [], errs = [];
   for (const g of groups) {
     const v = flowShVen(g.code); if (!v) { errs.push(`${g.name}: not a printer in the vendor master any more.`); continue; }
     const now = [];
@@ -1135,7 +1170,15 @@ async function flowShCommit() {
       if (er) errs.push(`${obUC(l.x.r.sku)} stays with ${l.printerName || l.printer}: ${er}`); else now.push(l);
     }
     if (!now.length) continue;
-    const r = await flowShMake(v, now, S.review.note, S.fabric);
+    const parts = plcParts(covers, now);
+    if (parts.held.length) {
+      const h = await plcHoldAt(v, parts.held, S, S.review.note);
+      if (h.err) { errs.push(h.err); continue; }   // nothing of this printer goes half-way: its shelf part waits too
+      made.push({ no: h.no, to: `${g.name} (use the fabric it already holds)` });
+      const he = flowChallanPrint(h.no); if (he) errs.push(he);
+    }
+    if (!parts.shelf.length) continue;
+    const r = await flowShMake(v, parts.shelf, S.review.note, S.fabric);
     if (r.err) { errs.push(`${g.name}: ${r.err}`); continue; }
     made.push({ no: r.no, to: g.name });
     const pe = flowChallanPrint(r.no); if (pe) errs.push(pe);
@@ -1172,8 +1215,9 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 });
 /* the card's own boxes: a tick, a printer on a line, the pieces, the filter -- each only changes the draft */
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
-  const t = e.target, S = FLOW_SH; if (!S || !t || !t.closest || !t.closest('#flshShow,#flshPri,[data-shk],[data-shq],[data-shprn],[data-shgrp]')) return;
+  const t = e.target, S = FLOW_SH; if (!S || !t || !t.closest || !t.closest('#flshShow,#flshPri,[data-shk],[data-shq],[data-shprn],[data-shgrp],[data-pluse]')) return;
   let said = '';
+  if (t.dataset && t.dataset.pluse) { if (t.checked) S.use.add(t.dataset.pluse); else S.use.delete(t.dataset.pluse); }
   if (t.id === 'flshPri') S.pri = t.value;
   if (t.id === 'flshShow') S.show = t.value;
   if (t.dataset && t.dataset.shk) { if (t.checked) S.tick.add(t.dataset.shk); else S.tick.delete(t.dataset.shk); }
@@ -1208,6 +1252,158 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   if (typeof ptDlgMsg === 'function') ptDlgMsg(said, bad);
 });
 
+/* ---- FABRIC ALREADY AT THE PRINTER (Ravi, 3 Dec) ----
+ * The Send to printers window shows, for each line, what its printer already holds of that fabric and size (the Printer ledger,
+ * inventory/printer-ledger-core.js) -- "At printer" -- and a tick "Use fabric at printer". A ticked line takes what the printer holds,
+ * up to what the line needs; if the printer holds less the line splits: 8 from printer · 2 from shelf. Lines of one printer, fabric
+ * and size share what is free, earlier lines first, so more than is free is never set aside.
+ * On Yes, one printer at a time: the fabric is set aside in the ledger first (plSave, checked in one step, AL-<challan no>-<line key>),
+ * then a HELD challan is made under that same number -- an instruction to use the fabric it holds; the shelf is not reduced and nothing
+ * is in transit. What the printer does not cover goes the normal way: the shelf challan, or on the Cut pieces tab the cutting list.
+ * The printer presses Received on its copy of the held challan (portal); that counts the set-aside fabric as used.
+ * Switch config/flags.printerLedgerCard, default OFF: read once in core/auth.js and handed to plcSaveFlag for the NEXT page load;
+ * localStorage printerLedgerCard '1' / '0' overrides on one device. OFF: the window, and what Yes does, is exactly as before.
+ * Errors: reading the ledger is quiet (plLoad answers an empty book and leaves a console line; the column shows "—"). Saving is loud,
+ * in words: a refused set-aside saves nothing for that printer; a held challan that fails after the set-aside is released again
+ * (RL-<allocation>, "challan not made") and the screen says so; one printer failing does not stop the others. */
+const PLC_FLAG = 'printerLedgerCard';
+function plcOn() { return typeof plFlagOn === 'function' && plFlagOn(PLC_FLAG); }   // the Printer ledger is not in this build: off
+function plcSaveFlag(on) { plFlagSave(PLC_FLAG, on); }
+
+let FLOW_SH_BOOKS = {};   // the Printer ledger as read when the window opened: { <printer code>: book }
+/** Reads the ledger of each printer that has a line in the window, once. Nothing is read with the switch off. */
+async function plcLoadBooks(fabric) {
+  FLOW_SH_BOOKS = {};
+  if (!plcOn()) return;
+  const codes = [...new Set(flowShLines(fabric).map(l => String(l.printer || '')).filter(Boolean))];
+  const books = await Promise.all(codes.map(code => plLoad(code)));
+  codes.forEach((code, i) => { FLOW_SH_BOOKS[code] = books[i]; });
+}
+const plcLineFabric = (l, fallback) => ((l.x.s.plan || {}).fabric || {}).name || fallback;
+const PLC_NOTHING = { pcs: 0, metres: 0, avg: 0, total: 0 };
+/** What the line's printer holds free of the line's fabric and size (zeros when the ledger could not be read). */
+function plcFreeOf(S, l) {
+  const code = flowShPrn(S, l), book = FLOW_SH_BOOKS[code];
+  return code && book ? plFreeFor(book, code, plcLineFabric(l, S.fabric), GD.lineSize(l.x)) : PLC_NOTHING;
+}
+/** A ruffle's cloth still has to go once from the shelf: that line is sent the normal way. */
+const plcRuffleWaits = l => !(l.x.s.fabSent > 0 || flowRufflePrinter(l.x.s.plan)) && flowPrintExtras(l.x.r, l.x.s.plan, flowPoRemOf(l.x.r, l.x.s)).length > 0;
+/** Why a line cannot take fabric from its printer ('' when it can: the printer holds some, and nothing else is in the way). */
+function plcUseWhy(S, l) {
+  if (l.x.r.__t) return 'A test order has no real fabric at the printer';
+  if (l.noPrint || !flowShPrn(S, l)) return 'It has no printer yet';
+  if (flowShChanged(S, l)) return 'Its printer is being changed';
+  if (plcRuffleWaits(l)) return 'Its ruffle cloth still goes from the shelf — send this line the normal way';
+  return plcFreeOf(S, l).total > 0 ? '' : 'The printer holds none of this fabric and size';
+}
+/** What a line of `need` pieces takes from free = { pcs, metres, avg }: pieces first, then free metres turned into pieces by the
+ *  size's Average. { pcs, viaMetres, metres, printer, shelf, need }: `metres` is the cloth those viaMetres pieces use. */
+function plcCover(free, need) {
+  const pcs = Math.min(need, Math.max(0, free.pcs));
+  const viaMetres = free.avg ? Math.min(need - pcs, Math.max(0, Math.floor(free.metres / free.avg + 1e-9))) : 0;
+  return { pcs, viaMetres, metres: flowR2(viaMetres * free.avg), printer: pcs + viaMetres, shelf: need - pcs - viaMetres, need };
+}
+/** What each ticked, "Use fabric at printer" line takes from its printer, in the window's order: { <line key>: cover }. Empty with the switch off. */
+function plcCovers(S) {
+  const out = {}, used = {};
+  if (!S.plc || !S.use) return out;
+  S.lines.filter(l => S.use.has(l.key) && S.tick.has(l.key) && !flowShWhyNot(S, l) && !plcUseWhy(S, l)).forEach(l => {
+    const free = plcFreeOf(S, l), base = flowShPrn(S, l) + '|' + flowFabKey(plcLineFabric(l, S.fabric));
+    const kPcs = base + '|' + plSizeKey(GD.lineSize(l.x)), kMetres = base;   // pieces are kept per size, metres per fabric
+    const cover = plcCover({ pcs: free.pcs - (used[kPcs] || 0), metres: flowR2(free.metres - (used[kMetres] || 0)), avg: free.avg }, flowShAs(S, l).pcs);
+    used[kPcs] = (used[kPcs] || 0) + cover.pcs; used[kMetres] = flowR2((used[kMetres] || 0) + cover.metres);
+    out[l.key] = cover;
+  });
+  return out;
+}
+const plcSplitText = c => `${nf(c.printer)} from printer${c.shelf > 0 ? ` · ${nf(c.shelf)} from shelf` : ''}`;
+/** The metres a line takes from the shelf: all of them, less what its printer covers. */
+const plcShelfMetres = (covers, l) => ((covers || {})[l.key] ? flowR2(covers[l.key].shelf * l.perPc) : l.metres);
+/** The lines going, cut into what each printer holds (held) and what the shelf gives (shelf). A line taking nothing from its printer is left as it is. */
+function plcParts(covers, lines) {
+  const held = [], shelf = [];
+  lines.forEach(l => {
+    const c = covers[l.key];
+    if (!c || !c.printer) { shelf.push(l); return; }
+    held.push(Object.assign({}, l, { pcs: c.printer, metres: flowR2(c.printer * l.perPc), sizeKey: plSizeKey(GD.lineSize(l.x)), cover: c }));
+    if (c.shelf > 0) shelf.push(Object.assign({}, l, { pcs: c.shelf, metres: flowR2(c.shelf * l.perPc) }));
+  });
+  return { held, shelf };
+}
+/** How many challans these lines make: one held, one from the shelf, either or both. */
+function plcChallanCount(covers, lines) {
+  const parts = plcParts(covers, lines);
+  return (parts.held.length ? 1 : 0) + (parts.shelf.length ? 1 : 0);
+}
+
+/** The two cells a line gets with the switch on: what its printer holds, and the tick to use it. */
+function plcCellsHtml(S, l) {
+  const free = plcFreeOf(S, l), why = plcUseWhy(S, l), c = (S.covers || {})[l.key];
+  const held = [free.pcs > 0 ? `${nf(free.pcs)} pcs` : '', free.metres > 0 ? `${nf(free.metres)} m` : ''].filter(Boolean).join(' · ');
+  const note = !held ? '' : free.total === 0 ? 'no size average yet, so metres are not counted as pieces' : free.total > free.pcs ? `covers ${nf(free.total)} pcs` : '';
+  return `<div class="plc-at"><div class="plc-lab">At printer</div><b>${held ? esc(held) : '—'}</b>${note ? `<div class="plc-sub">${esc(note)}</div>` : ''}</div>`
+    + `<div class="plc-use"><label><input type="checkbox" data-pluse="${esc(l.key)}"${S.use.has(l.key) && !why ? ' checked' : ''}${why ? ` disabled title="${esc(why)}"` : ''}> Use fabric at printer</label>`
+    + (c ? `<div class="plc-split">${esc(plcSplitText(c))}</div>${c.shelf > 0 ? `<div class="plc-short">The printer holds ${nf(c.printer)} of the ${nf(c.need)} pcs needed; the other ${nf(c.shelf)} come from the shelf.</div>` : ''}` : '') + '</div>';
+}
+/** The totals bar's words about fabric taken from printers. */
+function plcSumHtml(S, go) {
+  const took = go.map(l => (S.covers || {})[l.key]).filter(Boolean);
+  if (!took.length) return '';
+  const fromPrinter = took.reduce((a, c) => a + c.printer, 0), fromShelf = took.reduce((a, c) => a + c.shelf, 0);
+  return `<div style="font-size:12px;font-weight:600;color:#166534;margin-top:6px">${nf(fromPrinter)} pcs use fabric the printers already hold${fromShelf > 0 ? ` · the printers hold less than needed, so ${nf(fromShelf)} pcs come from the shelf` : ''}</div>`;
+}
+/** The Review's words about fabric taken from printers. */
+function plcReviewNote(covers) {
+  const took = Object.values(covers);
+  if (!took.length) return '';
+  const pcs = took.reduce((a, c) => a + c.printer, 0);
+  return `<div class="muted" style="font-size:12px;margin-top:6px">${nf(pcs)} pcs use fabric the printer already holds: the printer gets a challan telling it to use that fabric, and nothing leaves RFD on shelf for them.</div>`;
+}
+
+/** The set-aside of one held line, as ledger moves: pieces from the printer's pieces, and metres for pieces made from its free metres. */
+function plcAllocMoves(h, l) {
+  const c = l.cover, base = { vendor: h.vendor, fabric: plcLineFabric(l, h.fabric), date: dToday(), ref: { challan: h.no, lineKey: l.key, orderNo: l.x.r.orderNo } };
+  return [
+    c.pcs > 0 ? plMove('allocate', Object.assign({}, base, { id: plAllocId(h.no, l.key), sizeKey: l.sizeKey, unit: 'pcs', qty: c.pcs })) : null,
+    c.metres > 0 ? plMove('allocate', Object.assign({}, base, { id: plAllocId(h.no, l.key + '-m'), sizeKey: '', unit: 'm', qty: c.metres })) : null,
+  ].filter(Boolean);
+}
+/** The release that undoes one set-aside. */
+const plcReleaseMove = a => plMove('release', { id: plReleaseId(a.id), vendor: a.vendor, fabric: a.fabric, sizeKey: a.sizeKey, unit: a.unit, qty: a.qty, date: a.date,
+  reason: 'challan not made', ref: { challan: a.ref.challan, lineKey: a.ref.lineKey, orderNo: a.ref.orderNo, allocId: a.id } });
+
+/** One held challan for one printer: sets the fabric aside, then makes the challan under the number the set-aside carries.
+ *  { no } when made, else { err } in words. */
+async function plcHoldAt(v, lines, S, note) {
+  const h = { vendor: { code: v.code, name: v.desc || v.name || v.code }, no: await flowServerNo(flowChallanNo(dToday(), false)), fabric: S.fabric };
+  const moves = lines.flatMap(l => plcAllocMoves(h, l));
+  try { await plSave(v.code, () => ({ add: moves })); }
+  catch (e) { return { err: `${h.vendor.name}: no fabric was set aside, nothing was made — ${e.message || e}` }; }
+  const r = await flowShMake(v, lines, note, S.fabric, { fromPrinterStock: true, reservedNo: h.no });
+  return r.err ? { err: await plcUndoHold(h, moves, r) } : { no: r.no };
+}
+/** The challan could not be made: the fabric set aside for it goes back to free. Answers what to tell the user. */
+async function plcUndoHold(h, moves, failed) {
+  const name = h.vendor.name, started = failed.claimed ? ` Challan ${failed.claimed} was started — cancel it under Challans.` : '';
+  try { await plSave(h.vendor.code, () => ({ add: moves.map(plcReleaseMove) })); }
+  catch (e) {
+    console.warn(`[Printer ledger] ${name}: fabric set aside for challan ${h.no} could not be released:`, e && e.message || e);
+    return `${name}: the held challan was not made (${failed.err}). The fabric set aside for it could not be released (${e.message || e}) — void its 'Set aside' lines for challan ${h.no} in the Printer Ledger (needs the return/adjust/void right).${started}`;
+  }
+  return `${name}: the held challan was not made (${failed.err}). The fabric set aside at the printer was released again.${started}`;
+}
+/** The held challans of every printer in `lines` (as plcParts made them). { made: [{ no, to }], errs: [words] }; one printer failing does not stop the others. */
+async function plcHoldAll(S, lines, note) {
+  const made = [], errs = [];
+  for (const g of flowShByPrinter(lines)) {
+    const v = flowShVen(g.code);
+    if (!v) { errs.push(`${g.name}: not a printer in the vendor master any more.`); continue; }
+    const r = await plcHoldAt(v, g.lines, S, note);
+    if (r.err) errs.push(r.err); else made.push({ no: r.no, to: `${g.name} (use the fabric it already holds)` });
+  }
+  return { made, errs };
+}
+
 function flowChallanHtml(ch) {
   let s = {}; try { s = (GPO && GPO.settings) || {}; } catch (e) { s = {}; }
   const e = v => esc(v == null ? '' : String(v));
@@ -1220,7 +1416,7 @@ function flowChallanHtml(ch) {
     + `<div style="font-size:11px;white-space:pre-line">${e(s.address)}</div>`
     + (s.gstin ? `<div style="font-size:11px">GSTIN: ${e(s.gstin)}</div>` : '')
     + `</td><td style="vertical-align:top;text-align:right"><div style="font-size:20px;font-weight:bold">DELIVERY CHALLAN</div>`
-    + `<div style="font-size:11px">RFD fabric for job work — not for sale</div>`
+    + `<div style="font-size:11px">${ch.fromPrinterStock ? 'Use the fabric you already hold — no cloth is sent with this challan' : 'RFD fabric for job work — not for sale'}</div>`
     + `<div style="font-size:12px;margin-top:4px">Challan No: <b>${e(ch.no)}</b></div><div style="font-size:12px">Date: ${e(dmy(ch.date))}</div>`
     + `<div style="font-size:12px">Order: <b>${e(ch.orderNo)}</b></div></td></tr></table>`
     /* PRINTER AND DATE, SAID PLAINLY (Ravi, 19 Oct: "challan me printer ka naam aur date bhi print ho"): one box across the top. */

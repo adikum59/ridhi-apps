@@ -54,6 +54,11 @@ A.P1.hist = 'L1'; A.P1.histOrd = '';
   ok('…given to karigar 4 (10 Nov · 1, 17 Nov · 3); into Finished Goods 4 (13 Nov · 1, and 1 + 2 on 19 Nov made one: 19 Nov · 3)', by('ISS').n === 4 && by('ISS').days.length === 2 && by('FG').n === 4 && JSON.stringify(by('FG').days) === JSON.stringify([{ day: '2026-11-13', n: 1 }, { day: '2026-11-19', n: 3 }]));
   ok('a step on the way with no entry yet is listed ("Cut", none yet); rejected and shipping only when on record', by('CUT') && by('CUT').n === 0 && !by('REJ') && !by('SHIP'));
   ok('cloth sent in metres stays in metres', A.p1HistPassed([E('RFD', '2026-11-18', 71, { unit: 'm' })], { rfd: stage(0) })[0].unit === 'm'); }
+/* Ravi, 3 Dec: a held challan reads "Printer told to use fabric it holds", apart from cloth sent */
+{ const ps = A.p1HistPassed([E('HELD', '2026-11-18', 2000, { unit: 'm' })], { rfd: stage(0) }), held = ps.find(x => x.k === 'HELD'), sent = ps.find(x => x.k === 'RFD');
+  ok('a held challan is listed as "Printer told to use fabric it holds" (2000 m), not counted as cloth sent', held && held.label === 'Printer told to use fabric it holds' && held.n === 2000 && held.unit === 'm' && sent.n === 0, JSON.stringify(ps.map(x => [x.k, x.n])));
+  const sentToo = A.p1HistPassed([E('HELD', '2026-11-18', 2000, { unit: 'm' }), E('RFD', '2026-11-18', 71, { unit: 'm' })], { rfd: stage(0) });
+  ok('…and cloth sent on another challan stays its own step (71 m)', sentToo.find(x => x.k === 'RFD').n === 71 && sentToo.find(x => x.k === 'HELD').n === 2000); }
 { const h = A.p1History(R());
   ok('the card: "Where the 50 pieces are now", a bar, and every place in the list', /Where the 50 pieces are now/.test(h) && /class="hbar"/.test(h) && /<b>44<\/b><span class="hp-l">At RFD store, not sent to the printer yet<\/span><span class="hp-w">for SS Hand Block<\/span><span class="hp-d late">4[12] days<\/span>/.test(h) && /<b>2<\/b><span class="hp-l">To cut/.test(h) && /<b>4<\/b><span class="hp-l">In Finished Goods/.test(h));
   ok('…the bar\'s parts are shares of the order (44 of 50 = 88%)', /class="hb st" style="width:88.00%"/.test(h));

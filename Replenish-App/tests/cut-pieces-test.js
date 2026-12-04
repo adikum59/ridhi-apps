@@ -155,7 +155,7 @@ const rec = key => ((ctx.FLOW.dem[key] || {}).cutPc) || null;
   const w = { flowCpActive: () => ({ no: 'CP-1' }) };
   w.flowClothOver = () => "";   /* the cloth limit has its own tests (too-much-test) */
   vm.createContext(w);
-  vm.runInContext(slice(challan, 'async function flowChallanWrite(', '  let no = await flowServerNo(flowChallanNo(') + "return 'went';\n}\nglobalThis.W = flowChallanWrite;", w);
+  vm.runInContext(slice(challan, 'async function flowChallanWrite(', '  let no = how.reservedNo || await flowServerNo(flowChallanNo(') + "return 'went';\n}\nglobalThis.W = flowChallanWrite;", w);
   const line1 = { at: '', vendor: { name: 'V' }, lines: [{ key: 'k1', sku: 'MAT1' }] };
   ok('an ordinary challan refuses a line in Cut to size', /is in Cut to size/.test(await w.W(Object.assign({}, line1), {}, {})));
   ok('its own send goes through', (await w.W(Object.assign({}, line1), {}, { fromCut: 'CP-1' })) === 'went');
@@ -169,6 +169,7 @@ const rec = key => ((ctx.FLOW.dem[key] || {}).cutPc) || null;
   const mv = { console, FLOW: { ch: { A: { no: 'A', date: '2026-11-27', fromCut: 'CP-1', lines: [{ fabric: 'Canvas', metres: 20 }] }, B: { no: 'B', date: '2026-11-27', lines: [{ fabric: 'Canvas', metres: 5 }] } } },
     flowFabKey: ctx.flowFabKey, flowR2: ctx.flowR2, ptIsoDate: v => v };
   vm.createContext(mv);
+  vm.runInContext(slice(challan0, 'const flowChFromShelf =', '/** The printer\'s copy of a challan'), mv);   // the one rule the moves ask
   const from = demand.indexOf('function flowRfdChallanMoves'), to = demand.indexOf('function flowRfdStock');
   vm.runInContext(demand.slice(from, to) + '\nglobalThis.M = flowRfdChallanMoves;', mv);
   ok('the cut pieces\' printer challan takes no cloth from the shelf', mv.M('Canvas', '').map(x => x.no + x.metres).join() === 'B5', mv.M('Canvas', ''));

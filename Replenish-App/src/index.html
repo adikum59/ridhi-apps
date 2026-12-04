@@ -136,7 +136,7 @@
 
     <!-- The shop floor, in the order work moves through it: the order, the cut, the karigar, the
          press, the check, the stock — and the masters everything is keyed on, last. -->
-    <div class="navwrap"><button class="navgrp" id="grpProd" type="button" data-grp="prod" data-tabs="so,ord,pcut,pbase,ppress,qc,fgi,fba,fab,acc,gdesk,pmdb,mst,cx,flow,flppc,fldem,flacc,flchl,flcut,flraw,flwip">
+    <div class="navwrap"><button class="navgrp" id="grpProd" type="button" data-grp="prod" data-tabs="so,ord,pcut,pbase,ppress,qc,fgi,fba,fab,acc,gdesk,pled,pmdb,mst,cx,flow,flppc,fldem,flacc,flchl,flcut,flraw,flwip">
       <span class="caret">&#9656;</span> Production</button>
     <!-- A MEGA MENU (Ravi, 2026-09-24: "2 — Mega menu"). Five columns in the order work moves; every
          count carries the words for what it counts (data-what), because "26" alone told nobody. -->
@@ -165,6 +165,7 @@
         <a id="tabFab" class="nav" href="#fab"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/><path d="M4 6c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span><span class="nav-t">Store Desk</span></a>
         <a id="tabAcc" class="nav" href="#acc"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7L10.2 17a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/></svg></span><span class="nav-t">Accessories</span></a>
         <a id="tabGdesk" class="nav" href="#gdesk" style="display:none"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/><path d="M7 4v16"/></svg></span><span class="nav-t">Greige Desk</span></a>
+        <a id="tabPled" class="nav" href="#pled" style="display:none"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/><path d="m17 16 3 3 3-3" transform="translate(-2 -2)"/></svg></span><span class="nav-t">Printer Ledger</span></a>
       </div>
       <div class="mg-col">
         <div class="mg-h">Setup</div>
@@ -1472,6 +1473,8 @@
     <!-- ============ PRODUCTION FLOW (test view, 2026-10-10) ============ -->
     <!-- GREIGE DESK (test): its own screen, sealed in a shadow root (flow/greige-desk.js). -->
     <div id="paneGdesk" class="hide"></div>
+    <!-- PRINTER LEDGER: what stands with each printer (inventory/printer-ledger.js); drawn only while its switch is on. -->
+    <div id="panePled" class="hide"></div>
 
     <div id="paneFlow" class="hide">
       <div class="card" style="padding:12px 14px">

@@ -38,12 +38,17 @@ console.log('== the printer gets its own copy of each RFD challan ==');
   ok('a test order gets no copy (no cloth travels)', C.flowClothFor(ch, { isTest: true }) === null);
   ok('cloth already standing with the printer gets no copy', C.flowClothFor(Object.assign({}, ch, { standing: true }), {}) === null);
   ok('a record of cloth given earlier gets no copy', C.flowClothFor(Object.assign({}, ch, { recordOnly: true }), {}) === null);
+  const heldCh = Object.assign({}, ch, { no: 'RFD-202612-009', fromPrinterStock: true, lines: [{ key: 'AMZ-1__S1', sku: 'S1', fabric: 'Cambric', pcs: 8, metres: 2, sizeKey: '60×90' }] });
+  const hc = C.flowClothFor(heldCh, { isTest: false });
+  ok('a held challan (use the fabric you already hold) leaves a copy of kind held, with the size', hc && hc.kind === 'held' && hc.lines[0].sizeKey === '60×90' && hc.lines[0].pcs === 8, JSON.stringify(hc));
 
   ctx.FLOW.cloth = { P1: { 'RFD-202611-455': cp, 'RFD-202611-300': Object.assign({}, cp, { no: 'RFD-202611-300', date: '2026-11-02', received: { at: '2026-11-03T09:00:00Z', by: 'p1@x' } }) },
     P2: { 'DC-P2-23112026-01': { no: 'DC-P2-23112026-01', lines: [{ fabric: 'Cambric', metres: 999 }] }, 'RFD-202611-400': Object.assign({}, cp, { no: 'RFD-202611-400', date: '2026-10-30' }) } };
   const t = C.flowClothInTransit('cambric', '2026-11-01');
   ok('in transit: only copies not yet received, of that fabric, since the day counting began (not the printer\'s own daily challan, not before 1 Nov)',
     t.length === 2 && t.every(x => x.no === 'RFD-202611-455') && t.reduce((a, x) => a + x.metres, 0) === 115.1 && t[0].vendor === 'Sanganer Prints', JSON.stringify(t));
+  ctx.FLOW.cloth.P1['RFD-202612-009'] = hc;
+  ok('a held copy is never in transit: the figure above does not change', C.flowClothInTransit('cambric', '2026-11-01').length === 2 && C.flowClothInTransit('cambric', '2026-11-01').reduce((a, x) => a + x.metres, 0) === 115.1 && C.flowClothInTransit('cambric', '2026-11-01').every(x => x.no !== 'RFD-202612-009'));
   ctx.FLOW.ch = { 'RFD-202611-455': { cancelled: true } };
   ok('a cancelled challan is not in transit', C.flowClothInTransit('Cambric', '2026-11-01').length === 0);
   ctx.ptGet = async () => { throw new Error('permission denied'); };
@@ -138,10 +143,11 @@ async function daily() {
   const src = fs.readFileSync(path.join(APP, 'vendors', 'portal', 'daily-challan.js'), 'utf8');
   const m = src.match(/async function dchLoad\(force\) \{[\s\S]*?\n\}/);
   const ctx = { DCH: {}, VP: { code: 'P1' }, ptList: o => Object.keys(o || {}).map(k => Object.assign({ id: k }, o[k])),
-    ptGet: async () => ({ 'DC-P1-1': { no: 'DC-P1-1', at: '2026-11-23T09:00:00Z' }, 'RFD-202611-455': { kind: 'cloth', no: 'RFD-202611-455', at: '2026-11-23T10:00:00Z' } }) };
+    ptGet: async () => ({ 'DC-P1-1': { no: 'DC-P1-1', at: '2026-11-23T09:00:00Z' }, 'RFD-202611-455': { kind: 'cloth', no: 'RFD-202611-455', at: '2026-11-23T10:00:00Z' }, 'RFD-202612-009': { kind: 'held', no: 'RFD-202612-009', at: '2026-12-03T10:00:00Z' } }) };
   vm.createContext(ctx); vm.runInContext(m[0] + '\n;globalThis.__d = dchLoad;', ctx);
   await ctx.__d(true);
   ok('Daily challan lists only the printer\'s own challans, not the cloth we sent', ctx.DCH.saved.map(c => c.no).join() === 'DC-P1-1');
+  ok('…nor a held copy ("use the fabric you already hold")', !ctx.DCH.saved.some(c => c.kind === 'held'));
 
   const vp = fs.readFileSync(path.join(APP, 'vendors', 'portal', 'vendor-portal.js'), 'utf8');
   const hay = vp.match(/const vpLineHay = [^\n]*\n/)[0], fo = vp.match(/const vpForOrders = [^\n]*\n/)[0];

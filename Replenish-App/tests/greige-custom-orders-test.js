@@ -13,7 +13,8 @@ const mk = (rows, ready) => {
     flowRfdCover: () => ({ line: { k1: { name: 'Sheeting 62', short: 0 }, k2: { name: 'Sheeting 62', short: 12.5 }, k5: { name: 'Percale', short: 0 } } }),
     flowShLine: x => ({ x, key: x.s.key, pcs: x.r.qty, metres: x.r.qty * 2, printer: x.r.prn || '', printerName: x.r.prnName || '', perPc: x.r.noCloth ? 0 : 2 }),
     flowShKind: l => (l.x.r.cut ? 'cut' : 'run'), flowShWhyNot: (S, l) => (l.perPc > 0 ? (l.printer ? '' : 'PPC has not given it a printer yet — PPC sets it first') : 'No cloth per piece on its master row — add it there first'),
-    flowShReviewOpen() { calls.review++; }, flowShCommit() {}, FLOW_SH: null, calls, listeners };
+    flowShReviewOpen() { calls.review++; }, flowShCommit() {}, FLOW_SH: null, calls, listeners,
+    pslSlot: l => '<slot ' + l.orderNo + '|' + l.sku + '|' + l.qty + '>', pslFill() {} };
   vm.createContext(ctx);
   /* the real order cloth goes in (flow-demand.js): Shopify board first, then oldest */
   const dm = fs.readFileSync(__dirname + '/../src/app/flow/flow-demand.js', 'utf8');
@@ -35,6 +36,7 @@ t(/data-cusel="k1"/.test(h) && /data-cusel="k2"/.test(h), 'lines that can go hav
 t(!/data-cusel="k5"/.test(h) && /No cloth per piece/.test(h), 'a line with no cloth per piece has none, and says why');
 t(/data-cuf="cuFrom"/.test(h) && /data-cuf="cuTo"/.test(h) && /All printers/.test(h) && /RBP-Bagru/.test(h) && /Bhavya/.test(h), 'date range and printer filter');
 t(!/Pivot/.test(h), 'no pivot buttons');
+t(/<slot SHP-7862\|S-k1\|4>/.test(h) && /<slot ONL-12\|S-k2\|3>/.test(h), 'each line draws the printer-stock slot for its order, SKU and pieces to make (orders/printer-stock-lines.js)');
 // printer filter + date range
 vm.runInContext("UI.cuPrn='p2'", c); h = vm.runInContext('cuHtml()', c); t(/data-cusel="k2"/.test(h) && !/data-cusel="k1"/.test(h), 'printer filter');
 vm.runInContext("UI.cuPrn=''; UI.cuFrom='2026-11-22'", c); h = vm.runInContext('cuHtml()', c); t(!/data-cusel="k1"/.test(h) && /data-cusel="k2"/.test(h), 'date range from');

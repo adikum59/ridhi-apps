@@ -172,6 +172,11 @@ masters/recipe-bucket.js
 masters/sku-codes.js
 inventory/store.js
 inventory/store-ops.js
+inventory/printer-ledger-core.js
+inventory/printer-ledger-import.js
+inventory/printer-ledger.js
+orders/b2b-printer-stock.js
+orders/printer-stock-lines.js
 masters/cloth-per-piece.js
 masters/fabric-master.js
 reports/day-by-day-target.js

@@ -31,7 +31,8 @@ function desk() {
     'fabFlowRows', 'fabLots', 'fabShelfLedger', 'fabEntryCheck', 'fabCounts', 'fabLineOf', 'gdRfdShelf', 'canCutApprove', 'cutDraw', 'cutOpen', 'rrDecide', 'lmSaveDb', 'ctsSizesOf', 'enChips', 'entryOpen'];
   const opened = code.replace(rootLine, '  var GD_ROOT = globalThis.__ROOT;').replace(anchor, '  globalThis.__GDT = { ' + names.map(n => n + ': ' + n).join(', ')
     + ', setDB: function (v) { DB = v; GD_STATE = "ok"; GD_SNAP = gdSnap(); }, setCUT: function (v) { CUT = v; }, getCUT: function () { return CUT; }, getDB: function () { return DB; }, FAB_LABEL: FAB_LABEL, FAB_SIGN: FAB_SIGN, ui: UI };\n' + anchor);
-  const ctx = { console, window: { document: {} }, __ROOT: root, ptPatch: async p => { wrote.push(p); }, ptPut: async () => {}, setTimeout: () => 0, clearTimeout: () => {} };
+  const ctx = { console, window: { document: {} }, __ROOT: root, ptPatch: async p => { wrote.push(p); }, ptPut: async () => {}, setTimeout: () => 0, clearTimeout: () => {},
+    pslSlot: () => '', pslFill: () => {} /* the printer-stock line (orders/printer-stock-lines.js) is not part of this desk test */ };
   vm.createContext(ctx);
   /* the real order cloth goes in (flow-demand.js), so a broken one shows here too */
   const dm = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'flow', 'flow-demand.js'), 'utf8').replace(/\r\n/g, '\n');
