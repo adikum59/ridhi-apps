@@ -39,6 +39,7 @@ const needNode = (need, age) => Object.fromEntries(['SP', 'CPC'].map(s => [s, { 
 function store(o) {
   o = o || {};
   const writes = [], patches = [], boxes = {}, nothing = () => {}, warns = [], asked = [], reads = [];
+  let ledgerReads = 0;   // o.later: what the ledger holds from its second read on (another PC wrote in between)
   const db = {
     _shopHold: { SP: { at: o.holdAt || NOW, skus: { A: o.web === undefined ? 2 : o.web } }, CPC: { at: o.holdAt || NOW, skus: {} }, releases: o.releases || {} },
     _fbaNeed: o.noNeed ? undefined : needNode(o.need || { SP: [3, 4, 0], CPC: [0, 0, 2] }, o.age),
@@ -54,7 +55,7 @@ function store(o) {
   const lines = o.lines || [ordLine('B2B-1', 4)];
   const write = async p => { if (o.writeFails) throw new Error('offline'); writes.push(p); patches.push(p); Object.entries(p).forEach(([k, v]) => { if (k.startsWith('pt_fgiSettings/')) set(k, copy(v)); }); };
   const ctx = {
-    console: { warn: (...a) => warns.push(a.join(' ')) }, $: box, nf: String, esc: String, window: o.testSite ? { __TEST_ERP: {} } : {},
+    console: { warn: (...a) => warns.push(a.join(' ')) }, $: box, nf: String, esc: String, window: (o.testSite || o.mode) ? { __TEST_ERP: { mode: o.mode } } : {},
     localStorage: { getItem: k => { if (o.lsBlocked) throw new Error('blocked'); return saved[k] === undefined ? null : saved[k]; }, setItem: (k, v) => { saved[k] = v; } },
     ME: { email: 'store@test', admin: o.admin !== false },
     FGI: { rows: ledger.slice(), set: { _shopHold: copy(db._shopHold), _fbaNeed: copy(db._fbaNeed) || undefined }, err: '' },
@@ -63,13 +64,13 @@ function store(o) {
     ptGetFresh: async p => { if (o.unread && p.includes(o.unread)) throw new Error('no signal'); return copy(at(p)); },
     ptCas: async (p, expect, next) => { if (o.refused) return 'refused'; if (o.before) { const b = o.before; o.before = null; b(set); } if (!same(copy(at(p)), copy(expect))) return 'changed'; set(p, copy(next)); writes.push({ p }); return ''; },
     ptGet: async p => { reads.push(p); if (p === 'pt_salesOrders') { if (o.salesDown) throw new Error('permission denied'); return copy(o.sales); }
-      if (o.ledgerDown) throw new Error('no signal'); return p === 'pt_fgiLedger' ? (o.fresh || ledger) : ledger.find(r => p.endsWith('/' + r._id)); },
+      if (o.ledgerDown) throw new Error('no signal'); return p === 'pt_fgiLedger' ? (ledgerReads++ && o.later ? o.later : (o.fresh || ledger)) : ledger.find(r => p.endsWith('/' + r._id)); },
     LST: listing(o.listing), lstLoad: async () => { reads.push('listings'); },
     ptList: v => Object.values(v || {}), ptReadReg: async r => { reads.push(r); if (o.bookDown) throw new Error('no book'); },
     ptPatch: write, ptPut: async (p, v) => write({ [p]: v }),
     prGet: async p => { asked.push(p); if (o.askFails) throw new Error('backend down'); }, replFull: () => o.planner !== false,
     fgiNewId: p => p + '-new', fbaBadge: nothing, fgiOverBadge: nothing, renderFgi: nothing, renderCx: nothing, renderOrd: nothing, shpbAfter: nothing,
-    lstAlertFor: async () => '', fgiCanEntry: () => true, fgiCanEdit: () => true, FGI_FBA_ACCOUNTS: ['Ridhi FBA'], fgiOutTxt: () => '', lineHoldOn: () => false,
+    lstAlertFor: async () => '', fgiCanEntry: () => true, fgiCanEdit: () => true, FGI_FBA_ACCOUNTS: ['Ridhi FBA'], fgiOutTxt: () => '', lineHoldOn: () => !!o.lineHold,
     fgiOutAlloc: () => ({ orders: o.alloc || [], loose: 0 }), fgiOutOrderCheck: () => ({ fields: o.alloc ? { orders: o.alloc } : {} }),
   };
   ctx.fgiEffect = r => (r.txnType === 'OPENING' || r.txnType === 'FBA_RETURN' ? r.qty : -r.qty);
@@ -77,7 +78,8 @@ function store(o) {
   ctx.fgiOf = sku => ctx.fgiStock().get(String(sku).trim().toUpperCase()) || { current: 0 };
   vm.createContext(ctx);
   vm.runInContext(HELPERS() + appFile('inventory/fg-shop-hold.js') + appFile('inventory/fg-store-alloc.js')
-    + appFile('inventory/fg-store-newdev.js') + whole('inventory/finished-goods.js', 'fgiStockReread'), ctx);
+    + appFile('inventory/fg-store-newdev.js') + whole('inventory/finished-goods.js', 'fgiStockReread')
+    + appFile('inventory/fg-issue-guard.js') + whole('inventory/fg-other-movements.js', 'fgiOutCheck'), ctx);
   const run = code => vm.runInContext(code, ctx);
   if (o.sales) run(`FGA_SALES = { rows: ${JSON.stringify(o.sales)}, err: '' }`);
   const shares = (current, view) => copy(run(`fgaShares("A", ${current === undefined ? 'fgiOf("A").current' : current}, fgiHoldNode(), fgaBook()${view ? ', ' + JSON.stringify(view) : ''})`));
@@ -101,7 +103,7 @@ const WAYS = {
   'scan, entered as scanned': { types: ['ISSUE', 'FBA'], go: async (o, q, t) => {
     const S = store(o);
     Object.assign(S.ctx, { FGS: { rows: new Map([['A', { sku: 'A', qty: q }]]) }, fgiScanHead: () => scanHead(t) });
-    S.run(whole('inventory/fg-scanning.js', 'fgiScanFlush'));
+    S.run(whole('inventory/fg-scanning.js', 'fgiScanFlush') + whole('inventory/fg-scanning.js', 'fgiScanAdopt') + whole('inventory/fg-scanning.js', 'fgiScanIssueMore'));
     return { S, said: await S.ctx.fgiScanFlush('A') };
   } },
   'scan, Save all': { types: ['ISSUE', 'FBA'], go: async (o, q, t) => {
@@ -112,7 +114,9 @@ const WAYS = {
   } },
   'Excel issue': { types: ['ISSUE'], go: async (o, q) => {
     const S = store(o);
-    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('inventory/fg-receive-excel.js', 'fgiRecvXlSave'));
+    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('inventory/fg-receive-excel.js', 'fgiRecvXlSave')
+      + ['fgiXlUnsaved', 'fgiXlMerge', 'fgiXlWrite', 'fgiXlPartWhy'].map(n => whole('inventory/fg-receive-excel.js', n)).join('')
+      + line('inventory/fg-receive-excel.js', 'const FGI_XL_CHUNK') + line('inventory/fg-change-remove.js', 'const fgiRowId'));
     S.ctx.FGI_XL = { kind: 'ISSUE', bad: [], good: [{ rec: row('X', 'ISSUE', q, { orders: o.alloc }) }] };
     return { S, said: await S.ctx.fgiRecvXlSave() };
   } },
@@ -120,21 +124,22 @@ const WAYS = {
     const S = store(o);
     Object.assign(S.ctx, { ordStockCan: () => true, ordIsMto: () => false, ordStockOwed: () => 99, ordStockRows: () => [{ id: 'k' }] });
     S.ctx.PTG.ob = [];
-    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/complete-from-stock.js', 'ordStockSave') + whole('orders/complete-from-stock.js', 'ordStockWrite'));
+    S.run(['ordStockSave', 'ordStockWrite', 'ordStockCredit', 'ordStockAdd', 'ordStockLog'].map(f => whole('orders/complete-from-stock.js', f)).join('') + line('orders/complete-from-stock.js', 'const ORD_STOCK_TRIES'));
     S.ctx.l = { orderNo: (o.alloc || [{ orderNo: 'NONE' }])[0].orderNo, sku: 'A' };
     return { S, said: await S.run(`ordStockSave(l, { pcs: ${q} })`) };
   } },
   'SHP board': { types: ['ISSUE'], order: 'B2B-1', go: async (o, q) => {
     const S = store(o);
     Object.assign(S.ctx, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), shpReceiveWrite: async () => '', shpCanReceive: () => true, spOf: () => null, SHPB: { ready: {} }, SHPB_NODE: 'pt_x', shpbHandOverFailed: () => {} });
-    S.run(whole('inventory/fg-other-movements.js', 'fgiOutCheck') + whole('orders/shp-board.js', 'shpbStockSave') + whole('orders/shp-board.js', 'shpbStockWrite'));
+    S.run(['shpbStockSave', 'shpbStockLine', 'shpbStockWrite', 'shpbStockUndo'].map(f => whole('orders/shp-board.js', f)).join(''));
     S.ctx.r = { orderNo: (o.alloc || [{ orderNo: 'NONE' }])[0].orderNo, sku: 'A', qty: 99 };
     return { S, said: await S.run(`shpbStockSave(r, { pcs: ${q} })`) };
   } },
   'Customer Orders': { types: ['ISSUE'], noOrder: true, go: async (o, q) => {
     const S = store(o);
     Object.assign(S.ctx, { CX: { rows: [{ id: 'c', sku: 'A', qty: q, orderNo: 'B2B-1' }] }, cxIndia: () => 20 });
-    S.run(whole('orders/customer-orders.js', 'cxFromIndia'));
+    S.db.c = { id: 'c', sku: 'A', qty: q, orderNo: 'B2B-1' };   // the line as the database holds it
+    S.run(['cxFromIndia', 'cxClaim'].map(f => whole('orders/customer-orders.js', f)).join(''));
     return { S, said: await S.ctx.cxFromIndia('c') };
   } },
   'packing list Finish': { types: ['FBA'], go: async (o, q) => {
@@ -146,12 +151,22 @@ const WAYS = {
   } },
 };
 
+/* What fgiEditApply calls besides itself (fg-corrections.js): the edit-history helpers and the over-order flag. The master and
+ * server-list calls are not under test here, so they do nothing. */
+function correctionHelpers(S) {
+  Object.assign(S.ctx, { fgiNeedMaster: async () => {}, fgiSrvStale: () => {} });
+  const t = appFile('inventory/fg-corrections.js');
+  S.run(cut(t, 'const fgiEditsOf', '/** Put one history line') + whole('inventory/fg-corrections.js', 'fgiEditAdd') + line('inventory/fg-corrections.js', 'const fgiEditsWith') + whole('inventory/fg-corrections.js', 'fgiEditOverFlag'));
+  return S;
+}
+
 function editStore(o) {
   const S = store(o);
   Object.assign(S.ctx, { FGI_KINDS: KINDS, fgiIsMarker: () => false, fgiEditLocked: () => '', ptIsoDate: () => '', fgiOrdersFor: () => [] });
+  correctionHelpers(S);
   S.run(whole('inventory/fg-corrections.js', 'fgiEditApply'));
   return S;
 }
 const movement = (txnType, qty, over) => row('F', txnType, qty, Object.assign({ issuedFor: 'x', date: '27/11/2026' }, over));
 
-module.exports = { fs, path, vm, APP, appFile, same, cut, line, whole, NOW, HOUR, iso, row, sent, ordLine, needNode, store, split, issueWhy, forOrder, KINDS, scanHead, WAYS, editStore, movement, counts: () => ({ pass, fail }), check: ok };
+module.exports = { fs, path, vm, APP, appFile, same, cut, line, whole, NOW, HOUR, iso, row, sent, ordLine, needNode, store, split, issueWhy, forOrder, KINDS, scanHead, WAYS, editStore, correctionHelpers, movement, counts: () => ({ pass, fail }), check: ok };

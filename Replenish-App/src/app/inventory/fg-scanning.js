@@ -190,9 +190,20 @@ function fgiScanAdd(code, per) {
   const m = fgiMaster(hit.sku);
   FGS.last = `${hit.sku} +${nf(n)} = ${nf(row.qty)}${hit.how === 'fnsku' ? ` (from FNSKU ${c})` : ''}`
     + ` · ${[m.subtype || m.articleType, m.color, m.size].filter(Boolean).join(' · ')}`;
-  if (fgiScanAuto()) FGS.q = Promise.resolve(FGS.q).then(() => fgiScanFlush(hit.sku)).then(() => fgiScanRender());
+  if (fgiScanAuto()) fgiScanQueue(() => fgiScanFlush(hit.sku));
   fgiScanRender();
   return hit.sku;
+}
+
+/** Puts one job at the end of the scans' own queue and draws the list when it is done. A job that fails is said on the dialog
+ *  and in the console, and the queue goes on: one failed scan must not stop every scan after it from being entered. */
+function fgiScanQueue(job) {
+  FGS.q = Promise.resolve(FGS.q).then(job).catch(fgiScanFailed).then(() => fgiScanRender());
+  return FGS.q;
+}
+function fgiScanFailed(e) {
+  console.warn('[scan queue] a scan was not entered:', e);
+  FGS.last = `A scan was not entered (${e.message || e}). Its pieces are still on the list: press Save all to enter them.`;
 }
 
 /** Is each scan entered on its own, or does the whole list wait for "Save all"? */
@@ -243,6 +254,7 @@ async function fgiScanFlush(sku) {
   const h = fgiScanHead();
   /* Read before the pieces are counted, so the wait cannot let a second entry count the same scans. */
   const unread = !h.err && h.k.dir < 0 ? await fgiStockReread() : '';
+  fgiScanAdopt(r);
   const n = fgiNum(r.qty) - fgiNum(r.saved);
   if (n <= 0) { r.why = ''; return ''; }
   const stop = why => { r.why = why; FGS.last = `${sku}: ${why}`; return why; };
@@ -293,11 +305,12 @@ async function fgiScanFlush(sku) {
     }
     const patch = {};
     Object.keys(next).forEach(f => { patch[`pt_fgiLedger/${r.id}/${f}`] = next[f]; });
-    const refused = await send(patch);
+    const refused = h.t === 'ISSUE' ? await fgiScanIssueMore(old, { sku, n, orders: al.orders, next, patch }) : await send(patch);
     if (refused) return stop(refused);
     Object.assign(old, next);
   } else {
-    const rec = { _id: fgiNewId(h.t === 'FBA' ? 'FBA' : (h.t === 'ISSUE' ? 'ISS' : 'RCP')),
+    r.draftId = r.draftId || fgiNewId(h.t === 'FBA' ? 'FBA' : (h.t === 'ISSUE' ? 'ISS' : 'RCP'));   // a retry writes the same row again, not a second one
+    const rec = { _id: r.draftId,
       txnType: h.t, sku, qty: n, date: h.date, reason: '', scanned: true,
       ...(al && al.orders.length ? { orders: al.orders } : {}),
       ...(h.t === 'FBA' && h.hand ? { handoverTo: h.hand } : {}),
@@ -306,7 +319,8 @@ async function fgiScanFlush(sku) {
       ...(over ? { overQty: over, overOrdered: ordered, overReason: String(r.over).trim(), overStatus: 'open' } : {}),
       [h.k.dir < 0 ? 'issuedFor' : 'receivedFrom']: h.who,
       remarks: 'scanned', createdAt: new Date().toISOString(), createdBy: ME.email };
-    const refused = await send({ ['pt_fgiLedger/' + rec._id]: rec });
+    const put = { ['pt_fgiLedger/' + rec._id]: rec };
+    const refused = h.t === 'ISSUE' ? await fgigIssue(rec, fgigRowSaves(rec, () => ptPatch(put))) : await send(put);
     if (refused) return stop(refused);
     FGI.rows = (FGI.rows || []).concat([rec]);
     r.id = rec._id;
@@ -318,6 +332,27 @@ async function fgiScanFlush(sku) {
   if (line) FGS.last += ' ⚠ not listed on Amazon — the listing team has been told';
   fbaBadge(); fgiOverBadge();
   return '';
+}
+
+/** A write that failed on the way back may still have reached the database. The row this scan was making is then this batch's own
+ *  row, or the retry would enter the same pieces again as a second row. */
+function fgiScanAdopt(r) {
+  if (r.id || !r.draftId) return;
+  const landed = (FGI.rows || []).find(x => fgiRowId(x) === r.draftId);
+  if (!landed) return;
+  r.id = r.draftId;
+  r.saved = fgiNum(landed.qty);
+}
+
+/** More pieces added to this batch's ISSUE row, checked against other PCs like any issue; if they were taken first, the row's
+ *  fields go back as they were. add: { sku, n (the added pieces), orders (dealt to them), next (the new field values), patch }.
+ *  '' when it stands, else why not. */
+async function fgiScanIssueMore(old, add) {
+  const id = fgiRowId(old), was = {}, undo = {};
+  Object.keys(add.next).forEach(f => { was[f] = old[f] === undefined ? null : old[f]; undo[`pt_fgiLedger/${id}/${f}`] = was[f]; });
+  const rec = { _id: id, txnType: 'ISSUE', sku: add.sku, qty: add.n, orders: add.orders || [] };
+  return fgigIssue(rec, { write: () => ptPatch(add.patch), undo: () => ptPatch(undo),
+    before: rows => rows.map(x => (fgiRowId(x) === id ? Object.assign({}, x, was) : x)) });
 }
 
 /** Scanned the wrong thing? The entry this batch made for that SKU goes away again, pieces and all.
@@ -494,6 +529,9 @@ async function fgiScanSave() {
   if (h.t === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) {
     const refused = await fgiFbaWrite(recs.map(x => ({ sku: x.sku, qty: x.qty, current: fgiOf(x.sku).current })), write);
     if (refused) return refused;
+  } else if (h.t === 'ISSUE') {
+    const lost = await fgigIssueAll(recs, { write, undo: () => ptPatch(Object.fromEntries(recs.map(x => ['pt_fgiLedger/' + x._id, null]))) });
+    if (lost) return lost;
   } else await write();
   FGI.rows = (FGI.rows || []).concat(recs);
   const notListed = [];
@@ -574,7 +612,7 @@ $('ptDlgBody').addEventListener('click', e => {
   const d = e.target.closest('[data-fgsdel]');
   if (d) {
     const sku = d.getAttribute('data-fgsdel');
-    if (fgiScanAuto()) { FGS.q = Promise.resolve(FGS.q).then(() => fgiScanUndo(sku)); return; }
+    if (fgiScanAuto()) { fgiScanQueue(() => fgiScanUndo(sku)); return; }
     FGS.rows.delete(sku);
     return fgiScanRender();
   }
@@ -597,6 +635,6 @@ $('ptDlgBody').addEventListener('change', e => {
   const r = FGS.rows.get(o.getAttribute('data-fgsover'));
   if (!r) return;
   r.over = o.value;
-  FGS.q = Promise.resolve(FGS.q).then(() => fgiScanFlush(r.sku)).then(() => fgiScanRender());
+  fgiScanQueue(() => fgiScanFlush(r.sku));
 });
 

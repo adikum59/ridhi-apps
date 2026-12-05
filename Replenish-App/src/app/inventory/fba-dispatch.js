@@ -242,13 +242,14 @@ function renderFba() {
 /** The dispatches, read again from the database — somebody on the team may have acted on them since. */
 async function fbaFresh(ids) {
   const got = await Promise.all(ids.map(id => ptGet('pt_fgiLedger/' + id)));
-  return ids.map((id, i) => {
-    const fresh = got[i];
-    const mem = (FGI.rows || []).find(x => fgiRowId(x) === id);
-    if (!fresh || fresh.txnType !== 'FBA') return { id, row: null, mem };
-    if (mem) Object.keys(mem).forEach(k => { if (k !== '_key' && k !== '_id' && !(k in fresh)) delete mem[k]; });
-    return { id, row: mem ? Object.assign(mem, fresh) : Object.assign({ _id: id }, fresh), mem };
-  });
+  return ids.map((id, i) => fbaMerge(id, got[i]));
+}
+/** This screen's copy of a dispatch brought up to what the database holds: { id, row (null when it is gone), mem }. */
+function fbaMerge(id, fresh) {
+  const mem = (FGI.rows || []).find(x => fgiRowId(x) === id);
+  if (!fresh || fresh.txnType !== 'FBA') return { id, row: null, mem };
+  if (mem) Object.keys(mem).forEach(k => { if (k !== '_key' && k !== '_id' && !(k in fresh)) delete mem[k]; });
+  return { id, row: mem ? Object.assign(mem, fresh) : Object.assign({ _id: id }, fresh), mem };
 }
 
 function fbaSkipText(skipped) {
@@ -262,6 +263,71 @@ function fbaForget(fresh) {
   /* A row somebody deleted from the store is dropped from this screen as well. */
   const goneIds = new Set(fresh.filter(f => !f.row).map(f => f.id));
   if (goneIds.size) FGI.rows = (FGI.rows || []).filter(x => !goneIds.has(fgiRowId(x)));
+}
+
+/* ---- two people on one dispatch ----
+ * Return, Ship and Ship from Excel each decide from the dispatch's open pieces and then write. Done by two PCs at once
+ * (Return on one, Ship on the other, both on a 10-piece dispatch) both would see 10 open, and the store would get the 10
+ * back while the dispatch also went to Amazon. So a save first HOLDS each dispatch with a compare-and-set: the record is
+ * written with who holds it and since when, and only if it is still exactly what was read. The decision is made on that
+ * record, and the real write (one patch, as always) lets the hold go in the same step. A hold nobody finished (closed tab,
+ * lost connection) frees itself after FBA_HOLD_MS. When a hold cannot be taken the dispatch is left alone and said so.
+ * Errors: loud (thrown to the dialog) — a read or write that fails; quiet with a console line — letting a hold go. */
+const FBA_LEDGER = 'pt_fgiLedger/';
+const FBA_HOLD_MS = 2 * 60 * 1000;
+const FBA_HOLD_TRIES = 3;
+const fbaHoldLive = r => !!r.fbaHoldAt && Date.now() - Date.parse(r.fbaHoldAt) <= FBA_HOLD_MS;
+
+/** Hold these dispatches. Each answer is { id, row, mem } like fbaFresh, plus `busy` (why it was left alone) or, when held, `seen`
+ *  (the record as read) and `mine` (as held). */
+async function fbaHold(ids) {
+  const at = new Date().toISOString();
+  const tried = await Promise.allSettled(ids.map(id => fbaHoldOne(id, at)));
+  const held = tried.filter(t => t.status === 'fulfilled').map(t => t.value);
+  const failed = tried.find(t => t.status === 'rejected');
+  if (!failed) return held;
+  await fbaRelease(held);
+  throw failed.reason;
+}
+async function fbaHoldOne(id, at) {
+  let last = fbaMerge(id, null);
+  for (let i = 0; i < FBA_HOLD_TRIES; i++) {
+    const seen = await ptGetFresh(FBA_LEDGER + id);
+    last = fbaMerge(id, seen);
+    if (!last.row) return last;
+    if (fbaHoldLive(seen)) return Object.assign(last, { busy: `being changed by ${String(seen.fbaHoldBy || 'somebody').split('@')[0]} just now` });
+    const mine = Object.assign({}, seen, { fbaHoldBy: ME.email, fbaHoldAt: at });
+    if (!(await ptCas(FBA_LEDGER + id, seen, mine))) return Object.assign(last, { seen, mine });   // '' = it is held
+  }
+  return Object.assign(last, { busy: 'changed by somebody else just now — press Refresh' });
+}
+/** The changes that let every hold go, to add to the real write. */
+function fbaLetGoUpdates(held) {
+  const updates = {};
+  held.filter(h => h.mine).forEach(h => { updates[FBA_LEDGER + h.id + '/fbaHoldAt'] = null; updates[FBA_LEDGER + h.id + '/fbaHoldBy'] = null; });
+  return updates;
+}
+/** Let the holds go when nothing is written: each record goes back to what was read, if it is still as held. Never throws. */
+async function fbaRelease(held) {
+  await Promise.all(held.filter(h => h.mine).map(async h => {
+    try { await ptCas(FBA_LEDGER + h.id, h.mine, h.seen); }
+    catch (e) { console.warn('FBA Dispatch: the hold on ' + h.id + ' was not let go; it frees itself after 2 minutes:', e.message || e); }
+  }));
+}
+/** THE ONE WAY A DISPATCH IS CHANGED BY A SAVE: hold the ids, let plan(held) decide on what was held, write its `updates`
+ *  with the holds let go in the same patch. plan answers { refuse } (a sentence; nothing is written) or { updates, done, skipped }.
+ *  Answers that plan, plus `held`. Holds are let go when there is nothing to write or the write fails. */
+async function fbaSaveHeld(ids, plan) {
+  const held = await fbaHold(ids);
+  try {
+    const planned = await plan(held);
+    if (!planned.refuse && planned.done.length) {
+      await ptPatch(Object.assign(planned.updates, fbaLetGoUpdates(held)));
+      return Object.assign(planned, { held });
+    }
+    await fbaRelease(held);
+    return Object.assign(planned, { held, done: planned.done || [] });
+  } catch (e) { await fbaRelease(held); throw e; }
 }
 
 /** Accept these dispatches, each read again first. Answers { done: the rows accepted, skipped: [{ id, why }] }. Draws nothing. */

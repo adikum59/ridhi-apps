@@ -366,6 +366,7 @@ $('ptmImpGo').onclick = async () => {
        * colour of a size already in the catalogue should not need every figure repeated in the file. */
       const rec = recipeFill(mdbRecord(v, false)).rec;
       if (v.imageUrl) rec.imageUrl = v.imageUrl;
+      rec.addedAt = new Date().toISOString();   // starts the new-product shoot pieces (fg-photoshoot.js)
       const key = 'mdb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       await ptPut('pt_masterDB/' + key, rec);
       PTG.mdb.push(Object.assign({ _key: key }, rec));

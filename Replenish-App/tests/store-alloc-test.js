@@ -124,16 +124,18 @@ const { same, cut, line, whole, appFile, NOW, HOUR, iso, row, sent, ordLine, sto
   }
 
   console.log('== every way out of the store ==');
+  /* issue rows written: an order line completed from stock or a Customer Orders line also writes its own count beside the issue */
+  const issueRows = S => S.writes.filter(w => Object.keys(w).some(k => k.startsWith('pt_fgiLedger/'))).length;
   for (const [name, way] of Object.entries(WAYS)) {
     for (const t of way.types) {
       const o = t === 'ISSUE' && way.order ? { alloc: forOrder(way.order, 99) } : {};
       const limit = t === 'FBA' ? 9 : (o.alloc ? 9 : 5);
       const a = await way.go(o, limit, t);
-      ok(`${name} ${t}: ${limit} may leave`, a.said === '' && a.S.writes.length === 1, a.said);
+      ok(`${name} ${t}: ${limit} may leave`, a.said === '' && issueRows(a.S) === 1, a.said);
       const b = await way.go(o, limit + 1, t);
       ok(`${name} ${t}: ${limit + 1} may not`, b.said !== '' && b.S.writes.length === 0, b.said);
       const c = await way.go(Object.assign({ ls: '0' }, o), 18, t);
-      ok(`${name} ${t}: switch off, as before`, c.said === '' && c.S.writes.length === 1, c.said);
+      ok(`${name} ${t}: switch off, as before`, c.said === '' && issueRows(c.S) === 1, c.said);
       ok(`${name} ${t}: the order book is read again before saving`, a.S.reads.includes('ob') && a.S.reads.includes('shopProd') && a.S.reads.includes('pt_fgiLedger'), a.S.reads.join());
     }
     const down = await way.go({ bookDown: true }, 1, way.types[0]);

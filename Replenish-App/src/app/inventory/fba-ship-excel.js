@@ -62,36 +62,48 @@ function fbaShipXlPlan(entries) {
   return { items, ids: items.flatMap(it => it.picks.map(fgiRowId)) };
 }
 
-/** Write it: every matched dispatch shipped under its row's shipment id, in one patch, each re-read first. */
+/** A shipment-file date as YYYY-MM-DD. Excel's own day number, DD-MM-YYYY text and ISO text are all read the way the Receive
+ *  sheet reads them (fgsDate); text that is no date stays as typed, so the date rule can name it. */
+function fbaShipXlIso(raw) {
+  const dmy = fgsDate(raw);
+  return dmy ? ptIsoDate(dmy) : String(raw);
+}
+
+/** Write it: every matched dispatch shipped under its row's shipment id, in one patch, each held and read first. */
 async function fbaShipXlRun(plan) {
   if (!fbaCan()) return 'Only the FBA team (the FBA Dispatch tab) can ship a dispatch.';
   const pairs = plan.items.flatMap(it => it.picks.map(r => [fgiRowId(r), it.e]));
   if (!pairs.length) return 'Nothing in the file matches an open dispatch.';
   /* the typed box's date rule, for the file too (28 Nov): one wrong date refuses the whole file */
-  const dateWhy = plan.items.map(it => it.e).filter(e => e.date).map(e => ptDateErr(ptIsoDate(e.date) || String(e.date), 'Row ' + e.row + ' ship date', ME.admin ? 'fixed' : 'done')).find(Boolean);
+  const dateWhy = plan.items.map(it => it.e).filter(e => e.date).map(e => ptDateErr(fbaShipXlIso(e.date), 'Row ' + e.row + ' ship date', ME.admin ? 'fixed' : 'done')).find(Boolean);
   if (dateWhy) return wpRefuse(dateWhy);
-  const fresh = await fbaFresh(pairs.map(p => p[0]));
+  const entryOf = new Map(pairs);
+  const saved = await fbaSaveHeld(pairs.map(p => p[0]), held => fbaShipXlWrites(held, entryOf));
+  fbaForget(saved.held);
+  if (!saved.done.length) { renderFba(); return 'Nothing was shipped' + fbaSkipText(saved.skipped) + '.'; }
+  saved.done.forEach(([r, set]) => Object.assign(r, set));
+  renderFba();
+  const shp = [...new Set(saved.done.map(([, set]) => set.fbaShipment))];
+  $('fbaMsg').className = 'muted';
+  $('fbaMsg').textContent = `${nf(saved.done.length)} dispatch(es) · ${nf(saved.done.reduce((t, [r]) => t + fbaState(r).open, 0))} piece(s) shipped as ${shp.join(', ')}` + fbaSkipText(saved.skipped) + '.';
+  return '';
+}
+/** What shipping the file changes on the dispatches held: { updates, done: [[row, fields]], skipped }. entryOf: dispatch id → its file row. */
+function fbaShipXlWrites(held, entryOf) {
   const now = new Date().toISOString(), updates = {}, done = [], skipped = [];
-  fresh.forEach(({ id, row }, i) => {
-    const e = pairs[i][1];
+  held.forEach(({ id, row, busy }) => {
     if (!row) return skipped.push({ id, why: 'deleted from the store' });
+    if (busy) return skipped.push({ id, why: busy });
     const st = fbaState(row).st;
     if (st !== 'waiting' && st !== 'accepted') return skipped.push({ id, why: 'already ' + FBA_PILL[st][1] });
-    const iso = e.date ? (ptIsoDate(e.date) || '') : '';
+    const e = entryOf.get(id);
+    const iso = e.date ? fbaShipXlIso(e.date) : '';
     const set = { fbaShippedAt: now, fbaShippedBy: ME.email, fbaShipment: e.shipment, fbaShipDate: fgiDmy(iso || dToday()) || fgiDmy(dToday()), fbaShipVia: 'excel' };
     if (!row.fbaAcceptedAt) { set.fbaAcceptedAt = now; set.fbaAcceptedBy = ME.email; }
-    Object.keys(set).forEach(f => { updates['pt_fgiLedger/' + id + '/' + f] = set[f]; });
+    Object.keys(set).forEach(f => { updates[FBA_LEDGER + id + '/' + f] = set[f]; });
     done.push([row, set]);
   });
-  fbaForget(fresh);
-  if (!done.length) { renderFba(); return 'Nothing was shipped' + fbaSkipText(skipped) + '.'; }
-  await ptPatch(updates);
-  done.forEach(([r, set]) => Object.assign(r, set));
-  renderFba();
-  const shp = [...new Set(done.map(([, set]) => set.fbaShipment))];
-  $('fbaMsg').className = 'muted';
-  $('fbaMsg').textContent = `${nf(done.length)} dispatch(es) · ${nf(done.reduce((t, [r]) => t + fbaState(r).open, 0))} piece(s) shipped as ${shp.join(', ')}` + fbaSkipText(skipped) + '.';
-  return '';
+  return { updates, done, skipped };
 }
 
 async function fbaShipXlFile(file) {
@@ -126,6 +138,7 @@ async function fbaShipXlFile(file) {
 
 function fbaShipOpen(ids) {
   if (!fbaCan() || !ids.length) return;
+  FBA_PRESS = fgiNewId('FBP');
   const rows = ids.map(id => (FGI.rows || []).find(x => fgiRowId(x) === id)).filter(Boolean);
   const one = rows.length === 1 ? rows[0] : null;
   const open = rows.reduce((t, r) => t + fbaState(r).open, 0);
@@ -147,6 +160,12 @@ function fbaShipOpen(ids) {
   });
 }
 
+/* One key for each Ship or Return box that is opened. The dispatch keeps the key of the press that changed it (fbaPress), so pressing
+ * the same box again after its answer was lost finds the first press on the dispatch and does not return or ship the pieces twice. */
+let FBA_PRESS = '';
+/** A typed piece count that is a whole number of 1 or more, else 0: "2.7" or "3abc" is refused, never cut down to 2 or 3. */
+const fbaWholePcs = text => (/^\d+$/.test(String(text).trim()) ? Number(String(text).trim()) : 0);
+
 async function fbaShipSave(ids) {
   if (!fbaCan()) return 'Only the FBA team (the FBA Dispatch tab) can ship a dispatch.';
   const v = id => String((($(id) || {}).value) || '').trim();
@@ -154,59 +173,67 @@ async function fbaShipSave(ids) {
   if (!shipment) return 'Put in the shipment id — a shipment nobody can trace is not a shipment.';
   const dateWhy = ptDateErr(v('fbsDate'), 'Ship date', ME.admin ? 'fixed' : 'done');   // 28 Nov: a date a year back was taken
   if (dateWhy) return wpRefuse(dateWhy);
-  const shipDate = fgiDmy(v('fbsDate')) || fgiDmy(dToday());
-  const note = v('fbsRemarks');
-  const single = ids.length === 1;
-  const fresh = await fbaFresh(ids);
-  const now = new Date().toISOString(), updates = {}, done = [], skipped = [], backs = [];
-  for (const { id, row } of fresh) {
-    if (!row) { skipped.push({ id, why: 'deleted from the store' }); continue; }
-    const s = fbaState(row);
-    if (s.st !== 'waiting' && s.st !== 'accepted') { skipped.push({ id, why: 'already ' + FBA_PILL[s.st][1] }); continue; }
-    let shipQty = s.open;
-    if (single && v('fbsQty') !== '') {
-      shipQty = parseInt(v('fbsQty'), 10);
-      if (!isFinite(shipQty) || shipQty < 1) return 'Put in how many pieces are shipping.';
-      if (shipQty > s.open) return `Only ${nf(s.open)} piece(s) of this dispatch are open.`;
-      if (shipQty < s.open && !v('fbsReason')) return `${nf(s.open - shipQty)} piece(s) would come back to the store — say why.`;
-    }
-    const set = { fbaShippedAt: now, fbaShippedBy: ME.email, fbaShipment: shipment, fbaShipDate: shipDate };
-    if (!row.fbaAcceptedAt) { set.fbaAcceptedAt = now; set.fbaAcceptedBy = ME.email; }
-    if (note) set.fbaNote = note;
-    if (shipQty < s.open) {
-      const back = s.open - shipQty;
-      const rec = fbaReturnRec(row, back, v('fbsReason'), 'not shipped in ' + shipment);
-      rec.fbaShipBack = shipment;   // the shipment that left these behind — undoing it takes this row back out
-      updates['pt_fgiLedger/' + rec._id] = rec;
-      set.fbaReturned = s.returned + back;
-      backs.push(rec);
-    }
-    Object.keys(set).forEach(f => { updates['pt_fgiLedger/' + id + '/' + f] = set[f]; });
-    done.push([row, set]);
-  }
-  fbaForget(fresh);
-  if (!done.length) { renderFba(); return 'Nothing was shipped' + fbaSkipText(skipped) + '.'; }
-  await ptPatch(updates);
-  done.forEach(([r, set]) => Object.assign(r, set));
-  if (backs.length) FGI.rows = (FGI.rows || []).concat(backs);
+  const typedQty = ids.length === 1 ? v('fbsQty') : '';
+  if (typedQty !== '' && !fbaWholePcs(typedQty)) return 'Put in how many pieces are shipping — a whole number, 1 or more.';
+  const ship = { shipment, shipDate: fgiDmy(v('fbsDate')) || fgiDmy(dToday()), note: v('fbsRemarks'), qty: fbaWholePcs(typedQty), reason: v('fbsReason'), press: FBA_PRESS };
+  const saved = await fbaSaveHeld(ids, held => fbaShipPlan(held, ship));
+  fbaForget(saved.held);
+  if (saved.refuse) return saved.refuse;
+  if (!saved.done.length && saved.again.length) return fbaFirstPressStands(saved);
+  if (!saved.done.length) { renderFba(); return 'Nothing was shipped' + fbaSkipText(saved.skipped) + '.'; }
+  saved.done.forEach(([r, set]) => Object.assign(r, set));
+  if (saved.backs.length) FGI.rows = (FGI.rows || []).concat(saved.backs);
   ids.forEach(id => FBA_PICK.delete(id));
   renderFba();
   $('fbaMsg').className = 'muted';
-  $('fbaMsg').textContent = `${nf(done.length)} dispatch(es) shipped as ${shipment}`
-    + ` · ${nf(done.reduce((t, [r]) => t + fbaState(r).open, 0))} piece(s)`
-    + (backs.length ? ` · ${nf(backs.reduce((t, b) => t + b.qty, 0))} piece(s) back in the store` : '')
-    + fbaSkipText(skipped) + '.';
+  $('fbaMsg').textContent = `${nf(saved.done.length)} dispatch(es) shipped as ${shipment}`
+    + ` · ${nf(saved.done.reduce((t, [r]) => t + fbaState(r).open, 0))} piece(s)`
+    + (saved.backs.length ? ` · ${nf(saved.backs.reduce((t, b) => t + b.qty, 0))} piece(s) back in the store` : '')
+    + fbaSkipText(saved.skipped) + '.';
   return '';
 }
+/** What shipping changes on the dispatches held. ship: { shipment, shipDate, note, qty (0 = all that is open), reason }.
+ *  { refuse } for a count the dispatch cannot give, else { updates, done: [[row, fields]], skipped, again (ids this same press already shipped), backs: [return rows] }. */
+function fbaShipPlan(held, ship) {
+  const now = new Date().toISOString(), updates = {}, done = [], skipped = [], again = [], backs = [];
+  for (const { id, row, busy } of held) {
+    if (!row) { skipped.push({ id, why: 'deleted from the store' }); continue; }
+    if (busy) { skipped.push({ id, why: busy }); continue; }
+    if (ship.press && row.fbaPress === ship.press) { again.push(id); continue; }
+    const s = fbaState(row);
+    if (s.st !== 'waiting' && s.st !== 'accepted') { skipped.push({ id, why: 'already ' + FBA_PILL[s.st][1] }); continue; }
+    const shipQty = ship.qty || s.open;
+    if (shipQty > s.open) return { refuse: `Only ${nf(s.open)} piece(s) of this dispatch are open.` };
+    if (shipQty < s.open && !ship.reason) return { refuse: `${nf(s.open - shipQty)} piece(s) would come back to the store — say why.` };
+    const set = { fbaShippedAt: now, fbaShippedBy: ME.email, fbaShipment: ship.shipment, fbaShipDate: ship.shipDate };
+    if (ship.press) set.fbaPress = ship.press;
+    if (!row.fbaAcceptedAt) { set.fbaAcceptedAt = now; set.fbaAcceptedBy = ME.email; }
+    if (ship.note) set.fbaNote = ship.note;
+    if (shipQty < s.open) {
+      const rec = fbaReturnRec(row, s.open - shipQty, ship.reason, 'not shipped in ' + ship.shipment);
+      rec.fbaShipBack = ship.shipment;   // the shipment that left these behind — undoing it takes this row back out
+      updates[FBA_LEDGER + rec._id] = rec;
+      set.fbaReturned = s.returned + rec.qty;
+      backs.push(rec);
+    }
+    Object.keys(set).forEach(f => { updates[FBA_LEDGER + id + '/' + f] = set[f]; });
+    done.push([row, set]);
+  }
+  return { updates, done, skipped, again, backs };
+}
 
+/** The return row for pieces coming back. Its id is the dispatch's own id and how much of it had come back before, so the
+ *  same return can never be written as two rows — only one press at a time gets that figure, and the next return of the same
+ *  dispatch starts from a bigger one. */
 function fbaReturnRec(row, qty, reason, remarks) {
-  return { _id: fgiNewId('FBR'), txnType: 'FBA_RETURN', sku: obUC(row.sku), qty,
+  return { _id: 'FBR-' + lstKey(fgiRowId(row)) + '-' + fbaState(row).returned, txnType: 'FBA_RETURN', sku: obUC(row.sku), qty,
     date: fgiDmy(dToday()), linkedFbaId: fgiRowId(row), receivedFrom: 'FBA team', reason: reason || '',
     remarks: remarks || '', createdAt: new Date().toISOString(), createdBy: ME.email };
 }
 
 function fbaReturnOpen(ids) {
   if (!fbaCan() || !ids.length) return;
+  FBA_PRESS = fgiNewId('FBP');
   const rows = ids.map(id => (FGI.rows || []).find(x => fgiRowId(x) === id)).filter(Boolean);
   const one = rows.length === 1 ? rows[0] : null;
   const open = rows.reduce((t, r) => t + fbaState(r).open, 0);
@@ -236,39 +263,54 @@ async function fbaReturnSave(ids) {
   const v = id => String((($(id) || {}).value) || '').trim();
   const reason = v('fbrReason');
   if (!reason) return 'Say why these are not going to Amazon.';
-  const single = ids.length === 1;
-  const fresh = await fbaFresh(ids);
-  const now = new Date().toISOString(), updates = {}, done = [], skipped = [];
-  for (const { id, row } of fresh) {
+  const typedQty = ids.length === 1 ? v('fbrQty') : '';
+  if (typedQty !== '' && !fbaWholePcs(typedQty)) return 'Put in how many pieces are coming back — a whole number, 1 or more.';
+  const back = { reason, remarks: v('fbrRemarks'), qty: fbaWholePcs(typedQty), press: FBA_PRESS };
+  const saved = await fbaSaveHeld(ids, held => fbaReturnPlan(held, back));
+  fbaForget(saved.held);
+  if (saved.refuse) return saved.refuse;
+  if (!saved.done.length && saved.again.length) return fbaFirstPressStands(saved);
+  if (!saved.done.length) { renderFba(); return 'Nothing was returned' + fbaSkipText(saved.skipped) + '.'; }
+  saved.done.forEach(([r, rec, tot]) => { r.fbaReturned = tot; r.fbaReturnedAt = saved.now; r.fbaReturnedBy = ME.email; });
+  FGI.rows = (FGI.rows || []).concat(saved.done.map(d => d[1]));
+  ids.forEach(id => FBA_PICK.delete(id));
+  renderFba();
+  const pcs = saved.done.reduce((t, d) => t + d[1].qty, 0);
+  $('fbaMsg').className = 'muted';
+  $('fbaMsg').textContent = `${nf(pcs)} piece(s) from ${nf(saved.done.length)} dispatch(es) returned to the store`
+    + (saved.done.length === 1 ? ` · ${saved.done[0][1].sku} now reads ${nf(fgiOf(saved.done[0][1].sku).current)} in Finished Goods` : '')
+    + fbaSkipText(saved.skipped) + '.';
+  return '';
+}
+/** What returning changes on the dispatches held. back: { reason, remarks, qty (0 = all that is open) }.
+ *  { refuse } for a count the dispatch cannot give, else { updates, done: [[row, return row, new returned total]], skipped, again (ids this
+ *  same press already returned), now }. */
+async function fbaReturnPlan(held, back) {
+  const now = new Date().toISOString(), updates = {}, done = [], skipped = [], again = [];
+  for (const { id, row, busy } of held) {
     if (!row) { skipped.push({ id, why: 'deleted from the store' }); continue; }
+    if (busy) { skipped.push({ id, why: busy }); continue; }
+    if (back.press && row.fbaPress === back.press) { again.push(id); continue; }
     const s = fbaState(row);
     const returnable = s.st === 'waiting' || s.st === 'accepted' || (s.st === 'shipped' && await fbaListRecordRemoved(row));
     if (!returnable) { skipped.push({ id, why: 'already ' + FBA_PILL[s.st][1] }); continue; }
-    let q = s.open;
-    if (single && v('fbrQty') !== '') {
-      q = parseInt(v('fbrQty'), 10);
-      if (!isFinite(q) || q < 1) return 'Put in how many pieces are coming back.';
-      if (q > s.open) return `Only ${nf(s.open)} piece(s) of this dispatch are open.`;
-    }
-    const rec = fbaReturnRec(row, q, reason, v('fbrRemarks'));
-    updates['pt_fgiLedger/' + rec._id] = rec;
-    updates['pt_fgiLedger/' + id + '/fbaReturned'] = s.returned + q;
-    updates['pt_fgiLedger/' + id + '/fbaReturnedAt'] = now;
-    updates['pt_fgiLedger/' + id + '/fbaReturnedBy'] = ME.email;
+    const q = back.qty || s.open;
+    if (q > s.open) return { refuse: `Only ${nf(s.open)} piece(s) of this dispatch are open.` };
+    const rec = fbaReturnRec(row, q, back.reason, back.remarks);
+    updates[FBA_LEDGER + rec._id] = rec;
+    updates[FBA_LEDGER + id + '/fbaReturned'] = s.returned + q;
+    updates[FBA_LEDGER + id + '/fbaReturnedAt'] = now;
+    updates[FBA_LEDGER + id + '/fbaReturnedBy'] = ME.email;
+    if (back.press) updates[FBA_LEDGER + id + '/fbaPress'] = back.press;
     done.push([row, rec, s.returned + q]);
   }
-  fbaForget(fresh);
-  if (!done.length) { renderFba(); return 'Nothing was returned' + fbaSkipText(skipped) + '.'; }
-  await ptPatch(updates);
-  done.forEach(([r, rec, tot]) => { r.fbaReturned = tot; r.fbaReturnedAt = now; r.fbaReturnedBy = ME.email; });
-  FGI.rows = (FGI.rows || []).concat(done.map(d => d[1]));
-  ids.forEach(id => FBA_PICK.delete(id));
+  return { updates, done, skipped, again, now };
+}
+/** The first press of this box already took effect (its answer was lost): say so and finish, rather than act twice. */
+function fbaFirstPressStands(saved) {
   renderFba();
-  const pcs = done.reduce((t, d) => t + d[1].qty, 0);
   $('fbaMsg').className = 'muted';
-  $('fbaMsg').textContent = `${nf(pcs)} piece(s) from ${nf(done.length)} dispatch(es) returned to the store`
-    + (done.length === 1 ? ` · ${done[0][1].sku} now reads ${nf(fgiOf(done[0][1].sku).current)} in Finished Goods` : '')
-    + fbaSkipText(skipped) + '.';
+  $('fbaMsg').textContent = `Your first press already saved this for ${nf(saved.again.length)} dispatch(es) — press Refresh to see the stock as it is now.`;
   return '';
 }
 

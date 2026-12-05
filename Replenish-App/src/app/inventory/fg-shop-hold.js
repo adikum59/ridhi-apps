@@ -107,8 +107,14 @@ function shpHoldLeft(claims, ledgerRows) {
   });
   const issued = shpHoldIssued(ledgerRows);
   return [...need.values()]
-    .map(n => Object.assign({}, n, { pieces: n.asked - Math.round(issued.get(n.orderNo + '|' + n.key) || 0) }))
+    .map(n => Object.assign({}, n, { pieces: n.asked - Math.round(shpHoldGiven(n, issued)) }))
     .filter(n => n.pieces > 0);
+}
+/** Pieces already issued to one order of shpHoldLeft: under its production number, and under its Shopify name when the issue
+ *  was made for a website order that has no production number (the Custom box names it that way). */
+function shpHoldGiven(n, issued) {
+  const under = no => (no ? issued.get(obUC(no) + '|' + n.key) || 0 : 0);
+  return under(n.orderNo) + (obUC(n.ref) === n.orderNo ? 0 : under(n.ref));
 }
 /** PIECES HELD, per SKU key, for one store. */
 function shpHoldBuild(claims, ledgerRows) {
@@ -297,6 +303,7 @@ async function fgiHoldReread() {
     const notNoted = await shpHoldNoteIfMissing();
     if (!notNoted && fgiHoldState().state === 'missing') fgiHoldKeep((await ptGetFresh(SHP_HOLD_PATH)) || {});
     if (shpAllocOn()) await fgaFiguresReread();
+    if (typeof shootReread === 'function') await shootReread();   // Photoshoot pieces another admin just reserved
     if (shpListsOn()) fblKeepAll((await ptGetFresh(FBL_PATH)) || {});
     return '';
   }

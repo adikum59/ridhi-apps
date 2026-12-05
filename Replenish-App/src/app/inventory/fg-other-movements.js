@@ -91,7 +91,7 @@ function fgiEntryOpen(type, sku) {
           padding:10px;border:1px solid var(--line);border-radius:10px">
           <label style="grid-column:1/-1"><span>For which order <b style="color:var(--bad)">*</b></span><select id="fgmOutOrd"><option value="">Auto — oldest orders first</option></select></label>
           <label id="fgmOutWhyWrap" class="hide" style="grid-column:1/-1"><span>Why is it for no order? <b style="color:var(--bad)">*</b></span>
-            <input id="fgmOutWhy" type="text" placeholder="e.g. sample, damaged, photo shoot"></label>
+            <input id="fgmOutWhy" type="text" placeholder="e.g. sample, damaged"></label>
           <label id="fgmInvWrap" class="hide">Invoice no<input id="fgmInv" type="text" placeholder="if billed"></label>
           <label id="fgmTransWrap" class="hide">Transporter / courier<input id="fgmTrans" type="text" list="fgmTransList" placeholder="who carries it">
             <datalist id="fgmTransList">${fgiSeen('transporter').map(r => `<option value="${esc(r)}">`).join('')}</datalist></label>
@@ -233,8 +233,8 @@ function fgiEntryOpen(type, sku) {
     info();
   });
   if ($('fgmExtQty')) $('fgmExtQty').addEventListener('input', info);
-  if ($('fgmExtNew')) $('fgmExtNew').addEventListener('click', () => {
-    $('fgmOrd').value = fgiExtNewNo(($('fgmDate') || {}).value);
+  if ($('fgmExtNew')) $('fgmExtNew').addEventListener('click', async () => {
+    $('fgmOrd').value = await fgiExtNewNoFresh(($('fgmDate') || {}).value);
     if ($('fgmOrd').dataset) $('fgmOrd').dataset.auto = '';
     info();
   });
@@ -317,7 +317,7 @@ async function fgiEntrySave() {
   const byList = typeof fgiNewTypeWhy === 'function' ? fgiNewTypeWhy(type) : '';
   if (byList) return byList;
   const sku = obUC(($('fgmSku') || {}).value);
-  const qty = parseInt(($('fgmQty') || {}).value, 10);
+  const qty = fgigPieces(($('fgmQty') || {}).value);
   /* A drawn form has the account picker; for a dispatch that is where the name comes from. */
   const fbaForm = type === 'FBA' && !!$('fgmFbaAcct');
   const who = String((fbaForm ? $('fgmFbaAcct') : ($('fgmWho') || {})).value || '').trim();
@@ -326,7 +326,7 @@ async function fgiEntrySave() {
   const iso = ($('fgmDate') || {}).value || '';
   if (!sku) return 'Put in the SKU.';
   if (!(PTG.mdb || []).some(r => r && obUC(r.sku) === sku)) return `${sku} is not in the master database.`;
-  if (!isFinite(qty) || qty < 1) return 'Put in how many pieces.';
+  if (qty < 1) return FGIG_PIECES_WHY;
   if (!who) return k.dir < 0
     ? 'Say who or what these are for — a movement with nobody on it cannot be traced.'
     : 'Say where these came from.';
@@ -352,7 +352,9 @@ async function fgiEntrySave() {
     }
     const short = fgiOutCheck(sku, qty, type);
     if (short) return short;
-    out = fgiOutOrderCheck({ sku, qty, type, order: ($('fgmOutOrd') || {}).value, why: ($('fgmOutWhy') || {}).value,
+    const order = ($('fgmOutOrd') || {}).value;
+    /* The "why" box is only for pieces that go to no order: left over from an earlier pick, it must not turn an order issue into one. */
+    out = fgiOutOrderCheck({ sku, qty, type, order, why: order === '__none' ? ($('fgmOutWhy') || {}).value : '',
       inv: ($('fgmInv') || {}).value, trans: ($('fgmTrans') || {}).value, lr: ($('fgmLr') || {}).value });
     if (out.err) return out.err;
     const kept = type === 'ISSUE' && typeof fgaIssueRefusal === 'function' ? fgaIssueRefusal([{ sku, qty, orders: out.fields.orders }]) : '';
@@ -407,6 +409,9 @@ async function fgiEntrySave() {
   if (type === 'FBA' && typeof shpHoldOn === 'function' && shpHoldOn()) {
     const refused = await fgiFbaWrite([{ sku, qty, current: fgiOf(sku).current }], write);
     if (refused) return refused;
+  } else if (type === 'ISSUE') {
+    const lost = await fgigIssue(rec, fgigRowSaves(rec, write));
+    if (lost) return lost;
   } else await write();
   FGI.rows = (FGI.rows || []).concat(rec);
   renderFgi();

@@ -112,13 +112,19 @@ function screen(o) {
     FGI: { rows: o.rows || [row('O', 'OPENING', 10)], set: {}, err: '' }, PTG: { mdb: [{ sku: 'A' }] },
     fgiNum: v => parseFloat(v) || 0, fgiNewId: p => p + '-new', fgiRowId: r => r._id,
     fbaBadge: nothing, fgiOverBadge: nothing, renderFgi: nothing, lstAlertFor: async () => '', fgiCanEntry: () => true, fgiCanEdit: () => true,
-    FGI_FBA_ACCOUNTS: ['Ridhi FBA'], fgiOutAlloc: () => ({ orders: [], loose: 0 }), fgiOutOrderCheck: () => ({ fields: {} }), fgiOutTxt: () => '', fgiStockReread: async () => '' };
+    FGI_FBA_ACCOUNTS: ['Ridhi FBA'], fgiOutAlloc: () => ({ orders: [], loose: 0 }), fgiOutOrderCheck: () => ({ fields: {} }), fgiOutTxt: () => '', fgiStockReread: async () => '', lineHoldOn: () => false, fgiSrvStale: () => {}, fgiNeedMaster: async () => {} };
   ctx.fgiStock = () => { const by = new Map(); ctx.FGI.rows.forEach(r => { const b = by.get(r.sku) || { current: 0 }; b.current += r.txnType === 'OPENING' ? r.qty : -r.qty; by.set(r.sku, b); }); return by; };
   ctx.fgiOf = sku => ctx.fgiStock().get(ctx.obUC(sku)) || { current: 0 };
   vm.createContext(ctx);
-  vm.runInContext(HOLD, ctx);
+  vm.runInContext(HOLD + read(path.join(APP, 'inventory', 'fg-issue-guard.js')), ctx);
   const run = code => vm.runInContext(code, ctx);
   return { ctx, run, writes, box, db, left: () => ((db.data.releases || {}).r || {}).left };
+}
+/* What fgiEditApply calls besides itself (fg-corrections.js): the edit-history helpers and the over-order flag. */
+function correctionHelpers(S) {
+  Object.assign(S.ctx, { fgiNeedMaster: async () => {}, fgiSrvStale: () => {}, lineHoldOn: () => false, fgiStockReread: async () => '' });
+  const t = appFile('inventory/fg-corrections.js');
+  S.run(cut(t, 'const fgiEditsOf', '/** Put one history line') + whole('inventory/fg-corrections.js', 'fgiEditAdd') + line('inventory/fg-corrections.js', 'const fgiEditsWith') + whole('inventory/fg-corrections.js', 'fgiEditOverFlag'));
 }
 const scanHead = t => ({ t, k: KINDS[t], err: '', date: '27/11/2026', who: 'Ridhi FBA', hand: '', orderNo: '', orderSource: '', extFrom: '' });
 function editScreen(o) {
@@ -126,6 +132,7 @@ function editScreen(o) {
   Object.assign(S.ctx, { FGI_KINDS: KINDS, fgiIsMarker: () => false, fgiEditLocked: () => '', ptIsoDate: () => '', fgiOrdersFor: () => [],
     fgiEffect: r => (r.txnType === 'OPENING' ? r.qty : -r.qty),
     ptGet: async p => S.ctx.FGI.rows.find(r => p.endsWith('/' + r._id)) });
+  correctionHelpers(S);
   S.run(whole('inventory/fg-corrections.js', 'fgiEditApply'));
   return S;
 }
@@ -143,13 +150,13 @@ const WAYS = {
   'scan, entered as scanned': async (o, q, t = 'FBA') => {
     const S = screen(o);
     Object.assign(S.ctx, { FGS: { rows: new Map([['A', { sku: 'A', qty: q }]]) }, fgiScanHead: () => scanHead(t) });
-    S.run(whole('inventory/fg-scanning.js', 'fgiScanFlush'));
+    S.run(['fgiScanFlush', 'fgiScanAdopt', 'fgiScanIssueMore'].map(f => whole('inventory/fg-scanning.js', f)).join(''));
     return { S, said: await S.ctx.fgiScanFlush('A') };
   },
   'scan, added to the row of this batch': async (o, q, t = 'FBA') => {
     const S = screen(Object.assign({}, o, { rows: [row('O', 'OPENING', 11), row('F', t, 1)] }));
     Object.assign(S.ctx, { FGS: { rows: new Map([['A', { sku: 'A', qty: q + 1, saved: 1, id: 'F' }]]) }, fgiScanHead: () => scanHead(t), fgiOutParts: () => [] });
-    S.run(whole('inventory/fg-scanning.js', 'fgiScanFlush'));
+    S.run(['fgiScanFlush', 'fgiScanAdopt', 'fgiScanIssueMore'].map(f => whole('inventory/fg-scanning.js', f)).join(''));
     return { S, said: await S.ctx.fgiScanFlush('A') };
   },
   'scan, Save all': async (o, q, t = 'FBA') => {
@@ -218,8 +225,10 @@ async function waysToFba() {
     if (how === 'delete') {
       Object.assign(S.ctx, { FGI_PICK: { ledger: new Set() }, PTG: {} });
       S.run(whole('inventory/fg-change-remove.js', 'fgiDeleteRun'));
-      S.ctx.plan = { gone: o.both ? ['F', 'R'] : ['R'], rows: o.both ? returned.slice(1) : [returned[2]], refused: [], skus: [], updates: { x: null }, pressBack: new Map(), fbaBack: new Map() };
-      return { S, said: await S.run('fgiDeleteRun(plan)') };
+      /* The delete plans again from the ledger just before it writes; this test is about the hold, not the plan, so the planner hands back the plan it made up. */
+      const plan = { gone: o.both ? ['F', 'R'] : ['R'], rows: o.both ? returned.slice(1) : [returned[2]], refused: [], skus: [], updates: { x: null }, pressBack: new Map(), fbaBack: new Map() };
+      S.ctx.fgiDeletePlan = () => plan;
+      return { S, said: await S.ctx.fgiDeleteRun(plan) };
     }
     Object.assign(S.ctx, { fbaCan: () => true, fbaFresh: async () => [{ id: 'F', row: S.ctx.FGI.rows[1] }], fbaState: () => ({ st: 'shipped' }), renderFba() {}, FBA_PILL: {} });
     S.run(whole('inventory/fba-ship-excel.js', 'fbaUndo'));

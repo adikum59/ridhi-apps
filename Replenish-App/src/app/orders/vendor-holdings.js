@@ -519,13 +519,20 @@ function fgiOutAlloc(sku, qty, type, first, taken) {
 function fgiOutOrderCheck(v, taken) {
   const sku = obUC(v.sku), qty = parseInt(v.qty, 10) || 0, type = v.type;
   const ord = String(v.order == null ? '' : v.order).trim(), why = String(v.why || '').trim();
-  const none = ord === '__none' || /^(no order|none|not for an order)$/i.test(ord) || (!ord && !!why && v.whyMeansNone !== false);
+  const shoot = ord === '__shoot';
+  const none = !shoot && ord === '__none' || /^(no order|none|not for an order)$/i.test(ord) || (!ord && !!why && v.whyMeansNone !== false);
   const fields = {};
   if (type === 'ISSUE') {
     const inv = String(v.inv || '').trim(), tr = String(v.trans || '').trim(), lr = String(v.lr || '').trim();
     if (inv) fields.invoiceNo = inv;
     if (tr) fields.transporter = tr;
     if (lr) fields.lrNo = lr;
+  }
+  if (shoot) {
+    /* For the photo shoot (3 Dec): no order, and the pieces come off the SKU's Photoshoot pieces (fg-photoshoot.js). */
+    fields.noOrderWhy = 'Photo shoot';
+    fields.forShoot = true;
+    return { fields, alloc: { orders: [], loose: qty } };
   }
   if (none) {
     if (!why) return { err: 'Say why these pieces are not for an order — a sample, damaged, a photo shoot…' };

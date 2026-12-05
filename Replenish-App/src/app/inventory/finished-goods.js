@@ -54,6 +54,77 @@ function fgLiteSaveFlag(on) {
   try { if (on) localStorage.setItem('fgFlagLast', '1'); else localStorage.removeItem('fgFlagLast'); } catch (e) { /* no storage: stays off */ }
 }
 
+/* THE STOCK LIST FROM THE SERVER (3 Dec, like the Order Console's odServer). Off unless THIS browser is switched on:
+ *   localStorage.setItem('erpBackend', '<backend address>')        where the R-one backend is (flowBackendUrl)
+ *   localStorage.setItem('finished-goodsServer', '1')              the India Store list is drawn from the server's answer and the
+ *                                                                  master database is not downloaded when the screen opens
+ *   localStorage.setItem('finished-goodsServer', 'compare')        works as today AND asks the server; the status line says whether
+ *                                                                  the two agree, the differences go to the console
+ *   localStorage.removeItem('finished-goodsServer')                off: exactly as before
+ * Only the plain stock list (switch storeAlloc off, the old table, not fgTabs' stock tab); every other view is as before. */
+const FGI_SRV = { key: '', data: null, busy: false, err: '', gen: 0 };
+function fgiSrvMode() {
+  try {
+    const m = localStorage.getItem('finished-goodsServer');
+    return (m === '1' || m === 'compare') && typeof flowBackendUrl === 'function' && flowBackendUrl() ? m : '';
+  } catch (e) { return ''; }
+}
+/** The question the stock list asks right now (the screen's own filters). */
+function fgiSrvQuery() {
+  const v = id => ($(id) && $(id).value) || '';
+  return { zero: !!($('fgZero') && $('fgZero').checked), brand: v('fgBrand'), stat: v('fgStat'), tag: v('fgTag'), amz: v('fgAmz'),
+    q: v('fgQ').trim().toLowerCase() };
+}
+/** Ask the server for the whole filtered list (600 a call, at most 10 calls). Never throws; FGI_SRV.err says why. */
+async function fgiSrvLoad(f, key) {
+  FGI_SRV.busy = true; FGI_SRV.err = '';
+  try {
+    const idToken = auth && auth.currentUser ? await auth.currentUser.getIdToken() : '';
+    if (!idToken) throw new Error('Sign in again.');
+    const ask = async offset => {
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      const t = ctl ? setTimeout(() => ctl.abort(), 30000) : 0;
+      try {
+        const r = await fetch(flowBackendUrl() + '/erp/read/finished-goods', { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ idToken, filters: f, offset, limit: 600 }), signal: ctl ? ctl.signal : undefined });
+        const out = await r.json();
+        if (!out || !out.ok) throw new Error((out && out.error) || 'The backend did not answer.');
+        return out;
+      } finally { if (t) clearTimeout(t); }
+    };
+    const first = await ask(0);
+    const rows = first.rows.slice();
+    for (let off = 600; off < Math.min(6000, first.total); off += 600) rows.push(...(await ask(off)).rows);
+    FGI_SRV.data = Object.assign({}, first, { rows });
+  } catch (e) { FGI_SRV.err = e.message || String(e); FGI_SRV.data = null; }
+  FGI_SRV.key = key; FGI_SRV.busy = false;
+}
+/** COMPARE: the page's list against the server's for the same filters. */
+const FGI_SRV_FIELDS = ['opening', 'received', 'issued', 'fba', 'pending', 'current', 'brand', 'remark', 'price'];
+function fgiSrvCompare(rows, srv) {
+  const diffs = [];
+  if (rows.length !== srv.total) diffs.push(`SKUs: page ${rows.length} / server ${srv.total}`);
+  (srv.rows || []).forEach((s, i) => {
+    const m = rows[i];
+    if (!m || m.sku !== s.sku) { diffs.push(`row ${i + 1}: page ${m ? m.sku : '—'} / server ${s.sku}`); return; }
+    FGI_SRV_FIELDS.forEach(k => { if (String(m[k]) !== String(s[k])) diffs.push(`${s.sku}: ${k} page ${m[k]} / server ${s[k]}`); });
+    if ((m.status || {}).txt !== (s.status || {}).txt) diffs.push(`${s.sku}: status page ${(m.status || {}).txt} / server ${(s.status || {}).txt}`);
+  });
+  return diffs;
+}
+/** Start a server read for this question when none has answered it yet; redraw the list when it lands. */
+function fgiSrvAsk(f) {
+  /* The answer belongs to the question AND to the ledger it was given for: a save or Refresh (fgiSrvStale), or any row added
+   * since, makes it old — otherwise the list kept showing the first answer for ever. */
+  const key = JSON.stringify([f, FGI_SRV.gen, (FGI.rows || []).length]);
+  if (FGI_SRV.key === key || FGI_SRV.busy) return key;
+  fgiSrvLoad(f, key).then(() => { try { if ($('fgView').value === 'stock') renderFgi(); } catch (e) { /* screen gone */ } });
+  return key;
+}
+
+/** The server's last answer is out of date (a save or Refresh happened): the next redraw asks again. */
+function fgiSrvStale() { FGI_SRV.gen++; }
+
 async function ensureFgi() {
   if (FGI.rows === null) { FGI.busy = true; renderFgi(); await fgiLoad(); }
   renderFgi();
@@ -168,7 +239,7 @@ const fgiOf = sku => fgiStock().get(obUC(sku)) || { current: 0, pending: 0, open
  * ledger cannot be read, so the caller says so instead of showing nothing in India.
  */
 async function indiaFromFg() {
-  try { await ptNeed(PTG_ALL, { why: 'finished-goods', has: 'mdb' }); } catch (e) { /* no master: the pack rule still answers */ }
+  await fgiNeedMaster();   // no master: the pack rule still answers
   if (FGI.rows === null || FGI.rows === undefined) FGI.rows = ptList(await ptGet('pt_fgiLedger'));
   const d = {};
   fgiStock().forEach((b, sku) => {
@@ -177,6 +248,13 @@ async function indiaFromFg() {
     d[sku] = [Math.floor(pieces / pack), pieces, rec, ''];
   });
   return { d, at: ptStamp() };
+}
+/** The master database, for the places that check a SKU against it. With the server list on (finished-goodsServer = 1) the
+ *  page does not download it when it opens, so those places ask here. Quiet when it is already in; a failed read is left in
+ *  the console and the caller sees an empty master (opening stock says so instead of calling every SKU unknown). */
+async function fgiNeedMaster() {
+  try { await ptNeed(PTG_ALL, { why: 'finished-goods', has: 'mdb' }); }
+  catch (e) { console.warn('[finished goods] the master database could not be read:', e); }
 }
 /** The pack the Master Database records for a SKU, 0 when it records none. */
 const fgiRecordedPack = sku => parseInt(String((mdbOf(sku) || {}).packOf || '').replace(/[^0-9]/g, ''), 10) || 0;
@@ -489,7 +567,7 @@ function fgiRenderLedger() {
   $('fgTable').innerHTML = head + '<tbody>' + rows.slice(0, 600).map(r => '<tr>'
     + (canEd ? `<td>${fgiIsMarker(r) ? '' : `<input type="checkbox" data-fgpick="${esc(fgiRowId(r))}"${FGI_PICK.ledger.has(fgiRowId(r)) ? ' checked' : ''}>`}</td>` : '')
     + `<td class="frz">${esc(String(r.createdAt || '').slice(0, 16).replace('T', ' '))}</td>`
-    + `<td><span class="pill ${pill[r.txnType] || ''}">${esc(fgiMoveWord(r))}</span>${(r.edits && r.edits.length) ? `<div class="muted" style="font-size:10px">edited</div>` : ''}</td>`
+    + `<td><span class="pill ${pill[r.txnType] || ''}">${esc(fgiMoveWord(r))}</span>${fgiEditsOf(r).length ? `<div class="muted" style="font-size:10px">edited</div>` : ''}</td>`
     + `<td style="font-family:ui-monospace,monospace;text-align:left">${esc(r.sku)}</td>`
     + ptImgCell(r.sku)
     + `<td class="num" style="font-weight:700">${nf(fgiNum(r.qty))}</td>`
@@ -688,6 +766,7 @@ async function fgiReceiveSave(id) {
   });
   tr.confirmed = true; tr.confirmedAt = now; tr.receivedBy = ME.email; tr.receivedQty = got;
   FGI.rows = (FGI.rows || []).concat(marker);
+  fgiSrvStale();
   renderFgi();
   $('fgMsg').className = 'muted';
   $('fgMsg').textContent = `${nf(got)} piece(s) of ${obUC(tr.sku)} counted into the store. They are stock now.`;
@@ -699,6 +778,14 @@ async function fgiReturnSave(id) {
   const tr = (FGI.rows || []).find(r => (r._id || r.id) === id); if (!tr) return 'That transfer is gone.';
   const why = String(($('fgrRemarks') || {}).value || '').trim();
   if (!why) return 'Say why it is going back — that remark is the only record of what was wrong.';
+  /* Another PC may have counted this transfer in, or sent it back, since this screen read it. Counted in, it is stock and
+   * sending it back would take pieces out of the store without a check; sent back, it would be reversed twice. */
+  const fresh = await ptGet('pt_fgiLedger/' + id);
+  if (!fresh || fresh.txnType !== 'TRANSFER_IN') return 'That transfer is gone.';
+  Object.assign(tr, fresh);
+  if (tr.confirmed === true) return `${obUC(tr.sku)}: those ${nf(fgiNum(tr.qty))} piece(s) were already counted into the store — they are stock now, `
+    + 'so they cannot be sent back to press from here. If the count was wrong, delete the transfer from Every movement.';
+  if (tr.reversed === true) return `${obUC(tr.sku)}: that transfer has already been sent back to press.`;
   const now = new Date().toISOString();
   const marker = { _id: fgiNewId('RET'), txnType: 'RETURN_TO_PRESS', sku: obUC(tr.sku), qty: fgiNum(tr.qty),
     linkedTransferId: tr._id || tr.id, remarks: why, createdAt: now, createdBy: ME.email };
@@ -714,6 +801,7 @@ async function fgiReturnSave(id) {
   tr.reversed = true; tr.reversedAt = now;
   if (press) press.transferredQty = Math.max(0, fgiNum(press.transferredQty) - fgiNum(tr.qty));
   FGI.rows = (FGI.rows || []).concat(marker);
+  fgiSrvStale();
   renderFgi();
   $('fgMsg').className = 'muted';
   $('fgMsg').textContent = `${nf(fgiNum(tr.qty))} piece(s) of ${obUC(tr.sku)} sent back to press`
@@ -743,21 +831,44 @@ function fgiOpeningOpen() {
     saveLabel: 'Add to the ledger',
   });
   ptDebounce('fgoText', fgiOpeningPreview);
+  fgiNeedMaster().then(fgiOpeningPreview);
 }
 
-/** Split on commas, tabs or runs of spaces, so a paste from anywhere works. */
+/** Whole pieces from what was typed: 120, -8, or 1,200 (thousands, groups of exactly three). Anything else is null — 2.5 and
+ *  1,20 are refused rather than guessed, because a guessed stock figure is a wrong stock figure. */
+function fgiOpeningQty(text) {
+  if (/^-?\d{1,3}(,\d{3})+$/.test(text)) return parseInt(text.replace(/,/g, ''), 10);
+  if (/^-?\d+$/.test(text)) return parseInt(text, 10);
+  return null;
+}
+
+/** One line per SKU: the SKU, then the pieces after a comma, tab or spaces, so a paste from anywhere works. */
 function fgiOpeningParse(text) {
   const out = [], bad = [];
   String(text || '').split(/\r?\n/).forEach((line, i) => {
     const s = line.trim(); if (!s) return;
-    const parts = s.split(/[,\t]|\s{2,}|\s+(?=-?\d+(?:\.\d+)?$)/).map(x => x.trim()).filter(Boolean);
-    if (parts.length < 2) { bad.push(`Line ${i + 1}: "${s}" has no quantity.`); return; }
-    const sku = obUC(parts[0]), qty = parseFloat(parts[parts.length - 1]);
-    if (!sku) { bad.push(`Line ${i + 1}: no SKU.`); return; }
-    if (!isFinite(qty) || qty === 0) { bad.push(`Line ${i + 1}: "${parts[parts.length - 1]}" is not a quantity.`); return; }
-    out.push({ sku, qty });
+    const m = s.match(/^(.+?)(?:\s*[,\t]\s*|\s+)(-?[\d,.]+)$/);
+    if (!m) { bad.push(`Line ${i + 1}: "${s}" has no quantity.`); return; }
+    const qty = fgiOpeningQty(m[2]);
+    if (qty === null) { bad.push(`Line ${i + 1}: "${m[2]}" is not a whole number of pieces — write 1200 or 1,200.`); return; }
+    if (qty === 0) { bad.push(`Line ${i + 1}: "${m[2]}" is not a quantity.`); return; }
+    out.push({ sku: obUC(m[1]), qty });
   });
   return { out, bad };
+}
+
+/** Why these opening lines may not be saved because they take a SKU below zero, or ''. A negative line is how a miscount is
+ *  corrected, and it is held to the same rule as every other way stock leaves: not below zero, unless it was already there and
+ *  this makes it no worse. */
+function fgiOpeningShort(lines) {
+  const change = new Map();
+  lines.forEach(l => change.set(l.sku, (change.get(l.sku) || 0) + l.qty));
+  const stock = fgiStock();
+  const below = [...change].map(([sku, d]) => { const before = (stock.get(sku) || { current: 0 }).current; return { sku, before, after: before + d }; })
+    .filter(x => x.after < 0 && x.after < x.before);
+  if (!below.length) return '';
+  return `That would take ${below.slice(0, 6).map(x => `${x.sku} to ${nf(x.after)}`).join(', ')}${below.length > 6 ? ` and ${below.length - 6} more` : ''} below zero. `
+    + 'A correction cannot take away pieces the store does not hold.';
 }
 
 function fgiOpeningPreview() {
@@ -776,11 +887,15 @@ async function fgiOpeningSave() {
   const { out, bad } = fgiOpeningParse(($('fgoText') || {}).value);
   if (bad.length) return bad.slice(0, 4).join(' ');
   if (!out.length) return 'Nothing to add.';
+  await fgiNeedMaster();
+  if (!(PTG.mdb || []).length) return 'Nothing was saved — the master database could not be read just now, so the SKUs cannot be checked. Try again.';
   const known = new Set((PTG.mdb || []).map(r => obUC(r.sku)));
   const unknown = [...new Set(out.filter(r => !known.has(r.sku)).map(r => r.sku))];
   /* A SKU the master does not know would sit in the store with no name, size or picture for ever. */
   if (unknown.length) return `Not in the master database: ${unknown.slice(0, 6).join(', ')}`
     + `${unknown.length > 6 ? ` and ${unknown.length - 6} more` : ''}. Add them there first, or take those lines out.`;
+  if (out.some(r => r.qty < 0)) { const unread = await fgiStockReread(); if (unread) return unread; }
+  const short = fgiOpeningShort(out); if (short) return short;
   const remarks = String(($('fgoRemarks') || {}).value || '').trim();
   const now = new Date().toISOString();
   const updates = {}, recs = [];
@@ -791,6 +906,7 @@ async function fgiOpeningSave() {
   });
   await ptPatch(updates);
   FGI.rows = (FGI.rows || []).concat(recs);
+  fgiSrvStale();
   renderFgi();
   $('fgMsg').className = 'muted';
   $('fgMsg').textContent = `${nf(recs.length)} opening line(s) added, ${nf(out.reduce((s, r) => s + r.qty, 0))} piece(s).`;
@@ -798,6 +914,16 @@ async function fgiOpeningSave() {
 }
 
 /* ---- wiring ---- */
+/** Show a button's answer in the screen's message box: nothing when it went through, the reason when it did not. */
+function fgiSay(why) {
+  if (!why) return;
+  $('fgMsg').className = 'err'; $('fgMsg').textContent = why;
+}
+/** A button whose save threw (offline, refused): said on the screen and in the console, not left as an uncaught error. */
+function fgiButtonFailed(what, e) {
+  console.warn('[finished goods] ' + what + ' failed:', e);
+  fgiSay(`${what} did not go through (${e.message || e}). Check the connection and press the button again.`);
+}
 /** Every button of the stock, movement and review lists (and of the article panel, fg-tabs.js). */
 function fgiTableClick(e) {
   const pk = e.target.closest('[data-fgpick]');
@@ -823,10 +949,10 @@ function fgiTableClick(e) {
   }
   const lc = e.target.closest('[data-lstclose]'); if (lc) return lstCloseOpen(lc.getAttribute('data-lstclose'));
   const ov = e.target.closest('[data-fgoverok]');
-  if (ov) return fgiOverReview(ov.getAttribute('data-fgoverok')).then(why => { if (why) { $('fgMsg').className = 'err'; $('fgMsg').textContent = why; } });
+  if (ov) return fgiOverReview(ov.getAttribute('data-fgoverok')).then(fgiSay).catch(e => fgiButtonFailed('Marking that receipt reviewed', e));
   const cq = e.target.closest('[data-fgcreq]'); if (cq) return fgiCorrOpen(cq.getAttribute('data-fgcreq'));
   const cok = e.target.closest('[data-fgcok]');
-  if (cok) return fgiCorrApprove(cok.getAttribute('data-fgcok')).then(why => { if (why) { $('fgMsg').className = 'err'; $('fgMsg').textContent = why; } });
+  if (cok) return fgiCorrApprove(cok.getAttribute('data-fgcok')).then(fgiSay).catch(e => fgiButtonFailed('Approving that correction', e));
   const cno = e.target.closest('[data-fgcno]'); if (cno) return fgiCorrRejectOpen(cno.getAttribute('data-fgcno'));
   const ed = e.target.closest('[data-fged]'); if (ed) return fgiEditOpen(ed.getAttribute('data-fged'));
   const se = e.target.closest('[data-fgskued]'); if (se) return fgiSkuEditOpen(se.getAttribute('data-fgskued'));
@@ -868,6 +994,7 @@ if ($('fgaView')) $('fgaView').addEventListener('change', renderFgi);
  *  the screen redrawn without going blank. Ticks are cleared, as on any fresh read, since a ticked row may have
  *  changed. A failed read shows on the screen. */
 async function fgiRefresh() {
+  fgiSrvStale();   // the server's list, when it is on, is asked again
   try {
     const [led] = await Promise.all([ptGet('pt_fgiLedger'), ptReadReg('press')]);
     FGI.rows = ptList(led); FGI.err = ''; FGI.at = ptStamp();
@@ -939,6 +1066,6 @@ $('fgExport').onclick = () => {
       r.issuedFor || r.receivedFrom || r.fromPress || '', r.orderNo || '', r.orderSource || '', r.reason || '',
       r.createdBy, r.remarks, r.confirmed === true ? 'yes' : '', r.reversed === true ? 'yes' : '',
       r.txnType === 'FBA' ? FBA_PILL[fbaState(r).st][1] : '', r.fbaShipment || '',
-      (r.edits && r.edits.length) ? r.edits.length : ''].map(csvCell).join(','))));
+      fgiEditsOf(r).length || ''].map(csvCell).join(','))));
 };
 

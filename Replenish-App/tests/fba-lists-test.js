@@ -178,6 +178,21 @@ const release = (left, over) => ({ R1: Object.assign({ sku: 'A', pcs: left, left
     }
   }
 
+  console.log('== two lists for one SKU, the second shipped inside the 7 days ==');
+  {
+    const S = lists();   // an ordinary FBA team member: not the repeat approver, not an admin
+    ok('both lists can be made: nothing has been sent yet', await S.make(2, { id: 'LA', lane: 'air' }) === '' && await S.make(3, { id: 'LB', lane: 'sea' }) === '');
+    await S.pack(2, 'LA'); await S.pack(3, 'LB');
+    ok('the first ships', await S.ship({ shipment: 'FBA15A' }, 'LA') === '' && S.movements().length === 1);
+    const said = await S.ship({ shipment: 'FBA15B' }, 'LB');
+    ok('the second, days after, is a repeat: refused to anybody who may not approve it, and it keeps its pieces', /past 7 days/.test(said) && /Not shipped/.test(said) && S.movements().length === 1 && S.open().LB.status === 'packed' && !S.open().LB.claimAt, said);
+    const A = lists({ db: S, approver: true, email: 'head@test' });
+    ok('the repeat approver ships it, and the movement says who approved', await A.ship({ shipment: 'FBA15B' }, 'LB') === '' && S.movements().length === 2 && S.ledger.get('FBA-LB-1').fbaRepeatBy === 'head@test');
+    const old = lists({ rows: [row('O', 'OPENING', 21), sent('OLD', 1, { createdAt: iso(NOW - 8 * 24 * HOUR), fbaShippedAt: iso(NOW - 8 * 24 * HOUR) })] });
+    await old.make(1, { id: 'LA', lane: 'air' }); await old.pack(1, 'LA');
+    ok('a dispatch of 8 days ago is outside the week: the list ships for anybody', await old.ship({ shipment: 'FBA15C' }, 'LA') === '' && old.ledger.get('FBA-LA-1').fbaRepeatBy === undefined);
+  }
+
   console.log('== packing ==');
   {
     const S = lists();
@@ -301,7 +316,7 @@ const release = (left, over) => ({ R1: Object.assign({ sku: 'A', pcs: left, left
     await Y.ship();
     Y.answerLost = false; Y.down = '';
     ok('undo completes it first', await Y.ctx.fblUndoShip('L1') === '' && Y.releaseLeft('R1') === 2 && Y.alerts.length === 1 && !Y.open().L1.owed);
-    const Z = lists({ releases: release(3) });
+    const Z = lists({ releases: release(3), approver: true });   // L0 follows L1 for the same SKU: a repeat, so an approver ships it
     await Z.make(2, { id: 'L0', lane: 'air' }); await Z.pack(2, 'L0');
     await Z.make(5); await Z.pack(4);
     Z.answerLost = true; Z.thenDown = '_fbaListsDone';
