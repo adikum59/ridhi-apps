@@ -11,14 +11,16 @@
 
 import { statSync } from 'node:fs';
 import { loadPage, type PageApp } from '../page-code.ts';
-import { SOURCES, CONSOLE_SOURCES } from '../order-alerts.ts';
+import { SOURCES, CONSOLE_SOURCES, mergeBase } from '../order-alerts.ts';
 import type { RegistersCache } from '../registers-cache.ts';
 
 /** Every register resRows reads: masters + custom SKUs (mdbOf, voCutAllowed, soChannels), sales orders (SOX), the flow
- *  switch (flowOwnsOrder reads FLOW.ppc), vendor orders + vendor names (VO: voExistingMap, resWho). */
-export const reserveSources: string[] = ['pt_masterDB', 'pt_masters', 'pt_customSkus', 'pt_salesOrders', 'pt_ppc',
-  'pt_vendorOrders', 'pt_vendorMap'];
-const PUTS = [...SOURCES, ...CONSOLE_SOURCES].filter(s => reserveSources.includes(s.path));
+ *  switch (flowOwnsOrder reads FLOW.ppc), vendor orders + vendor names (VO: voExistingMap, resWho) — AND the order-lines book.
+ *  flowOwnsOrder (the page decides which orders the flow owns, so Reserve leaves them out) calls flowMtoLines(), which reads
+ *  ordLines(): the order book, base/cut/press/QC/shop records. Without them the server counted every flow-owned order again
+ *  (4 Dec test: page 129 SKUs / server 257; Amazon 738 vs 1,226, Shopify 614 vs 1,070). So it loads what the Order
+ *  Console read loads (order-lines.ts), plus the finished-day base entries (pt_baseDone, merged as the page merges them). */
+export const reserveSources: string[] = [...new Set([...SOURCES.map(s => s.path), 'pt_baseDone', 'pt_vendorOrders', 'pt_vendorMap'])];
 
 export const MAX_LIMIT = 600;
 const GROUPS = new Set(['', 'ready', 'metres', 'unknown']);
@@ -88,8 +90,10 @@ export class ReserveService {
     if (failed.length || !this.d.cache.complete) throw new Error(`registers not read: ${failed.join(', ') || 'first read incomplete'}`);
     const p = this.pageNow();
     if (!p.app.has('resRows')) throw new Error('this page release cannot work out Reserve on the server (resRows is not exported)');
-    const data: Record<string, unknown> = this.d.cache.data;
-    for (const s of PUTS) s.put(p.app, data[s.path] ?? null);
+    const data: Record<string, unknown> = { ...this.d.cache.data };
+    data.pt_baseData = mergeBase(data.pt_baseData, data.pt_baseDone);   // as the Order Console read does (order-lines.ts)
+    for (const s of SOURCES) s.put(p.app, data[s.path] ?? null);
+    for (const s of CONSOLE_SOURCES) if (s.path in data) s.put(p.app, data[s.path] ?? null);
     const raw = p.app.call<any[]>('resRows');
     if (!Array.isArray(raw)) throw new Error('the page code gave no Reserve rows');
     const who = (sku: string): string[] | null => { try { return p.app.has('resWho') ? p.app.call<string[]>('resWho', sku) : null; } catch { return null; } };
