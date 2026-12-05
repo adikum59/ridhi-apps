@@ -13,7 +13,7 @@ from fastapi import APIRouter, Body, Request, Response
 from ..seo.audit import audit
 from ..seo.auth import require_perm
 from ..seo.util import HttpError
-from . import board, fedex, mcf_sync, service
+from . import board, dhl, fedex, mcf_sync, service
 from .supabase import SupabaseError
 
 shipping = APIRouter(prefix="/api/shipping")
@@ -66,7 +66,7 @@ def summary(request: Request, brand: str = "all"):
 
 @shipping.get("/shipments")
 def shipments(request: Request, brand: str = "all", q: str = "", carrier: str = "", cat: str = "", status: str = "",
-              days: str = "", sort: str = "priority", page: str = "0", size: str = "25"):
+              days: str = "", sort: str = "priority", page: str = "0", size: str = "25", channel: str = ""):
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -74,7 +74,7 @@ def shipments(request: Request, brand: str = "all", q: str = "", carrier: str = 
         return {**_unavailable(brand, e), "total": None, "rows": None}
     return board.envelope(ds, **board.list_rows(ds, page=_int(page, 0), size=_int(size, 25, 1, 200), q=q[:100],
                                                  carrier=carrier[:80], cat=cat[:20], status=status[:40],
-                                                 days=_int(days, 0, 0, 3650), sort=sort))
+                                                 days=_int(days, 0, 0, 3650), sort=sort, channel=channel[:20]))
 
 
 @shipping.get("/shipments/{order}")
@@ -99,7 +99,8 @@ def order_note(request: Request, order: str, brand: str = "all", body: dict = Bo
         ds = _dataset(brand)
     except SupabaseError as e:
         raise _fail(e) from None
-    d = board.annotate(ds, order[:60], action, text, user.get("name") or user.get("email") or "team")
+    ref = body.get("ref") if isinstance(body.get("ref"), str) else ""
+    d = board.annotate(ds, order[:60], action, text, user.get("name") or user.get("email") or "team", ref)
     audit(user, f"shipping.order_{action}", "order", order[:60], d.get("brand") or "",
           summary=f"Shipping: {action}{' ' + text.strip().lower()[:12] if action == 'outcome' else ''} on order {order[:60]}",
           details={"has_text": bool(text.strip())})
@@ -126,9 +127,25 @@ def checks(request: Request, brand: str = "all"):
     return board.envelope(ds, **board.checks(ds))
 
 
+@shipping.get("/overview")
+def overview(request: Request, brand: str = "all"):
+    """The Overview tab's three reads in one request: /summary, /checks and /analytics (30 days), each exactly as
+    its own route answers it. The orders are read once for all three, and the page waits for one answer, not three
+    (the hosted server is small, so separate requests queue behind each other)."""
+    require_perm(request, "view")
+    try:
+        ds = _dataset(brand)
+    except SupabaseError as e:
+        down = _unavailable(brand, e)
+        return {"summary": down, "checks": {**down, "exceptions": None, "reshipped": None},
+                "analytics": {**down, "kpis": None}}
+    return {"summary": board.envelope(ds, **board.summary(ds)), "checks": board.envelope(ds, **board.checks(ds)),
+            "analytics": board.envelope(ds, **board.analytics(ds, 30))}
+
+
 @shipping.get("/export/{kind}")
 def export_kind(request: Request, kind: str, brand: str = "all", q: str = "", carrier: str = "", cat: str = "",
-                status: str = "", days: str = "", sort: str = "priority"):
+                status: str = "", days: str = "", sort: str = "priority", channel: str = ""):
     user = require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -136,10 +153,12 @@ def export_kind(request: Request, kind: str, brand: str = "all", q: str = "", ca
         raise _fail(e) from None
     if kind == "shipments":
         rows = board.select_rows(ds, q=q[:100], carrier=carrier[:80], cat=cat[:20], status=status[:40],
-                                 days=_int(days, 0, 0, 3650), sort=sort)
+                                 days=_int(days, 0, 0, 3650), sort=sort, channel=channel[:20])
         body, n, name = board.csv_shipments(rows), len(rows), "shipments.csv"
     elif kind == "escalation":
         (body, n), name = board.csv_escalation(ds), "escalation-list.csv"
+    elif kind == "health":
+        (body, n), name = board.csv_health(ds), "shipping-health.csv"
     else:
         raise HttpError(404, "Unknown export.", "not_found")
     audit(user, "shipping.export", "shipping", kind, "" if brand == "all" else brand, summary=f"{n} rows")
@@ -268,6 +287,24 @@ def fedex_check(request: Request) -> dict[str, Any]:
     ok = res["state"] == "ok"
     audit(user, "shipping.fedex_check" if ok else "shipping.fedex_check_failed", "sync_run",
           summary=(f"Asked FedEx about {res['asked']} parcels, saved {res['saved']} answers" if ok
+                   else (res.get("error") or res["state"])[:200]))
+    return res
+
+
+@shipping.post("/dhl/check")
+def dhl_check(request: Request) -> dict[str, Any]:
+    """Ask DHL now about the open DHL parcels (the same check that runs every 2 hours; it shares DHL's daily limit)."""
+    user = require_perm(request, "view")
+    try:
+        res = dhl.check(user["email"])
+    except SupabaseError as e:
+        audit(user, "shipping.dhl_check_failed", "sync_run", summary=e.message[:200])
+        raise _fail(e) from None
+    if res["state"] == "ok":
+        board.apply_dhl(dhl.load())
+    ok = res["state"] == "ok"
+    audit(user, "shipping.dhl_check" if ok else "shipping.dhl_check_failed", "sync_run",
+          summary=(f"Asked DHL about {res['asked']} parcels, saved {res['saved']} answers" if ok
                    else (res.get("error") or res["state"])[:200]))
     return res
 

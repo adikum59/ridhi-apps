@@ -46,6 +46,7 @@ MIN_PAGE = 25
 RETRY_PAUSES = (5, 15, 45, 0)
 RATE_LIMIT_CODES = {4, 17, 32, 613, *range(80000, 80015)}
 USAGE_LIMIT_PCT = 90
+THUMBNAIL_PX = 600  # width and height asked for an ad's picture
 
 
 class MetaError(Exception):
@@ -266,18 +267,37 @@ class MetaClient:
 
     def ads(self) -> list[dict[str, Any]]:
         """Every ad with its campaign, ad set, status and creative (post, video, thumbnail, and
-        the copy and link that `ad_copy` reads)."""
-        return list(
-            self.rows(
-                f"{self.account.account_id}/ads",
-                {
-                    "fields": "id,name,campaign_id,adset_id,effective_status,created_time,"
-                    "creative{id,object_type,video_id,effective_object_story_id,thumbnail_url,"
-                    "body,title,object_story_spec,asset_feed_spec}",
-                    "limit": 100,
-                },
+        the copy and link that `ad_copy` reads).
+
+        Meta's thumbnails are 64 x 64 unless a size is asked for, too small to see a print in. If
+        Meta rejects the size, the ads are read without it, so the sync never fails for a picture.
+        The size goes on the request (as documented for creatives) and on the nested creative.
+        """
+
+        def read(size: str, params: dict[str, int]) -> list[dict[str, Any]]:
+            return list(
+                self.rows(
+                    f"{self.account.account_id}/ads",
+                    {
+                        "fields": "id,name,campaign_id,adset_id,effective_status,created_time,"
+                        f"creative{size}{{id,object_type,video_id,effective_object_story_id,"
+                        "thumbnail_url,body,title,object_story_spec,asset_feed_spec}",
+                        "limit": 100,
+                        **params,
+                    },
+                )
             )
-        )
+
+        try:
+            return read(
+                f".thumbnail_width({THUMBNAIL_PX}).thumbnail_height({THUMBNAIL_PX})",
+                {"thumbnail_width": THUMBNAIL_PX, "thumbnail_height": THUMBNAIL_PX},
+            )
+        except MetaError as e:
+            if e.state != "bad_request":
+                raise
+            log.warning("Ads: Meta refused the bigger ad pictures; reading the small ones.")
+            return read("", {})
 
     def daily(self, since: date, until: date) -> list[dict[str, Any]]:
         """One row per ad per account day with delivery between `since` and `until`, as ads.daily
@@ -327,6 +347,57 @@ class MetaClient:
             )
         return out
 
+    def snapshot(self, since: date, until: date) -> list[dict[str, Any]]:
+        """Reach, frequency, ThruPlays and Meta's rankings for since..until as a whole (reach and
+        frequency cannot be added up from days), for the account, every ad set and every ad with
+        delivery; plus the learning status of every active ad set (rows of flowmerce.ads_snapshot,
+        spend in the account's currency)."""
+        span = json.dumps({"since": since.isoformat(), "until": until.isoformat()})
+        out: list[dict[str, Any]] = []
+        for level, id_field, extra in (
+            ("account", "account_id", ""),
+            ("adset", "adset_id", ""),
+            ("ad", "ad_id", f",{RANKING_FIELDS}"),
+        ):
+            for r in self.rows(
+                f"{self.account.account_id}/insights",
+                {
+                    "level": level,
+                    "time_range": span,
+                    "fields": f"{id_field},{SNAPSHOT_FIELDS}{extra}",
+                    "limit": 500,
+                },
+            ):
+                out.append(snapshot_row("ad_set" if level == "adset" else level, id_field, r))
+        learning = self.learning()
+        seen = {r["external_id"] for r in out if r["level"] == "ad_set"}
+        for r in out:
+            if r["level"] == "ad_set":
+                r["learning_status"] = learning.get(r["external_id"])
+        for set_id, status in learning.items():  # active, but no delivery in the window
+            if set_id not in seen:
+                out.append(
+                    {
+                        **snapshot_row("ad_set", "adset_id", {"adset_id": set_id}),
+                        "learning_status": status,
+                    }
+                )
+        return out
+
+    def learning(self) -> dict[str, str | None]:
+        """{ad set id: LEARNING | SUCCESS | FAIL (learning limited) | None} for active ad sets."""
+        return {
+            str(s["id"]): (s.get("learning_stage_info") or {}).get("status")
+            for s in self.rows(
+                f"{self.account.account_id}/adsets",
+                {
+                    "fields": "id,learning_stage_info",
+                    "effective_status": json.dumps(["ACTIVE"]),
+                    "limit": 500,
+                },
+            )
+        }
+
     def budget_changes(self, since: datetime) -> dict[str, datetime]:
         """Campaigns whose budget changed since `since`, from the account's activity log: {campaign
         id: when}."""
@@ -360,6 +431,42 @@ def _by_type(items: Any) -> dict[str, float]:
     """Meta's [{action_type, value}, ...] lists as {action_type: value}."""
     return {
         str(a.get("action_type")): _num(a.get("value")) for a in items or [] if isinstance(a, dict)
+    }
+
+
+# The 7-day snapshot (Diagnosis phase 3): fields for every level, and Meta's rankings (ads only).
+SNAPSHOT_FIELDS = (
+    "impressions,reach,frequency,spend,inline_link_clicks,actions,video_thruplay_watched_actions"
+)
+RANKING_FIELDS = "quality_ranking,engagement_rate_ranking,conversion_rate_ranking"
+
+
+def _ranking(v: Any) -> str | None:
+    """A ranking Meta actually gave (it says UNKNOWN below ~500 impressions)."""
+    s = str(v or "").strip().upper()
+    return s if s and s != "UNKNOWN" else None
+
+
+def snapshot_row(level: str, id_field: str, r: dict[str, Any]) -> dict[str, Any]:
+    """One insights row of a 7-day snapshot as an ads_snapshot row (no ids of the database)."""
+    acts = _by_type(r.get("actions"))
+    imp = int(_num(r.get("impressions")))
+    reach = int(_num(r.get("reach")))
+    freq = _num(r.get("frequency")) or (imp / reach if reach else 0.0)
+    return {
+        "level": level,
+        "external_id": str(r.get(id_field) or ""),
+        "impressions": imp,
+        "reach": reach,
+        "frequency": round(freq, 4) if freq else None,
+        "spend": round(_num(r.get("spend")), 4),
+        "link_clicks": int(_num(r.get("inline_link_clicks"))),
+        "video_3s": int(acts.get("video_view", 0.0)),
+        "thruplays": int(_by_type(r.get("video_thruplay_watched_actions")).get("video_view", 0.0)),
+        "quality_ranking": _ranking(r.get("quality_ranking")),
+        "engagement_ranking": _ranking(r.get("engagement_rate_ranking")),
+        "conversion_ranking": _ranking(r.get("conversion_rate_ranking")),
+        "learning_status": None,
     }
 
 
