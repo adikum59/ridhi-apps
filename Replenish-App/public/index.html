@@ -76409,7 +76409,7 @@ function shootOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('shootHold'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Photoshoot pieces: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP;
+  return typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live';
 }
 
 /** "60X90", "90 inch Round" and "20x12" all written the way the table above has them: smaller side first. */
