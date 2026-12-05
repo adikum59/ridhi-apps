@@ -55,7 +55,7 @@ function store(o) {
   const lines = o.lines || [ordLine('B2B-1', 4)];
   const write = async p => { if (o.writeFails) throw new Error('offline'); writes.push(p); patches.push(p); Object.entries(p).forEach(([k, v]) => { if (k.startsWith('pt_fgiSettings/')) set(k, copy(v)); }); };
   const ctx = {
-    console: { warn: (...a) => warns.push(a.join(' ')) }, $: box, nf: String, esc: String, window: o.testSite ? { __TEST_ERP: {} } : {},
+    console: { warn: (...a) => warns.push(a.join(' ')) }, $: box, nf: String, esc: String, window: (o.testSite || o.mode) ? { __TEST_ERP: { mode: o.mode } } : {},
     localStorage: { getItem: k => { if (o.lsBlocked) throw new Error('blocked'); return saved[k] === undefined ? null : saved[k]; }, setItem: (k, v) => { saved[k] = v; } },
     ME: { email: 'store@test', admin: o.admin !== false },
     FGI: { rows: ledger.slice(), set: { _shopHold: copy(db._shopHold), _fbaNeed: copy(db._fbaNeed) || undefined }, err: '' },

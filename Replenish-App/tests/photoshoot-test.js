@@ -32,6 +32,8 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     ok('turned off for one computer', (() => { const S = shootStore({}); S.saved.shootHold = '0'; return S.run('shootOn()'); })() === false);
     ok('turned on for one computer', (() => { const S = shootStore({ testSite: false }); S.saved.shootHold = '1'; return S.run('shootOn()'); })() === true);
     ok('needs the store shares on', on({ ls: '0' }) === false);
+    ok('off on the real live site, even though __TEST_ERP is set there too (22 Nov)', on({ testSite: false, mode: 'live' }) === false);
+    ok('on on a non-live site such as UAT, same as the test website', on({ testSite: false, mode: 'uat' }) === true);
     ok('a browser that blocks saved settings uses the default, and says so', (() => { const S = shootStore({ lsBlocked: true }); return S.run('shootOn()') === true && S.warns.some(w => /Photoshoot pieces/.test(w)); })());
     ok('off: no pieces are kept', shootStore({ ls: '0', list: list({ A: 2 }), allot: { A: 2 } }).run('shootPcs("A")') === 0);
     const same10 = { ls: '0', web: 0, lines: [], need: { SP: [0, 0, 0], CPC: [0, 0, 0] }, rows: [row('O', 'OPENING', 10)] };
