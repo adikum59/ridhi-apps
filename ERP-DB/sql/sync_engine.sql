@@ -3139,6 +3139,7 @@ $$;
 -- one document → its rows (x null = the document was deleted: its rows go on the gone list)
 create or replace function core.syf_doc(coll text, id text, x jsonb) returns void language plpgsql security definer set search_path = core, public as $$
 declare base text := 'fs/' || coll || '/' || id; keep text[] := '{}'; c record; lk text; tb text; meta jsonb;
+        cur_fb jsonb; cur_link bigint; has_row boolean; is_gone boolean; link bigint; links jsonb;
 begin
   perform set_config('core.loading', 'on', true);
   if coll in ('repl_india', 'replshoprows') then
@@ -3163,11 +3164,25 @@ begin
       'Firestore ' || coll || '/' || id || ' without its ' || case coll when 'replshop' then 'ful map (the map is planning.amazon_fulfillable)' else 'm map (the map is planning.stock_snapshot)' end, base); end if;
   elsif coll = 'audit' and id in ('shoporders', 'skumeta') then
     tb := case id when 'shoporders' then 'sales.shopify_order_notes' else 'sales.sku_amazon_meta' end;
+    if id = 'shoporders' then      -- 5 Dec: normalised order number -> lowest Shopify order id, built once per save (fix_shoporders_slow_save.sql)
+      select coalesce(jsonb_object_agg(k, oid), '{}'::jsonb) into links
+        from (select core.fb_u(so.shop_order_id) k, min(so.id) oid from sales.shopify_orders so group by 1) z;
+    end if;
     for c in select * from core.syf_ents(x -> 'm') loop
       lk := base || '/m/' || c.k; keep := keep || lk;
       if id = 'shoporders' then
+        -- 5 Dec: skip an order whose note is already exactly this (the slow part was rebuilding all ~1,500 every save)
+        select true, n.firebase, n.shopify_order_id into has_row, cur_fb, cur_link
+          from sales.shopify_order_notes n where n.legacy_key = lk;
+        is_gone := exists (select 1 from core.sync_gone g where g.tbl = tb and g.legacy_key = lk);
+        link := (links ->> core.fb_u(c.k))::bigint;
+        if coalesce(has_row, false) and not is_gone and cur_fb is not distinct from c.e and cur_link is not distinct from link then
+          has_row := null; cur_fb := null; cur_link := null;
+          continue;
+        end if;
+        has_row := null; cur_fb := null; cur_link := null;
         perform core.syf_put(tb, core.syf_shop_notes(case when jsonb_typeof(c.e) = 'object' then c.e else jsonb_build_object('value', c.e) end, lk, jsonb_build_object('shop_order_id', c.k), c.e)
-          || jsonb_build_object('shopify_order_id', (select so.id from sales.shopify_orders so where core.fb_u(so.shop_order_id) = core.fb_u(c.k) order by so.id limit 1)));
+          || jsonb_build_object('shopify_order_id', link));
       else
         perform core.syf_put(tb, core.syf_sku_meta(case when jsonb_typeof(c.e) = 'object' then c.e else jsonb_build_object('value', c.e) end, lk, jsonb_build_object('sku', c.k), c.e) || core.syp_sku(c.k));
       end if;
@@ -3391,6 +3406,7 @@ create or replace function core.sy_list(p text) returns table (reg text, tbl tex
     ('pt_pressFreezes', 'core.sync_raw', 2, 1, array[]::text[], 'misc'),
     ('pt_productionOrders', 'core.sync_raw', 2, 1, array[]::text[], 'misc'),
     ('pt_shpBoardShip', 'core.sync_raw', 2, 1, array[]::text[], 'misc'),
+    ('pt_storeAccept', 'core.sync_raw', 2, 1, array[]::text[], 'stock'),  -- 5 Dec: Store Desk accepts (was missing, accepts waited hours)
     ('pt_storeChecks', 'core.sync_raw', 2, 1, array[]::text[], 'misc'),
     ('pt_vendorPin', 'core.sync_raw', 2, 1, array[]::text[], 'misc'),
     ('pt_waTemplates', 'core.sync_raw', 2, 1, array[]::text[], 'misc'),
