@@ -87,6 +87,26 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
     ok('on the day they were allotted does', used([shoot(1, { createdAt: iso(NOW - 30 * DAY) })], NOW - 30 * DAY) === 1);
   }
 
+  console.log('== on an open FBA list (5 Dec, CPCN003) ==');
+  {
+    /* 60 pieces in stock, all of them on one open FBA list; the SKU is on the Photoshoot list at 2 */
+    const withList = qty => {
+      const S = shootStore({ list: list({ A: 2 }), rows: [row('O', 'OPENING', 60)] });
+      if (qty) {
+        S.run(appFile('inventory/fba-lists.js')); S.saved.fbaList = '1';
+        const L = { L: { store: 'CPC', lane: 'air', status: 'open', lines: { A: { sku: 'A', qty, packed: 0 } } } };
+        S.db._fbaLists = JSON.parse(JSON.stringify(L)); S.ctx.FGI.set._fbaLists = JSON.parse(JSON.stringify(L));
+      }
+      return S.shares();
+    };
+    const none = withList(0), all = withList(60), part = withList(30);
+    ok('no list: the shoot gets its 2', none.photo === 2, JSON.stringify(none));
+    ok('every piece on an open list: the shoot still gets its 2 (it used to get 0)', all.photo === 2, JSON.stringify(all));
+    ok('…and the list keeps the rest, 58', all.listed === 58, JSON.stringify(all));
+    ok('half on a list: the shoot gets 2, the list 30', part.photo === 2 && part.listed === 30, JSON.stringify(part));
+    ok('the shares still add up to the stock', [none, all, part].every(x => x.photo + x.custom + x.air + x.sea + x.awd + x.excess + (x.listed || 0) === 60));
+  }
+
   console.log('== on the stock list ==');
   {
     const L = list({ A: 2 }), got = (o, current) => shootStore(Object.assign({ list: L }, o));

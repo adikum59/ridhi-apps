@@ -75215,14 +75215,14 @@ function fgaReplLanes(sku, book, stores) {
 }
 
 /** A SKU's stock shared out: { photo, custom, air, sea, awd, excess }, and with FBA lists on { listed }, the pieces they
- *  keep, taken first (the stock list shows them in their lanes, fgaShowLists). The shares add up to the stock (never below 0).
+ *  keep, taken after the Photoshoot pieces and before the rest (the stock list shows them in their lanes, fgaShowLists). The shares add up to the stock (never below 0).
  *  stores narrows the FBA lanes for viewing; a save is always judged on both. */
 function fgaShares(sku, current, hold, book, stores = SHP_HOLD_STORES) {
   let left = Math.max(0, current);
   const take = wanted => { const n = Math.min(left, Math.max(0, wanted)); left -= n; return n; };
+  const photo = take(typeof shootPcs === 'function' ? shootPcs(sku) : 0);   // kept for the photo shoot (fg-photoshoot.js); 0 with its switch off. First of all (Ravi, 5 Dec): a SKU whose whole stock sat on an open FBA list had no shoot pieces (CPCN003)
   const kept = shpListsOn() ? { listed: take((book.allotted[shpHoldKey(sku)] || {}).total || 0) } : {};
   const lanes = fgaJoinLanes(fgaNewDevLanes(sku, book), fgaReplLanes(sku, book, stores));
-  const photo = take(typeof shootPcs === 'function' ? shootPcs(sku) : 0);   // kept for the photo shoot (fg-photoshoot.js); 0 with its switch off
   const custom = take((book.ordered[shpHoldKey(sku)] || 0) + fgaHeldNow(sku, hold, book));
   const air = take(lanes.air), sea = take(lanes.sea), awd = take(lanes.awd);
   return Object.assign({ photo, custom, air, sea, awd, excess: left }, kept);
