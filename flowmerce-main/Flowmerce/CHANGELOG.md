@@ -2,6 +2,233 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-05 (SEO & Blog: AI pictures stop inventing a plain green tablecloth)
+
+### Fixed
+- AI pictures kept showing a plain green tablecloth the store does not sell. Picture plans written before the 2 Dec
+  own-products rule asked for "a plain green cloth, no printed patterns", and no tablecloth photo was sent with them.
+  That wording is now taken out before a picture is made, and every textile a picture names (tablecloth, runner,
+  napkins, placemats, stockings, cushions, quilts) gets the closest real catalogue product as a reference photo (a
+  third napkin makes room for a missing tablecloth). A textile with no product is left out ("bare wooden table").
+- Picture studio "Change": the original description is no longer sent again, so "remove the tablecloth" or "use our
+  tablecloth" is followed; asking for a textile attaches the matching product photo.
+- Every picture looked like the same room: AI pictures now take only Light, Colour palette, Mood and Avoid from the
+  brand's visual style; walls, table, props and camera come from each scene.
+- A copy-paste banner prompt without product photos now asks for no fabric at all instead of "plain, solid fabric".
+
+## 2026-12-05 (SEO & Blog: Flowmerce learns from the team's choices)
+
+### Added
+- **Learning** (SEO & Blog, Advanced): once a week per brand Flowmerce reads what the team did since the last look:
+  topics chosen, rejected and passed over, how AI drafts were changed before approval, change and revision requests,
+  pictures remade, discarded or kept, and which articles get search clicks. One Claude call (about $0.40 a brand, from
+  the shared weekly budget; nothing is spent when there are fewer than 3 new choices) proposes short lessons with their
+  evidence, e.g. "Prefer topics about sizes and fit".
+- A lesson is used only after a person approves it (the wording can be edited first). Approved lessons go into the
+  topic and writing prompts and the picture prompts of that brand; the fact and own-products rules always win over a
+  lesson. Lessons can be rejected, retired, restored, or written by hand; a new lesson can replace an older one.
+- "Look now" runs the look at once instead of waiting for the week.
+
+## 2026-12-05 (SEO & Blog: discard a made picture)
+
+### Added
+- Pictures window: "Discard" for a lifestyle picture that was made (or failed, or is waiting) but is not in the text.
+  It leaves the article's list, so neither "Add made pictures" nor a Claude revision puts it in later; the file stays in
+  Shopify Files and Dropbox; audited. Not for a picture in the text (use Remove) or one being made.
+  `POST /api/articles/{id}/scenes/{sceneId}/discard`.
+
+## 2026-12-04 (Creative: an ad's details on Video hooks)
+
+### Changed
+- Video hooks: the name of an ad opens its details below it instead of going straight to Facebook: its campaign (status,
+  goal, budget, result of all its ads in the chosen dates), ad set, the ad's own result, headline and text, with the
+  buttons "Open the ad" and "Open the page it links to".
+
+### Added
+- `GET /api/creative/ad-details`, asked only when an ad is opened (the page itself still sends one request). Read from
+  what the Ads module already keeps: no Meta call, no Claude call, no database change.
+
+### Tests
+- `tests/unit/creative/test_about_ad.py` (new).
+
+## 2026-12-04 (Creative: what each Video hooks column means)
+
+### Added
+- Video hooks: a small "i" at each column of the list, and at "Usual for this store", says in plain words what the figure
+  means, with the store's own usual share as the example. No extra request.
+
+## 2026-12-04 (Creative: open the ad from Video hooks)
+
+### Added
+- Video hooks: the name of every video, and the ad to learn from, opens the ad itself (its Facebook post) in a new tab;
+  "Copy for editors" carries the same links. They are made from the post number the Ads sync already keeps (`post_id`):
+  no extra request, no Meta call, no database change.
+
+## 2026-12-04 (Creative: video hooks)
+
+### Added
+- Creative Strategist, "Video hooks": for each video ad, how many of the people at the start of each part (0-25, 25-50,
+  50-75, 75-95%) were still watching at its end, and whether that is strong or weak for the store. "Make these next"
+  names at most five videos for the editors: a running video that sells and has a weak part (which part to make new,
+  which ad to learn from, what to keep), or a winner to make more of. They can be copied or saved to Concepts. Ads that
+  sell on Amazon or Etsy are never suggested. What the scenes show is left to the editors.
+- Worked out from the Meta figures already kept: no Claude call, no Meta call, no database change. The weekly agent and
+  the AI pack read the suggestions as facts in the calls they already make.
+- `GET /api/creative/video-hooks`; the page sends one request.
+- "This week" shows what each part of Flowmerce used of the week's Claude budget.
+
+### Changed
+- The weekly agent may spend $1.50 a week for both brands (was $2.50), tagging $0.10 of it per brand (was $0.15), and
+  its plan is shorter. Blogs still come first in the shared budget.
+
+### Tests
+- `tests/unit/creative/test_watch.py` (new).
+
+## 2026-12-04 (Creative: result tracking)
+
+### Added
+- Creative Strategist, Concepts: every saved idea shows how far it is: Idea, Brief, Ad live, Result. "Link ad" says which
+  Meta ads were made from it (the likeliest first, search by CR number; one ad belongs to one idea). The result is the
+  linked ads' own spend, sales and ROAS since they were made, judged together by the store's winner / loser rule; below
+  its minimum spend the idea stays "Ad live". A weak result of an ad that sells on Amazon or Etsy asks to check the
+  sales there. Ideas can be filtered by step, dropped and brought back; nothing is deleted and Meta is only read.
+- The weekly agent reads where each saved idea stands and how those that became ads did (at most 10 facts in its one
+  call; no extra Claude call).
+- `GET /api/creative/concepts/{id}/ads`, `PATCH /api/creative/concepts/{id}/tracking`; `GET /api/creative/concepts` also
+  answers with `stage`, `ads` and `result`. Links are kept in `app_settings` (`creative_tracking:<brand>`); no database
+  change. The page still sends one request; the ads to choose from are read only when "Link ad" opens.
+
+### Tests
+- `tests/unit/creative/test_tracking.py` (new).
+
+## 2026-12-03 (Creative: weekly agent, after its first plan)
+
+### Fixed
+- The weekly agent no longer judges a print, colour, hook, style, format or category from fewer than 3 ads.
+- An ad that sells on Amazon or Etsy (by its link, or by its words when the link is not known) is never suggested to be
+  stopped: Meta misses sales made there. Its fact says so, and the agent asks to check the sales there first.
+
+## 2026-12-03 (Creative: weekly agent)
+
+### Added
+- Creative Strategist, "This week": every Monday from 8:00 (India) the agent reads the products from Shopify, tags new
+  ads and products, and writes a plan of at most five pieces of work per brand: a new ad, a new version of an ad, an ad
+  to stop, or a small job. Each is approved or skipped (with a reason it reads next week). Approving an ad idea saves it
+  in Concepts and Claude writes its designer brief; other work stays until marked done. It never changes an ad, a budget
+  or the shop. Off until switched on (both brands); "Run now" writes one brand's plan at once.
+- Every figure shown is Flowmerce's own: Claude gets numbered facts and answers with their numbers; work that rests on
+  no known fact, or asks to stop an ad that is not losing, is dropped. No plan is written (and nothing is spent) when
+  the Meta figures are more than 3 days old or no ad has enough data.
+- Blogs come first in the shared Claude budget: the agent may spend $2.50 a week for both brands, tagging $0.15 of it
+  per brand, and only while $2 for every blog still to write this week plus $2 stays free (`creative/agent_budget.py`).
+  Buttons people press keep the shared limit only.
+- The plan waiting for a decision, or approved and not finished, is in the Tasks list.
+- `GET/PATCH /api/creative/agent`, `POST /api/creative/agent/run`, `/decide`, `/brief`. Kept in `app_settings`; no
+  database change. `/api/creative/to-tag` also answers with the plan's counts, so the frame makes no extra request.
+
+### Changed
+- `tagging.tag_ads`, `tagging.tag_products` and `generate.designer_brief` take the `kind` a call is recorded as.
+
+### Tests
+- `tests/unit/creative/test_agent.py` (new).
+
+## 2026-12-03 (Creative: tagging reminder)
+
+### Added
+- A daily reminder of the tagging left to do: a card in the corner of whichever page is open, once a day in each
+  browser, for both brands. It lists new ads without tags (last 7 days), products without tags, and "Sync products from
+  Shopify" when that was last done more than 7 days ago. "Later" hides it until tomorrow; nothing to do, no card.
+- The same work is in the Tasks list until it is done; opening an entry also picks its brand.
+- `GET /api/creative/to-tag` (`service.to_tag`): counts only, both brands, kept 5 minutes; `?fresh=1` after tagging.
+
+### Changed
+- The menu's number next to Ad tags comes from it and also shows with "All" picked. The frame still makes one request
+  for this (it replaces the one to `/api/creative/new-ads`). No background job, no Claude cost, no database change.
+
+### Tests
+- `tests/unit/creative/test_to_tag.py` (new).
+
+## 2026-12-03 (Creative: new ads)
+
+### Added
+- Ad tags: a "New ads" box lists the ads made in Meta in the last 7 days by name, under the day they were made (today,
+  yesterday, then older days), also before they have delivered. A click opens an ad's tags; "Tag N new with Claude"
+  tags the new ones. It says when Meta was last read, and warns when that failed or is more than 6 hours old.
+- Ad tags: All / New / Not tagged / To review buttons with their counts (replacing the "To review" tick box), and a
+  "New" mark with the date in the table. Old links with `review=1` still work.
+- The menu shows the number of new ads without tags next to Ad tags (one brand picked in the top bar).
+- `GET /api/creative/new-ads` (`service.new_ads`): reads only the last 7 days of ads, kept until the next Ads sync, and
+  only their tags. The Ad tags page still opens with one request of its own; the frame makes one more, small request on
+  its own, so nothing waits for it. No background job, no Claude cost, no database change.
+
+### Tests
+- `tests/unit/creative/test_new_ads.py` (new).
+
+## 2026-12-02 (SEO & Blog: undo)
+
+### Added
+- Article editor: Undo and Redo buttons (Ctrl+Z / Ctrl+Y outside the text boxes) step through every change since the
+  article was opened, picture changes included, and still work after a save. "Undo changes" opens a window with those
+  steps and every saved version; any of them can be put back whole or one part at a time (a field, or one section of
+  the text under its heading). Putting back only changes the editor: Save keeps it. Replaces the History tab.
+- "Back to topics" (Blog pipeline drafts and the article editor): a draft started from a topic by mistake ("Write
+  myself" or "Draft with Claude") is removed and its topic is approved again. Only before it is approved, scheduled or
+  sent to Shopify; recorded in the audit log. `POST /api/articles/{id}/back-to-topic`.
+
+## 2026-12-02 (Creative: re-tag ads Claude tagged blind)
+
+### Added
+- Ad tags: "Re-tag 20" makes Claude's unconfirmed tags again for the ads shown, highest spend first, when they date
+  from before it was given the ad's picture and text (`tagging.SEES_ADS_SINCE`). Tags a person set or confirmed are
+  never touched; ads with neither picture nor text are skipped; the shared Claude limit applies.
+  `POST /api/creative/tags/run` takes `{"retag": true, "adIds": [...]}`; its answer then has `oldLeft`.
+  No new request when the page opens, no database change.
+
+## 2026-12-02 (Creative: ad pictures and text on the new database)
+
+On the new database the Ad tags page showed no pictures and most tags were "Other": the page never read the
+picture, and Claude was given neither the ad's text nor a picture big enough to see a print in.
+
+### Fixed
+- Insights and Ad tags read each ad's picture, primary text, headline and link from `ads_creative`
+  (`creative/service.py` `new_db_ads`, also used by `tagging.py`). The text is there once `main_catch_up.sql` has run
+  and the Ads sync has run after it.
+- Tagging downloads Meta's ad picture and sends the picture itself, not its link. Only `*.fbcdn.net` is fetched; a
+  picture that cannot be used is left out and the ad is tagged from its text.
+
+### Changed
+- The Meta sync asks for 600 x 600 ad pictures (Meta's default is 64 x 64) and reads the small ones if Meta refuses.
+  Not yet tried against the live Meta API.
+
+### Tests
+- `tests/unit/creative/test_tag_pictures.py` (new); `test_new_database.py`, `test_new_database_tags.py` and
+  `ads/test_meta.py` extended.
+
+## 2026-12-02 (AI pictures: only our products; Claude budget by week)
+
+### Changed
+- AI pictures follow an owner hard rule (`PROJECT_RULES.md` section 4): only real Ridhi and CPC catalogue products,
+  sent as their store photos and copied exactly; no other fabric, plain or patterned; no tassels, fringe or trims the
+  photo does not show; no matching product means no picture and nothing spent. A fixed realism instruction goes with
+  every picture. Claude's lifestyle scenes now list 1-3 exact product titles (`article_scenes.products_json`, added as
+  a column if missing), and featured banners always name 1-2 products.
+- Picture studio: a "Products in the picture" chooser (Flowmerce's suggestion first; remove or search to add, up to 3);
+  `GET /api/articles/:id/studio?slot=` returns the suggestion, `POST .../studio/make` takes `products`.
+- Claude budget: $100 a month split by week, no daily limit (was $90 a month split by day). The old fields
+  (`todayUsd`, `dailyLimitUsd`, `remainingTodayUsd`, `resetsAt`, error code `daily_limit`) now carry the week, so
+  existing screens keep working; new fields `period`, `weekStart`, `weekUsd`, `weekLimitUsd`. Screens say "this week".
+
+### Fixed
+- Pictures and "Make failed again" did nothing on a computer with `SCHEDULER=false`: a person's request now starts the
+  picture worker (`image_prompts.person_asked`).
+- Pictures window: curly quotes and dashes showed as garbled characters.
+
+## 2026-12-02 (Project rules: light pages)
+
+### Changed
+- `PROJECT_RULES.md` section 4: owner rule "Light pages" (few requests, read data once, least code, no new load on
+  the hosted server without a check, proof in the completion report). Documentation only.
+
 ## 2026-12-01 (New database: Flowmerce copies Meta and Google Ads again)
 
 Flowmerce now owns schema `flowmerce` and takes data streams over one at a time. Ads is the first.

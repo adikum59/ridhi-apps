@@ -7,14 +7,14 @@ import { Icon } from './Icon';
 import { Logo } from './Logo';
 import { Button, Menu, BrandTag } from './ui';
 import { Dialog, Drawer } from './overlays';
-import { api, useApi, qs } from '../lib/api';
+import { api, qs, useApi, useBatch } from '../lib/api';
 import { withBase } from '../lib/base';
 import { useApp, presetRange } from '../lib/app';
 import { fmtDate, timeAgo } from '../lib/format';
 import { DemoBanner } from './DemoBanner';
 import { AmbientBackground } from './AmbientBackground';
 import { LoadGate, PagePlaceholder } from './LoadGate';
-import { BudgetWarning } from './claude';
+import { Notice, NoticeProvider, useNotices } from './notices';
 import { IS_DEMO } from '../demo';
 import { NAV, SETTINGS, hrefOf, itemActive, moduleOf, parentOf, pathMatches, showsSearch, usesRange } from '../lib/routes.mjs';
 export function Shell({ children }) {
@@ -30,22 +30,45 @@ export function Shell({ children }) {
         document.addEventListener('keydown', onKey);
         return () => document.removeEventListener('keydown', onKey);
     }, [navOpen]);
-    // The Publishing count and the task list are small requests that every page shares.
-    const counts = useApi(`/publishing${qs({ brand: brand === 'all' ? undefined : brand })}`);
-    const tasks = useApi('/tasks');
-    const lastPath = useRef(loc.pathname);
+    // What every page's frame needs, in one request (GET /api/batch): the Publishing count, the task list and, on
+    // SEO & Blog pages, Claude's budget for the warning banner (it used to be asked for twice on each Blog page).
+    const pubQs = qs({ brand: brand === 'all' ? undefined : brand });
+    const inBlog = moduleOf(loc.pathname) === 'seo' && !IS_DEMO;
+    const frame = useBatch({ tasks: '/tasks', publishing: `/publishing${pubQs}`, budget: inBlog ? '/ai/budget' : null });
+    const { publishing: counts, tasks } = frame;
+    // What is left to tag in Creative Strategist, for the menu's number, the Tasks list and the daily reminder. Its own
+    // request, so the rest of the frame never waits for the ads database; asked again on moving to another module and
+    // after tags change (the Creative pages say so).
+    const toTag = useApi(IS_DEMO ? null : '/creative/to-tag');
+    const { reload: reloadToTag, setData: setToTag } = toTag;
+    const module = moduleOf(loc.pathname);
+    const lastModule = useRef(module);
     useEffect(() => {
-        // Refresh the counts after moving to another page, so the badge and the task list stay current.
+        if (lastModule.current !== module)
+            reloadToTag();
+        lastModule.current = module;
+        const recount = () => { api.get('/creative/to-tag?fresh=1').then(setToTag).catch(() => { /* the next module move asks again */ }); };
+        window.addEventListener('flowmerce:tags', recount);
+        return () => window.removeEventListener('flowmerce:tags', recount);
+    }, [module, reloadToTag, setToTag]);
+    const allTasks = [...(tasks.data ?? []), ...planTasks(toTag.data), ...tagTasks(toTag.data)];
+    const lastPath = useRef(loc.pathname);
+    const lastBlog = useRef(inBlog);
+    useEffect(() => {
+        // Refresh after moving to another page, so the badge, the task list and the budget stay current. Moving into
+        // or out of SEO & Blog changes the request itself, which reads afresh already.
         if (lastPath.current === loc.pathname)
             return;
         lastPath.current = loc.pathname;
-        counts.reload();
-        tasks.reload();
+        if (lastBlog.current === inBlog)
+            tasks.reload();
+        lastBlog.current = inBlog;
     }, [loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
     const inSettings = moduleOf(loc.pathname) === 'settings';
     const pendingPublish = counts.data?.requests.filter((r) => r.status === 'pending' || r.status === 'failed').length ?? 0;
+    const badges = { publishing: pendingPublish, newAds: (toTag.data ?? []).reduce((n, b) => n + (brand === 'all' || brand === b.brand ? b.ads : 0), 0) };
     const failedPublish = counts.data?.requests.some((r) => r.status === 'failed') ?? false;
-    return (<>
+    return (<NoticeProvider>
       <a className="skip-link" href="#main">Skip to content</a>
       {IS_DEMO ? <DemoBanner /> : null}
       <AmbientBackground />
@@ -60,7 +83,7 @@ export function Shell({ children }) {
             <Suspense fallback={null}>
               {NAV.filter((e) => e.kind !== 'module').map((e) => <HomeNav key={e.id} entry={e}/>)}
               <div className="nav-label nav-modules">Modules</div>
-              {NAV.filter((e) => e.kind === 'module').map((e) => <ModuleNav key={e.id} entry={e} can={can} count={pendingPublish} alert={failedPublish}/>)}
+              {NAV.filter((e) => e.kind === 'module').map((e) => <ModuleNav key={e.id} entry={e} can={can} counts={badges} alert={failedPublish}/>)}
             </Suspense>
           </nav>)}
           <div className="sidebar-foot">
@@ -75,29 +98,55 @@ export function Shell({ children }) {
             {showsSearch(loc.pathname) ? <GlobalSearch /> : null}
             <div className="row" style={{ marginLeft: 'auto' }}>
               {usesRange(loc.pathname) ? <RangePicker /> : null}
-              {(<Button variant="ghost" icon="tasks" onClick={() => setTasksOpen(true)} aria-label={`My tasks (${tasks.data?.length ?? 0})`}>
+              <UpdatesButton path={loc.pathname}/>
+              {(<Button variant="ghost" icon="tasks" onClick={() => setTasksOpen(true)} aria-label={`My tasks (${allTasks.length})`}>
                   <span className="hide-sm">Tasks</span>
-                  {tasks.data?.length ? <span className="pill accent" style={{ height: 18, padding: '0 6px' }}>{tasks.data.length}</span> : null}
+                  {allTasks.length ? <span className="pill accent" style={{ height: 18, padding: '0 6px' }}>{allTasks.length}</span> : null}
                 </Button>)}
             </div>
           </header>
           <main className="content" id="main" tabIndex={-1}>
             {loc.pathname !== '/' ? <div className="page-back"><BackButton /></div> : null}
-            {moduleOf(loc.pathname) === 'seo' && !IS_DEMO ? <ClaudeBudgetBanner pathname={loc.pathname}/> : null}
+            {inBlog ? <ClaudeBudgetBanner b={frame.budget}/> : null}
             {/* Each page (and each ?tab=) appears all at once, when its data has answered: components/LoadGate.jsx */}
             <Suspense fallback={<PagePlaceholder/>}><LoadGate>{children}</LoadGate></Suspense>
           </main>
         </div>
       </div>
-      {tasksOpen ? <TasksDrawer tasks={tasks.data ?? []} loading={tasks.loading} onClose={() => setTasksOpen(false)}/> : null}
+      <TagReminder rows={toTag.data}/>
+      {tasksOpen ? <TasksDrawer tasks={allTasks} loading={tasks.loading} onClose={() => setTasksOpen(false)}/> : null}
+    </NoticeProvider>);
+}
+/**
+ * Updates: the open page's status and issue notices (components/notices.jsx), most serious first, instead of boxes at
+ * the top of the page. Shown only when there is something to say; the count turns red or amber with the worst one.
+ */
+function UpdatesButton({ path }) {
+    const notices = useNotices();
+    const [open, setOpen] = useState(false);
+    useEffect(() => { setOpen(false); }, [path]);
+    if (!notices.length) return null;
+    const worst = notices[0].tone;
+    return (<>
+      <Button variant="ghost" icon="alert" onClick={() => setOpen(true)} aria-label={`Updates (${notices.length})`}>
+        <span className="hide-sm">Updates</span>
+        <span className={`pill ${worst === 'crit' ? 'crit' : worst === 'warn' ? 'warn' : 'info'}`} style={{ height: 18, padding: '0 6px' }}>{notices.length}</span>
+      </Button>
+      {open ? (<Drawer title={`Updates · ${notices.length}`} onClose={() => setOpen(false)}>
+        <div className="updates-list">
+          {notices.map((n) => (<div key={n.id} className={`updates-item tone-${n.tone}`}>
+            <Icon name={n.icon}/>
+            <div className="small">{n.title ? <b>{n.title} </b> : null}{n.body}</div>
+          </div>))}
+        </div>
+      </Drawer>) : null}
     </>);
 }
-/** On SEO & Blog pages: a warning when today's Claude limit or the month's budget is nearly used. Re-read on each page. */
-function ClaudeBudgetBanner({ pathname }) {
-    const b = useApi('/ai/budget');
-    const { reload } = b;
-    useEffect(() => { reload(); }, [pathname, reload]);
-    return b.data?.warning ? <div className="mb-12"><BudgetWarning budget={b.data}/></div> : null;
+/** On SEO & Blog pages: a warning when Claude's limit or the month's budget is nearly used. `b` comes with the frame's
+ * request, which is read again on each page. */
+function ClaudeBudgetBanner({ b }) {
+    const w = b.data?.warning;
+    return w ? <Notice tone={w.level === 'crit' ? 'crit' : 'warn'} title="Claude budget.">{w.message}</Notice> : null;
 }
 /** Goes back one page; when this tab has no earlier page (opened directly), goes to the parent section or Home. */
 function BackButton() {
@@ -135,7 +184,7 @@ function HomeNav({ entry }) {
  * modules. A module that is one page with tabs (Shipping, CRO, Ads) opens that page from its own entry too. Each module
  * has its own colour (globals.css, .nav-module[data-mod]); the open module is a tinted panel holding its pages.
  */
-function ModuleNav({ entry, can, count, alert }) {
+function ModuleNav({ entry, can, counts, alert: failed }) {
     const pathname = usePathname() ?? '/';
     const tab = useQuery()?.get('tab') ?? '';
     const here = moduleOf(pathname) === entry.id;
@@ -147,13 +196,15 @@ function ModuleNav({ entry, can, count, alert }) {
     const advancedHere = advanced.some((i) => itemActive(i, pathname, tab));
     const [advOpen, setAdvOpen] = useState(advancedHere);
     useEffect(() => { if (advancedHere) setAdvOpen(true); }, [advancedHere]);
-    const badgeCount = (i) => (i.badge === 'publishing' ? count : 0);
+    const badgeCount = (i) => counts[i.badge] ?? 0;
+    const count = [...items, ...advanced].reduce((n, i) => n + badgeCount(i), 0);
+    const alert = failed && entry.id === 'seo'; // only publishing can fail
     const advancedCount = advanced.reduce((n, i) => n + badgeCount(i), 0);
     const listId = `nav-${entry.id}`;
     const item = (i) => (<li key={hrefOf(i)}><NavItem to={hrefOf(i)} icon={i.icon} count={badgeCount(i)} alert={alert} active={itemActive(i, pathname, tab)}>{i.label}</NavItem></li>);
     const head = (<>
       <ModuleHead entry={entry}/>
-      {!open && count && (items.some((i) => i.badge) || advanced.some((i) => i.badge)) ? <span className={`count ${alert ? 'alert' : ''}`} aria-label={`${count} publishing items need attention`}>{count}</span> : null}
+      {!open && count ? <span className={`count ${alert ? 'alert' : ''}`} aria-label={entry.id === 'creative' ? `${count} new ads without tags` : `${count} publishing items need attention`}>{count}</span> : null}
       <Icon name={open ? 'chevronDown' : 'chevronRight'} size="sm" className="nav-chevron"/>
     </>);
     return (<div className={`nav-module${here ? ' here' : ''}${open ? ' open' : ''}`} data-mod={entry.id}>
@@ -375,19 +426,58 @@ function DemoUserChip() {
       </>)}
     </Menu>);
 }
+const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+/** The tagging work of every brand (GET /api/creative/to-tag) as entries of the Tasks list. */
+function tagTasks(rows) {
+    return (rows ?? []).flatMap((b) => [
+        b.ads ? { kind: 'tag', brand: b.brand, action: 'Tag new ads', title: `${many(b.ads, 'new ad')} without tags`, link: '/creative?tab=tags', since: b.adsSince } : null,
+        b.products ? { kind: 'tag', brand: b.brand, action: 'Tag products', title: `${many(b.products, 'product')} without tags`, link: '/creative?tab=products' } : null,
+        b.syncDue ? { kind: 'tag', brand: b.brand, action: 'Sync products from Shopify', title: b.syncedAt ? `Last done ${timeAgo(b.syncedAt)}` : 'Not done yet', link: '/creative?tab=products' } : null,
+    ].filter(Boolean));
+}
+/** The weekly Creative agent's plan of every brand (same answer): what waits for a decision, and approved work not done. */
+function planTasks(rows) {
+    return (rows ?? []).filter((b) => b.plan?.open || b.plan?.todo).map(({ brand, plan }) => ({
+        kind: 'tag', brand, action: "This week's creative plan", link: '/creative?tab=week', since: plan.since,
+        title: [plan.open ? `${plan.open} to decide` : null, plan.todo ? `${plan.todo} to finish` : null].filter(Boolean).join(', '),
+    }));
+}
+/**
+ * The daily tagging reminder: once a day in each browser, on whichever page is open, while something is left to tag.
+ * "Later" hides it until tomorrow; the same work stays in the Tasks list until it is done.
+ */
+const REMINDED = 'fm.tagReminder';
+function TagReminder({ rows }) {
+    const { me, setBrand } = useApp();
+    const nav = useNavigate();
+    const today = new Date().toLocaleDateString('en-CA');
+    const [seen, setSeen] = useState(() => { try { return localStorage.getItem(REMINDED); } catch { return null; } });
+    const list = tagTasks(rows);
+    if (!list.length || seen === today) return null;
+    const done = () => { setSeen(today); try { localStorage.setItem(REMINDED, today); } catch { /* storage blocked: hidden until the page is loaded again */ } };
+    const open = (t) => { done(); setBrand(t.brand); nav(t.link); };
+    return (<section className="tag-reminder" role="status" aria-label="Tagging reminder">
+      <div className="strong">Tagging to do today</div>
+      <ul>{list.map((t) => (<li key={`${t.brand}-${t.action}`}><button type="button" onClick={() => open(t)}><BrandTag id={t.brand} brands={me.brands}/><span><b>{t.action}</b><span className="muted small">{t.title}</span></span></button></li>))}</ul>
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <Button size="sm" variant="ghost" onClick={done}>Later</Button>
+        <Button size="sm" variant="primary" onClick={() => open(list[0])}>Do it now</Button>
+      </div>
+    </section>);
+}
 function TasksDrawer({ tasks, loading, onClose }) {
     const nav = useNavigate();
-    const { me } = useApp();
+    const { me, setBrand } = useApp();
     return (<Drawer title={`My tasks · ${tasks.length}`} onClose={onClose}>
       {loading && !tasks.length ? <div style={{ padding: 18 }} className="muted">Loading…</div> : null}
-      {!loading && !tasks.length ? (<div className="empty"><Icon name="checkCircle"/><h3>Nothing waiting on you</h3><p>Reviews, publish approvals and returned drafts for your role ({me.user.roleLabel}) will appear here.</p></div>) : null}
+      {!loading && !tasks.length ? (<div className="empty"><Icon name="checkCircle"/><h3>Nothing waiting on you</h3><p>Reviews, publish approvals, returned drafts and tagging for your role ({me.user.roleLabel}) will appear here.</p></div>) : null}
       <div className="alert-list">
-        {tasks.map((t, i) => (<a key={i} className="alert-item" href={t.link} onClick={(e) => { e.preventDefault(); onClose(); nav(t.link); }}>
-            <Icon name={t.kind === 'review' ? 'eye' : t.kind === 'authorize' ? 'shield' : t.kind === 'failed' ? 'alert' : t.kind === 'topic' ? 'topics' : 'edit'}/>
+        {tasks.map((t, i) => (<a key={i} className="alert-item" href={t.link} onClick={(e) => { e.preventDefault(); onClose(); if (t.kind === 'tag') setBrand(t.brand); nav(t.link); }}>
+            <Icon name={t.kind === 'tag' ? 'sparkle' : t.kind === 'review' ? 'eye' : t.kind === 'authorize' ? 'shield' : t.kind === 'failed' ? 'alert' : t.kind === 'topic' ? 'topics' : 'edit'}/>
             <span style={{ minWidth: 0, flex: 1 }}>
               <span className="strong small" style={{ display: 'block' }}>{t.action}</span>
               <span className="ellipsis small" style={{ display: 'block' }}>{t.title}</span>
-              <span className="muted xs">waiting {timeAgo(t.since).replace(' ago', '')}</span>
+              {t.since ? <span className="muted xs">waiting {timeAgo(t.since).replace(' ago', '')}</span> : null}
             </span>
             <BrandTag id={t.brand} brands={me.brands}/>
           </a>))}

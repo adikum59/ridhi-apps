@@ -1,23 +1,25 @@
 'use client';
 /* Creative Strategist: what the ads show (by format and hook), saved concept ideas with a ready brief, and the
  * creative pack Claude writes from those findings. One store at a time, like CRO: when the top bar says "All",
- * the page shows its own Ridhi / CPC switch. No tab bar: the sidebar's menu opens Insights / Concepts / AI pack /
+ * the page shows its own Ridhi / CPC switch. No tab bar: the sidebar's menu opens Insights / This week / Concepts / Video hooks / AI pack /
  * Ad tags / Product context
  * (?tab=), and the title names the open one. */
 import { useEffect, useRef, useState } from 'react';
-import { api, qs, useApi } from '../lib/api';
+import { api, qs, useApi, useBatch } from '../lib/api';
 import { useBrandParam } from '../lib/app';
 import { useSearchParams } from '../lib/nav';
-import { Button, Card, Empty, ErrorState, LoadingBlock, PageHead, Pill } from '../components/ui';
+import { Button, Card, Empty, ErrorState, LoadingBlock, OneBrandOnly, PageHead, Pill } from '../components/ui';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/overlays';
 import { fmtDateTime, fmtInt } from '../lib/format';
 import { fmtMoney } from '../lib/shipping';
 import { DateRangePicker } from '../components/croDates';
 import { fmtSpan, isRangeKey, presetRange, rangeDays } from '../lib/cro';
+import { WeekTab } from '../components/creativeAgent';
 import { AdTagsTab, ProductsTab, WhatWinsSection } from '../components/creativeTags';
+import { LinkAds, Result, STAGE_FILTERS, Steps, trackingLine } from '../components/creativeTracking';
+import { VideoTab } from '../components/creativeVideo';
 
-const STORES = [{ key: 'ridhi', label: 'Ridhi' }, { key: 'cpc', label: 'CPC' }];
 const DEFAULT_RANGE = 'last-30-days';
 /** Today in the browser's own date, YYYY-MM-DD: ad figures carry no store timezone of their own,
  * unlike Shopify orders, so there is no "store's today" to ask for here. */
@@ -27,7 +29,9 @@ const browserToday = () => {
 };
 const TABS = [
     { key: 'overview', label: 'Insights' },
+    { key: 'week', label: 'This week' },
     { key: 'concepts', label: 'Concepts' },
+    { key: 'video', label: 'Video hooks' },
     { key: 'pack', label: 'AI pack' },
     { key: 'tags', label: 'Ad tags' },
     { key: 'products', label: 'Product context' },
@@ -52,9 +56,15 @@ function SourceTag({ source }) {
 }
 
 export default function Creative() {
+    const [sp] = useSearchParams();
+    const brand = useBrandParam();
+    if (brand) return <CreativePage brand={brand}/>;
+    const tab = TABS.some((t) => t.key === sp.get('tab')) ? sp.get('tab') : 'overview';
+    return <OneBrandOnly title={tab === 'overview' ? 'Creative Strategist' : `Creative Strategist · ${TABS.find((t) => t.key === tab).label}`} what="Creative Strategist"/>;
+}
+
+function CreativePage({ brand }) {
     const [sp, setSp] = useSearchParams();
-    const globalBrand = useBrandParam();
-    const brand = globalBrand ?? (STORES.some((s) => s.key === sp.get('store')) ? sp.get('store') : 'ridhi');
     const tab = TABS.some((t) => t.key === sp.get('tab')) ? sp.get('tab') : 'overview';
     const update = (patch) => {
         const next = new URLSearchParams(sp);
@@ -76,14 +86,18 @@ export default function Creative() {
     };
     const title = tab === 'overview' ? 'Creative Strategist' : `Creative Strategist · ${TABS.find((t) => t.key === tab).label}`;
     return (<>
-      <PageHead title={title} sub={globalBrand ? undefined
-            : <Seg options={STORES} value={brand} onChange={(store) => update({ store })} label="Store"/>}/>
+      <PageHead title={title}/>
       <div className="mt-16 creative-page">
-        {tab === 'concepts' ? <ConceptsTab brand={brand}/>
+        {tab === 'week' ? <WeekTab key={brand} brand={brand} briefs={(id) => <DesignerBriefs brand={brand} conceptId={id}/>}/>
+            : tab === 'concepts' ? <ConceptsTab key={brand} brand={brand}/>
+            : tab === 'video' ? (<>
+                <div className="row-wrap mb-12" style={{ alignItems: 'center', gap: 8 }}><DateRangePicker value={range} today={today} onChange={setRange}/></div>
+                <VideoTab key={brand} brand={brand} range={range} save={(c) => <SaveConceptButton brand={brand} concept={c} variant="ghost"/>}/>
+              </>)
             : tab === 'pack' ? <PackTab brand={brand}/>
                 : tab === 'tags' ? (<>
                     <div className="row-wrap mb-12" style={{ alignItems: 'center', gap: 8 }}><DateRangePicker value={range} today={today} onChange={setRange}/></div>
-                    <AdTagsTab brand={brand} range={range} verdict={sp.get('verdict') ?? ''} review={sp.get('review') === '1'} setFilter={update}/>
+                    <AdTagsTab brand={brand} range={range} verdict={sp.get('verdict') ?? ''} show={sp.get('review') === '1' ? 'review' : ['new', 'untagged', 'review'].includes(sp.get('show')) ? sp.get('show') : ''} setFilter={update}/>
                   </>)
                     : tab === 'products' ? <ProductsTab brand={brand}/>
                         : <InsightsTab brand={brand} range={range} setRange={setRange} today={today}/>}
@@ -242,7 +256,13 @@ function RecommendationsSection({ brand }) {
 }
 
 function InsightsTab({ brand, range, setRange, today }) {
-    const q = useApi(`/creative/insights${qs({ brand, from: range.from, to: range.to })}`);
+    // One request for the insights, what wins and the rules (GET /api/batch, the "Light pages" rule). The ideas
+    // below keep their own request: it is asked again every few seconds while Claude writes them.
+    const { q, wins, rules } = useBatch({
+        q: `/creative/insights${qs({ brand, from: range.from, to: range.to })}`,
+        wins: `/creative/patterns${qs({ brand, from: range.from, to: range.to })}`,
+        rules: `/creative/rules${qs({ brand })}`,
+    });
     if (q.error)
         return <ErrorState error={q.error} onRetry={q.reload}/>;
     if (!q.data)
@@ -260,7 +280,7 @@ function InsightsTab({ brand, range, setRange, today }) {
       <GroupsCard d={d} money={money}/>
       <div className="muted xs mt-8">{d.note} &ldquo;Enough&rdquo; data: at least {fmtInt(d.thresholds.minImpressions)} impressions and {money(d.thresholds.minSpend)} spend.</div>
       <h2 className="section-title mt-24">Winners, losers and what they have in common</h2>
-      <WhatWinsSection brand={brand} range={range}/>
+      <WhatWinsSection brand={brand} range={range} q={wins} rules={rules}/>
       <div className="mt-16"><RecommendationsSection brand={brand}/></div>
     </>);
 }
@@ -312,29 +332,38 @@ function Variations({ brand, concept }) {
     </div>);
 }
 
-function ConceptCard({ brand, concept }) {
+function ConceptCard({ brand, concept, page, busy, onChange, onLinked, onBriefs }) {
     const [open, setOpen] = useState(null);   // null | 'brief' | 'variations' | 'designer'
+    const [linking, setLinking] = useState(false);
+    const live = page.source !== 'demo';
+    const dropped = concept.stage === 'dropped';
     const evidence = Array.isArray(concept.evidence) ? concept.evidence : concept.evidence ? [concept.evidence] : [];
-    return (<Card title={concept.title} className="cc-prose"
+    return (<Card title={concept.title} className={`cc-prose${dropped ? ' cc-closed' : ''}`}
       actions={<Pill tone={FUNNEL_TONE[concept.funnel_stage] ?? 'neutral'}>{FUNNEL_LABEL[concept.funnel_stage] ?? concept.funnel_stage}</Pill>}>
-      <div className="small"><b>Hook:</b> &ldquo;{concept.hook}&rdquo;</div>
+      {live ? <Steps concept={concept}/> : null}
+      <Result concept={concept} currency={page.currency} minSpend={page.minSpend} busy={busy} onUnlink={(a) => onChange(concept, { unlink: a.adId }, 'Removed from this idea.')}/>
+      {concept.hook ? <div className="small"><b>Hook:</b> &ldquo;{concept.hook}&rdquo;</div> : null}
       <div className="small mt-4"><b>Angle:</b> {concept.angle}</div>
       <div className="small mt-4">{concept.message}</div>
       {concept.offer ? <div className="small mt-4"><b>Offer:</b> {concept.offer}</div> : null}
       {evidence.length ? <ul className="small faint" style={{ margin: '8px 0 0', paddingLeft: 18 }}>{evidence.map((e, i) => <li key={i}>{e}</li>)}</ul> : null}
       <div className="row-wrap mt-12" style={{ gap: 8 }}>
+        {live && !dropped ? <Button size="sm" variant={concept.stage === 'to_make' ? 'primary' : undefined} icon="link" disabled={Boolean(busy)} onClick={() => setLinking(true)}>{concept.ads.length ? 'Link another ad' : 'Link ad'}</Button> : null}
         <Button size="sm" variant="ghost" onClick={() => setOpen(open === 'brief' ? null : 'brief')}>{open === 'brief' ? 'Hide brief' : 'View brief'}</Button>
         <Button size="sm" variant="ghost" onClick={() => setOpen(open === 'variations' ? null : 'variations')}>{open === 'variations' ? 'Hide variations' : 'Variations'}</Button>
         <Button size="sm" variant="ghost" icon="edit" onClick={() => setOpen(open === 'designer' ? null : 'designer')}>{open === 'designer' ? 'Hide designer brief' : 'Designer brief'}</Button>
+        {live && dropped ? <Button size="sm" icon="undo" loading={busy === concept.id} disabled={Boolean(busy)} onClick={() => onChange(concept, { dropped: false }, 'Brought back.')}>Bring back</Button> : null}
+        {live && !dropped && !concept.ads.length ? <Button size="sm" variant="ghost" loading={busy === concept.id} disabled={Boolean(busy)} title="You will not make this idea. It stays under Dropped." onClick={() => onChange(concept, { dropped: true }, 'Moved to Dropped.')}>Drop</Button> : null}
       </div>
       {open === 'brief' ? <div className="mt-12"><Brief brand={brand} conceptId={concept.id}/></div> : null}
       {open === 'variations' ? <div className="mt-12"><Variations brand={brand} concept={concept}/></div> : null}
-      {open === 'designer' ? <div className="mt-12"><DesignerBriefs brand={brand} conceptId={concept.id}/></div> : null}
+      {open === 'designer' ? <div className="mt-12"><DesignerBriefs brand={brand} conceptId={concept.id} onWritten={onBriefs}/></div> : null}
+      {linking ? <LinkAds brand={brand} concept={concept} onClose={() => setLinking(false)} onLink={(d, n) => { setLinking(false); onLinked(d, n); }}/> : null}
     </Card>);
 }
 
 /** Claude's designer briefs for one saved concept: write a new one, copy it, approve a draft. */
-function DesignerBriefs({ brand, conceptId }) {
+function DesignerBriefs({ brand, conceptId, onWritten }) {
     const q = useApi(`/creative/concepts/${conceptId}/designer-briefs${qs({ brand })}`);
     const toast = useToast();
     const [busy, setBusy] = useState(null);
@@ -344,6 +373,7 @@ function DesignerBriefs({ brand, conceptId }) {
             await fn();
             if (ok) toast.ok(ok);
             q.reload();
+            if (key === 'write') onWritten?.();
         }
         catch (e) {
             toast.error(e);
@@ -385,15 +415,42 @@ function DesignerBriefs({ brand, conceptId }) {
 
 function ConceptsTab({ brand }) {
     const q = useApi(`/creative/concepts${qs({ brand })}`);
+    const { setData } = q;
+    const [show, setShow] = useState('');
+    const [busy, setBusy] = useState(null);   // the concept being changed
+    const toast = useToast();
+    const change = async (concept, body, ok) => {
+        setBusy(concept.id);
+        try {
+            setData(await api.patch(`/creative/concepts/${concept.id}/tracking${qs({ brand })}`, body));
+            toast.ok(ok);
+        }
+        catch (e) {
+            toast.error(e);
+        }
+        finally {
+            setBusy(null);
+        }
+    };
     if (q.error)
         return <ErrorState error={q.error} onRetry={q.reload}/>;
     if (!q.data)
         return <LoadingBlock rows={6}/>;
     const d = q.data;
+    const demo = d.source === 'demo';
+    const rows = d.concepts.filter(STAGE_FILTERS.find(([k]) => k === show)[2]);
     return (<>
-      <div className="row-wrap mb-12" style={{ alignItems: 'center', gap: 8 }}><SourceTag source={d.source}/><span className="muted small">{d.note}</span></div>
-      {!d.concepts.length ? <Empty icon="star" title="No concepts yet">Ask Claude for an AI pack to get a first set of ideas.</Empty>
-            : (<div className="col" style={{ gap: 16 }}>{d.concepts.map((c) => <ConceptCard key={c.id} brand={brand} concept={c}/>)}</div>)}
+      {demo ? <div className="row-wrap mb-12" style={{ alignItems: 'center', gap: 8 }}><SourceTag source={d.source}/><span className="muted small">{d.note}</span></div>
+            : d.concepts.length ? (<div className="row-wrap mb-12" style={{ alignItems: 'center', gap: 12 }}>
+                <div className="seg sm" role="group" aria-label="Which ideas" style={{ flexWrap: 'wrap', maxWidth: '100%' }}>
+                  {STAGE_FILTERS.map(([k, l, test]) => <button key={k} type="button" aria-pressed={show === k} onClick={() => setShow(k)}>{l} · {fmtInt(d.concepts.filter(test).length)}</button>)}
+                </div>
+                <span className="small muted">{trackingLine(d.concepts)}</span>
+              </div>) : null}
+      {!d.concepts.length ? <Empty icon="star" title="No concepts yet">Approve an idea in This week, or save one from an AI pack.</Empty>
+            : !rows.length ? <Empty icon="star" title="No ideas here">Choose another group above.</Empty>
+            : (<div className="col" style={{ gap: 16 }}>{rows.map((c) => (<ConceptCard key={c.id} brand={brand} concept={c} page={d} busy={busy} onChange={change} onBriefs={q.reload}
+                onLinked={(data, n) => { setData(data); toast.ok(n === 1 ? 'Ad linked.' : `${fmtInt(n)} ads linked.`); }}/>))}</div>)}
     </>);
 }
 
@@ -444,7 +501,7 @@ function Formats({ formats, test }) {
     </div>);
 }
 
-function SaveConceptButton({ brand, concept }) {
+function SaveConceptButton({ brand, concept, variant = 'primary' }) {
     const [state, setState] = useState('idle');   // idle | saving | saved
     const toast = useToast();
     const save = async () => {
@@ -453,7 +510,7 @@ function SaveConceptButton({ brand, concept }) {
             await api.post(`/creative/concepts${qs({ brand })}`, {
                 title: concept.title, hook: concept.hook, angle: concept.angle, message: concept.message,
                 offer: concept.offer, funnel_stage: concept.funnel_stage, persona: concept.persona,
-                evidence: concept.evidence, origin: 'ai',
+                evidence: concept.evidence, origin: concept.origin ?? 'ai',
             });
             setState('saved');
         }
@@ -464,7 +521,7 @@ function SaveConceptButton({ brand, concept }) {
     };
     if (state === 'saved')
         return <Pill tone="ok">Saved to Concepts</Pill>;
-    return <Button size="sm" variant="primary" icon="star" loading={state === 'saving'} onClick={save}>Save to Concepts</Button>;
+    return <Button size="sm" variant={variant} icon="star" loading={state === 'saving'} onClick={save}>Save to Concepts</Button>;
 }
 
 function PackConcept({ brand, concept, n }) {

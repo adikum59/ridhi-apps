@@ -15,7 +15,7 @@
  * (.nav-module[data-mod]).
  *
  * `perm` hides an item from roles that cannot use it. `badge: 'publishing'` shows the number of publish requests that
- * need attention next to the item.
+ * need attention next to the item; `badge: 'newAds'` the ads made in the last days that have no tags yet.
  */
 export const NAV = [
     { id: 'home', kind: 'link', label: 'Home', to: '/', icon: 'home', end: true, blurb: 'Today across every module' },
@@ -32,6 +32,7 @@ export const NAV = [
         { to: '/analytics', tab: 'ga4', label: 'GA4 traffic', icon: 'analytics' },
         { to: '/analytics', tab: 'articles', label: 'Traffic by article', icon: 'trend' },
         { to: '/automation', label: 'Automation', icon: 'automation' },
+        { to: '/learning', label: 'Learning', icon: 'sparkle' },
     ] },
     { id: 'shipping', kind: 'module', label: 'Shipping', to: '/shipping', icon: 'truck', blurb: 'Parcels on their way', items: [
         { to: '/shipping', tab: 'overview', label: 'Overview', icon: 'overview' },
@@ -61,6 +62,7 @@ export const NAV = [
         { to: '/ads', tab: 'campaigns', label: 'Campaigns', icon: 'list' },
         { to: '/ads', tab: 'creatives', label: 'Creatives', icon: 'image' },
         { to: '/ads', tab: 'funnel', label: 'Funnel', icon: 'filter' },
+        { to: '/ads', tab: 'diagnosis', label: 'Diagnosis', icon: 'target' },
         { to: '/ads', tab: 'actions', label: 'Actions', icon: 'tasks' },
     ], advanced: [
         { to: '/ads', tab: 'search', label: 'Search terms', icon: 'search' },
@@ -69,9 +71,11 @@ export const NAV = [
     ] },
     { id: 'creative', kind: 'module', label: 'Creative Strategist', to: '/creative', icon: 'sparkle', blurb: 'AI creative, from the ad figures', items: [
         { to: '/creative', tab: 'overview', label: 'Insights', icon: 'analytics' },
+        { to: '/creative', tab: 'week', label: 'This week', icon: 'tasks' },
         { to: '/creative', tab: 'concepts', label: 'Concepts', icon: 'star' },
+        { to: '/creative', tab: 'video', label: 'Video hooks', icon: 'video' },
         { to: '/creative', tab: 'pack', label: 'AI pack', icon: 'sparkle' },
-        { to: '/creative', tab: 'tags', label: 'Ad tags', icon: 'image' },
+        { to: '/creative', tab: 'tags', label: 'Ad tags', icon: 'image', badge: 'newAds' },
         { to: '/creative', tab: 'products', label: 'Product context', icon: 'sheet' },
     ] },
 ];

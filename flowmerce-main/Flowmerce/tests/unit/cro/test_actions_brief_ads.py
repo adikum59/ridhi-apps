@@ -262,3 +262,88 @@ def test_blog_posts_are_judged_against_a_quarter_of_the_store_rate() -> None:
     assert "…" in blog["title"]
     assert blog["impact"] == pytest.approx(3000 * 0.6 / 100 * 100)  # a quarter of the gap
     assert "quarter of the store rate" in blog["impact_formula"]
+
+
+# ----------------------------------------------------------------------------- kept recommendations
+def test_recommendations_are_built_once_then_kept_until_a_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The build reads about 13 sources (up to 21 s hosted, 2 Dec 2026): pages share one answer for
+    15 minutes; any CRO write for that store (data.forget_reads) makes the next read build anew."""
+    service.data.forget_reads()
+    builds: list[str] = []
+    monkeypatch.setattr(
+        service, "_build_recommendations", lambda b: builds.append(b) or {"recommendations": [b]}
+    )
+    first = service.recommendation_list("ridhi")
+    assert service.recommendation_list("ridhi") is first
+    assert builds == ["ridhi"]
+    service.recommendation_list("cpc")
+    assert builds == ["ridhi", "cpc"]  # each store keeps its own
+    service.data.forget_reads("RBP")  # e.g. a status change for Ridhi
+    service.recommendation_list("ridhi")
+    service.recommendation_list("cpc")
+    assert builds == ["ridhi", "cpc", "ridhi"]
+    service.data.forget_reads()
+
+
+def test_page_answers_are_kept_per_store_and_range_until_a_write() -> None:
+    """CRO page answers (service._kept) are rebuilt in 1-3 s on the hosted server; one answer per
+    store and arguments is shared for 5 minutes, and a write for that store forgets it."""
+    service.data.forget_reads()
+    builds: list[tuple[str, str]] = []
+
+    @service._kept
+    def report(brand: str, rq: service.RangeQuery) -> dict[str, Any]:
+        builds.append((brand, str(rq.frm)))
+        return {"brand": brand}
+
+    week = service.RangeQuery(frm="2026-11-24", to="2026-11-30")
+    first = report("ridhi", week)
+    assert report("ridhi", week) is first
+    report("ridhi", service.RangeQuery(frm="2026-11-01", to="2026-11-30"))
+    report("cpc", week)
+    assert len(builds) == 3  # another range or store is its own answer
+    service.data.forget_reads("RBP")
+    report("ridhi", week)
+    report("cpc", week)
+    assert len(builds) == 4
+    service.data.forget_reads()
+
+
+def test_kept_reads_never_grow_past_their_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    service.data.forget_reads()
+    monkeypatch.setattr(service.data, "READS_MAX", 5)
+    for i in range(12):
+        service.data.recent(("answer", "RBP", str(i)), lambda i=i: i)
+    assert len(service.data._reads) == 5
+    service.data.forget_reads()
+
+
+def test_requests_at_the_same_time_share_one_build() -> None:
+    """Two builds of the recommendations at once dropped an action from one answer (2 Dec 2026):
+    a second request for the same key waits for the first build and gets its answer."""
+    import threading
+    import time
+
+    service.data.forget_reads()
+    loads: list[int] = []
+
+    def slow() -> dict[str, int]:
+        loads.append(1)
+        time.sleep(0.2)
+        return {"n": len(loads)}
+
+    got: list[Any] = []
+    threads = [
+        threading.Thread(
+            target=lambda: got.append(service.data.recent(("answer", "RBP", "x"), slow))
+        )
+        for _ in range(3)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert loads == [1] and got[0] is got[1] is got[2]
+    service.data.forget_reads()

@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from .api import api
 from .audit import audit
+from .bundles import bundles
 from .auth import LOCAL_OPERATOR_PASSWORD_HASH, is_loopback_client, local_operator
 from .config import config
 from .db import get, now, open_db, run
@@ -74,6 +75,7 @@ def create_app() -> FastAPI:
         return JSONResponse({"error": f"Something went wrong on the server (ref {ref}). {str(e)[:300]}".strip(), "code": "server_error"}, status_code=500)
 
     app.include_router(api)
+    app.include_router(bundles)  # combined reads (/api/batch, /api/home/page)
     _include_shipping(app)   # must come before the /api catch-all below
     _include_cro(app)        # likewise
     _include_ads(app)        # likewise
@@ -135,6 +137,14 @@ def _start_ads_scheduler() -> None:
             print("Ads: reading the Meta ad accounts in the background.")
     except Exception:  # noqa: BLE001
         print(f"Ads background job not started:\n{traceback.format_exc()}")
+
+
+def _start_creative_agent() -> None:
+    try:
+        from ..creative import agent
+        agent.start_background()
+    except Exception:  # noqa: BLE001
+        print(f"Creative weekly agent not started:\n{traceback.format_exc()}")
 
 
 def _start_cro_scheduler() -> None:
@@ -199,4 +209,5 @@ def startup(with_scheduler: bool = True) -> FastAPI:
         _start_shipping_refresher()
         _start_cro_scheduler()
         _start_ads_scheduler()
+        _start_creative_agent()
     return app

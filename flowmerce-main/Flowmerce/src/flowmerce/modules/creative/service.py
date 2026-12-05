@@ -24,11 +24,13 @@ from __future__ import annotations
 import logging
 import math
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from . import insights
-from .config import MIN_SPEND, creative_config, is_new_db, store_for
+from .config import BRAND_STORE, MIN_SPEND, creative_config, is_new_db, store_for
 
 log = logging.getLogger(__name__)
 
@@ -120,7 +122,7 @@ _DEMO_ADS: list[dict[str, Any]] = [
 ]
 
 
-AD_BASE_COLUMNS = "id,account_key,format,name,thumbnail_url,created_time"
+AD_BASE_COLUMNS = "id,account_key,format,name,thumbnail_url,created_time,post_id"
 AD_COPY_COLUMNS = "primary_text,headline,link_url"
 
 
@@ -148,8 +150,11 @@ def select_all(client: Any, table: str, params: list[tuple[str, str]], order: st
     return out
 
 
-def ad_details(ads: Any, key_list: str) -> dict[str, dict[str, Any]]:
-    """ads.ads rows for some accounts, by ad id, with the ad's copy when the database has it.
+def ad_details(
+    ads: Any, key_list: str, since: date | None = None, ad_ids: list[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """ads.ads rows for some accounts, by ad id, with the ad's copy when the database has it; with
+    `since`, only the ads made on that day or later, with `ad_ids` only those.
 
     The copy columns arrive with 120_creative_tags.sql. Before that file is run, asking for them is
     an error, so the read is repeated without them and the copy stays None (hooks then come back
@@ -159,7 +164,15 @@ def ad_details(ads: Any, key_list: str) -> dict[str, dict[str, Any]]:
 
     def read(columns: str) -> list[dict[str, Any]]:
         return select_all(
-            ads, "ads", [("select", columns), ("account_key", f"in.({key_list})")], "id.asc"
+            ads,
+            "ads",
+            [
+                ("select", columns),
+                ("account_key", f"in.({key_list})"),
+                *([("created_time", f"gte.{since.isoformat()}")] if since else []),
+                *([("id", f"in.({','.join(ad_ids)})")] if ad_ids else []),
+            ],
+            "id.asc",
         )
 
     try:
@@ -173,6 +186,20 @@ def ad_details(ads: Any, key_list: str) -> dict[str, dict[str, Any]]:
 
 
 def _rows(brand: str, since: date, until: date) -> tuple[list[dict[str, Any]], str, str]:
+    """`_read_rows`, kept like an Ads page answer (ads.data.answer: 5 minutes, cleared by every Ads
+    sync). It reads every ad and every ad-day of the period, and the Overview asks for it twice
+    (insights and what wins): 1.5-4 s each on the hosted server (2 Dec 2026). Callers only read the
+    rows (checked 2 Dec 2026), so one copy is shared. Tags, products and rules are not kept: they
+    are read fresh, so a change to them shows at once."""
+    from ..ads import data as ads_data
+
+    return ads_data.answer(
+        ("creative_rows", brand, since.isoformat(), until.isoformat()),
+        lambda: _read_rows(brand, since, until),
+    )
+
+
+def _read_rows(brand: str, since: date, until: date) -> tuple[list[dict[str, Any]], str, str]:
     """The ad-level rows one round of insights works from, where they came from, and their currency.
 
     Live rows are built from three of the Ads teammate's tables, none of which this module ever
@@ -215,7 +242,11 @@ def _rows(brand: str, since: date, until: date) -> tuple[list[dict[str, Any]], s
         ads,
         "daily",
         [
-            ("select", "ad_id,account_key,day,spend,impressions,clicks,purchases,value,v3,p75"),
+            (
+                "select",
+                "ad_id,account_key,day,spend,impressions,clicks,purchases,value,v3,plays,p25,p50,p75,"
+                "p95",
+            ),
             ("account_key", f"in.({key_list})"),
             ("day", f"gte.{since.isoformat()}"),
             ("day", f"lte.{until.isoformat()}"),
@@ -245,18 +276,54 @@ def _rows(brand: str, since: date, until: date) -> tuple[list[dict[str, Any]], s
                 "primary_text": info.get("primary_text"),
                 "link_url": info.get("link_url"),
                 "thumbnail_url": info.get("thumbnail_url"),
+                "post_id": info.get("post_id"),
                 "spend": row.get("spend"),
                 "impressions": row.get("impressions"),
                 "clicks": row.get("clicks"),
                 "purchases": row.get("purchases"),
                 "purchase_value": row.get("value"),
                 "video_3s_views": row.get("v3"),
+                "video_plays": row.get("plays"),  # these five: see watch.py
+                "video_p25": row.get("p25"),
+                "video_p50": row.get("p50"),
+                "video_p75": row.get("p75"),
+                "video_p95": row.get("p95"),
                 # No distinct "thruplay" event is synced; p75 (watched at least three-quarters of
                 # the video) is the closest available signal for whether the middle held attention.
                 "video_thruplays": row.get("p75"),
             }
         )
     return out, "live", currency
+
+
+def new_db_ads(
+    ads: Any, store_id: str, since: date | None = None, ad_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Every ad of a store on the new database (with `since`, only those made on that day or
+    later; with `ad_ids`, only those of Meta's ids), each with its creative's format, picture, copy
+    and link. The copy is filled by the Ads sync once new-database-sql/main_catch_up.sql has run;
+    until then it is None. If the creative columns are missing the read is repeated with the format
+    only.
+    """
+    from ..ads.data import read_all
+    from ..shipping.supabase import SupabaseError
+
+    def read(creative: str) -> list[dict[str, Any]]:
+        columns = f"id,external_id,name,src_created_at,post_id,ads_creative({creative})"
+        made = [("src_created_at", f"gte.{since.isoformat()}")] if since else []
+        if ad_ids:
+            made.append(("external_id", f"in.({','.join(ad_ids)})"))
+        return read_all(
+            ads, "ads_ad", [("select", columns), ("store_id", f"eq.{store_id}"), *made]
+        )
+
+    try:
+        return read(f"format,thumbnail_url,{AD_COPY_COLUMNS}")
+    except SupabaseError as exc:
+        if exc.state not in ("bad_request", "error"):
+            raise
+        log.warning("Creative: ads_creative lacks the picture or copy columns; using format only.")
+        return read("format")
 
 
 def _n_rows(
@@ -277,12 +344,7 @@ def _n_rows(
         return [], "live", "USD"
     meta = next((a for a in accounts if a.get("platform") == "meta"), accounts[0])
     currency = str(meta.get("currency") or "USD").strip() or "USD"
-    ad_rows = read_all(
-        ads,
-        "ads_ad",
-        [("select", "id,external_id,name,ads_creative(format)"), ("store_id", f"eq.{store_id}")],
-    )
-    ad_info = {str(a["id"]): a for a in ad_rows if a.get("id")}
+    ad_info = {str(a["id"]): a for a in new_db_ads(ads, store_id) if a.get("id")}
     daily_rows = read_all(
         ads,
         "ads_daily",
@@ -290,7 +352,7 @@ def _n_rows(
             (
                 "select",
                 "entity_id,day,platform,spend,impressions,clicks,purchases,purchase_value,"
-                "video_3s_views,video_p75",
+                "video_3s_views,video_plays,video_p25,video_p50,video_p75,video_p95",
             ),
             ("store_id", f"eq.{store_id}"),
             ("level", "eq.ad"),
@@ -310,14 +372,22 @@ def _n_rows(
                 "platform": str(row.get("platform") or ""),
                 "ad_name": info.get("name") or "",
                 "ad_format": creative.get("format") or "",
-                "headline": None,  # not synced, as before: hooks cannot be grouped from live data
-                "primary_text": None,
+                "headline": creative.get("headline"),
+                "primary_text": creative.get("primary_text"),
+                "link_url": creative.get("link_url"),
+                "thumbnail_url": creative.get("thumbnail_url"),
+                "post_id": info.get("post_id"),
                 "spend": row.get("spend"),
                 "impressions": row.get("impressions"),
                 "clicks": row.get("clicks"),
                 "purchases": row.get("purchases"),
                 "purchase_value": row.get("purchase_value"),
                 "video_3s_views": row.get("video_3s_views"),
+                "video_plays": row.get("video_plays"),
+                "video_p25": row.get("video_p25"),
+                "video_p50": row.get("video_p50"),
+                "video_p75": row.get("video_p75"),
+                "video_p95": row.get("video_p95"),
                 "video_thruplays": row.get("video_p75"),  # the same stand-in as before (see _rows)
             }
         )
@@ -818,6 +888,148 @@ def creative_patterns(
         "rule": setup["rule"],
         "ads": ads,
         **p.summary(ads, setup["rule"]),
+    }
+
+
+def video_hooks(
+    brand: str, days: int | None = None, since: date | None = None, until: date | None = None
+) -> dict[str, Any]:
+    """Where the video ads keep and lose people, and what to make next (watch.py), for the period
+    (same period rule as `findings`). Products are not read: an ad's own tags say enough here."""
+    from . import patterns as p
+    from . import tagging, watch
+
+    cfg = creative_config()
+    if since is not None and until is not None:
+        since, until = _explicit_range(since, until)
+    else:
+        since, until = _range(cfg.insight_days if days is None else days)
+    rows, source, currency = _rows(brand, since, until)
+    tags = {} if source == "demo" else tagging.tags_by_ad(brand)
+    ads = p.ad_performance(rows, tags, {}, [], rules(brand)["rule"])
+    return {
+        "brand": brand,
+        "source": source,
+        "currency": currency,
+        "from": since.isoformat(),
+        "to": until.isoformat(),
+        **watch.build({"ads": ads}, rows),
+    }
+
+
+def watch_of(found: dict[str, Any]) -> dict[str, Any]:
+    """watch.build for the period `creative_patterns` answered for (its rows are still kept)."""
+    from . import watch
+
+    rows, _source, _currency = _rows(
+        found["brand"], date.fromisoformat(found["from"]), date.fromisoformat(found["to"])
+    )
+    return watch.build(found, rows)
+
+
+NEW_AD_DAYS = 7
+
+
+def new_ads(brand: str) -> dict[str, Any]:
+    """The ads made in Meta in the last NEW_AD_DAYS days, newest first, in the shape of the `ads`
+    of `creative_patterns` plus `createdAt`. An ad is listed as soon as the Ads sync has read it,
+    also before it has delivered. `untagged` is the number in the menu; `readAt` and `readOk` say
+    when Meta was last read and whether that worked, so an empty day is not mistaken for no new ads.
+
+    The menu asks for this too, so the ads are kept like the other ad reads (see `_rows`) and only
+    their own tags are read fresh."""
+    from ..ads import data as ads_data
+    from . import patterns as p
+    from . import tagging
+
+    store_for(brand)
+    if creative_config().demo:
+        return {
+            "brand": brand,
+            "days": NEW_AD_DAYS,
+            "readAt": None,
+            "readOk": True,
+            "untagged": 0,
+            "ads": [],
+        }
+    since = datetime.now(UTC).date() - timedelta(days=NEW_AD_DAYS)
+    made = ads_data.answer(
+        ("creative_new_ads", brand, since.isoformat()), lambda: tagging.store_ads(brand, since)
+    )
+    rows = [
+        {**a, "ad_id": i, "ad_name": a.get("name"), "ad_format": a.get("format")}
+        for i, a in made.items()
+    ]
+    tags = tagging.tags_by_ad(brand, list(made)) if made else {}
+    ads = p.ad_performance(rows, tags, {}, [], p.DEFAULT_RULE, keep_idle=True)
+    for ad in ads:
+        ad["createdAt"] = made[ad["adId"]].get("created_time")
+    ads.sort(key=lambda a: str(a["createdAt"]), reverse=True)
+    meta = ads_data.account(f"meta:{brand}") or {}
+    return {
+        "brand": brand,
+        "days": NEW_AD_DAYS,
+        "readAt": meta.get("last_run_at"),
+        "readOk": meta.get("last_status") in (None, "ok"),
+        "untagged": sum(1 for a in ads if not a["tags"]["source"]),
+        "ads": ads,
+    }
+
+
+SYNC_DAYS = 7  # products are read from Shopify by hand; the reminder asks for it this often
+TO_TAG_SECONDS = 300
+_to_tag: tuple[float, list[dict[str, Any]]] | None = None
+
+
+def to_tag(fresh: bool = False) -> list[dict[str, Any]]:
+    """What is left to tag, per brand, for the menu, the Tasks list and the daily reminder: new ads
+    and products without tags, whether the product list is due to be read from Shopify, and how much
+    of the weekly agent's plan waits for somebody.
+
+    Every page's frame asks for it, so the answer (a few hundred bytes) is kept TO_TAG_SECONDS;
+    `fresh` reads it again after someone has tagged."""
+    global _to_tag
+    if creative_config().demo:
+        return []
+    if not fresh and _to_tag and time.monotonic() - _to_tag[0] < TO_TAG_SECONDS:
+        return _to_tag[1]
+    with ThreadPoolExecutor(max_workers=len(BRAND_STORE)) as pool:
+        out = list(pool.map(_to_tag_of, BRAND_STORE))
+    _to_tag = (time.monotonic(), out)
+    return out
+
+
+def forget_to_tag() -> None:
+    """Read `to_tag` again on the next request (the weekly agent tagged or planned something)."""
+    global _to_tag
+    _to_tag = None
+
+
+def _to_tag_of(brand: str) -> dict[str, Any]:
+    from . import agent, products
+
+    waiting = [a["createdAt"] for a in new_ads(brand)["ads"] if not a["tags"]["source"]]
+    c = products.client()
+    mine = ("store", f"eq.{store_for(brand)}")
+    untagged = c.select(
+        "product",
+        [("select", "handle"), mine, ("active", "eq.true"), ("source", "is.null")],
+        count=True,
+        limit=1,
+    ).total
+    last = c.select(
+        "product", [("select", "synced_at"), mine, ("order", "synced_at.desc")], limit=1
+    ).rows
+    synced = last[0].get("synced_at") if last else None
+    week_ago = datetime.now(UTC) - timedelta(days=SYNC_DAYS)
+    return {
+        "brand": brand,
+        "ads": len(waiting),
+        "adsSince": min(waiting, default=None),
+        "products": untagged or 0,
+        "syncedAt": synced,
+        "syncDue": not synced or datetime.fromisoformat(str(synced)) < week_ago,
+        "plan": agent.waiting(brand),
     }
 
 
