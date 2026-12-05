@@ -176,6 +176,25 @@ async function gateTests() {
 }
 
 function afterPortal() {
+console.log('A cloth line standing for several sizes, only one sent (4 Dec, Vishesh: RPC9 20x20 held challan, printer saw nothing)');
+{
+  /* the portal's own what-was-given lookup (vpRawCtx / vpLineRaw), not a fake: a merged line keeps its sizes in flowPart joined by "+" */
+  const vp = read('vendors/portal/vendor-portal.js'), fn = vp.slice(vp.indexOf('function vpRawCtx'), vp.indexOf('/* WHAT THE PRINTER SAYS IT SENT'));
+  const key = s => 'AMZ-1__RPC9-' + s, sizes = ['1616', '1818', '2020', '2424'];
+  const voParts = l => (Array.isArray(l.parts) ? l.parts : String(l.flowPart || '').split('+').filter(Boolean));
+  const raw = new Function('voLines', 'voParts', 'rfdReqsOf', 'obUC', 'FLOW_RUF', fn + '\n;return { vpRawCtx, vpLineRaw };')(
+    o => o.lines, voParts, () => [], s => String(s).toUpperCase(), '~ruffle');
+  const order = flowProg => ({ id: 'o', vendorCode: 'P1', orderType: 'running', flowProg,
+    lines: [{ lineId: 'a', sku: 'RBP-CANVAS-9', meters: 419, rfdGate: true, flowPart: sizes.map(s => key(s) + '|body').join('+') }] });
+  const sent = which => order({ items: { [key(which)]: { given: 194.6, back: 0 } } });
+  ['1616', '2020', '2424'].forEach(s => {
+    const o = sent(s), r = raw.vpLineRaw(o, o.lines[0], raw.vpRawCtx(o));
+    ok(`only the ${s} size sent: the line counts the ${s} metres given, whichever size comes first in the line`, r.raw === 194.6, JSON.stringify(r));
+  });
+  const o2 = order({ items: { [key('1616')]: { given: 42.92 }, [key('2020')]: { given: 194.6 } } });
+  ok('two sizes sent: both are added up', raw.vpLineRaw(o2, o2.lines[0], raw.vpRawCtx(o2)).raw === 237.52);
+}
+
 console.log('Releasing the hold');
 {
   const A = load({ ls: { printerHold: '1' } });
@@ -187,9 +206,13 @@ console.log('Releasing the hold');
   ok('VO.rows shows the line open now, the other still held', !A.VO().rows[0].lines[0].awaitRfd && A.VO().rows[0].lines[1].awaitRfd === true);
   const merged = load({ ch: { [K1]: { no: 'R1' } } }); merged.VO().rows = [{ id: 'm', vendorCode: 'P1', lines: [{ flowPart: [K1 + '|body', K2 + '|body'].join('+'), awaitRfd: true }] }];
   const p2 = {}; merged.flowVoRelease([], p2);
-  ok('a merged line is released only when ALL its parts have a challan', Object.keys(p2).length === 0);
-  merged.flowVoRelease([K2], p2);
-  ok('...and is released once the last part is challaned', p2['pt_vendorOrders/P1/m/lines/0/awaitRfd'] === null);
+  ok('a merged line is released as soon as ANY of its parts has a challan (the portal then shows what was given)', p2['pt_vendorOrders/P1/m/lines/0/awaitRfd'] === null && Object.keys(p2).length === 1, JSON.stringify(p2));
+  const none = load({}); none.VO().rows = [{ id: 'm', vendorCode: 'P1', lines: [{ flowPart: [K1 + '|body', K2 + '|body'].join('+'), awaitRfd: true }] }];
+  const p3 = {}; none.flowVoRelease([], p3);
+  ok('...but a merged line with no challan on any part stays held', Object.keys(p3).length === 0 && none.VO().rows[0].lines[0].awaitRfd === true);
+  const ruf = load({ ch: {} }); ruf.VO().rows = [{ id: 'r', vendorCode: 'P1', lines: [{ flowPart: K1 + '|ruffle', awaitRfd: true }] }];
+  const p4 = {}; ruf.flowVoRelease([K1 + '~ruffle'], p4);
+  ok('a ruffle part is released by the ruffle challan (its own key)', p4['pt_vendorOrders/P1/r/lines/0/awaitRfd'] === null);
 }
 
 console.log('Access right');

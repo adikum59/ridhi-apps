@@ -39,6 +39,7 @@ function load(o) {
     flowChUnit: l => (l && l.print && l.print.kind === 'sku' ? 'pcs' : 'm'),
     flowChSent: l => (l && l.print && l.print.kind === 'sku' ? (+l.pcs || 0) : (+l.metres || 0)),
     flowChRecv: c => { const out = {}; Object.values(c.receipts || {}).forEach(rc => Object.entries(rc.items || {}).forEach(([k, m]) => { out[k] = flowR2((out[k] || 0) + (+m || 0)); })); return out; },
+    flowChFromShelf: c => !(c && c.fromPrinterStock),
     flowChMoved: (c, l) => !!(c && l && !l.ruffleOnly && c.moved && c.moved[l.key]),
     flowStanding: () => o.standing || [],
     /* the vendor orders, and the printer's own "sent" (what it entered, as one figure per line) */
@@ -86,9 +87,19 @@ ok('the standing challan\'s 40 m is with the printer for its own order line (SHP
 ok('ruffle cloth not back is with the printer too, marked ruffle', (holdOf('Bhavya Ethinic', 'RTC-R1', /^ruffle/)[0] || {}).pcs === 12);
 const N = load({ ch, lines, standing, vo: null }).p1PrinterWork('', ''), n1 = N.holds.find(h => h.sku === 'RPC72-2020') || {};
 ok('vendor orders not read yet: still out counts only what we received (3,174 m), and says so', n1.pcs === 3174 && N.vendorRead === false);
+/* a HELD challan (Ravi, 3 Dec: "use the fabric you already hold") sends no cloth: not given, not on the way, not unbooked */
+const held = { 'RFD-HLD': { no: 'RFD-HLD', date: '2026-11-21', at: '2026-11-21T05:00:00Z', fromPrinterStock: true, orderNo: 'AMZ-1-SEA', vendor: { code: 'RBP', name: 'RBP-Bagru' },
+  lines: [{ key: K1, sku: 'RPC72-2020', fabric: 'Canvas', pcs: 8, metres: 2000, sizeKey: '60×90' }] } };
+const HW = load({ ch: Object.assign({}, ch, held), lines, standing, vo }).p1PrinterWork('2026-11-19', '2026-11-25');
+ok('a held challan of 2,000 m changes nothing: the same given, back, still out, on the way and not booked as without it',
+  JSON.stringify(HW.parties) === JSON.stringify(W.parties) && JSON.stringify(HW.holds) === JSON.stringify(W.holds) && JSON.stringify(HW.unbooked) === JSON.stringify(W.unbooked), JSON.stringify(HW.parties.map(p => [p.name, p.gm, p.tm, p.um])));
 /* the line's own history: the challan's cloth is on RPC72-2020's line */
 const ev = A.p1Events().filter(e => e.k === 'RFD');
 ok('history: "Cloth sent to printer" lands on the order line the challan line names (AMZ-1-SEA · RPC72-2020, 3,174 m)', ev.some(e => e.orderNo === 'AMZ-1-SEA' && e.sku === 'RPC72-2020' && e.pcs === 3174 && e.day === '2026-11-20'), JSON.stringify(ev.map(e => [e.orderNo, e.sku, e.pcs, e.day])));
+/* Ravi, 3 Dec: a held challan is not "Cloth sent to printer": its step says the printer was told to use fabric it holds, and no cloth is counted as sent */
+const hev = load({ ch: Object.assign({}, ch, held), lines, standing, vo }).p1Events();
+ok('history: a held challan is its own step "HELD", not a cloth-sent step', hev.some(e => e.k === 'HELD' && e.ref.startsWith('Challan RFD-HLD')) && !hev.some(e => e.k === 'RFD' && /RFD-HLD/.test(e.ref)), JSON.stringify(hev.filter(e => /RFD-HLD/.test(e.ref)).map(e => [e.k, e.ref])));
+ok('history: the cloth-sent steps are the same with and without the held challan', JSON.stringify(hev.filter(e => e.k === 'RFD')) === JSON.stringify(A.p1Events().filter(e => e.k === 'RFD')));
 /* the Report: no Cutting row; a karigar's pieces count while with him, whatever his line */
 const base = [{ orderNo: 'AMZ-OLD', sku: 'X1', issuePieces: 10, receivedPieces: 4, rejectionPieces: 1, empName: 'Kajal', issueDate: '2026-09-30' },
   { orderNo: 'AMZ-1-SEA', sku: 'RPC72-2020', issuePieces: 5, receivedPieces: 5, empName: 'Kajal', issueDate: '2026-11-20' }];
