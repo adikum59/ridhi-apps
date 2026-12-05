@@ -176,6 +176,7 @@ const forRow = (T, f) => { T.setF(f); return T.plgKeep(T.plgAllRows(T.PLG().entr
     ok('no movements says so', /No movements/.test(none));
     const data = A.T.plgExcelData(A.T.plgKeep(A.T.plgAllRows(A.T.PLG().entries), A.T.PLG().f), A.T.PLG().entries);
     ok('Excel Balances: header + one line per row in view', data.balances.length === 7 && data.balances[0].join() === 'Printer,Fabric,Size,Unit,Sent,Reserved,Available,Last movement');
+    ok('Excel Size columns use the article form, never the ledger key (no × and no 90R)', ![...data.balances.slice(1).map(r => r[2]), ...data.movements.map(r => r[4])].some(v => /×|^\d+R$/.test(String(v))), JSON.stringify(data.balances.slice(1).map(r => r[2])));
     ok('Excel Movements: every move of those rows, the voided one marked', data.movements.length === 10 && data.movements.some(r => r[0] === '2026-12-01' && /Voided: typed twice/.test(r[12])), data.movements.length);
     const onlyP2 = A.T.plgExcelData(forRow(A.T, { printer: 'P2' }), A.T.PLG().entries);
     ok('Excel follows the filters: one printer = its 2 balances and 2 movements', onlyP2.balances.length === 3 && onlyP2.movements.length === 3);

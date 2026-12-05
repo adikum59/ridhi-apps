@@ -96,6 +96,14 @@ function plSizeKey(text) {
   const wl = GD.parseSize(t);
   return wl ? GD.sizeKey({ w: Math.min(wl[0], wl[1]), l: Math.max(wl[0], wl[1]) }) : '';
 }
+/** The size as OUR ARTICLES write it (the Master Database): the ledger key '60×90' -> '60x90', '90R' -> '90 Round'; '' stays ''.
+ *  Display only: the key stays what is saved, so no entry is touched. Anything that is not a key is shown as it is. */
+function plSizeLabel(key) {
+  const t = String(key == null ? '' : key).trim();
+  const round = t.match(/^(\d+(?:\.\d+)?)R$/);
+  return round ? round[1] + ' Round' : t.replace(/×/g, 'x');
+}
+
 /** The metres of cloth in one piece of a size (its Average), 0 when the size has none. The import saves it under plKey(size key). */
 const plAverageOf = (sizes, sizeKey) => +((sizes || {})[plKey(sizeKey)] || {}).metresPerPc || 0;
 

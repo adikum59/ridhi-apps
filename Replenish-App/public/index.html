@@ -87728,6 +87728,14 @@ function plSizeKey(text) {
   const wl = GD.parseSize(t);
   return wl ? GD.sizeKey({ w: Math.min(wl[0], wl[1]), l: Math.max(wl[0], wl[1]) }) : '';
 }
+/** The size as OUR ARTICLES write it (the Master Database): the ledger key '60×90' -> '60x90', '90R' -> '90 Round'; '' stays ''.
+ *  Display only: the key stays what is saved, so no entry is touched. Anything that is not a key is shown as it is. */
+function plSizeLabel(key) {
+  const t = String(key == null ? '' : key).trim();
+  const round = t.match(/^(\d+(?:\.\d+)?)R$/);
+  return round ? round[1] + ' Round' : t.replace(/×/g, 'x');
+}
+
 /** The metres of cloth in one piece of a size (its Average), 0 when the size has none. The import saves it under plKey(size key). */
 const plAverageOf = (sizes, sizeKey) => +((sizes || {})[plKey(sizeKey)] || {}).metresPerPc || 0;
 
@@ -88214,14 +88222,14 @@ function plgRowsOfPrinter(entry) {
   plLive(entry.book.moves).forEach(m => byBucket.set(plBucketOf(m), (byBucket.get(plBucketOf(m)) || []).concat(m)));
   return [...byBucket].map(([bucket, moves]) => plgRowOf(entry.printer, entry.book, bucket, moves));
 }
-const plgSizeWords = row => row.sizeKey || 'running cloth';
+const plgSizeWords = row => plSizeLabel(row.sizeKey) || 'running cloth';
 const plgSortKey = row => [row.printer, row.fabric, row.sizeKey].join('\u0001').toLowerCase();
 const plgAllRows = entries => entries.flatMap(plgRowsOfPrinter).sort((a, b) => plgSortKey(a).localeCompare(plgSortKey(b)));
 
 /* the filters, each one a named question about a row */
 const plgSizeOk = (row, size) => !size || (size === PLG_RUNNING ? row.sizeKey === '' : row.sizeKey === size);
 const plgDateOk = (row, f) => (!f.from || row.last >= f.from) && (!f.to || row.last <= f.to);
-const plgTextOk = (row, q) => !q || [row.printer, row.fabric, row.sizeKey, plgSizeWords(row)].join(' ').toLowerCase().includes(q);
+const plgTextOk = (row, q) => !q || [row.printer, row.fabric, row.sizeKey, plSizeLabel(row.sizeKey), plgSizeWords(row)].join(' ').toLowerCase().includes(q);
 function plgKeep(rows, f) {
   const q = String(f.q || '').trim().toLowerCase();
   return rows.filter(r => (!f.printer || r.code === f.printer) && (!f.fabric || r.fabric === f.fabric) && plgSizeOk(r, f.size)
@@ -88330,9 +88338,9 @@ function plgHistoryHtml(row, moves, may) {
 }
 
 /* ---------- Excel: Balances and Movements ---------- */
-const PLG_BALANCE_COLS = [['Printer', r => r.printer, 24], ['Fabric', r => r.fabric, 24], ['Size', r => r.sizeKey, 12], ['Unit', r => r.unit, 8],
+const PLG_BALANCE_COLS = [['Printer', r => r.printer, 24], ['Fabric', r => r.fabric, 24], ['Size', r => plSizeLabel(r.sizeKey), 12], ['Unit', r => r.unit, 8],
   ['Sent', r => r.sent, 11], ['Reserved', r => r.reserved, 11], ['Available', r => r.available, 11], ['Last movement', r => r.last, 14]];
-const PLG_MOVE_COLS = [['Date', m => m.date, 12], ['Entry no', m => m.no, 16], ['Printer', m => m.vendor.name || m.vendor.code, 22], ['Fabric', m => m.fabric, 22], ['Size', m => m.sizeKey, 12],
+const PLG_MOVE_COLS = [['Date', m => m.date, 12], ['Entry no', m => m.no, 16], ['Printer', m => m.vendor.name || m.vendor.code, 22], ['Fabric', m => m.fabric, 22], ['Size', m => plSizeLabel(m.sizeKey), 12],
   ['Kind', plgKindWords, 18], ['Unit', m => m.unit, 8], ['Quantity', m => m.qty, 11], ['Why', m => m.reason, 24], ['Note', m => m.note, 24], ['Challan', m => (m.ref || {}).challan || '', 18],
   ['By', m => m.by || '', 24], ['Status', plgMoveStatus, 28]];
 /** Every move (voided ones too, marked) of the rows in view, oldest first. */
@@ -88398,7 +88406,7 @@ function plgEntryOfRow(type, row, v) {
 }
 function plgEntryWords(e, type) {
   const what = type === 'return_to_store' ? 'Return to the store' : type === 'adjustment' ? 'Correct the count' : 'Add to the ledger';
-  return [`${what}: ${e.printer.name}`, `${e.fabric}${e.sizeKey ? ' ' + e.sizeKey : ' (running cloth)'}`, `${e.qty > 0 && type === 'adjustment' ? '+' : ''}${nf(e.qty)} ${e.unit} on ${e.date}`,
+  return [`${what}: ${e.printer.name}`, `${e.fabric}${e.sizeKey ? ' ' + plSizeLabel(e.sizeKey) : ' (running cloth)'}`, `${e.qty > 0 && type === 'adjustment' ? '+' : ''}${nf(e.qty)} ${e.unit} on ${e.date}`,
     e.reason ? `Why: ${e.reason}` : '', PLG_LEDGER_ONLY[type] || '', !plgFabricKnown(e.fabric) ? 'This fabric name is not in the Master data list. Check the spelling.' : ''].filter(Boolean).join('\n');
 }
 
@@ -88532,7 +88540,7 @@ function plgFillSelect(id, first, options, current) {
 function plgDrawFilters(all) {
   plgFillSelect('plgF_printer', 'All printers', plgUnique(all.map(r => r.code + '\u0001' + r.printer)).map(s => s.split('\u0001')), PLG.f.printer);
   plgFillSelect('plgF_fabric', 'All fabrics', plgUnique(all.map(r => r.fabric)).map(x => [x, x]), PLG.f.fabric);
-  plgFillSelect('plgF_size', 'All sizes', [[PLG_RUNNING, 'Running cloth']].concat(plgUnique(all.map(r => r.sizeKey).filter(Boolean)).map(x => [x, x])), PLG.f.size);
+  plgFillSelect('plgF_size', 'All sizes', [[PLG_RUNNING, 'Running cloth']].concat(plgUnique(all.map(r => r.sizeKey).filter(Boolean)).map(x => [x, plSizeLabel(x)])), PLG.f.size);
 }
 function plgDraw() {
   const all = plgAllRows(PLG.entries || []), shown = plgKeep(all, PLG.f), pg = cdkPageOf(shown, PLG.page);

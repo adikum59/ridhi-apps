@@ -35,7 +35,7 @@ function makeWorld() {
       put(p, next); return '';
     } };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;globalThis.__PL = { plSizeKey, plMove, plLive, plOnHand, plReserved, plAvailable, plDispatched, plReleased, plFreeFor, plShortfall, plSave, plSaveEntry, plNextNo, plVoid, plLoad, plOpeningId, plAllocId, plReleaseId, plBucketKey, plFlagOn, plFlagSave, plAverageOf, plChallanStands };', ctx);
+  vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;globalThis.__PL = { plSizeKey, plMove, plLive, plOnHand, plReserved, plAvailable, plDispatched, plReleased, plFreeFor, plShortfall, plSave, plSaveEntry, plNextNo, plVoid, plLoad, plOpeningId, plAllocId, plReleaseId, plBucketKey, plFlagOn, plFlagSave, plSizeLabel, plAverageOf, plChallanStands };', ctx);
   return Object.assign(world, { PL: ctx.__PL });
 }
 
@@ -51,6 +51,8 @@ const stamp = m => Object.assign({ at: 'x', by: 'y' }, m);
   console.log('== sizes ==');
   { const { PL } = makeWorld();
     ok('60*90 and "60 x 90" are the cutting desk\'s 60×90', PL.plSizeKey('60*90') === '60×90' && PL.plSizeKey('60 x 90') === '60×90');
+    ok('shown as our articles write it: 60×90 -> 60x90, 90R -> 90 Round, running cloth stays empty', PL.plSizeLabel('60×90') === '60x90' && PL.plSizeLabel('90R') === '90 Round' && PL.plSizeLabel('16×90') === '16x90' && PL.plSizeLabel('') === '' && PL.plSizeLabel(null) === '');
+    ok('a label always reads back to its own key (the master text and the ledger key are one size)', ['60×90', '72R', '110R', '15R', '54×54'].every(k => PL.plSizeKey(PL.plSizeLabel(k)) === k));
     ok('a round size 60-R / 60 R / 60R is 60R', ['60-R', '60 R', '60R', '60-r'].every(t => PL.plSizeKey(t) === '60R'));
     ok('the Send window writes "90 Round", which is the ledger 90R, so a round line finds the pieces the store counted', PL.plSizeKey('90 Round') === '90R' && PL.plSizeKey('90 round') === '90R' && PL.plSizeKey('90-Round') === '90R');
     { const book = { moves: [stamp(mv(PL, 'receipt', { id: 'N1', qty: 10 }))], copies: {}, sizes: {} };
