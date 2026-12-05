@@ -16,7 +16,7 @@
  * starting with its SKU, and for a cancelled or charged-back order only the red note, and only when stock is still set aside.
  * The pieces a line is "short" by are counted against what the line still needs: on PPC its balance, elsewhere what was ordered.
  *
- * Switch and rights: config/flags.printerLedgerLines, OFF unless on. core/auth.js reads it at sign-in (pslSaveFlag) and it applies
+ * Switch and rights: config/flags.printerLedgerLines, ON unless false (Ravi, 5 Dec). core/auth.js reads it at sign-in (pslSaveFlag) and it applies
  * from the NEXT page load; localStorage printerLedgerLines '1' / '0' overrides on one device. OFF = the screens are exactly as before,
  * nothing is read. The sentence shows only to admins and people holding pled (the same right as the B2B dialog).
  * Shopify marks (SHOP_META) are never touched from here: this file has no write of any kind, so a screen redraw cannot lose a saved mark.
@@ -31,8 +31,8 @@ const PSL_ITEMS_SHOWN = 4;   // the Shopify list draws at most this many items o
 let PSL_READING = null;      // the ledger read in progress, so overlapping draws share it
 
 /* ---------- switch and rights ---------- */
-function pslOn() { return plFlagOn(PSL_FLAG); }
-function pslSaveFlag(on) { plFlagSave(PSL_FLAG, on); }
+function pslOn() { return plFlagOnDefault(PSL_FLAG); }
+function pslSaveFlag(on) { plFlagSaveDefault(PSL_FLAG, on); }
 const pslShows = () => pslOn() && b2bpsMay();
 
 /* ---------- the two hooks where a line is drawn ---------- */

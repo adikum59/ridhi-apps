@@ -19,7 +19,7 @@
  * (the same fabric would be promised twice). The order's history line says so in red instead -- "Challan X still asks <printer> to use
  * N pcs -- cancel it to free them." -- and the store cancels the challan; the quantity is free from then on, with nothing to undo.
  *
- * Switch and rights: config/flags.printerLedgerOrders, OFF unless on. core/auth.js reads it at sign-in (b2bpsSaveFlag) and it applies
+ * Switch and rights: config/flags.printerLedgerOrders, ON unless false (Ravi, 5 Dec). core/auth.js reads it at sign-in (b2bpsSaveFlag) and it applies
  * from the NEXT page load; localStorage printerLedgerOrders '1' / '0' overrides on one device. OFF = the dialog is exactly as before,
  * nothing is read, nothing is released. The indicator shows only to admins and people holding pled.
  *
@@ -35,8 +35,8 @@ const B2BPS_FRESH_MS = 60000;
 let B2BPS = { at: 0, books: null };
 
 /* ---------- switch and rights ---------- */
-function b2bpsOn() { return plFlagOn(B2BPS_FLAG); }
-function b2bpsSaveFlag(on) { plFlagSave(B2BPS_FLAG, on); }
+function b2bpsOn() { return plFlagOnDefault(B2BPS_FLAG); }
+function b2bpsSaveFlag(on) { plFlagSaveDefault(B2BPS_FLAG, on); }
 const b2bpsMay = () => !!(ME && (ME.admin || (ME.tabs || []).includes(B2BPS_RIGHT)));
 const b2bpsShows = () => b2bpsOn() && b2bpsMay();
 

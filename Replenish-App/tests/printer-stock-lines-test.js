@@ -192,7 +192,7 @@ const openOrder = items => ({ no: 'SO-1', items });
 
   console.log('== switch, rights, reads ==');
   {
-    const w = world({ admin: true }); receipt(w, 'R1', 100);
+    const w = world({ admin: true }); w.store.printerLedgerLines = '0'; receipt(w, 'R1', 100);
     ok('switch off: no slot', w.P.pslSlot(line(3)) === '' && w.P.pslOrderSlots(openOrder([{ sku: 'S1', qty: 3 }])) === '');
     const el = { dataset: { pslSku: 'S1', pslOrder: 'SO-1', pslSize: '60x90', pslQty: '3' }, textContent: '' };
     await w.P.pslFill(rootOf([el]));
@@ -268,6 +268,9 @@ const openOrder = items => ({ no: 'SO-1', items });
     ok('a device override of 0 wins', w.P.pslOn() === false);
     delete w.store.printerLedgerLines; w.P.pslSaveFlag(false);
     ok('saving false puts it back to off', w.P.pslOn() === false);
+    const d = world({});
+    ok('ON by default: a browser that kept nothing is on', d.P.pslOn() === true);
+    d.P.pslSaveFlag(true); ok('saving on removes the kept off', d.P.pslOn() === true && !('printerLedgerLinesOff' in d.store));
   }
   console.log('== the screens call the two hooks (the PPC one is also drawn in ppc-production-page-test) ==');
   {

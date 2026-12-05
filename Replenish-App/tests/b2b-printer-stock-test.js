@@ -85,7 +85,7 @@ const live = (w, code) => Object.values(((w.db.pt_printerLedger.byPrinter[code] 
     ok('stock set aside for a challan is not offered (free, not on hand)', el.textContent.startsWith('Held at printer: 60 pcs'), el.textContent);
   }
   {
-    const w = world({ admin: true }); receipt(w, 'R1', 100);
+    const w = world({ admin: true }); w.store.printerLedgerOrders = '0'; receipt(w, 'R1', 100);
     const el = slot(30); w.ctx.document.querySelectorAll = () => [el];
     await w.B.b2bpsFill(w.order);
     ok('switch off: nothing drawn, nothing read', el.textContent === '' && w.B.b2bpsSlot(w.order, { sku: 'S1', qty: 3 }) === '' && w.reads.length === 0);
@@ -189,7 +189,7 @@ const live = (w, code) => Object.values(((w.db.pt_printerLedger.byPrinter[code] 
     ok('metres set aside for a 60.5 x 90 line count as pieces (10 m at 0.5 = 20 pcs) and are given back', released(w) === 'AL-C1-B2B-1__S1-m' && h && h.text.startsWith('Released 20 pcs'), JSON.stringify(h));
   }
   {
-    const w = world({ admin: true }); booked(w);
+    const w = world({ admin: true }); w.store.printerLedgerOrders = '0'; booked(w);
     await w.B.b2bpsReleaseOnChange(change(30, 0));
     ok('switch off: nothing released', released(w) === '' && !w.patches.length);
     const w2 = world({ admin: true }); on(w2); booked(w2); w2.ctx.SOX.rows[0].channel = 'Amazon';
@@ -225,6 +225,11 @@ const live = (w, code) => Object.values(((w.db.pt_printerLedger.byPrinter[code] 
     ok('the switch is read from the saved flag', w.B.b2bpsOn() === true);
     w.store.printerLedgerOrders = '0';
     ok('a device override of 0 wins', w.B.b2bpsOn() === false);
+    const d = world({});
+    ok('ON by default: a browser that kept nothing is on', d.B.b2bpsOn() === true);
+    d.B.b2bpsSaveFlag(false); ok('config/flags false (kept as printerLedgerOrdersOff) = off', d.B.b2bpsOn() === false);
+    d.store.printerLedgerOrders = '1'; ok('a device override of 1 beats the kept off', d.B.b2bpsOn() === true);
+    d.B.b2bpsSaveFlag(true); delete d.store.printerLedgerOrders; ok('saving on removes the kept off', d.B.b2bpsOn() === true && !('printerLedgerOrdersOff' in d.store));
   }
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

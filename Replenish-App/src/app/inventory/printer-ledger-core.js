@@ -72,6 +72,20 @@ function plFlagSave(name, on) {
   try { if (on) localStorage.setItem(name + 'Last', '1'); else localStorage.removeItem(name + 'Last'); } catch (e) { /* no storage: stays off */ }
 }
 
+/** The same switch, ON unless config/flags.<name> is explicitly false (Ravi, 5 Dec: Orders and Lines on for everybody). A device's own '0' / '1' still
+ *  wins; the kept answer is the OFF mark <name>Off, so a browser that has kept nothing is on. */
+function plFlagOnDefault(name) {
+  try {
+    const own = localStorage.getItem(name);
+    if (own === '0') return false;
+    if (own === '1') return true;
+    return localStorage.getItem(name + 'Off') !== '1';
+  } catch (e) { return true; }   // no storage: the default, on
+}
+function plFlagSaveDefault(name, on) {
+  try { if (on) localStorage.removeItem(name + 'Off'); else localStorage.setItem(name + 'Off', '1'); } catch (e) { console.warn('[printer ledger] switch answer not kept', e); }
+}
+
 /** The size as the ledger keeps it: '60*90' or '60 x 90' -> '60×90' (the cutting desk's own key), '60-R' and '90 Round' -> '60R' and '90R', '' -> ''.
  *  The shorter side comes first, so '90x60' and '60×90' are one size (the cutting desk treats them the same). */
 function plSizeKey(text) {

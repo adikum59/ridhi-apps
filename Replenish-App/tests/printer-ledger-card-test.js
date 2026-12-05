@@ -363,7 +363,8 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('auth.js: flag missing, true or odd -> on; only an explicit false -> off', thenLine !== '' && sign({}) === true && sign(null) === true && sign({ printerLedgerCard: true }) === true && sign({ printerLedgerCard: false }) === false, thenLine);
     const catchLine = authLines.find(l => l.includes('.catch(() => { dmSaveFlag')) || '';
     ok('auth.js: a failed flags read does not touch printerLedgerCard (the last answer stays)', catchLine !== '' && !catchLine.includes('plcSaveFlag'));
-    ok('auth.js: Orders and Lines switches are still off unless set true', authLines.some(l => l.includes('b2bpsSaveFlag(!!d && (d.printerLedgerOrders === true')) && authLines.some(l => l.includes('pslSaveFlag(!!d && (d.printerLedgerLines === true')));
+    const flagLine = (fn, key) => { const l = (authLines.find(x => x.includes(fn + '(!(')) || '').trim().replace("if (typeof " + fn + " === 'function') ", '').split('   //')[0]; const sign = d => { let got = 'never'; vm.runInNewContext(l, { d, [fn]: v => { got = v; } }); return got; }; return l !== '' && sign({}) === true && sign(null) === true && sign({ [key]: true }) === true && sign({ [key]: false }) === false; };
+    ok('auth.js: Orders and Lines switches are on unless explicitly false (Ravi, 5 Dec)', flagLine('b2bpsSaveFlag', 'printerLedgerOrders') && flagLine('pslSaveFlag', 'printerLedgerLines'));
   }
 
   console.log('\n== a held challan is not cloth off the shelf, and is never in transit ==');

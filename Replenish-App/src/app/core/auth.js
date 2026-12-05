@@ -317,8 +317,8 @@ onAuthStateChanged(auth, async user => {
         /* ...and the Printer Ledger screen's switch (inventory/printer-ledger.js), also from the next page load; on unless config/flags.printerLedger is explicitly false (Ravi, 3 Dec). */
         if (typeof plgSaveFlag === 'function') plgSaveFlag(!(d && d.printerLedger === false));
         if (typeof plcSaveFlag === 'function') plcSaveFlag(!(d && d.printerLedgerCard === false));   // on unless explicitly false (Ravi, 3 Dec)
-        if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(!!d && (d.printerLedgerOrders === true || d.printerLedgerOrders === 1 || d.printerLedgerOrders === '1' || d.printerLedgerOrders === 'on'));
-        if (typeof pslSaveFlag === 'function') pslSaveFlag(!!d && (d.printerLedgerLines === true || d.printerLedgerLines === 1 || d.printerLedgerLines === '1' || d.printerLedgerLines === 'on'));
+        if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(!(d && d.printerLedgerOrders === false));   // on unless explicitly false (Ravi, 5 Dec)
+        if (typeof pslSaveFlag === 'function') pslSaveFlag(!(d && d.printerLedgerLines === false));   // on unless explicitly false (Ravi, 5 Dec)
       })
         .catch(() => { dmSaveFlag(false, dmKind); if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(true); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); if (typeof smmSaveFlag === 'function') smmSaveFlag(false); if (typeof smlSaveFlag === 'function') smlSaveFlag(false); if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(false); if (typeof pslSaveFlag === 'function') pslSaveFlag(false); });
     }
