@@ -28,11 +28,14 @@ const list = (skus, at) => ({ at: iso(at || NOW - 30 * DAY), by: 'admin@test', s
   {
     const on = o => shootStore(o).run('shootOn()');
     ok('on by itself on the test website', on({ ls: null }) === true);
-    ok('off away from the test website', on({ testSite: false }) === false);
+    ok('on away from the test website too (5 Dec: on for everybody)', on({ testSite: false }) === true);
     ok('turned off for one computer', (() => { const S = shootStore({}); S.saved.shootHold = '0'; return S.run('shootOn()'); })() === false);
     ok('turned on for one computer', (() => { const S = shootStore({ testSite: false }); S.saved.shootHold = '1'; return S.run('shootOn()'); })() === true);
     ok('needs the store shares on', on({ ls: '0' }) === false);
-    ok('off on the real live site, even though __TEST_ERP is set there too (22 Nov)', on({ testSite: false, mode: 'live' }) === false);
+    ok('on by default on the real live site (5 Dec)', on({ testSite: false, mode: 'live' }) === true);
+    ok('live, a computer that says 0 keeps it off', (() => { const S = shootStore({ testSite: false, mode: 'live' }); S.saved.shootHold = '0'; return S.run('shootOn()'); })() === false);
+    ok('live, a computer that says 1 has it on', (() => { const S = shootStore({ testSite: false, mode: 'live' }); S.saved.shootHold = '1'; return S.run('shootOn()'); })() === true);
+    ok('live, still needs the store shares on', on({ testSite: false, mode: 'live', ls: '0' }) === false);
     ok('on on a non-live site such as UAT, same as the test website', on({ testSite: false, mode: 'uat' }) === true);
     ok('a browser that blocks saved settings uses the default, and says so', (() => { const S = shootStore({ lsBlocked: true }); return S.run('shootOn()') === true && S.warns.some(w => /Photoshoot pieces/.test(w)); })());
     ok('off: no pieces are kept', shootStore({ ls: '0', list: list({ A: 2 }), allot: { A: 2 } }).run('shootPcs("A")') === 0);

@@ -76926,7 +76926,7 @@ const SHOOT_FIXED_SKUS = {
  *   quiet, with a console line — the switch (storage blocked: uses its default). Nothing read gives 0 pieces, so the stock list
  *   falls back to today's figures.
  *
- * BEHIND SWITCH shootHold, which needs storeAlloc on. On by itself on the test website only, OFF everywhere else.
+ * BEHIND SWITCH shootHold, which needs storeAlloc on. ON for everybody, live site included (Ravi, 5 Dec; it was on the test website only).
  * localStorage shootHold = '1' turns it on for one computer, '0' off. The way back is that same '0'. */
 const SHOOT_PATH = 'pt_fgiSettings/_photoshoot';
 const SHOOT_ALLOT_PATH = 'pt_fgiSettings/_photoshootAllot';
@@ -76951,7 +76951,7 @@ function shootOn() {
   if (!fgaOn()) return false;
   try { const v = localStorage.getItem('shootHold'); if (v === '1') return true; if (v === '0') return false; }
   catch (e) { console.warn('Photoshoot pieces: this browser blocks saved settings, so the switch uses its default.'); }
-  return typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live';
+  return true;   // on for everybody, live site included (Ravi, 5 Dec); a computer's own '0' above is the way back
 }
 
 /** "60X90", "90 inch Round" and "20x12" all written the way the table above has them: smaller side first. */

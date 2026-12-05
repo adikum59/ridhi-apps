@@ -4,8 +4,9 @@ const fs = require('fs'), os = require('os'), path = require('path'), { spawnSyn
 const APP = path.join(__dirname, '..', '..', 'src', 'app');
 const L = 'inventory/fg-photoshoot-list.js', P = 'inventory/fg-photoshoot.js', A = 'inventory/fg-store-alloc.js', V = 'orders/vendor-holdings.js', H = 'inventory/fg-shop-hold.js';
 const breaks = {
-  'on for everybody': [P, "return typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live';", 'return true;'],
-  'on live too, not just on the test website': [P, "window.__TEST_ERP && window.__TEST_ERP.mode !== 'live';", 'window.__TEST_ERP;'],
+  'off on live again (the old default)': [P, "return true;   // on for everybody, live site included (Ravi, 5 Dec); a computer's own '0' above is the way back", "return typeof window !== 'undefined' && !!window.__TEST_ERP && window.__TEST_ERP.mode !== 'live';"],
+  'off everywhere unless a computer says 1': [P, "return true;   // on for everybody, live site included (Ravi, 5 Dec); a computer's own '0' above is the way back", 'return false;'],
+  'a computer cannot turn it off with 0': [P, "if (v === '0') return false;", ''],
   'no need for the store shares': [P, 'if (!fgaOn()) return false;', ''],
   'a new product has a cap of 2, not 4': [P, 'return SHOOT_NEW_PCS;', 'return SHOOT_PCS;'],
   'new for ever': [P, 'now - added < SHOOT_NEW_DAYS * SHOOT_DAY_MS) return', 'true) return'],
