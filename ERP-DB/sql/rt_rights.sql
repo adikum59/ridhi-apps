@@ -22,7 +22,7 @@ declare em text := nullif(trim(p_email), ''); eml text; k text; vk text; perm js
 begin
   n := coalesce(array_length(s, 1), 0);
   if em is null then return false; end if;
-  eml := lower(em); k := regexp_replace(eml, '\.', ','); vk := regexp_replace(em, '\.', ',');   -- Firebase's keys: the first dot only
+  eml := lower(em); k := regexp_replace(eml, '\.', ',', 'g'); vk := regexp_replace(em, '\.', ',', 'g');   -- Firebase's keys: every dot (5 Dec: was first dot only, broke firstname.lastname@ emails)
   perm := core.rt_value('pt_perms/' || k); vend := core.rt_value('pt_vendorByEmail/' || vk);
   if n > 0 then
     if s[1] = 'pt_perms' then
@@ -262,7 +262,7 @@ declare em text := nullif(trim(p_email), ''); eml text; k text; vk text; perm js
 begin
   n := coalesce(array_length(s, 1), 0);
   if em is null then return false; end if;
-  eml := lower(em); k := regexp_replace(eml, '\.', ','); vk := regexp_replace(em, '\.', ',');   -- Firebase's keys: the first dot only
+  eml := lower(em); k := regexp_replace(eml, '\.', ',', 'g'); vk := regexp_replace(em, '\.', ',', 'g');   -- Firebase's keys: every dot (5 Dec: was first dot only, broke firstname.lastname@ emails)
   perm := core.rt_value('pt_perms/' || k); vend := core.rt_value('pt_vendorByEmail/' || vk);
   if n > 0 then
     if s[1] = 'pt_perms' then
@@ -480,6 +480,8 @@ begin
       if coalesce((coalesce((coalesce((not (em is null)), false) and coalesce((not coalesce((vend is not null), false)), false)), false) and coalesce((coalesce((coalesce((eml = 'ravi@thefabricrush.com'), false) or coalesce(((perm #> array['admin']::text[]) = 'true'::jsonb), false)), false) or coalesce(((perm #> array['t', 'pbase']::text[]) = 'true'::jsonb), false)), false)), false) then return true; end if;
     elsif s[1] = 'pt_whatsappCutoffDate' then
       if coalesce((coalesce((coalesce((not (em is null)), false) and coalesce((not coalesce((vend is not null), false)), false)), false) and coalesce((coalesce((coalesce((eml = 'ravi@thefabricrush.com'), false) or coalesce(((perm #> array['admin']::text[]) = 'true'::jsonb), false)), false) or coalesce(((perm #> array['t', 'pbase']::text[]) = 'true'::jsonb), false)), false)), false) then return true; end if;
+    elsif s[1] = 'pt_storeAccept' then
+      if coalesce((coalesce((coalesce((not (em is null)), false) and coalesce((not coalesce((vend is not null), false)), false)), false) and coalesce((coalesce((coalesce((eml = 'ravi@thefabricrush.com'), false) or coalesce(((perm #> array['admin']::text[]) = 'true'::jsonb), false)), false) or coalesce(((perm #> array['t', 'fgacc']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'flacc']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'flchl']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'flcut']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'fldem']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'flppc']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'flraw']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'flwip']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'gdappr']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'gdesk']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'gdled']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'gdledit']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'shpacc']::text[]) = 'true'::jsonb), false) or coalesce(((perm #> array['t', 'vpview']::text[]) = 'true'::jsonb), false)), false)), false) then return true; end if;   -- 5 Dec: was missing (pt_storeAccept added after this file was generated 16 Nov) — fell to the admin-only fallback below, so staff could save an accept but not read it back
     else
       v_other_1 := s[1];
       if coalesce((coalesce((not (em is null)), false) and coalesce((coalesce((eml = 'ravi@thefabricrush.com'), false) or coalesce(((perm #> array['admin']::text[]) = 'true'::jsonb), false)), false)), false) then return true; end if;
