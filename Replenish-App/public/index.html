@@ -33813,6 +33813,27 @@ function brSections(pend, done) {
   return out;
 }
 
+/**
+ * RUNNING CLOTH, NOT PIECES (Ravi, 6 Dec: "isme lagne wala fabric dikhna chahiye combine hokar ki itna
+ * fabric print krna h"): a Pillow Cover and the like are printed on running sheeting, then cut — the
+ * printer is not holding "28 pieces", it is holding 28 pieces' worth of CLOTH TO PRINT, in metres.
+ * ordPrintAsPcs (demand.js) already answers this per SKU, from the same printing rule the Printing
+ * demand report uses — a cut-piece SKU (a tablecloth sent to the printer already cut) still counts in
+ * pieces, exactly as before; only running-cloth SKUs switch unit, and only where a consumption figure
+ * exists to convert pieces to metres (otherwise it falls back to pieces rather than hiding the line). */
+function brUnitOf(r) {
+  try {
+    const m = typeof mdbOf === 'function' ? mdbOf(r.sku) : null;
+    if (!m) return { unit: 'pcs', cons: 0 };
+    const cons = parseFloat(m.consumption) || 0;
+    if (cons > 0 && typeof ordPrintAsPcs === 'function' && !ordPrintAsPcs(m)) return { unit: 'm', cons };
+  } catch (e) { /* no master row — pieces, as before */ }
+  return { unit: 'pcs', cons: 0 };
+}
+const brQty = (n, unit) => unit === 'm' ? nf(Math.round(n * 10) / 10) + ' m' : nf(Math.round(n));
+/** One or two figures, each with its own unit — most sections are all one unit and this is just "1,234". */
+const brQtyTot = t => [t.pcs ? nf(t.pcs) + ' pcs' : '', t.m ? nf(Math.round(t.m * 10) / 10) + ' m' : ''].filter(Boolean).join(' + ') || '0';
+
 /** The section's rows, grouped by colour (A–Z). mode 'sku': one row per SKU, every order's pieces added up (Ravi, 23 Nov: "same sku me multiple
  * orders h to unko combine krke dekhne ka option"); mode 'order': one row per SKU per order, with the order number. */
 const brMode = () => 'sku';   // 23 Nov: "sku grouping yaha karni h report me nahi" — the grouping lives on the board (Group by SKU); the report stays per SKU
@@ -33820,15 +33841,22 @@ function brRows(sec, mode) {
   const m = new Map(), byOrder = (mode || brMode()) === 'order';
   sec.lines.forEach(({ r, pcs }) => {
     const k = obUC(r.sku) + (byOrder ? '|' + r.orderNo : '');
-    const e = m.get(k) || { color: String(r.color || '').trim(), sku: String(r.sku || '').trim(), sub: String(r.articleSubtype || '').trim(), size: String(r.size || '').trim(), pcs: 0, late: 0, orders: new Set(),
+    const u = brUnitOf(r), qty = u.unit === 'm' ? pcs * u.cons : pcs;
+    const e = m.get(k) || { color: String(r.color || '').trim(), sku: String(r.sku || '').trim(), sub: String(r.articleSubtype || '').trim(), size: String(r.size || '').trim(), pcs: 0, qty: 0, unit: u.unit, late: 0, orders: new Set(),
       order: byOrder ? String(r.shopOrderNo || r.orderNo || '').replace(/^#\s*/, '').replace(/^SHP-/, '') : '' };
-    e.pcs += pcs; e.orders.add(r.orderNo); m.set(k, e);
+    e.pcs += pcs; e.qty += qty; e.orders.add(r.orderNo); m.set(k, e);
     /* LATE IN RED (Ravi, 23 Nov: "jo order sabse late ho rha h wo red color se highlight hokar jay"): the board's own Late rule (shpbLate) */
-    try { if (typeof shpbLate === 'function' && (shpbLate(r) || {}).tone === 'late') e.late += pcs; } catch (x) { /* not late */ }
+    try { if (typeof shpbLate === 'function' && (shpbLate(r) || {}).tone === 'late') e.late += qty; } catch (x) { /* not late */ }
   });
   return [...m.values()].sort((a, b) => (a.color || '~').localeCompare(b.color || '~') || a.sku.localeCompare(b.sku) || a.order.localeCompare(b.order));
 }
-const brTot = rows => ({ pcs: rows.reduce((a, x) => a + x.pcs, 0), late: rows.reduce((a, x) => a + (x.late || 0), 0), orders: new Set(rows.flatMap(x => [...x.orders])).size, skus: rows.length });
+const brTot = rows => ({
+  pcs: rows.filter(x => x.unit !== 'm').reduce((a, x) => a + x.qty, 0),
+  m: rows.filter(x => x.unit === 'm').reduce((a, x) => a + x.qty, 0),
+  late: rows.reduce((a, x) => a + (x.late || 0), 0),   // mixed-unit late is rare; shown against whichever unit dominates the section
+  lateUnit: (rows.find(x => x.late) || {}).unit || 'pcs',
+  orders: new Set(rows.flatMap(x => [...x.orders])).size, skus: rows.length,
+});
 
 /* ---------- a small PDF writer: A4 pages of text, rules and filled bars ---------- */
 const brPdfTxt = s => String(s == null ? '' : s).replace(/[×✕]/g, 'x').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/·/g, '-')
@@ -33845,7 +33873,7 @@ function brPdf(title, sub, rows, tot) {
   const rule = (x1, x2, yy, rgb) => ops.push(`${rgb} RG 0.8 w ${x1} ${yy.toFixed(1)} m ${x2} ${yy.toFixed(1)} l S 0 G`);
   const head = () => {
     bar(y - 4, RH + 2, '0.78 0.90 0.97');
-    T(L + 2, y, 'Colour', true); T(col.sku, y, 'SKU', true); if (ord) T(col.order, y, 'Order', true); T(col.sub, y, 'Subtype', true); T(col.size, y, 'Size', true); TR(col.pcs, y, 'Pieces', true);
+    T(L + 2, y, 'Colour', true); T(col.sku, y, 'SKU', true); if (ord) T(col.order, y, 'Order', true); T(col.sub, y, 'Subtype', true); T(col.size, y, 'Size', true); TR(col.pcs, y, 'Qty', true);
     y -= RH + 4;
   };
   const page = first => {
@@ -33861,8 +33889,8 @@ function brPdf(title, sub, rows, tot) {
     if (x.late) { bar(y - 3, RH - 2, '1 0.92 0.92'); }   // the pink band stays clear of the colour rule above it
     if (firstOfColour) T(col.colour, y, brFit(x.color || '(blank)', col.cw), true);
     red = !!x.late;
-    T(col.sku, y, brFit(x.sku, 20), true); if (ord) T(col.order, y, brFit(x.order, 13)); T(col.sub, y, brFit(x.sub, col.sw)); T(col.size, y, brFit(x.size, 13)); TR(col.pcs, y, String(x.pcs));
-    if (x.late) T(col.pcs - 34, y, x.late < x.pcs ? x.late + ' late' : 'LATE', true, 7);
+    T(col.sku, y, brFit(x.sku, 20), true); if (ord) T(col.order, y, brFit(x.order, 13)); T(col.sub, y, brFit(x.sub, col.sw)); T(col.size, y, brFit(x.size, 13)); TR(col.pcs, y, brQty(x.qty, x.unit));
+    if (x.late) T(col.pcs - 34, y, x.late < x.qty ? brQty(x.late, x.unit) + ' late' : 'LATE', true, 7);
     red = false;
     prev = x.color;
     const next = rows[i + 1];
@@ -33870,8 +33898,8 @@ function brPdf(title, sub, rows, tot) {
     y -= RH;
   });
   if (y < 60) page(false);
-  bar(y - 4, RH + 2, '0.78 0.90 0.97'); T(L + 2, y, 'Grand Total', true); TR(col.pcs, y, String(tot.pcs), true);
-  if (tot.late) { y -= RH + 4; red = true; T(L + 2, y, 'Late (red rows): ' + tot.late + ' pcs - past the date planned for this step, or nothing done for 7 days', true, 8.5); red = false; }
+  bar(y - 4, RH + 2, '0.78 0.90 0.97'); T(L + 2, y, 'Grand Total', true); TR(col.pcs, y, brQtyTot(tot), true);
+  if (tot.late) { y -= RH + 4; red = true; T(L + 2, y, 'Late (red rows): ' + brQty(tot.late, tot.lateUnit) + ' - past the date planned for this step, or nothing done for 7 days', true, 8.5); red = false; }
   /* the file */
   const objs = [], add = s => { objs.push(s); return objs.length; };
   const catalog = add(null), pagesId = add(null);
@@ -33896,11 +33924,14 @@ function brPdf(title, sub, rows, tot) {
 /* ---------- the bucket on the board ---------- */
 const brBoardName = () => ({ shp: 'SHP board', amz: 'AMZ board', b2b: 'B2B board', spy: 'SPY board' }[shpbKind()] || 'Board');
 function brSummary(sec, rows, tot) {
-  const byCol = new Map(); rows.forEach(x => byCol.set(x.color || '(blank)', (byCol.get(x.color || '(blank)') || 0) + x.pcs));
-  const top = [...byCol.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => c + ' ' + nf(n)).join(', ');
-  return `*${brBoardName()} - ${sec.title}*\nPending on ${shpbDmy(dToday())}: ${nf(tot.pcs)} pcs - ${nf(tot.skus)} SKUs - ${nf(tot.orders)} orders`
-    + (tot.late ? `\n*LATE: ${nf(tot.late)} pcs* (red in the PDF)` : '')
-    + (top ? `\nMost: ${top}` : '') + '\n(PDF attached)';
+  /* kept per unit — a colour's cut-piece SKUs and its running-cloth SKUs are not the same quantity,
+   * so they are never added together into one number here. */
+  const topOf = unit => { const byCol = new Map(); rows.filter(x => x.unit === unit).forEach(x => byCol.set(x.color || '(blank)', (byCol.get(x.color || '(blank)') || 0) + x.qty));
+    return [...byCol.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, n]) => c + ' ' + brQty(n, unit)).join(', '); };
+  const topPcs = topOf('pcs'), topM = topOf('m');
+  return `*${brBoardName()} - ${sec.title}*\nPending on ${shpbDmy(dToday())}: ${brQtyTot(tot)} - ${nf(tot.skus)} SKUs - ${nf(tot.orders)} orders`
+    + (tot.late ? `\n*LATE: ${brQty(tot.late, tot.lateUnit)}* (red in the PDF)` : '')
+    + (topPcs ? `\nMost (pcs): ${topPcs}` : '') + (topM ? `\nMost (fabric): ${topM}` : '') + '\n(PDF attached)';
 }
 const brFileName = sec => (brBoardName() + ' ' + sec.title + ' ' + shpbDmy(dToday())).replace(/[^A-Za-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') + '.pdf';
 function brDownload(blob, name) {
@@ -33921,10 +33952,10 @@ function renderShpBoardReport(pend, done) {
   const btn = 'height:32px;padding:0 12px;border-radius:8px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;box-shadow:none;transform:none;width:auto;';
   const ic = 'width:34px;height:32px;padding:0;border-radius:8px;cursor:pointer;box-shadow:none;transform:none;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;';
   const mode = brMode(), bySeg = (v, t) => `<button type="button" data-br-by="${v}" style="${btn}${by === v ? 'background:#1D4ED8;color:#fff;border:1px solid #1D4ED8' : 'background:#fff;color:#17202B;border:1px solid #D5DCE5'}">${t}</button>`;
-  const row = (s, i) => { const rows = brRows(s), t = brTot(rows);
+  const row = (s, i) => { const rows = brRows(s), t = brTot(rows), any = t.pcs || t.m;
     return `<tr><td style="${SHPB_PAD}text-align:left"><b>${esc(s.step)}</b>${s.who ? ` · ${esc(s.who)}` : ''}</td>`
-      + `<td style="${SHPB_PAD}text-align:center">${nf(t.orders)}</td><td style="${SHPB_PAD}text-align:center">${nf(t.skus)}</td><td style="${SHPB_PAD}text-align:center"><b>${nf(t.pcs)}</b>${t.late ? ` <span style="color:#b91c1c;font-weight:700;font-size:12px">· ${nf(t.late)} late</span>` : ''}</td>`
-      + `<td style="${SHPB_PAD}text-align:left;white-space:nowrap">${t.pcs ? `<button type="button" class="ghost" data-br-pdf="${i}" style="${btn}">PDF</button> `
+      + `<td style="${SHPB_PAD}text-align:center">${nf(t.orders)}</td><td style="${SHPB_PAD}text-align:center">${nf(t.skus)}</td><td style="${SHPB_PAD}text-align:center"><b>${brQtyTot(t)}</b>${t.late ? ` <span style="color:#b91c1c;font-weight:700;font-size:12px">· ${brQty(t.late, t.lateUnit)} late</span>` : ''}</td>`
+      + `<td style="${SHPB_PAD}text-align:left;white-space:nowrap">${any ? `<button type="button" class="ghost" data-br-pdf="${i}" style="${btn}">PDF</button> `
         + `<button type="button" data-br-wa="${i}" title="Send on WhatsApp" aria-label="Send on WhatsApp" style="${ic}background:#25D366;border:1px solid #1faa53">${BR_WA_SVG}</button> `
         + `<button type="button" data-br-mail="${i}" title="Send by email" aria-label="Send by email" style="${ic}background:#1D4ED8;border:1px solid #1D4ED8">${BR_MAIL_SVG}</button>` : '<span class="muted">nothing pending</span>'}</td></tr>`; };
   /* A WINDOW OF ITS OWN SIZE (Ravi, 23 Nov: "remove space extra … isko proper window me set karo"): the table only as wide as its columns, no
@@ -33935,9 +33966,9 @@ function renderShpBoardReport(pend, done) {
   const W = ['34%', '14%', '14%', '16%', '22%'], th = (i, t, al) => `<th style="${SHPB_PAD}width:${W[i]};text-align:${al || 'center'};white-space:nowrap">${t}</th>`;
   const m = $('odMsg'); if (m && !SHPB.err) { m.className = 'muted'; m.textContent = by === 'article'
     ? 'By article: every pending piece of that article/subtype in one list, whatever step it is at - good for sending one report to whoever makes that article (the embroidery department, say), rather than one per step. PDF, WhatsApp and Mail work the same way.'
-    : 'PDF = what is pending at that step (colour, SKU, subtype, size, pieces; the filters above apply). WhatsApp: on a phone the share sheet opens with the PDF; on a computer the PDF downloads and WhatsApp opens — attach it there. Mail: from the company mailbox, PDF attached.'; }
+    : 'PDF = what is pending at that step (colour, SKU, subtype, size, qty; the filters above apply). A SKU printed on running cloth shows metres of fabric to print, not pieces — a cut-piece SKU still shows pieces. WhatsApp: on a phone the share sheet opens with the PDF; on a computer the PDF downloads and WhatsApp opens — attach it there. Mail: from the company mailbox, PDF attached.'; }
   const byBar = `<tr><td colspan="5" style="${SHPB_PAD}text-align:left;border-bottom:1px solid #E6EBF1">${bySeg('step', 'By step')} ${bySeg('article', 'By article')}</td></tr>`;
-  $('odTable').innerHTML = `<thead>${byBar}<tr>${th(0, by === 'article' ? 'Article' : 'Step · who has it', 'left')}${th(1, 'Orders')}${th(2, mode === 'order' ? 'Rows' : 'SKUs')}${th(3, 'Pieces pending')}${th(4, 'Send', 'left')}</tr></thead><tbody>`
+  $('odTable').innerHTML = `<thead>${byBar}<tr>${th(0, by === 'article' ? 'Article' : 'Step · who has it', 'left')}${th(1, 'Orders')}${th(2, mode === 'order' ? 'Rows' : 'SKUs')}${th(3, 'Qty pending')}${th(4, 'Send', 'left')}</tr></thead><tbody>`
     + (secs.length ? secs.map(row).join('') : `<tr><td colspan="5" style="${SHPB_PAD}text-align:center" class="muted">Nothing pending.</td></tr>`) + '</tbody>';
 }
 /* THE PRINTER'S OWN CHAT AND A LINK TO THE PDF (Ravi, 23 Nov: "web whatsapp par bhi on hona chahiye" → both). WhatsApp Web lets no page attach a
@@ -33967,7 +33998,7 @@ async function brLink(blob, name) {
 async function brAct(i, share) {
   const s = BR_LAST[i]; if (!s) return;
   const rows = brRows(s), t = brTot(rows), title = brBoardName() + ' - ' + s.title + ' - pending';
-  const blob = brPdf(title, `${shpbDmy(dToday())} - ${nf(t.pcs)} pcs - ${nf(t.skus)} SKUs - ${nf(t.orders)} orders${t.late ? ' - ' + nf(t.late) + ' pcs LATE (red)' : ''}`, rows, t), name = brFileName(s);
+  const blob = brPdf(title, `${shpbDmy(dToday())} - ${brQtyTot(t)} - ${nf(t.skus)} SKUs - ${nf(t.orders)} orders${t.late ? ' - ' + brQty(t.late, t.lateUnit) + ' LATE (red)' : ''}`, rows, t), name = brFileName(s);
   if (!share) return brDownload(blob, name);
   const text = brSummary(s, rows, t);
   /* a phone that shares files: the PDF itself goes, from the share sheet (at once — the tap's permission does not wait for an upload) */
@@ -34004,7 +34035,7 @@ function brMail(i) {
   const rows = brRows(s), t = brTot(rows);
   ptOpenDialog({
     title: 'Mail · ' + s.title,
-    note: `${nf(t.pcs)} pcs pending · ${nf(t.skus)} ${brMode() === 'order' ? 'rows' : 'SKUs'} · ${nf(t.orders)} orders. The PDF goes attached, from the company mailbox.`,
+    note: `${brQtyTot(t)} pending · ${nf(t.skus)} ${brMode() === 'order' ? 'rows' : 'SKUs'} · ${nf(t.orders)} orders. The PDF goes attached, from the company mailbox.`,
     fields: [
       { key: 'to', label: 'To (comma between addresses)', span: true, value: brMailTo(s) },
       { key: 'cc', label: 'Cc', span: true, value: '' },
@@ -34017,7 +34048,7 @@ function brMail(i) {
       const bad = to.concat(cc).find(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)); if (bad) return `"${bad}" is not an email address.`;
       if (to.length + cc.length > 5) return 'Five addresses at most.';
       const title = brBoardName() + ' - ' + s.title + ' - pending';
-      const blob = brPdf(title, `${shpbDmy(dToday())} - ${nf(t.pcs)} pcs - ${nf(t.skus)} SKUs - ${nf(t.orders)} orders${t.late ? ' - ' + nf(t.late) + ' pcs LATE (red)' : ''}`, rows, t);
+      const blob = brPdf(title, `${shpbDmy(dToday())} - ${brQtyTot(t)} - ${nf(t.skus)} SKUs - ${nf(t.orders)} orders${t.late ? ' - ' + brQty(t.late, t.lateUnit) + ' LATE (red)' : ''}`, rows, t);
       try {
         const idToken = auth && auth.currentUser ? await auth.currentUser.getIdToken() : '';
         await apiPost({ mail: 'report', to: to.join(','), cc: cc.join(','), title: title.slice(0, 120), fileName: brFileName(s), pdf: await brBase64(blob), greetName: s.who || '',
