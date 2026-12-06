@@ -808,7 +808,7 @@ function vpSheetCells(o, l, note) {
     + pic
     + `<td style="text-align:left;font-weight:700;font-size:12.5px">${vpOrderLabel(o, l)}${note || ''}${typeof pclLineHtml === 'function' ? pclLineHtml(o, l) : ''}</td>`
     + `<td style="text-align:left;font-size:12.5px;line-height:1.35">${esc(what) || '<span class="muted">—</span>'}${sub ? `<div class="muted" style="font-size:11px">${esc(sub)}</div>` : ''}</td>`
-    + `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}</td>`
+    + `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}${vpFabricPendingNote(l)}</td>`
     + (sent => `<td class="num">${nf(sent)}${sent > rc.qty + 0.01 && rc.qty > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">${nf(vpOnTheWay(sent, rc.qty))} on the way</div>` : ''}</td>`)(vpSentKept(o, l))
     + vpToReceiveCell(ord, rc, unit)
     + `<td style="text-align:left;font-size:12px;white-space:nowrap">${voDueHtml(due, voWant(l))}</td>`;
@@ -819,6 +819,9 @@ function vpTotalNote(l, ord, unit) {
   const full = l && +l.orderedTotal;
   return full > ord + 0.01 ? `<div title="The whole order is ${nf(Math.round(full * 100) / 100)} ${unit}; the fabric for ${nf(ord)} ${unit} has come so far" style="font-size:10.5px;font-weight:700;color:#B45309;margin-top:2px;white-space:nowrap">of ${nf(Math.round(full * 100) / 100)} ${unit} total</div>` : '';
 }
+/* THE ORDER SHOWS, BUT SAYS THE FABRIC HASN'T COME (Ravi, 6 Dec): a line still waiting on its RFD challan (awaitRfd — flow-printorder.js
+ * hold(), flow-vendor.js flowVpGate) shows its full ordered quantity as always, with this note alongside it instead of being hidden. */
+const vpFabricPendingNote = l => (l && l.awaitRfd ? '<div style="font-size:10.5px;color:#92400e">fabric not received yet for this</div>' : '');
 /** THE REAL ORDER FIRST (Ravi, 25 Nov: "vendor portal par real order show hona chahiye like AMZ-24112026-AIR not VPO-261124-IB6"): a line placed from PPC names
  * the sales orders it is for (forOrders); those are the order number on the sheet and the VPO is the small line under it. A Shopify line keeps its own reference. */
 function vpOrderLabel(o, l) {
@@ -1431,7 +1434,7 @@ function vpCard(o, f) {
         + `<td style="text-align:left;font-size:11.5px">${esc([l.articleType, l.articleSubtype, l.color, l.size].filter(Boolean).join(' · '))}</td>`;
     return `<tr${dead ? ' style="opacity:.5"' : ` class="${vpDueClass(voDueOf(o, l))}"`}>` + lead
       + `<td>${esc(l.priority) || '<span class="muted">—</span>'}</td>`
-      + `<td class="num" style="font-weight:700">${nf(ord)}</td>`
+      + `<td class="num" style="font-weight:700">${nf(ord)}${vpFabricPendingNote(l)}</td>`
       + `<td class="num" style="color:#166534">${done ? nf(done) : '<span class="muted">—</span>'}`
       /* The rounds themselves, so a vendor can see what they have already told us. */
       + `${dels.length ? `<div class="muted" style="font-size:10px">${dels.map(d => nf(parseFloat(d.qty) || 0) + (d.date ? ' @ ' + esc(d.date) : '')).join(' · ')}</div>` : ''}</td>`
