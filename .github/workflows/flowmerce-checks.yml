@@ -55,7 +55,7 @@ jobs:
       - name: Install (exactly what package-lock.json specifies)
         run: npm ci
       - name: Tests
-        run: node --test tests/
+        run: node --test "tests/*.test.mjs"   # a pattern: Node 24 reads a bare folder name as a file to run
       - name: Build, under /flowmerce as on the Droplet
         env:   # the same build settings as Flowmerce/Dockerfile, so this checks the build that ships
           NEXT_PUBLIC_BASE_PATH: /flowmerce
