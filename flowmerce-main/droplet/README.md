@@ -15,7 +15,8 @@ measured for a day, and the Droplet is resized only if the numbers say so.
 | `setup-deploy-flowmerce-user.sh` | makes the `deploy-flowmerce` login whose key can run only the deploy script | `/opt/flowmerce/` |
 | `front-door-flowmerce.location` | the nginx rule for `/flowmerce` | `/opt/flowmerce/` |
 | `install-front-door.sh` | adds that rule to the live front-door file, tests nginx, puts the old file back if nginx says no | `/opt/flowmerce/` |
-| `../../.github/workflows/flowmerce-droplet.yml` | build the image, wait for approval, deploy (started by hand only) | GitHub |
+| `../../.github/workflows/flowmerce-droplet.yml` | test, build the image, wait for approval, deploy (starts by itself on a merge into `main` that changes the app in `flowmerce-main/Flowmerce/`, not its docs; or by hand) | GitHub |
+| `../../.github/workflows/flowmerce-checks.yml` | the Flowmerce tests and frontend build, on every pull request that touches `flowmerce-main/` | GitHub |
 
 ## Order of work (nothing is public until step 9)
 
@@ -64,6 +65,16 @@ free -m
 
 Flowmerce's own Insights > Memory page also shows its use. If it stays well under 1 GB, the memory savers in the Dockerfile can be relaxed
 later (`CRO_WARM_VIEWS=true`, `CRO_READ_WORKERS=8`).
+
+## How a change reaches the Droplet (since 7 Dec 2026)
+
+1. A pull request that touches `flowmerce-main/` runs "Flowmerce — checks": the Python tests, the frontend tests and the build. Merge only when green.
+2. A merge into `main` that changes the app (`flowmerce-main/Flowmerce/`, not its `docs/` or `CHANGELOG.md`) starts "Flowmerce on the
+   Droplet — build, deploy" by itself: the same checks again, then the image.
+3. The deploy waits for an approver in `flowmerce-production` (Actions > the run > Review deployments). Approve when no one is editing in
+   SEO & Blog, because the app is down for a few minutes while it switches. Rejecting it leaves the Droplet on the old image.
+4. One run at a time: while a run waits for approval, a newer merge waits behind it without building (a third replaces the second). To get
+   the newest change live, approve the waiting run and then the next one, or reject the waiting run so the newest one builds.
 
 ## Going back
 
