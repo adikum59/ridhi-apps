@@ -131,7 +131,11 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('free metres count as pieces by the size\'s Average: 30 m at 3 m a piece = 10 pieces, using 30 m', m && m.viaMetres === 10 && m.metres === 30 && m.shelf === 10, JSON.stringify(m));
     const w3 = makeWorld(); await printerHolds(w3, 30, 'm', '');
     w3.ctx.flowShLines = () => [line('A', 20)]; await loadBooks(w3); openWindow(w3, [line('A', 20)]);
-    ok('metres with no Average stay metres: nothing is guessed, the tick stays off', JSON.stringify(w3.run('plcCovers(FLOW_SH)')) === '{}' && /disabled/.test(w3.run('flowShRowHtml(FLOW_SH, FLOW_SH.lines[0], [])')));
+    const f3 = w3.run('plcCovers(FLOW_SH)').A;
+    ok('metres with no size Average use the SKU master cloth per piece: 30 m at 0.25 m = 120 pieces, so 20 pieces take 5 m from the printer (Ravi, 7 Dec)', f3 && f3.printer === 20 && f3.viaMetres === 20 && f3.metres === 5 && f3.shelf === 0, JSON.stringify(f3));
+    ok('and the tick is on for it', !/data-pluse="A"[^>]* disabled/.test(w3.run('flowShRowHtml(FLOW_SH, FLOW_SH.lines[0], [])')));
+    const w4 = makeWorld(); await printerHolds(w4, 30, 'm', ''); w4.ctx.flowShLines = () => [line('A', 20, { perPc: 0, metres: 0 })]; await loadBooks(w4); openWindow(w4, [line('A', 20, { perPc: 0, metres: 0 })]);
+    ok('no size Average and no cloth per piece on the master: metres stay metres, nothing is guessed, the tick stays off', JSON.stringify(w4.run('plcCovers(FLOW_SH)')) === '{}' && /disabled/.test(w4.run('flowShRowHtml(FLOW_SH, FLOW_SH.lines[0], [])')));
   }
 
   console.log('\n== running cloth (Duck, Wuffle, Voil): metres turn into pieces by the line\'s own cloth per piece ==');
@@ -156,7 +160,8 @@ const free = async w => w.ctx.plFreeFor(await w.ctx.plLoad('P1'), 'P1', FAB, SIZ
     ok('the shelf metres are for the 300 pieces only (150 m)', part.run('plcShelfMetres(plcCovers(FLOW_SH), FLOW_SH.lines[0])') === 150);
     const cut = makeWorld(); await printerHolds(cut, 500, 'm', ''); cut.ctx.flowShLines = () => [run('A', 400)];
     await loadBooks(cut); openWindow(cut, [run('A', 400)]);
-    ok('a cut-piece line of the same fabric still needs its size Average for metres (the cut rule is untouched)', JSON.stringify(cut.run('plcCovers(Object.assign({}, FLOW_SH, { lines: [Object.assign({}, FLOW_SH.lines[0], { print: { kind: "sku" } })] }))')) === '{}');
+    const cc = cut.run('plcCovers(Object.assign({}, FLOW_SH, { lines: [Object.assign({}, FLOW_SH.lines[0], { print: { kind: "sku" } })] }))').A;
+    ok('a cut-piece line of the same fabric with no size Average takes the SKU master 0.5 m a piece: 400 pieces = 200 m from the printer', cc && cc.printer === 400 && cc.metres === 200 && cc.shelf === 0, JSON.stringify(cc));
   }
 
   console.log('\n== Yes: set aside first, then the held challan ==');
