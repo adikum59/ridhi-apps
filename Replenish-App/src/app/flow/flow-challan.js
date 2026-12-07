@@ -1310,8 +1310,14 @@ const PLC_NOTHING = { pcs: 0, metres: 0, avg: 0, total: 0 };
 /** What the line's printer holds free of the line's fabric and size (zeros when the ledger could not be read). */
 function plcFreeOf(S, l) {
   const code = flowShPrn(S, l), book = FLOW_SH_BOOKS[code];
+  if (!code || !book) return PLC_NOTHING;
+  const fabric = plcLineFabric(l, S.fabric), size = GD.lineSize(l.x);
   /* running cloth (Duck, Wuffle, Voil) has no size Average: its own cloth per piece, the figure the challan uses, turns the metres into pieces */
-  return code && book ? plFreeFor(book, code, plcLineFabric(l, S.fabric), GD.lineSize(l.x), flowShKind(l) === 'run' ? l.perPc : 0) : PLC_NOTHING;
+  if (flowShKind(l) === 'run') return plFreeFor(book, code, fabric, size, l.perPc);
+  /* a cut piece uses its size's Average; a size the ledger holds none for falls back to the SKU master's cloth per piece, so the metres a
+   * printer holds still count (Ravi, 7 Dec: Wuffle 16x28 showed 1,897 m at the printer and the tick stayed off) */
+  const own = plFreeFor(book, code, fabric, size, 0);
+  return own.avg ? own : plFreeFor(book, code, fabric, size, l.perPc);
 }
 /** A ruffle's cloth still has to go once from the shelf: that line is sent the normal way. */
 const plcRuffleWaits = l => !(l.x.s.fabSent > 0 || flowRufflePrinter(l.x.s.plan)) && flowPrintExtras(l.x.r, l.x.s.plan, flowPoRemOf(l.x.r, l.x.s)).length > 0;
