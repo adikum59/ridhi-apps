@@ -1,0 +1,65 @@
+# FLOWMERCE CHECKS (7 Dec 2026, owner's request). On every pull request that touches flowmerce-main/ (or these workflows) and
+# every such push to dev: the Python tests, the frontend tests and the frontend build, all blocking. The Droplet deploy
+# (flowmerce-droplet.yml) runs this same file first on main and builds nothing unless it passes.
+#
+# Not here yet: the style (ruff) and type (mypy) checks. Every finding left is in the Shipping module, whose fixes ship with
+# the Shipping update (owner, 7 Dec); they are added here then, so a red mark always means something is broken.
+name: Flowmerce — checks
+
+on:
+  pull_request:
+    paths: ['flowmerce-main/**', '.github/workflows/flowmerce-checks.yml', '.github/workflows/flowmerce-droplet.yml']
+  push:
+    branches: [dev]
+    paths: ['flowmerce-main/**', '.github/workflows/flowmerce-checks.yml', '.github/workflows/flowmerce-droplet.yml']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: flowmerce-main/Flowmerce
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'   # the one version Flowmerce supports, as in its Dockerfile
+          cache: pip
+          cache-dependency-path: flowmerce-main/Flowmerce/pyproject.toml
+      - name: Install
+        run: python -m pip install -e ".[dev,seo]"
+      - name: Tests (no network, no real keys)
+        run: pytest -q
+
+  frontend:
+    name: Frontend tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: flowmerce-main/Flowmerce/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24   # as in the Dockerfile
+          cache: npm
+          cache-dependency-path: flowmerce-main/Flowmerce/frontend/package-lock.json
+      - name: Install (exactly what package-lock.json specifies)
+        run: npm ci
+      - name: Tests
+        run: node --test tests/
+      - name: Build, under /flowmerce as on the Droplet
+        env:   # the same build settings as Flowmerce/Dockerfile, so this checks the build that ships
+          NEXT_PUBLIC_BASE_PATH: /flowmerce
+          FLOWMERCE_HOSTED: '1'
+          FLOWMERCE_API_ORIGIN: http://127.0.0.1:18787
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: npm run build

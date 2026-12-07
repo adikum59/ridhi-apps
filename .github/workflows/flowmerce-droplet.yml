@@ -1,12 +1,16 @@
 # FLOWMERCE ON THE DIGITALOCEAN DROPLET, at https://erp.ridhiblockprint.info/flowmerce (same IP as R-one and RidhiHR360).
 # Source: flowmerce-main/Flowmerce/. Server files: flowmerce-main/droplet/ (README.md has the order of work).
 #
-# STARTED BY HAND ONLY (Run workflow on main). It does not watch any folder and never runs by itself, so a push to flowmerce-main/
-# deploys nothing. The Render and App Platform copies are not touched by it.
-#   1. build   builds the image with NEXT_PUBLIC_BASE_PATH=/flowmerce and stores it privately at ghcr.io/ravikumar7357/flowmerce,
+# STARTS BY ITSELF when a merge into main changes the app in flowmerce-main/Flowmerce/ (owner, 7 Dec 2026; before that it was
+# started by hand only). Changes only to its docs/, CHANGELOG.md, the droplet/ server files or these workflows start nothing,
+# because they don't change the image. It can still be started by hand (Run workflow on main). Render and App Platform are not
+# touched by it.
+#   1. checks  the Flowmerce tests and the frontend build (flowmerce-checks.yml). Nothing is built if they fail.
+#   2. build   builds the image with NEXT_PUBLIC_BASE_PATH=/flowmerce and stores it privately at ghcr.io/ravikumar7357/flowmerce,
 #              tagged with this commit. Nothing is sent to the Droplet.
-#   2. deploy  waits for a person to approve in the flowmerce-production environment, then makes the Droplet switch to that image
-#              (it goes back by itself if the app isn't healthy in time).
+#   3. deploy  waits for a person to approve in the flowmerce-production environment, then makes the Droplet switch to that image
+#              (it goes back by itself if the app isn't healthy in time). The approval is kept on purpose: a merge starts the deploy,
+#              a person still says when it goes live. If several merges arrive while one waits, only the newest waits after it.
 #
 # What the deploy needs (GitHub -> Settings -> Environments -> flowmerce-production, with a required reviewer, branch main only):
 #   DEPLOY_HOST         the Droplet's address
@@ -17,6 +21,9 @@
 name: Flowmerce on the Droplet — build, deploy
 
 on:
+  push:
+    branches: [main]
+    paths: ['flowmerce-main/Flowmerce/**', '!flowmerce-main/Flowmerce/docs/**', '!flowmerce-main/Flowmerce/CHANGELOG.md']
   workflow_dispatch:
 
 concurrency:
@@ -27,8 +34,12 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  checks:
     if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/flowmerce-checks.yml
+
+  build:
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
