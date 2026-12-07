@@ -106,6 +106,33 @@ function plgTotals(rows) {
     pcsReserved: sum('pcs', 'reserved'), mReserved: sum('m', 'reserved') };
 }
 
+/* ---------- FABRIC FREE AT PRINTERS, FOR THE GREIGE DESK INVENTORY (Ravi, 7 Dec) ----------
+ * The Inventory's Send to printer button, its PPC need bar and Raise PO count the free cloth the printers hold, so a fabric with an empty shelf
+ * but cloth at the printers can still be allocated. Switch config/flags.printerStockAlloc, ON unless it is explicitly false (Ravi, 7 Dec: on for everybody); a device's own
+ * localStorage printerStockAlloc '1' / '0' wins. Switched off: the Inventory is exactly as before and no ledger is read for it.
+ * Free is the ledger's own available (plAvailable: on hand less what is set aside), the same figure the Send to printers window uses. */
+const PSA_FLAG = 'printerStockAlloc';
+const psaOn = () => plFlagOnDefault(PSA_FLAG);
+const psaSaveFlag = on => plFlagSaveDefault(PSA_FLAG, on);
+
+/** Free cloth at the printers, by fabric key: { m, pcs, pcsM, loosePcs }. m = running metres; pcs = all free pieces; pcsM = the metres those
+ *  pieces make where their size has an Average; loosePcs = pieces whose size has none (never turned into metres, no guessing).
+ *  entries = [{ printer, book }]. printersOf = { <fabric key>: Set of printer codes }: only those printers count for that fabric (the printers
+ *  PPC's waiting lines for it are planned for), because cloth at another printer cannot be used by those lines. Without printersOf every printer counts. */
+function plgFreeByFabric(entries, printersOf) {
+  const out = {};
+  entries.forEach(entry => plgRowsOfPrinter(entry).forEach(row => {
+    const key = flowFabKey(row.fabric), allowed = printersOf ? printersOf[key] : null;
+    if (!(row.available > 0) || (printersOf && !(allowed && allowed.has(row.code)))) return;
+    const at = out[key] || (out[key] = { m: 0, pcs: 0, pcsM: 0, loosePcs: 0 });
+    if (row.unit === 'm') { at.m = plR2(at.m + row.available); return; }
+    const avg = plAverageOf(entry.book.sizes, row.sizeKey);
+    at.pcs += row.available;
+    if (avg) at.pcsM = plR2(at.pcsM + row.available * avg); else at.loosePcs += row.available;
+  }));
+  return out;
+}
+
 /* ---------- the page's words (pure: data in, markup out; every typed word goes through esc) ---------- */
 const plgQty = (n, unit) => nf(n) + ' ' + unit;
 

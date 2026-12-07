@@ -4304,14 +4304,24 @@ function invWorthShowing(r) {
   if (invNeedState(r) === 'short' && !r.ppc.greige) return false;
   return r.owned > 0.05 || r.onOrder > 0.05 || invTransitM(r) > 0.05 || invNeedState(r) !== 'none';
 }
-/** How much of the PPC need the RFD free covers, in whole percent (0–100). */
-function invCoverPct(p) { return p && p.need > 0.05 ? Math.min(100, Math.round((p.free || 0) / p.need * 100)) : 0; }
+/** Does a printer hold free cloth of this fabric for its waiting PPC lines (metres or cut pieces)? Always false with the printer stock switch off. */
+function invAtPrinters(r) { var p = r && r.ppc; return !!p && ((p.atPrinters || 0) > 0.05 || (p.atPrintersPcs || 0) > 0); }
+/** "X m at printers" and "N pcs" (pieces whose size has no Average, not counted as metres); '' when there is nothing. */
+function invAtPrintersText(p) {
+  if (!p) return '';
+  var parts = [];
+  if (p.atPrinters > 0.05) parts.push(nf(p.atPrinters) + ' m at printers');
+  if (p.atPrintersLoosePcs > 0) parts.push((parts.length ? '+ ' : '') + nf(p.atPrintersLoosePcs) + ' pcs' + (parts.length ? '' : ' at printers') + ' (size has no Average, not in metres)');
+  return parts.join(' ');
+}
+/** How much of the PPC need the RFD free and the cloth at printers cover, in whole percent (0–100). */
+function invCoverPct(p) { return p && p.need > 0.05 ? Math.min(100, Math.round(((p.free || 0) + (p.atPrinters || 0)) / p.need * 100)) : 0; }
 function invNeedCell(r, loading) {
   if (loading) return '<td class="tl muted">…</td>';
   var p = r.ppc;
   if (invNeedState(r) === 'none') return '<td class="tl muted" style="font-size:12px">no PPC demand</td>';
   var pct = invCoverPct(p), col = pct >= 100 ? 'var(--ok-ink)' : pct >= 50 ? 'var(--warn-ink)' : 'var(--bad)';
-  var tip = 'RFD free ' + nf(p.free) + ' m' + (p.desk > 0.05 ? ' (' + nf(p.desk) + ' m on this desk)' : '') + (p.onWay > 0.05 ? ' · ' + nf(p.onWay) + ' m greige on its way' : '');
+  var tip = 'RFD free ' + nf(p.free) + ' m' + (p.atPrinters > 0.05 ? ' · ' + nf(p.atPrinters) + ' m free at printers' : '') + (p.desk > 0.05 ? ' (' + nf(p.desk) + ' m on this desk)' : '') + (p.onWay > 0.05 ? ' · ' + nf(p.onWay) + ' m greige on its way' : '');
   var words = p.short > 0.05
     ? pct + '% covered · <span style="color:var(--bad);font-weight:700">' + nf(p.short) + ' short</span>' + (p.greigeM ? '' : ' · covered by what is on its way')
     : 'fully covered';
@@ -4320,7 +4330,7 @@ function invNeedCell(r, loading) {
     + '<button type="button" class="link" data-gdlines="' + esc(p.name) + '" style="font-size:11px;padding:0" title="See these lines, and send them to their printers">' + plural(p.lines, 'line') + '</button></div>'
     + '<div style="height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin:5px 0 3px" role="img" aria-label="' + pct + '% covered">'
     + '<div style="height:100%;width:' + pct + '%;background:' + col + '"></div></div>'
-    + '<div class="muted" style="font-size:11px">' + nf(p.free) + ' m RFD free · ' + words + '</div></td>';
+    + '<div class="muted" style="font-size:11px">' + nf(p.free) + ' m RFD free' + (invAtPrintersText(p) ? ' · ' + esc(invAtPrintersText(p)) : '') + ' · ' + words + '</div></td>';
 }
 function invActionCell(r, loading) {
   if (loading) return '<td></td>';
@@ -4357,7 +4367,7 @@ function invLateOf(r) {
 function invNeeds(r, k) {
   if (k === 'store') return r.inStoreGreige > 0.05;
   if (k === 'late') return invLateOf(r).length > 0;
-  if (k === 'send') return r.inStoreRfd > 0.05 && !!(r.ppc && r.ppc.lines > 0);
+  if (k === 'send') return !!(r.ppc && r.ppc.lines > 0) && (r.inStoreRfd > 0.05 || invAtPrinters(r));
   if (k === 'cut') return !!(r.cut && r.cut.leftPcs > 0);
   if (k === 'tocut') return invYetM(r) > 0;
   return false;
@@ -4621,6 +4631,7 @@ function invRfdCell(r) {
   return '<td class="num"><div class="gdx-stack">' + (r.inStoreRfd > 0.05 ? invCellBtn(r, 'rfd', r.inStoreRfd, 'font-weight:700') : '<span class="muted">&mdash;</span>')
     + (tr > 0.05 ? '<div style="font-size:10.5px;color:var(--warn-ink);font-weight:600;white-space:nowrap">+ ' + nf(tr) + ' m in transit to printers</div>' : '')
     + invYetHtml(r, yet)
+    + (invAtPrintersText(r.ppc) ? '<div style="font-size:10.5px;color:var(--brand-ink);font-weight:600;white-space:normal">' + esc(invAtPrintersText(r.ppc)) + '</div>' : '')
     + (send ? '<button type="button" class="jw-btn jw-primary" data-gdsend="' + esc(r.fabric) + '" title="Make an RFD challan to a printer for the ' + plural(r.ppc.lines, 'line') + ' waiting">Send to printer</button>'
       + (typeof gdPrnWaitingPill === 'function' ? gdPrnWaitingPill(r.fabric) : '') : '') + '</div></td>';
 }
@@ -6407,6 +6418,36 @@ function gdPipeline(name) {
   return { order: ord, greige: Math.max(0, e.greigeLeft || 0), proc: Math.max(0, e.withProcessor || 0) };
 }
 var GD_FLOW_ASKED = false;
+/* PRINTER STOCK ON THE INVENTORY (Ravi, 7 Dec; switch printerStockAlloc, OFF by default, see inventory/printer-ledger.js): the free cloth the printers
+ * hold counts in a fabric's PPC need (shown "X m at printers"), lowers "short" and the Raise PO metres, and lets Send to printer show with an empty shelf.
+ * Only printers PPC's waiting lines for that fabric are planned for count. Metres count; pieces count only where their size has an Average, the rest show as pcs.
+ * Errors: this is a quiet add-on. A ledger that cannot be read leaves the Inventory exactly as it is without the switch and says why on the console;
+ * the first draw is without the figures and the page is drawn again when the read arrives. Never throws. */
+var GD_PS = { at: 0, books: null, busy: false };
+var GD_PS_FRESH_MS = 60000;
+function gdPrinterStockOn() { return typeof psaOn === 'function' && typeof b2bpsBooks === 'function' && typeof plgFreeByFabric === 'function' && psaOn(); }
+/** Starts one read of every printer's ledger when the figures are older than GD_PS_FRESH_MS; draws the Inventory again when it lands. */
+function gdPrinterStockRead() {
+  if (!gdPrinterStockOn() || GD_PS.busy || (GD_PS.books && Date.now() - GD_PS.at < GD_PS_FRESH_MS)) return;
+  GD_PS.busy = true;
+  b2bpsBooks().then(function (books) {
+    if (books.some(function (b) { return b.book.failed; })) console.warn('[Inventory printer stock] a printer ledger could not be read; the Inventory shows no cloth at printers');
+    GD_PS.books = books;
+  }, function (e) { console.warn('[Inventory printer stock] reading the printer ledgers failed; the Inventory shows no cloth at printers:', (e && e.message) || e); GD_PS.books = []; })
+    .then(function () { GD_PS.busy = false; GD_PS.at = Date.now(); if (UI.tab === 'inv') render(); });
+}
+/** A challan has just set printer cloth aside: forget what was read, here and in the shared cache,
+ *  so the next draw reads the ledgers again instead of showing cloth that is no longer free for up to a minute. */
+function gdPrinterStockForget() {
+  GD_PS.books = null; GD_PS.at = 0;
+  if (typeof b2bpsForget === 'function') b2bpsForget();
+}
+/** Free cloth at printers by fabric key (plgFreeByFabric); {} with the switch off, before the read lands, or when any printer's book failed. */
+function gdPrinterFreeMap() {
+  var books = GD_PS.books;
+  if (!gdPrinterStockOn() || !books || books.some(function (b) { return b.book.failed; })) return {};
+  return plgFreeByFabric(books.map(function (b) { return { printer: { code: b.code, name: b.name }, book: b.book }; }), flowWaitingPrinters());
+}
 /* PPC DEMAND ON THE INVENTORY (Ravi, 15 Oct: "Greige for PPC — jo demand aayega ppc se wo greige order se pahle dikhe
  * jisase hum 1 jagah se hi perform kar sake"). The Greige for PPC figures, fabric by fabric, for the Inventory's first
  * column: what PPC needs, what is short after the free RFD, and the greige to order (with what is on its way taken off).
@@ -6419,11 +6460,14 @@ function gdPpcMap() {
     if (typeof flowEnsureData === 'function' && !GD_FLOW_ASKED) { GD_FLOW_ASKED = true; flowEnsureData().then(function () { if (UI.tab === 'inv') render(); }, function () { /* the column says so */ }); }
     return { __loading: true };
   }
-  var cov = flowRfdCover(), out = {};
+  gdPrinterStockRead();
+  var cov = flowRfdCover(), out = {}, atPrinters = gdPrinterFreeMap();
   Object.keys(cov.fab).forEach(function (k) {
     var f = cov.fab[k]; if (!(f.need > 0.05)) return;
-    var pipe = gdPipeline(f.name), toOrder = Math.max(0, f.short - (pipe.order + pipe.greige + pipe.proc));
-    out[String(f.name).toUpperCase()] = { name: f.name, need: f.need, lines: f.lines, free: Math.max(0, f.free), short: f.short,
+    var at = atPrinters[k], held = at ? r2(at.m + at.pcsM) : 0, short = Math.max(0, r2(f.short - held));
+    var pipe = gdPipeline(f.name), toOrder = Math.max(0, short - (pipe.order + pipe.greige + pipe.proc));
+    out[String(f.name).toUpperCase()] = { name: f.name, need: f.need, lines: f.lines, free: Math.max(0, f.free), short: short,
+      atPrinters: held, atPrintersPcs: at ? at.pcs : 0, atPrintersLoosePcs: at ? at.loosePcs : 0,
       desk: gdRfdShelf(f.name), onWay: pipe.order + pipe.greige + pipe.proc, greigeM: toOrder > 0.05 ? Math.ceil(toOrder / (1 - GD_LOSS)) : 0, greige: fabGreigeOf(f.name) };
   });
   return out;
@@ -6562,6 +6606,7 @@ function gdSendToPrinter(fabric) {
   lmSay('ok', 'Reading the lines waiting for ' + fabric + '…');
   /* `no` is '' when only printer changes were asked for (they wait for approval); `said` then says what waits */
   flowShelfChallanOpen(fabric, function (no, said) {
+    gdPrinterStockForget();   // the challan may have set printer cloth aside
     lmSay('ok', ((no ? 'Challan ' + no + ' made for ' + fabric + '. ' : '') + (said || '')).trim() || 'Nothing was sent.');
     render();
   }).then(function (why) { if (why) lmSay('warn', why); }, function (e) {
