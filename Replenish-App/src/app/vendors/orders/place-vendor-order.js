@@ -182,7 +182,7 @@ const voTodayDMY = () => { const d = new Date(), p = n => String(n).padStart(2, 
 /* ---- the form ---- */
 let VOF = { kind: 'running', lines: [] };
 
-async function voFormOpen(mode) {
+async function voFormOpen(mode, vendorCode) {
   if (VO.rows === null) await ensureVo();
   await ptNeed(PTG_ALL, { why: 'place-vendor-order', has: 'mdb' });
   if (SOX.rows === null) { try { SOX.rows = ptList(await ptGet('pt_salesOrders')); } catch (e) { SOX.rows = SOX.rows || []; } }
@@ -247,6 +247,9 @@ async function voFormOpen(mode) {
   $('vof_service').addEventListener('change', voOnServicePick);
   if ($('vof_channel')) $('vof_channel').addEventListener('change', voFetchLabel);
   if ($('vof_fetch')) $('vof_fetch').onclick = () => voFetchRun();
+  /* OPENED FOR ONE PRINTER ALREADY ON SCREEN (7 Dec, from the Vendor Portal's "+ New order"): the vendor
+   * is picked for you, same as choosing it by hand. */
+  if (vendorCode && [...$('vof_vendor').options].some(o => o.value === vendorCode)) { $('vof_vendor').value = vendorCode; voOnVendorPick(); }
   voOnServicePick();
   voFetchLabel();
 }

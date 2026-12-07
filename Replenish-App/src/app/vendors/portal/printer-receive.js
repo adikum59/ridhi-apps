@@ -170,13 +170,26 @@ function vprSplitHint(v) {
 
 /* ---- the table ---- */
 /** One table for every tab: the order sheet of the sketch (vpSheetCells, vendor-portal.js, 21 Nov) and Receive at the end. */
+/* EDIT AND DELETE, RIGHT HERE (Ravi, 7 Dec: "mujhe vendor order screen me hi ye action chahiye alag se nahi") — the same dialog the
+ * separate Vendor Orders tab opens (voOpen, accept-delivery.js: change ordered qty, cancel a line, delete if nothing has been
+ * delivered yet), reached from this screen instead of a different tab. Shown once per order, under its order number. */
 function vprSheet(rows, f) {
-  const may = vprMay(), items = vpSheetLines(rows, f);
+  const may = vprMay(), items = vpSheetLines(rows, f), editLink = vprOn() && !!ME.admin, seen = new Set();
   if (!items.length) return VP_SHEET_EMPTY;
-  const body = items.map(({ o, l, i, due }) => `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, '')
-    + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</tr>').join('');
+  const body = items.map(({ o, l, i, due }) => {
+    const first = !seen.has(o.id); seen.add(o.id);
+    const note = first && editLink ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
+    return `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, note)
+      + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</tr>';
+  }).join('');
   return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '') + vpSheetTable(VP_SHEET_COLS.concat(may ? ['Receive'] : []), body);
 }
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-vpeditorder]'); if (!t) return;
+  e.preventDefault();
+  if (VO.rows === null) await ensureVo();
+  voOpen(t.getAttribute('data-vpeditorder'));
+});
 
 /* ---- taking it in ---- */
 /** Take in q on one portal line, shared over its flow lines; '' when saved, else what is wrong (nothing is saved then). One save at a time:
@@ -270,12 +283,20 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 });
 
 /* ---- extra pieces to approve, for the printer on screen (admins) ---- */
-/** The PRINTER'S VIEW bar, filled on every draw: how many extras this printer is waiting on (admins). */
+/** The PRINTER'S VIEW bar, filled on every draw: how many extras this printer is waiting on (admins), and a way to place a new
+ * order with this printer without leaving the screen (7 Dec, Ravi — see vprSheet above for Edit/Delete on the same screen). */
 function vprBarSync() {
   const slot = $('flVpX'); if (!slot) return;
   const n = vprOn() && ME.admin && vprReady() ? flowExtraAsks(VP.code).length : 0;
-  slot.innerHTML = (n ? `<button type="button" data-vprxopen="1" style="width:auto;padding:6px 12px;font-size:12.5px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(n)}</span></button>` : '');
+  const extra = n ? `<button type="button" data-vprxopen="1" style="width:auto;padding:6px 12px;font-size:12.5px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(n)}</span></button>` : '';
+  const neu = vprOn() && VP.code ? `<button type="button" data-vpneworder="1" style="width:auto;padding:6px 12px;font-size:12.5px;margin-left:8px">+ New order</button>` : '';
+  slot.innerHTML = extra + neu;
 }
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
+  if (!e.target.closest('[data-vpneworder]')) return;
+  e.preventDefault();
+  if (typeof voFormOpen === 'function' && VP.code) voFormOpen(undefined, VP.code);
+});
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
   const t = e.target; if (!t || !t.closest || !t.closest('[data-vprxopen]')) return;
   e.preventDefault();
