@@ -85972,9 +85972,13 @@ async function stSave(rec) {
   const qty = parseFloat(rec.qty);
   if (!isFinite(qty) || (kind !== 'ADJUST' && qty <= 0)) return unit === 'pcs' ? 'How many pieces?' : 'How many metres?';
   if (kind === 'ADJUST' && qty === 0) return 'A correction of nothing is not a correction.';
+  /* EDITING (29 Nov → 7 Dec): rec.id names an entry already in the store book — overwrite it in place
+   * instead of adding a new one, and keep who first typed it and when (editedBy/editedAt instead). */
+  const old = rec.id ? (STORE.rows || []).find(x => x && (x.id === rec.id || x._key === rec.id)) : null;
   const row = { id: rec.id || 'st_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, unit, qty,
     sku: '', fabric: '', colour: String(rec.colour || '').trim(), date: String(rec.date || '').trim() || attToday(),
-    remark: String(rec.remark || '').trim(), by: ME.email, at: new Date().toISOString() };
+    remark: String(rec.remark || '').trim(), by: old ? old.by : ME.email, at: old ? old.at : new Date().toISOString() };
+  if (old) { row.editedBy = ME.email; row.editedAt = new Date().toISOString(); }
   /* A Fabric issue names the order line it is for (29 Nov): Cutting Data shows the cloth against that line. */
   if (rec.orderNo) { row.orderNo = String(rec.orderNo).trim(); row.forSku = obUC(rec.forSku || ''); row.article = String(rec.article || '').trim(); row.issuedTo = String(rec.issuedTo || '').trim(); }
   if (unit === 'pcs') {
@@ -85997,10 +86001,13 @@ async function stSave(rec) {
 function stEntryOpen(pre) {
   if (!ptCanEdit()) { $('fbMsg').className = 'err'; $('fbMsg').textContent = PT_NO_EDIT; return; }
   pre = pre && typeof pre === 'object' && !pre.target ? pre : {};
+  const editId = pre.id || '', backKey = pre.editReturnKey || '';
   const fabrics = [...new Set((FAB.rows || []).map(r => String(r.fabricType || '').trim()).concat(cutFabrics()).filter(Boolean))].sort();
+  /* EDIT (7 Dec, Ravi: "mujhe edit ka option chahiye yadi koi article wrong chala gya h") — the same form, opened
+   * with an existing typed entry's fields filled in; saving overwrites that entry instead of adding a new one. */
   ptOpenDialog({
-    title: 'Store entry',
-    subtitle: 'What is on the shelf, and anything the registers cannot know',
+    title: editId ? 'Edit store entry' : 'Store entry',
+    subtitle: editId ? 'Correct what was typed — fabric, colour, quantity or anything else wrong' : 'What is on the shelf, and anything the registers cannot know',
     note: ST_MANUAL_ONLY
       ? 'Printed cloth goes in by fabric and colour (metres), printed pieces by SKU. Typed here: opening stock, printed fabric '
         + 'in, printed fabric out, or a correction. Since 16 Oct the flow also moves it by itself — printed cloth received on a '
@@ -86014,11 +86021,11 @@ function stEntryOpen(pre) {
       { key: 'fabric', label: 'Fabric (for cloth)', value: pre.fabric || '', list: fabrics },
       { key: 'colour', label: 'Colour (for cloth)', value: pre.colour || '' },
       { key: 'qty', label: 'How many', type: 'number', step: '0.01', value: pre.qty == null ? '' : pre.qty },
-      { key: 'date', label: 'Date', type: 'date', value: attToday() },
-      { key: 'remark', label: 'Remark', value: '', span: true },
+      { key: 'date', label: 'Date', type: 'date', value: pre.date || attToday() },
+      { key: 'remark', label: 'Remark', value: pre.remark || '', span: true },
     ],
-    memory: 'storeEntry',  // my previous entry in grey (core/form-memory.js)
-    saveLabel: 'Save entry',
+    memory: editId ? '' : 'storeEntry',  // an edit never prefills from (or overwrites) the "last entry typed" memory
+    saveLabel: editId ? 'Save changes' : 'Save entry',
     onSave: async v => {
       /* ONE NUMBER, DATE AND BIG-FIGURE RULE (switch lineHold): a correction may be minus; nothing else caps this figure, so a big one is asked about */
       if (lineHoldOn()) {
@@ -86027,11 +86034,12 @@ function stEntryOpen(pre) {
         const big = ptNumBig(Math.abs(parseFloat(v.qty)), 'How many', u);
         if (big && !confirm(big)) return 'Not saved — change the figure, then save.';
       }
-      const id = lineHoldOn() ? lineHoldDraftId(SO_DRAFTS, 'st_', v) : '';
+      const id = editId || (lineHoldOn() ? lineHoldDraftId(SO_DRAFTS, 'st_', v) : '');
       const err = await stSave(id ? Object.assign({}, v, { id }) : v);
-      if (!err) { if (id) lineHoldDraftDone(SO_DRAFTS, id); renderFab(); }
+      if (!err) { if (id && !editId) lineHoldDraftDone(SO_DRAFTS, id); renderFab(); if (editId && backKey) setTimeout(() => stEntriesOpen(backKey), 0); }
       return err;
     },
+    onCancel: editId && backKey ? () => stEntriesOpen(backKey) : undefined,
   });
 }
 
@@ -86185,7 +86193,8 @@ function stEntriesOpen(key) {
     : mv.qty < 0 ? '<span class="pill pill-out">Out</span>' : '<span class="pill pill-ok">In</span>');
   const act = mv => {
     if (!can) return '';
-    if (mv.src === 'typed' && mv.id && mv.kind !== 'RETURN') return `<button class="ghost" data-st-del="${esc(mv.id)}" data-st-key="${esc(key)}" style="width:auto;padding:2px 10px;font-size:12px;color:var(--bad)">Delete</button>`;
+    if (mv.src === 'typed' && mv.id && mv.kind !== 'RETURN') return `<button class="ghost" data-st-edit="${esc(mv.id)}" data-st-key="${esc(key)}" style="width:auto;padding:2px 10px;font-size:12px;margin-right:4px">Edit</button>`
+      + `<button class="ghost" data-st-del="${esc(mv.id)}" data-st-key="${esc(key)}" style="width:auto;padding:2px 10px;font-size:12px;color:var(--bad)">Delete</button>`;
     if (mv.kind === 'RETURN' && mv.id) return `<button class="ghost" data-st-del="${esc(mv.id)}" data-st-key="${esc(key)}" title="Entered by mistake? Take this return back — the goods count on the shelf again" style="width:auto;padding:2px 10px;font-size:12px;color:var(--bad)">Undo return</button>`;
     const left = mv.src === 'printer' && mv.printer ? stReturnLeft(mv) : 0;
     return left > 0 ? `<button class="ghost" data-st-ret="${esc(mv.id)}" title="${esc('Send back to ' + mv.printer + ' — you choose how much, up to ' + q(left) + ' ' + u)}" style="width:auto;padding:2px 10px;font-size:12px;color:#b45309">Return</button>` : '';
@@ -86270,6 +86279,16 @@ document.addEventListener('click', async e => {
    * it was listened for on the table only, and the button did nothing). */
   const rt = e.target.closest('[data-st-ret]');
   if (rt) { e.preventDefault(); stReturnOpen(rt.getAttribute('data-st-ret')); return; }
+  const ed = e.target.closest('[data-st-edit]');
+  if (ed) {
+    e.preventDefault();
+    const id = ed.getAttribute('data-st-edit'), key = ed.getAttribute('data-st-key');
+    const r = (STORE.rows || []).find(x => x && (x.id === id || x._key === id));
+    if (!r) { alert('That entry is gone already — press Refresh.'); return; }
+    ptDlgClose();
+    stEntryOpen({ id: r.id || r._key, kind: r.kind, unit: r.unit, sku: r.sku, fabric: r.fabric, colour: r.colour, qty: r.qty, date: r.date, remark: r.remark, editReturnKey: key });
+    return;
+  }
   const d = e.target.closest('[data-st-del]');
   if (!d) return;
   e.preventDefault();
