@@ -307,7 +307,8 @@ function voSetKind(k) {
         <label>Delivery<input id="vof_deliv" type="date"></label>
         <label>Priority${pri}</label>
       </div>
-      <div class="vo-entry2"><label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
+      <div class="vo-entry2"><label style="flex:1">Order number<input id="vof_orderno" type="text" placeholder="optional — the sales order this line is for"></label>
+        <label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
         <button id="vof_add">Add line</button></div>
       <div id="vof_info" class="muted" style="font-size:12px;margin-top:6px"></div>`
     : `<div class="vo-entry cut">
@@ -319,7 +320,8 @@ function voSetKind(k) {
         <label>Delivery<input id="vof_deliv" type="date"></label>
         <label>Priority${pri}</label>
       </div>
-      <div class="vo-entry2"><label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
+      <div class="vo-entry2"><label style="flex:1">Order number<input id="vof_orderno" type="text" placeholder="optional — the sales order this line is for"></label>
+        <label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
         <button id="vof_add">Add line</button><button id="vof_check" class="ghost">Check quantities</button></div>
       <div id="vof_info" class="muted" style="font-size:12px;margin-top:6px"></div>
       <div class="muted" style="font-size:11.5px;margin-top:4px">Cut fabric covers rectangular, round and square
