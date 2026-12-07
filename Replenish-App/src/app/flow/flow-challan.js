@@ -683,6 +683,16 @@ function flowShLines(fabric) {
   return flowShpFirst(flowPriSort(oldest, l => ({ orderNo: l.x.r.orderNo, orderDate: l.x.r.orderDate, priority: l.priority })), l => l.x.r.orderNo);
 }
 
+/** The printers PPC's waiting lines are planned for, by fabric key: { <fabric key>: Set of printer codes }. The same lines flowShLines lists, counted once for every fabric. */
+function flowWaitingPrinters() {
+  const by = {};
+  flowRows().filter(x => flowInView('drfd', x.s) && x.s.route !== 'stitch' && !(typeof flowCpActive === 'function' && flowCpActive(x.s.key))).forEach(x => {
+    const key = flowFabKey(((x.s.plan || {}).fabric || {}).name), code = flowPlanPrinter(x.s);
+    if (key && code) (by[key] = by[key] || new Set()).add(code);
+  });
+  return by;
+}
+
 /** The open card: { fabric, lines, tick: Set of line keys, qty: { key: pcs typed }, prn: { key: printer code chosen }, q: search,
  *  show: printer filter ('' all, '-' none yet, else a code), after, review: { note } }. Only ever a draft (see above). */
 let FLOW_SH = null;
@@ -875,6 +885,7 @@ function flowShelfChallanShow(fabric, after, keep) {
     : { fabric, lines, tick: new Set(), qty: {}, prn: {}, q: '', show: '', after, note: '', kind: lines.some(l => flowShKind(l) === 'cut') ? 'cut' : 'run',
       plc: plcOn(), use: new Set() };   // plc: the Printer ledger switch as this window opened; use: lines ticked "Use fabric at printer"
   const pr = flowPrinters(), S = FLOW_SH;
+  if (!keep) plcPreUseOnEmptyShelf(S);   // only when the window is freshly opened, so a person's own untick survives every redraw
   ptOpenDialog({
     title: `Send ${fabric} to printers`,
     subtitle: `RFD on the shelf · challan dated ${dToday()} · nothing is saved until you confirm; Cancel throws the changes away.`,
@@ -1366,6 +1377,13 @@ function plcUseTick(S, key, on) {
   S.use.add(key);
   const l = S.lines.find(x => x.key === key);
   if (l && !flowShWhyNot(S, l)) S.tick.add(key);
+}
+/** Nothing of this fabric on the shelf (Inventory printer stock, switch printerStockAlloc): "Use fabric at printer" starts ticked on every line whose
+ *  printer holds some, because the printer's cloth is all there is. A line the printer holds none for stays as it is. */
+function plcPreUseOnEmptyShelf(S) {
+  if (!S.plc || typeof psaOn !== 'function' || !psaOn()) return;
+  if (((FLOW_CH_COVER.fab[flowFabKey(S.fabric)] || {}).free || 0) > 0.05) return;
+  S.lines.forEach(l => { if (!flowShWhyNot(S, l) && !plcUseWhy(S, l)) plcUseTick(S, l.key, true); });
 }
 /** The two cells a line gets with the switch on: what its printer holds, and the tick to use it. */
 function plcCellsHtml(S, l) {

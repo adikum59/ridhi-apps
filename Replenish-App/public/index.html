@@ -6778,6 +6778,7 @@ onAuthStateChanged(auth, async user => {
         if (typeof plcSaveFlag === 'function') plcSaveFlag(!(d && d.printerLedgerCard === false));   // on unless explicitly false (Ravi, 3 Dec)
         if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(!(d && d.printerLedgerOrders === false));   // on unless explicitly false (Ravi, 5 Dec)
         if (typeof pslSaveFlag === 'function') pslSaveFlag(!(d && d.printerLedgerLines === false));   // on unless explicitly false (Ravi, 5 Dec)
+        if (typeof psaSaveFlag === 'function') psaSaveFlag(!(d && d.printerStockAlloc === false));   // Inventory counts cloth at printers: on unless explicitly false (Ravi, 7 Dec)
       })
         .catch(() => { dmSaveFlag(false, dmKind); if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(true); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); if (typeof smmSaveFlag === 'function') smmSaveFlag(false); if (typeof smlSaveFlag === 'function') smlSaveFlag(false); if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(false); if (typeof pslSaveFlag === 'function') pslSaveFlag(false); });
     }
@@ -37909,6 +37910,16 @@ function flowShLines(fabric) {
   return flowShpFirst(flowPriSort(oldest, l => ({ orderNo: l.x.r.orderNo, orderDate: l.x.r.orderDate, priority: l.priority })), l => l.x.r.orderNo);
 }
 
+/** The printers PPC's waiting lines are planned for, by fabric key: { <fabric key>: Set of printer codes }. The same lines flowShLines lists, counted once for every fabric. */
+function flowWaitingPrinters() {
+  const by = {};
+  flowRows().filter(x => flowInView('drfd', x.s) && x.s.route !== 'stitch' && !(typeof flowCpActive === 'function' && flowCpActive(x.s.key))).forEach(x => {
+    const key = flowFabKey(((x.s.plan || {}).fabric || {}).name), code = flowPlanPrinter(x.s);
+    if (key && code) (by[key] = by[key] || new Set()).add(code);
+  });
+  return by;
+}
+
 /** The open card: { fabric, lines, tick: Set of line keys, qty: { key: pcs typed }, prn: { key: printer code chosen }, q: search,
  *  show: printer filter ('' all, '-' none yet, else a code), after, review: { note } }. Only ever a draft (see above). */
 let FLOW_SH = null;
@@ -38101,6 +38112,7 @@ function flowShelfChallanShow(fabric, after, keep) {
     : { fabric, lines, tick: new Set(), qty: {}, prn: {}, q: '', show: '', after, note: '', kind: lines.some(l => flowShKind(l) === 'cut') ? 'cut' : 'run',
       plc: plcOn(), use: new Set() };   // plc: the Printer ledger switch as this window opened; use: lines ticked "Use fabric at printer"
   const pr = flowPrinters(), S = FLOW_SH;
+  if (!keep) plcPreUseOnEmptyShelf(S);   // only when the window is freshly opened, so a person's own untick survives every redraw
   ptOpenDialog({
     title: `Send ${fabric} to printers`,
     subtitle: `RFD on the shelf · challan dated ${dToday()} · nothing is saved until you confirm; Cancel throws the changes away.`,
@@ -38592,6 +38604,13 @@ function plcUseTick(S, key, on) {
   S.use.add(key);
   const l = S.lines.find(x => x.key === key);
   if (l && !flowShWhyNot(S, l)) S.tick.add(key);
+}
+/** Nothing of this fabric on the shelf (Inventory printer stock, switch printerStockAlloc): "Use fabric at printer" starts ticked on every line whose
+ *  printer holds some, because the printer's cloth is all there is. A line the printer holds none for stays as it is. */
+function plcPreUseOnEmptyShelf(S) {
+  if (!S.plc || typeof psaOn !== 'function' || !psaOn()) return;
+  if (((FLOW_CH_COVER.fab[flowFabKey(S.fabric)] || {}).free || 0) > 0.05) return;
+  S.lines.forEach(l => { if (!flowShWhyNot(S, l) && !plcUseWhy(S, l)) plcUseTick(S, l.key, true); });
 }
 /** The two cells a line gets with the switch on: what its printer holds, and the tick to use it. */
 function plcCellsHtml(S, l) {
@@ -48290,14 +48309,24 @@ function invWorthShowing(r) {
   if (invNeedState(r) === 'short' && !r.ppc.greige) return false;
   return r.owned > 0.05 || r.onOrder > 0.05 || invTransitM(r) > 0.05 || invNeedState(r) !== 'none';
 }
-/** How much of the PPC need the RFD free covers, in whole percent (0–100). */
-function invCoverPct(p) { return p && p.need > 0.05 ? Math.min(100, Math.round((p.free || 0) / p.need * 100)) : 0; }
+/** Does a printer hold free cloth of this fabric for its waiting PPC lines (metres or cut pieces)? Always false with the printer stock switch off. */
+function invAtPrinters(r) { var p = r && r.ppc; return !!p && ((p.atPrinters || 0) > 0.05 || (p.atPrintersPcs || 0) > 0); }
+/** "X m at printers" and "N pcs" (pieces whose size has no Average, not counted as metres); '' when there is nothing. */
+function invAtPrintersText(p) {
+  if (!p) return '';
+  var parts = [];
+  if (p.atPrinters > 0.05) parts.push(nf(p.atPrinters) + ' m at printers');
+  if (p.atPrintersLoosePcs > 0) parts.push((parts.length ? '+ ' : '') + nf(p.atPrintersLoosePcs) + ' pcs' + (parts.length ? '' : ' at printers') + ' (size has no Average, not in metres)');
+  return parts.join(' ');
+}
+/** How much of the PPC need the RFD free and the cloth at printers cover, in whole percent (0–100). */
+function invCoverPct(p) { return p && p.need > 0.05 ? Math.min(100, Math.round(((p.free || 0) + (p.atPrinters || 0)) / p.need * 100)) : 0; }
 function invNeedCell(r, loading) {
   if (loading) return '<td class="tl muted">…</td>';
   var p = r.ppc;
   if (invNeedState(r) === 'none') return '<td class="tl muted" style="font-size:12px">no PPC demand</td>';
   var pct = invCoverPct(p), col = pct >= 100 ? 'var(--ok-ink)' : pct >= 50 ? 'var(--warn-ink)' : 'var(--bad)';
-  var tip = 'RFD free ' + nf(p.free) + ' m' + (p.desk > 0.05 ? ' (' + nf(p.desk) + ' m on this desk)' : '') + (p.onWay > 0.05 ? ' · ' + nf(p.onWay) + ' m greige on its way' : '');
+  var tip = 'RFD free ' + nf(p.free) + ' m' + (p.atPrinters > 0.05 ? ' · ' + nf(p.atPrinters) + ' m free at printers' : '') + (p.desk > 0.05 ? ' (' + nf(p.desk) + ' m on this desk)' : '') + (p.onWay > 0.05 ? ' · ' + nf(p.onWay) + ' m greige on its way' : '');
   var words = p.short > 0.05
     ? pct + '% covered · <span style="color:var(--bad);font-weight:700">' + nf(p.short) + ' short</span>' + (p.greigeM ? '' : ' · covered by what is on its way')
     : 'fully covered';
@@ -48306,7 +48335,7 @@ function invNeedCell(r, loading) {
     + '<button type="button" class="link" data-gdlines="' + esc(p.name) + '" style="font-size:11px;padding:0" title="See these lines, and send them to their printers">' + plural(p.lines, 'line') + '</button></div>'
     + '<div style="height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin:5px 0 3px" role="img" aria-label="' + pct + '% covered">'
     + '<div style="height:100%;width:' + pct + '%;background:' + col + '"></div></div>'
-    + '<div class="muted" style="font-size:11px">' + nf(p.free) + ' m RFD free · ' + words + '</div></td>';
+    + '<div class="muted" style="font-size:11px">' + nf(p.free) + ' m RFD free' + (invAtPrintersText(p) ? ' · ' + esc(invAtPrintersText(p)) : '') + ' · ' + words + '</div></td>';
 }
 function invActionCell(r, loading) {
   if (loading) return '<td></td>';
@@ -48343,7 +48372,7 @@ function invLateOf(r) {
 function invNeeds(r, k) {
   if (k === 'store') return r.inStoreGreige > 0.05;
   if (k === 'late') return invLateOf(r).length > 0;
-  if (k === 'send') return r.inStoreRfd > 0.05 && !!(r.ppc && r.ppc.lines > 0);
+  if (k === 'send') return !!(r.ppc && r.ppc.lines > 0) && (r.inStoreRfd > 0.05 || invAtPrinters(r));
   if (k === 'cut') return !!(r.cut && r.cut.leftPcs > 0);
   if (k === 'tocut') return invYetM(r) > 0;
   return false;
@@ -48607,6 +48636,7 @@ function invRfdCell(r) {
   return '<td class="num"><div class="gdx-stack">' + (r.inStoreRfd > 0.05 ? invCellBtn(r, 'rfd', r.inStoreRfd, 'font-weight:700') : '<span class="muted">&mdash;</span>')
     + (tr > 0.05 ? '<div style="font-size:10.5px;color:var(--warn-ink);font-weight:600;white-space:nowrap">+ ' + nf(tr) + ' m in transit to printers</div>' : '')
     + invYetHtml(r, yet)
+    + (invAtPrintersText(r.ppc) ? '<div style="font-size:10.5px;color:var(--brand-ink);font-weight:600;white-space:normal">' + esc(invAtPrintersText(r.ppc)) + '</div>' : '')
     + (send ? '<button type="button" class="jw-btn jw-primary" data-gdsend="' + esc(r.fabric) + '" title="Make an RFD challan to a printer for the ' + plural(r.ppc.lines, 'line') + ' waiting">Send to printer</button>'
       + (typeof gdPrnWaitingPill === 'function' ? gdPrnWaitingPill(r.fabric) : '') : '') + '</div></td>';
 }
@@ -50393,6 +50423,36 @@ function gdPipeline(name) {
   return { order: ord, greige: Math.max(0, e.greigeLeft || 0), proc: Math.max(0, e.withProcessor || 0) };
 }
 var GD_FLOW_ASKED = false;
+/* PRINTER STOCK ON THE INVENTORY (Ravi, 7 Dec; switch printerStockAlloc, OFF by default, see inventory/printer-ledger.js): the free cloth the printers
+ * hold counts in a fabric's PPC need (shown "X m at printers"), lowers "short" and the Raise PO metres, and lets Send to printer show with an empty shelf.
+ * Only printers PPC's waiting lines for that fabric are planned for count. Metres count; pieces count only where their size has an Average, the rest show as pcs.
+ * Errors: this is a quiet add-on. A ledger that cannot be read leaves the Inventory exactly as it is without the switch and says why on the console;
+ * the first draw is without the figures and the page is drawn again when the read arrives. Never throws. */
+var GD_PS = { at: 0, books: null, busy: false };
+var GD_PS_FRESH_MS = 60000;
+function gdPrinterStockOn() { return typeof psaOn === 'function' && typeof b2bpsBooks === 'function' && typeof plgFreeByFabric === 'function' && psaOn(); }
+/** Starts one read of every printer's ledger when the figures are older than GD_PS_FRESH_MS; draws the Inventory again when it lands. */
+function gdPrinterStockRead() {
+  if (!gdPrinterStockOn() || GD_PS.busy || (GD_PS.books && Date.now() - GD_PS.at < GD_PS_FRESH_MS)) return;
+  GD_PS.busy = true;
+  b2bpsBooks().then(function (books) {
+    if (books.some(function (b) { return b.book.failed; })) console.warn('[Inventory printer stock] a printer ledger could not be read; the Inventory shows no cloth at printers');
+    GD_PS.books = books;
+  }, function (e) { console.warn('[Inventory printer stock] reading the printer ledgers failed; the Inventory shows no cloth at printers:', (e && e.message) || e); GD_PS.books = []; })
+    .then(function () { GD_PS.busy = false; GD_PS.at = Date.now(); if (UI.tab === 'inv') render(); });
+}
+/** A challan has just set printer cloth aside: forget what was read, here and in the shared cache,
+ *  so the next draw reads the ledgers again instead of showing cloth that is no longer free for up to a minute. */
+function gdPrinterStockForget() {
+  GD_PS.books = null; GD_PS.at = 0;
+  if (typeof b2bpsForget === 'function') b2bpsForget();
+}
+/** Free cloth at printers by fabric key (plgFreeByFabric); {} with the switch off, before the read lands, or when any printer's book failed. */
+function gdPrinterFreeMap() {
+  var books = GD_PS.books;
+  if (!gdPrinterStockOn() || !books || books.some(function (b) { return b.book.failed; })) return {};
+  return plgFreeByFabric(books.map(function (b) { return { printer: { code: b.code, name: b.name }, book: b.book }; }), flowWaitingPrinters());
+}
 /* PPC DEMAND ON THE INVENTORY (Ravi, 15 Oct: "Greige for PPC — jo demand aayega ppc se wo greige order se pahle dikhe
  * jisase hum 1 jagah se hi perform kar sake"). The Greige for PPC figures, fabric by fabric, for the Inventory's first
  * column: what PPC needs, what is short after the free RFD, and the greige to order (with what is on its way taken off).
@@ -50405,11 +50465,14 @@ function gdPpcMap() {
     if (typeof flowEnsureData === 'function' && !GD_FLOW_ASKED) { GD_FLOW_ASKED = true; flowEnsureData().then(function () { if (UI.tab === 'inv') render(); }, function () { /* the column says so */ }); }
     return { __loading: true };
   }
-  var cov = flowRfdCover(), out = {};
+  gdPrinterStockRead();
+  var cov = flowRfdCover(), out = {}, atPrinters = gdPrinterFreeMap();
   Object.keys(cov.fab).forEach(function (k) {
     var f = cov.fab[k]; if (!(f.need > 0.05)) return;
-    var pipe = gdPipeline(f.name), toOrder = Math.max(0, f.short - (pipe.order + pipe.greige + pipe.proc));
-    out[String(f.name).toUpperCase()] = { name: f.name, need: f.need, lines: f.lines, free: Math.max(0, f.free), short: f.short,
+    var at = atPrinters[k], held = at ? r2(at.m + at.pcsM) : 0, short = Math.max(0, r2(f.short - held));
+    var pipe = gdPipeline(f.name), toOrder = Math.max(0, short - (pipe.order + pipe.greige + pipe.proc));
+    out[String(f.name).toUpperCase()] = { name: f.name, need: f.need, lines: f.lines, free: Math.max(0, f.free), short: short,
+      atPrinters: held, atPrintersPcs: at ? at.pcs : 0, atPrintersLoosePcs: at ? at.loosePcs : 0,
       desk: gdRfdShelf(f.name), onWay: pipe.order + pipe.greige + pipe.proc, greigeM: toOrder > 0.05 ? Math.ceil(toOrder / (1 - GD_LOSS)) : 0, greige: fabGreigeOf(f.name) };
   });
   return out;
@@ -50548,6 +50611,7 @@ function gdSendToPrinter(fabric) {
   lmSay('ok', 'Reading the lines waiting for ' + fabric + '…');
   /* `no` is '' when only printer changes were asked for (they wait for approval); `said` then says what waits */
   flowShelfChallanOpen(fabric, function (no, said) {
+    gdPrinterStockForget();   // the challan may have set printer cloth aside
     lmSay('ok', ((no ? 'Challan ' + no + ' made for ' + fabric + '. ' : '') + (said || '')).trim() || 'Nothing was sent.');
     render();
   }).then(function (why) { if (why) lmSay('warn', why); }, function (e) {
@@ -88284,6 +88348,33 @@ function plgTotals(rows) {
   const sum = (unit, field) => plR2(rows.filter(r => r.unit === unit).reduce((s, r) => s + r[field], 0));
   return { printers: new Set(rows.filter(r => r.sent > 0).map(r => r.code)).size, pcsAvailable: sum('pcs', 'available'), mAvailable: sum('m', 'available'),
     pcsReserved: sum('pcs', 'reserved'), mReserved: sum('m', 'reserved') };
+}
+
+/* ---------- FABRIC FREE AT PRINTERS, FOR THE GREIGE DESK INVENTORY (Ravi, 7 Dec) ----------
+ * The Inventory's Send to printer button, its PPC need bar and Raise PO count the free cloth the printers hold, so a fabric with an empty shelf
+ * but cloth at the printers can still be allocated. Switch config/flags.printerStockAlloc, ON unless it is explicitly false (Ravi, 7 Dec: on for everybody); a device's own
+ * localStorage printerStockAlloc '1' / '0' wins. Switched off: the Inventory is exactly as before and no ledger is read for it.
+ * Free is the ledger's own available (plAvailable: on hand less what is set aside), the same figure the Send to printers window uses. */
+const PSA_FLAG = 'printerStockAlloc';
+const psaOn = () => plFlagOnDefault(PSA_FLAG);
+const psaSaveFlag = on => plFlagSaveDefault(PSA_FLAG, on);
+
+/** Free cloth at the printers, by fabric key: { m, pcs, pcsM, loosePcs }. m = running metres; pcs = all free pieces; pcsM = the metres those
+ *  pieces make where their size has an Average; loosePcs = pieces whose size has none (never turned into metres, no guessing).
+ *  entries = [{ printer, book }]. printersOf = { <fabric key>: Set of printer codes }: only those printers count for that fabric (the printers
+ *  PPC's waiting lines for it are planned for), because cloth at another printer cannot be used by those lines. Without printersOf every printer counts. */
+function plgFreeByFabric(entries, printersOf) {
+  const out = {};
+  entries.forEach(entry => plgRowsOfPrinter(entry).forEach(row => {
+    const key = flowFabKey(row.fabric), allowed = printersOf ? printersOf[key] : null;
+    if (!(row.available > 0) || (printersOf && !(allowed && allowed.has(row.code)))) return;
+    const at = out[key] || (out[key] = { m: 0, pcs: 0, pcsM: 0, loosePcs: 0 });
+    if (row.unit === 'm') { at.m = plR2(at.m + row.available); return; }
+    const avg = plAverageOf(entry.book.sizes, row.sizeKey);
+    at.pcs += row.available;
+    if (avg) at.pcsM = plR2(at.pcsM + row.available * avg); else at.loosePcs += row.available;
+  }));
+  return out;
 }
 
 /* ---------- the page's words (pure: data in, markup out; every typed word goes through esc) ---------- */
