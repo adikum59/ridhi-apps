@@ -62,8 +62,11 @@ function vpHistRows() {
 /** Shopify work, which the buyer's side writes as one standing order per printer. */
 const vpIsShop = o => String((o && o.demandSource) || '') === 'shopify';
 /* A PPC ORDER FOR A SHOPIFY / ONLINE ORDER IS CUSTOM WORK TOO (Ravi, 15 Oct: "shopify wale order custom field me dikhne
- * chahiye"): it sits under Custom orders, not Bulk — drawn the way every PPC order is (colour board, table or cards). */
-const vpIsPpcShop = o => String((o && o.demandSource) || '') === 'ppc' && (/shopify/i.test(String(o.channel || ''))
+ * chahiye"): it sits under Custom orders, not Bulk — drawn the way every PPC order is (colour board, table or cards).
+ * AN ORDER PLACED BY HAND IS THE SAME (Ravi, 7 Dec: "custom orders me dikhe yadi me shopify select karu to") — the
+ * Vendor Portal's own "+ New order" always marks a cut order demandSource 'bulk' (reserve.js voPlace), whoever placed
+ * it, so the channel picked on the form, or a line typed with a Shopify/online order number, decides it here instead. */
+const vpIsPpcShop = o => ['ppc', 'bulk'].indexOf(String((o && o.demandSource) || '')) >= 0 && (/shopify/i.test(String(o.channel || ''))
   || voLines(o).some(l => (l && l.forOrders || []).some(x => /^(SHP|ONL)-/i.test(String((x && x.orderNo) || '')))));
 const vpIsCustom = o => vpIsShop(o) || vpIsPpcShop(o);
 /* COMPLETED (Ravi, 2026-09-28): a line sent in full, or cancelled, or on an order closed as Received or Cancelled, is

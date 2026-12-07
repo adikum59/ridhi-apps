@@ -3201,7 +3201,7 @@ async function ctsSendWrite(v, fabric, plan, note) {
     note: note, at: new Date().toISOString(), by: (typeof ME !== 'undefined' && ME && ME.email) || '', from: 'Greige Desk cut to size',
     lines: picks.map(function (p) {
       var ln = p.line;
-      return { key: ln.key, sku: obUC(ln.x.r.sku), item: flowChItem(ln.x.r), print: ln.print, extras: [],
+      return { key: ln.key, sku: obUC(ln.x.r.sku), orderNo: ln.x.r.orderNo, item: flowChItem(ln.x.r), print: ln.print, extras: [],
         fabric: ((ln.x.s.plan || {}).fabric || {}).name || fabric, pcs: p.pcs, metres: p.metres, cutSize: ctsSizeKey(z) };
     }) };
   var err = await flowChallanWrite(ch, v, { isTest: picks.every(function (p) { return !!p.line.x.r.__t; }),

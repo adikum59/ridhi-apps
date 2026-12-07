@@ -1111,7 +1111,10 @@ async function flowShMake(v, go, note, fabric, extra) {
   const orders = [...new Set(go.map(l => l.x.r.orderNo))];
   const ch = { no: '', date: dToday(), orderNo: orders.join(', '), orders, vendor: { code: v.code, name: v.desc || v.name || v.code },
     note, at: new Date().toISOString(), by: ME.email || '', from: 'Greige Desk inventory',
-    lines: go.map(l => Object.assign({ key: l.key, sku: obUC(l.x.r.sku), item: flowChItem(l.x.r), print: l.print,
+    /* ITS OWN ORDER, NOT THE WHOLE CHALLAN'S (2026-12-07): a challan combining many small orders of the same printed fabric
+     * named every order on every line (orderNo fell back to the challan's own joined list) — Printed fabric in and the
+     * Store's receiving queue then showed the full list on each one. Each line keeps the order it was actually for. */
+    lines: go.map(l => Object.assign({ key: l.key, sku: obUC(l.x.r.sku), orderNo: l.x.r.orderNo, item: flowChItem(l.x.r), print: l.print,
       /* the ruffle cloth goes once, on the first challan for the line — never when it has a printer of its own */
       extras: l.x.s.fabSent > 0 || flowRufflePrinter(l.x.s.plan) ? [] : flowPrintExtras(l.x.r, l.x.s.plan, flowPoRemOf(l.x.r, l.x.s)),
       fabric: ((l.x.s.plan || {}).fabric || {}).name || fabric, pcs: l.pcs, metres: l.metres },
