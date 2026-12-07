@@ -82,13 +82,18 @@ const vpFullOf = (o, l) => Math.max(vpQty(o, l), +(l && l.orderedTotal) || 0);
  * that is not done yet leaves Bulk / Custom orders for its own tab, "Vendor sent", until it is received. Part-sent stays pending.
  * PART-SENT TOO (Ravi, 24 Nov: "jese bagru se mal bheja to ye bulk orders me nhi dikhna chahiye — vendor sent me jo item receive nhi hue
  * abhi receive ke liye pending h top me dikhne chahiye"): ANY line with goods sent that we have not taken in yet (sent − received > 0) is in
- * Vendor sent, not Bulk — 8 of 10 sent: the line sits in Vendor sent until the 8 are received, then goes back to Bulk for the 2 still owed. */
+ * Vendor sent — 8 of 10 sent: the 8 wait there until received (the 2 still to send also stay in Bulk, see vpLineIsOpen). */
 const vpPendingRecv = (o, l) => vpVsRound(Math.max(0, vpSentKept(o, l) - vpRecvOf(l, o).qty));
 const vpLineIsVs = (o, l) => !!(l && !vpLineIsDone(o, l) && !vpLineIsHist(o, l) && vpQty(o, l) > 0 && vpPendingRecv(o, l) > 0.01);
+/* PART-SENT STAYS IN BULK TOO (Ravi, 7 Dec: a printer sent a few of an order and the whole line went to Vendor sent, hiding what was still to send):
+ * a line with goods waiting to be received shows in Vendor sent, and ALSO stays in Bulk / Custom while the printer still has some to send —
+ * 8 of 10 sent: the 8 wait in Vendor sent, the 2 left keep their Send box in Bulk. Sent in full, it leaves Bulk as before. */
+const vpStillToSend = (o, l) => Math.max(0, vpVsRound(vpOrdOf(o, l) - vpSentKept(o, l)));
+const vpLineIsOpen = (o, l) => !!(l && !vpLineIsDone(o, l) && !vpLineIsHist(o, l) && (!vpLineIsVs(o, l) || vpStillToSend(o, l) > 0.01));
 /* 'hist' (16 Nov): Custom orders → History, every line received in full (vpLineIsHist). */
 const vpPartOk = (o, l) => !VP_PART || (VP_PART === 'done' ? vpLineIsDone(o, l)
   : VP_PART === 'vsent' ? vpLineIsVs(o, l) : VP_PART === 'hist' ? vpLineIsHist(o, l)
-  : (!vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l)));
+  : vpLineIsOpen(o, l));
 /** True when this account signs in with a cellphone and a PIN rather than a real email address. */
 const vpOnPin = () => String(ME.email || '').toLowerCase().indexOf('@vendors-tfr.app') >= 0;
 
@@ -399,7 +404,7 @@ function renderVp() {
   const matched = all.filter(o => vpOrderMatches(o, f));
   /* THE TABS ARE COUNTED BEFORE THE SPLIT, so a printer can see there is Shopify work waiting even
    * while they are looking at the bulk orders. A tab with nothing behind it is not drawn at all. */
-  const hasOpen = o => voLines(o).some(l => l && !vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l));
+  const hasOpen = o => voLines(o).some(l => l && vpLineIsOpen(o, l));
   const hasDone = o => voLines(o).some(l => l && vpLineIsDone(o, l));
   const hasVs = o => voLines(o).some(l => l && vpLineIsVs(o, l));
   const hasHist = o => voLines(o).some(l => l && vpLineIsHist(o, l));
