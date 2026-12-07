@@ -10,7 +10,7 @@
  *   - GET /api/home: approvals, alerts, automation runs, articles, blog search clicks, the shipping problems.
  */
 import { useMemo } from 'react';
-import { partOf, qs, useApi } from './api';
+import { partOf, qs, useApi, useBatch } from './api';
 const EMPTY = { kind: 'none', brief: [], metrics: [], articles: [], approvals: [], approvalsTotal: 0, alerts: [], reports: [], jobs: [], syncs: [], trend: [], shipping: null };
 /**
  * Home's SEO & Blog summary (GET /api/home), the article counts (GET /api/articles/counts) and the shipping summary
@@ -36,9 +36,13 @@ export const HOME_PERIODS = [
     { key: 'mtd', label: 'Month to date' },
 ];
 
-/** Sales and the store figures for a period, one brand or both added together. */
-export function useHomePeriod(brand, period) {
-    return useApi(`/cro/home-period${qs({ brand: brand === 'all' ? undefined : brand, period })}`);
+/** Sales and the store figures for a period, one brand or both added together (`h`), and the top strip's days by day,
+ *  week or month ending today (`strip`, GET /api/cro/home-strip), in one request (GET /api/batch, the "Light pages" rule). */
+export function useHomePeriod(brand, period, unit = 'day', picked = null) {
+    const b = brand === 'all' ? undefined : brand;
+    // `picked` ({ from, to }): a day, week or month clicked on the strip; every tile below then shows those days.
+    const when = picked ? { period: 'custom', from: picked.from, to: picked.to } : { period };
+    return useBatch({ h: `/cro/home-period${qs({ brand: b, ...when })}`, strip: `/cro/home-strip${qs({ brand: b, unit })}` });
 }
 
 /**

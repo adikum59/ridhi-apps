@@ -15,10 +15,13 @@
  * has GA4 product views for the whole range and CPC only for its last 2 days (its groups are "collecting").
  */
 import { DemoError, dayAgo, hoursAgo, nextId, rng } from '../util.js';
+import { stripFrom } from '../../lib/cro.js';
 
 const STORE = { ridhi: 'RBP', cpc: 'CPC' };
 const TZ = { ridhi: 'America/New_York', cpc: 'America/Phoenix' };
-const DAYS = 70;
+// About 13 months of sample days (7 Dec 2026): Home's and CRO's Month strips show 12 months, and the first one needs
+// the month before it for its change. With 70 days the demo showed only 3 months and 10 weeks.
+const DAYS = 400;
 const BENCHMARKS = {
   cart_abandonment_rate: { value: 70.0, label: 'Average online cart abandonment rate', source: 'Baymard Institute (commonly cited e-commerce average)' },
   checkout_abandonment_rate: { value: 69.0, label: 'Average checkout abandonment rate', source: 'Baymard Institute (commonly cited e-commerce average)' },
@@ -896,15 +899,32 @@ export const routes = [
     return { brand, days, from: c[0]?.date, to: c[c.length - 1]?.date, metric: 'cvr', weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], cells,
       hours_with_data: cells.length, average_cvr: avgCvr, source: 'shopify_sessions' };
   }],
+  // Home's strip by day, week or month (cro/company.py home_strip): one store's days, or both added, ending today.
+  ['GET', '/cro/home-strip', ({ query, db }) => {
+    const brands = query.brand ? [storeOf(query).brand] : ['ridhi', 'cpc'];
+    const unit = query.unit || 'day';
+    if (!['day', 'week', 'month'].includes(unit)) throw new DemoError(400, 'unit must be one of day, week, month', 'bad_request');
+    const call = (path, q) => routes.find((r) => r[1] === path)[2]({ query: q, db });
+    const today = brands.map((b) => rows(db, b).at(-1).date).sort()[0];
+    const from = stripFrom(unit, today);
+    const parts = brands.map((brand) => homeStoreDays(call('/cro/sales-trend', { brand, from, to: today, compare: 'none' }).current,
+      call('/cro/conversion', { brand, from, to: today, compare: 'none' }).trend));
+    return { brands, unit, from, to: today, today, days: parts.length > 1 ? homeCombineDays(parts) : parts[0] };
+  }],
   ['GET', '/cro/home-period', ({ query, db }) => {
     const brands = query.brand ? [storeOf(query).brand] : ['ridhi', 'cpc'];
     const period = query.period || 'yesterday';
-    if (!HOME_PERIODS.includes(period)) throw new DemoError(400, `period must be one of ${HOME_PERIODS.join(', ')}`, 'bad_request');
+    if (!HOME_PERIODS.includes(period) && period !== 'custom') throw new DemoError(400, `period must be one of ${HOME_PERIODS.join(', ')} or custom`, 'bad_request');
     const call = (path, q) => routes.find((r) => r[1] === path)[2]({ query: q, db });
     const today = brands.map((b) => rows(db, b).at(-1).date).sort()[0];
-    const [from, to] = homePeriodRange(period, today);
+    // A custom period is a tile picked on Home's strip (cro/company.py _custom_span).
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v ?? '');
+    if (period === 'custom' && !(isDay(query.from) && isDay(query.to) && query.from <= query.to && query.to <= today))
+      throw new DemoError(400, 'Pick days in order, ending today at the latest.', 'bad_request');
+    const [from, to] = period === 'custom' ? [query.from, query.to] : homePeriodRange(period, today);
     const n = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
-    const chartFrom = shiftDate(to, -(Math.max(14, n) - 1));
+    // A picked week or month is drawn exactly; a preset or one day shows at least 14 days (cro/company.py chart_start).
+    const chartFrom = period === 'custom' && n >= 2 ? from : shiftDate(to, -(Math.max(14, n) - 1));
     const prevFrom = shiftDate(from, -n);
     const spanFrom = [shiftDate(to, -27), chartFrom, prevFrom].sort()[0];
     const monthFrom = `${today.slice(0, 8)}01`;

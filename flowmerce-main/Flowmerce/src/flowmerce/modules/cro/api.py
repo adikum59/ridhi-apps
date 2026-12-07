@@ -276,7 +276,17 @@ def home_period(request: Request, brand: str = "", period: str = "") -> dict[str
     """Home's dashboard for one store, or both stores added together (no brand), for a period
     (today, yesterday, 7d, 30d or mtd; default yesterday) against the period before."""
     require_perm(request, "view")
-    return _call(lambda: company.home_period(brand or None, period[:10] or None))
+    frm = (request.query_params.get("from") or "")[:10] or None
+    to = (request.query_params.get("to") or "")[:10] or None
+    return _call(lambda: company.home_period(brand or None, period[:10] or None, frm, to))
+
+
+@cro.get("/home-strip")
+def home_strip(request: Request, brand: str = "", unit: str = "") -> dict[str, Any]:
+    """Home's strip: one store's days, or both stores added (no brand), for the last 14 days, 13
+    weeks or 12 months (unit day, week or month) ending today."""
+    require_perm(request, "view")
+    return _call(lambda: company.home_strip(brand or None, unit[:10] or None))
 
 
 @cro.get("/recommendations")

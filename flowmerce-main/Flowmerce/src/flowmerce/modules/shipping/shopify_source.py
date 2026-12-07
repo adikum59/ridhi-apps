@@ -20,13 +20,20 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from .supabase import SupabaseClient, SupabaseError, client
+
+if TYPE_CHECKING:
+    from ..seo.config import BrandConfig
+
+# runs one Shopify GraphQL query: (query, variables) -> the response's data
+Gql = Callable[[str, dict[str, Any] | None], dict[str, Any]]
 
 log = logging.getLogger("flowmerce.shipping.shopify")
 
@@ -51,15 +58,20 @@ ORDER_FIELDS = """
 
 DETAIL_QUERY = """query($ids: [ID!]!) { nodes(ids: $ids) { ... on Fulfillment {
   legacyResourceId
-  events(first: %d, sortKey: HAPPENED_AT, reverse: true) {
+  events(first: EVENTS, sortKey: HAPPENED_AT, reverse: true) {
     pageInfo { hasNextPage }
     nodes { id status happenedAt message city province country } }
-  fulfillmentLineItems(first: 30) { nodes { quantity lineItem { id } } } } } }""" % EVENTS_PER_FULFILLMENT
+  fulfillmentLineItems(first: 30) { nodes { quantity lineItem { id } } } } } }""".replace("EVENTS", str(EVENTS_PER_FULFILLMENT))
 
 TERMINAL_DISPLAY = {"DELIVERED", "CANCELED", "CANCELLED", "RETURNED"}
 
 
 # ------------------------------------------------------------------------------------------- pure helpers
+def _key(gid_or_id: Any) -> int:
+    """`_num` for use as a dict key: 0 (never a real Shopify id) when there is no number."""
+    return _num(gid_or_id) or 0
+
+
 def _num(gid_or_id: Any) -> int | None:
     """'gid://shopify/FulfillmentEvent/123' or '123' -> 123."""
     m = re.search(r"(\d+)$", str(gid_or_id or ""))
@@ -134,11 +146,11 @@ def since_from_cursor(cursor: str | None, now: datetime) -> tuple[datetime, bool
 
 
 def _iso(d: datetime) -> str:
-    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return d.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ------------------------------------------------------------------------------------------- Shopify access
-def _brand(store: str):
+def _brand(store: str) -> BrandConfig | None:
     from ..seo.config import config
     return config.brands.get(STORE_BRAND.get(store, ""))
 
@@ -149,13 +161,19 @@ def store_configured(store: str) -> bool:
     return bool(b and configured(b))
 
 
-def _gql_for(store: str) -> Callable[[str, dict | None], dict]:
+def _gql_for(store: str) -> Gql:
     from ..seo.integrations.shopify import _gql
     b = _brand(store)
-    return lambda q, v=None: _gql(b, q, v)
+    if b is None:
+        raise SupabaseError("not_configured", f"No Shopify brand is set up for {store}.")
+
+    def run(q: str, v: dict[str, Any] | None = None) -> dict[str, Any]:
+        out: dict[str, Any] = _gql(b, q, v)
+        return out
+    return run
 
 
-def _changed_ids(gql: Callable, since: datetime, limit: int) -> list[str] | None:
+def _changed_ids(gql: Gql, since: datetime, limit: int) -> list[str] | None:
     """Order gids updated since `since`; None when there are more than `limit` (caller switches to bulk)."""
     ids: list[str] = []
     after = None
@@ -171,15 +189,16 @@ def _changed_ids(gql: Callable, since: datetime, limit: int) -> list[str] | None
         after = d["pageInfo"]["endCursor"]
 
 
-def _orders_by_id(gql: Callable, gids: list[str]) -> list[dict[str, Any]]:
+def _orders_by_id(gql: Gql, gids: list[str]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for i in range(0, len(gids), 50):
-        d = gql("query($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { %s } } }" % ORDER_FIELDS, {"ids": gids[i:i + 50]})
+        query = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { " + ORDER_FIELDS + " } } }"
+        d = gql(query, {"ids": gids[i:i + 50]})
         out += [n for n in d["nodes"] if n]
     return out
 
 
-def _orders_bulk(gql: Callable, since: datetime | None, timeout_s: int = 900,
+def _orders_bulk(gql: Gql, since: datetime | None, timeout_s: int = 900,
                  created_before: datetime | None = None, created_after: datetime | None = None) -> list[dict[str, Any]]:
     """Every order updated since `since` (or, with `created_before`, every order created before it and, with
     `created_after`, on or after that), as one bulk export."""
@@ -189,7 +208,7 @@ def _orders_bulk(gql: Callable, since: datetime | None, timeout_s: int = 900,
             q += f" created_at:>='{_iso(created_after)}'"
     else:
         q = f"updated_at:>='{_iso(since)}'"   # type: ignore[arg-type]
-    inner = '{ orders(query: "%s") { edges { node { %s } } } }' % (q, ORDER_FIELDS)
+    inner = '{ orders(query: "' + q + '") { edges { node { ' + ORDER_FIELDS + ' } } } }'
     d = gql("""mutation($q: String!) { bulkOperationRunQuery(query: $q) {
                  bulkOperation { id } userErrors { message } } }""", {"q": inner})["bulkOperationRunQuery"]
     if d["userErrors"]:
@@ -216,13 +235,13 @@ def _orders_bulk(gql: Callable, since: datetime | None, timeout_s: int = 900,
     return rows
 
 
-def _details(gql: Callable, fulfillment_ids: list[int]) -> dict[int, dict[str, Any]]:
+def _details(gql: Gql, fulfillment_ids: list[int]) -> dict[int, dict[str, Any]]:
     out: dict[int, dict[str, Any]] = {}
     for i in range(0, len(fulfillment_ids), DETAIL_BATCH):
         batch = [f"gid://shopify/Fulfillment/{x}" for x in fulfillment_ids[i:i + DETAIL_BATCH]]
         for n in gql(DETAIL_QUERY, {"ids": batch})["nodes"]:
             if n:
-                out[_num(n["legacyResourceId"])] = n
+                out[_key(n["legacyResourceId"])] = n
     return out
 
 
@@ -234,8 +253,9 @@ def _last_cursor(c: SupabaseClient, store: str) -> str | None:
     return rows[0]["cursor"] if rows else None
 
 
-def _stored(c: SupabaseClient, ids: list[int]) -> dict[int, dict[str, Any]]:
-    out: dict[int, dict[str, Any]] = {}
+def _stored(c: SupabaseClient, ids: list[int]) -> dict[int, dict[int, dict[str, Any]]]:
+    """Each stored order's fulfilments by fulfilment id."""
+    out: dict[int, dict[int, dict[str, Any]]] = {}
     for i in range(0, len(ids), 150):
         part = ids[i:i + 150]
         for r in c.select("shopify_orders", [("select", "id,fulfillments"),
@@ -275,14 +295,14 @@ def _ts(v: Any) -> datetime | None:
         d = datetime.fromisoformat(str(v).replace("Z", "+00:00")) if v else None
     except ValueError:
         return None
-    return d.replace(tzinfo=timezone.utc) if d and d.tzinfo is None else d
+    return d.replace(tzinfo=UTC) if d and d.tzinfo is None else d
 
 
 # ------------------------------------------------------------------------------------------- one store
 def sync_store(store: str, triggered_by: str, c: SupabaseClient | None = None,
-               gql: Callable | None = None, now: datetime | None = None) -> dict[str, Any]:
+               gql: Gql | None = None, now: datetime | None = None) -> dict[str, Any]:
     c = c or client()
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if gql is None and not store_configured(store):
         return {"store": store, "state": "not_configured"}
     gql = gql or _gql_for(store)
@@ -307,17 +327,17 @@ def sync_store(store: str, triggered_by: str, c: SupabaseClient | None = None,
         ids = [_num(n.get("legacyResourceId")) for n in nodes]
         stored = _stored(c, [i for i in ids if i])
         want = [_num(f["legacyResourceId"]) for n in nodes for f in (n.get("fulfillments") or [])
-                if needs_detail(f) and not reuse_detail(f, stored.get(_num(n["legacyResourceId"]), {}).get(_num(f["legacyResourceId"])))]
+                if needs_detail(f) and not reuse_detail(f, stored.get(_key(n["legacyResourceId"]), {}).get(_key(f["legacyResourceId"])))]
         details = _details(gql, [w for w in want if w])
         fetched_at = _iso(now)
         rows = []
         max_updated = None
         for n in nodes:
-            oid = _num(n.get("legacyResourceId"))
+            oid = _key(n.get("legacyResourceId"))
             old = stored.get(oid, {})
             fl = []
             for f in n.get("fulfillments") or []:
-                fid = _num(f.get("legacyResourceId"))
+                fid = _key(f.get("legacyResourceId"))
                 nf = normalise_fulfillment(f, details.get(fid))
                 if fid not in details and reuse_detail(f, old.get(fid)):
                     nf.update({k: old[fid][k] for k in ("events", "items", "events_complete") if k in old[fid]})
@@ -329,7 +349,7 @@ def sync_store(store: str, triggered_by: str, c: SupabaseClient | None = None,
             c.upsert("shopify_orders", rows[i:i + 100], on_conflict="id")
         cursor = CURSOR_PREFIX + (max_updated or _iso(since + timedelta(minutes=OVERLAP_MINUTES)))
         c.update("sync_runs", [("id", f"eq.{run_id}")], {
-            "status": "ok", "finished_at": _iso(datetime.now(timezone.utc)), "rows_read": len(nodes),
+            "status": "ok", "finished_at": _iso(datetime.now(UTC)), "rows_read": len(nodes),
             "rows_written": len(rows), "cursor": cursor})
         return {"store": store, "state": "ok", "mode": "first load" if first else mode, "orders": len(rows),
                 "fulfillments_detailed": len(details)}
@@ -338,20 +358,20 @@ def sync_store(store: str, triggered_by: str, c: SupabaseClient | None = None,
         log.warning("shopify sync %s failed: %s", store, msg)
         try:
             c.update("sync_runs", [("id", f"eq.{run_id}")], {
-                "status": "failed", "finished_at": _iso(datetime.now(timezone.utc)), "error": msg[:1000]})
+                "status": "failed", "finished_at": _iso(datetime.now(UTC)), "error": msg[:1000]})
         except SupabaseError:
             pass
         return {"store": store, "state": "failed", "error": msg[:300]}
 
 
-def backfill_store(store: str, c: SupabaseClient | None = None, gql: Callable | None = None, now: datetime | None = None,
+def backfill_store(store: str, c: SupabaseClient | None = None, gql: Gql | None = None, now: datetime | None = None,
                    write: bool = True) -> dict[str, Any]:
     """One-off: every order of `store` created 60 to BACKFILL_DAYS days ago, into ops.shopify_orders. Orders already
     stored are left alone (the normal runs keep them current). Carrier events and line items are fetched only for
     fulfilments that are still open: a delivered or cancelled parcel of an old order needs no history here.
     write=False reads Shopify only and returns the counts (a dry run)."""
     c = c or client()
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     gql = gql or _gql_for(store)
     nodes = _orders_bulk(gql, None, timeout_s=1800, created_before=now - timedelta(days=FIRST_RUN_DAYS),
                          created_after=now - timedelta(days=BACKFILL_DAYS))
@@ -371,7 +391,7 @@ def backfill_store(store: str, c: SupabaseClient | None = None, gql: Callable | 
         return out
     details = _details(gql, [x for x in open_f if x])
     fetched_at = _iso(now)
-    rows = [order_row(store, n, [normalise_fulfillment(f, details.get(_num(f.get("legacyResourceId"))))
+    rows = [order_row(store, n, [normalise_fulfillment(f, details.get(_key(f.get("legacyResourceId"))))
                                  for f in n.get("fulfillments") or []], fetched_at) for n in new]
     for i in range(0, len(rows), 100):
         c.upsert("shopify_orders", rows[i:i + 100], on_conflict="id")

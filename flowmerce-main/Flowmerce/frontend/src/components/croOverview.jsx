@@ -9,9 +9,10 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { CountUp } from './motion';
 import { ExplainedError, Seg } from './cro';
+import { Skeleton } from './ui';
 import { BarList, LineChart } from './charts';
 import { fmtDay, fmtInt } from '../lib/format';
-import { RATING, VITALS, bestHours, conversionBand, fmtHour, fmtVital, heatLevel, money, niceAxis, pct, readable, salesWindow, seriesOf, toCsv } from '../lib/cro';
+import { RATING, VITALS, bestHours, conversionBand, conversionScale, fmtHour, groupStrip, fmtVital, heatLevel, money, niceAxis, pct, rangeDays, readable, stripReady, salesWindow, seriesOf, toCsv } from '../lib/cro';
 
 /** Width of an element, kept current as the window resizes (charts draw at 1:1 so text keeps its size). */
 function useWidth(initial = 800) {
@@ -44,14 +45,21 @@ const InfoMark = ({ text }) => <span className="ov-info" title={text} aria-label
  * The last 14 days as calendar tiles: orders, and a line coloured by how well the day converted. The chosen
  * day is dark; days inside a longer chosen range are outlined. Clicking a tile looks at that one day.
  */
-export function DayStrip({ days, from, to, scale, onPick }) {
+const UNITS = [{ key: 'day', label: 'Day' }, { key: 'week', label: 'Week' }, { key: 'month', label: 'Month' }];
+
+/** The strip's own Day / Week / Month switch, beside its title (it does not change the chosen dates). */
+export const UnitSwitch = ({ unit, onUnit }) => (onUnit ? <Seg label="Show the strip by" options={UNITS} value={unit} onChange={onUnit}/> : null);
+
+export function DayStrip({ days, startsOn, from, to, scale, onPick, unit = 'day', today, onUnit }) {
     const box = useRef(null);
     // On a narrow screen the strip scrolls sideways: start at the newest days, as the calendar does.
-    useLayoutEffect(() => { if (box.current) box.current.scrollLeft = box.current.scrollWidth; }, [days.length]);
+    useLayoutEffect(() => { if (box.current) box.current.scrollLeft = box.current.scrollWidth; }, [days.length, unit]);
     if (!days.length) return null;
+    if (!stripReady(startsOn, unit, today)) return <Skeleton h={88} r={12}/>;
+    if (unit !== 'day') return <PeriodStrip days={days} from={from} to={to} unit={unit} today={today} onPick={onPick} onUnit={onUnit} box={box}/>;
     return (<div className="ov-strip-wrap">
       <div className="ov-strip-head">
-        <b>Last 14 days</b>
+        <div className="row" style={{ gap: 12 }}><b>Last 14 days</b><UnitSwitch unit="day" onUnit={onUnit}/></div>
         <div className="row" style={{ gap: 6 }}>
           <span className="lane-chip lane-live">Converted well</span><span className="lane-chip lane-event">Usual</span><span className="lane-chip lane-due">Below usual</span>
         </div>
@@ -72,6 +80,101 @@ export function DayStrip({ days, from, to, scale, onPick }) {
       </div>
     </div>);
 }
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const monDay = (iso) => `${MON[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}`;
+
+/**
+ * The strip by week or month: orders per period, the change against the period before (week on week, month on month),
+ * and a line coloured by how well the period converted against the other periods shown. The unfinished current period
+ * is compared with the same days of the one before. Clicking a tile looks at that week or month.
+ */
+function PeriodStrip({ days, from, to, unit, today, onPick, onUnit, box }) {
+    const periods = groupStrip(days, unit, today);
+    const scale = conversionScale(periods.map((p) => p.cvr));
+    const word = unit === 'week' ? 'week' : 'month';
+    const name = (p) => (unit === 'week' ? `Week of ${monDay(p.from)}` : `${MON[Number(p.from.slice(5, 7)) - 1]} ${p.from.slice(0, 4)}`);
+    return (<div className="ov-strip-wrap">
+      <div className="ov-strip-head">
+        <div className="row" style={{ gap: 12 }}>
+          <b>Last {periods.length} {word}s <span className="muted small" style={{ fontWeight: 500 }}>· orders {word} on {word}</span></b>
+          <UnitSwitch unit={unit} onUnit={onUnit}/>
+        </div>
+        <div className="row" style={{ gap: 6 }} title={`Conversion against the other ${word}s shown`}>
+          <span className="lane-chip lane-live">Converted well</span><span className="lane-chip lane-event">Usual</span><span className="lane-chip lane-due">Below usual</span>
+        </div>
+      </div>
+      <div className="ov-strip" role="group" aria-label={`Pick a ${word}`} ref={box} style={{ gridTemplateColumns: `repeat(${periods.length}, minmax(84px, 1fr))` }}>
+        {periods.map((p) => {
+            const one = from === p.from && to === p.to;
+            const inRange = !one && p.from <= to && p.to >= from;
+            const band = conversionBand(p.cvr, scale);
+            const c = p.compared;
+            const days = c ? `${c.days} complete ${c.days === 1 ? 'day' : 'days'}` : '';
+            const change = p.change === null ? (p.partial ? ' (no complete day to compare yet)' : '')
+                : c ? `; its first ${days} (${fmtInt(c.now)}) ${arrow(p.change)} vs the same days of the ${word} before (${fmtInt(p.base)})`
+                    : `, ${arrow(p.change)} vs the ${word} before (${fmtInt(p.base)})`;
+            const tip = `${name(p)} (${fmtDay(p.from)} – ${fmtDay(p.to)}${p.partial ? ', so far' : ''}): ${fmtInt(p.orders)} orders`
+                + `${change}${p.cvr !== null ? `, ${pct(p.cvr)} converted` : ''}`;
+            return (<button key={p.from} type="button" className={`ov-day${one ? ' sel' : ''}${inRange ? ' in' : ''}`} aria-pressed={one}
+              onClick={() => onPick(p.from, p.to, unit)} title={tip}>
+              <span className="w">{p.partial ? `This ${word}` : unit === 'week' ? 'Week of' : p.from.slice(0, 4)}</span>
+              <span className="n">{unit === 'week' ? monDay(p.from) : MON[Number(p.from.slice(5, 7)) - 1]}</span>
+              <span className="o">{fmtInt(p.orders)} orders</span>
+              <span className={`c ${p.change === null ? '' : p.change >= 0 ? 'chg-up' : 'chg-down'}`}>{p.change === null ? '—' : arrow(p.change)}</span>
+              <span className={`ov-day-bar ${band ? `z-${band}` : 'z-none'}`}/>
+            </button>);
+        })}
+      </div>
+    </div>);
+}
+
+/**
+ * Weeks or months as tiles, for pages other than CRO (Ads Overview, Home): `periods` from groupStrip, `lines(p)` the
+ * figures under the date, `band(p)` the bar colour ('high', 'mid', 'low' or null), `tip(p)` the hover text. With
+ * `onPick` a tile picks its week or month; without it the tiles only show. The change is against the period before.
+ */
+export function PeriodTiles({ title, legend, unit, onUnit, periods, from, to, onPick, lines, band, tip }) {
+    const box = useRef(null);
+    useLayoutEffect(() => { if (box.current) box.current.scrollLeft = box.current.scrollWidth; }, [periods.length, unit]);
+    const word = unit === 'week' ? 'week' : 'month';
+    return (<div className="ov-strip-wrap">
+      <div className="ov-strip-head">
+        <div className="row" style={{ gap: 12 }}>
+          <b>Last {periods.length} {word}s <span className="muted small" style={{ fontWeight: 500 }}>· {title} {word} on {word}</span></b>
+          <UnitSwitch unit={unit} onUnit={onUnit}/>
+        </div>
+        {legend}
+      </div>
+      {periods.length ? (<div className="ov-strip" role="group" aria-label={onPick ? `Pick a ${word}` : `${title} by ${word}`} ref={box}
+        style={{ gridTemplateColumns: `repeat(${periods.length}, minmax(84px, 1fr))` }}>
+        {periods.map((p) => {
+            const one = !!onPick && from === p.from && to === p.to;
+            const inRange = !one && !!from && p.from <= to && p.to >= from;
+            const b = band(p);
+            const Tag = onPick ? 'button' : 'div';
+            return (<Tag key={p.from} {...(onPick ? { type: 'button', 'aria-pressed': one, onClick: () => onPick(p.from, p.to, unit) } : {})}
+              className={`ov-day${one ? ' sel' : ''}${inRange ? ' in' : ''}${onPick ? '' : ' still'}`} title={tip(p)}>
+              <span className="w">{p.partial ? `This ${word}` : unit === 'week' ? 'Week of' : p.from.slice(0, 4)}</span>
+              <span className="n">{unit === 'week' ? monDay(p.from) : MON[Number(p.from.slice(5, 7)) - 1]}</span>
+              {lines(p).map((l, i) => <span key={i} className="o">{l}</span>)}
+              <span className={`c ${p.change === null ? '' : p.change >= 0 ? 'chg-up' : 'chg-down'}`}>{p.change === null ? '—' : arrow(p.change)}</span>
+              <span className={`ov-day-bar ${b ? `z-${b}` : 'z-none'}`}/>
+            </Tag>);
+        })}
+      </div>) : <div className="muted small">No figures for these {word}s yet.</div>}
+    </div>);
+}
+
+/** The hover text's change part for a period from groupStrip: against the whole period before, or, for the unfinished
+ * one, its complete days against the same days before. `fmt` formats the compared figure. */
+export function changeText(p, word, fmt) {
+    if (p.change === null) return p.partial ? ' (no complete day to compare yet)' : '';
+    const c = p.compared;
+    return c ? `; its first ${c.days} complete ${c.days === 1 ? 'day' : 'days'} (${fmt(c.now)}) ${arrow(p.change)} vs the same days of the ${word} before (${fmt(p.base)})`
+        : `, ${arrow(p.change)} vs the ${word} before (${fmt(p.base)})`;
+}
+export const periodName = (p, unit) => (unit === 'week' ? `Week of ${monDay(p.from)}` : `${MON[Number(p.from.slice(5, 7)) - 1]} ${p.from.slice(0, 4)}`);
 
 /* ------------------------------------------------------------------ orders */
 /** Orders for the chosen days, and the last 7 days as columns of blocks (one block per `unit` orders). */
@@ -158,10 +261,14 @@ export function GaugeCard({ value, scale, single, revenue, aov, perVisit }) {
 
 /* ------------------------------------------------------------------ visits by day */
 /** Visits per day as bars coloured by how well each day converted; pointing at a bar shows the day's figures. */
-export function VisitsCard({ trend, total, baseTotal, scale }) {
-    const [span, setSpan] = useState(14);
+export function VisitsCard({ trend, total, baseTotal, scale, from, to }) {
+    // Picking several days (or a week or month tile) shows exactly those days; 14D / 28D still show the days ending
+    // on the last chosen day (owner, 7 Dec 2026).
+    const chosen = from && to && from < to;
+    const [span, setSpan] = useState(chosen ? 'chosen' : 14);
     const [hover, setHover] = useState(null);
-    const rows = trend.slice(-span);
+    const rows = span === 'chosen' ? trend.filter((r) => r.date >= from && r.date <= to) : trend.slice(-span);
+    const spans = [...(chosen ? [{ key: 'chosen', label: `${rangeDays(from, to)}D`, title: 'The chosen days' }] : []), { key: 14, label: '14D' }, { key: 28, label: '28D' }];
     const max = Math.max(1, ...rows.map((r) => r.sessions || 0));
     let busiest = 0;
     rows.forEach((r, i) => { if ((r.sessions || 0) > (rows[busiest]?.sessions || 0)) busiest = i; });
@@ -171,7 +278,7 @@ export function VisitsCard({ trend, total, baseTotal, scale }) {
     return (<section className="card ov-card" aria-labelledby="ov-visits">
       <div className="ov-card-head">
         <h2 id="ov-visits">Visits by day <InfoMark text="Store visits from every channel, complete days only. Colour: how well the day converted."/></h2>
-        <Seg label="Days shown" options={[{ key: 14, label: '14D' }, { key: 28, label: '28D' }]} value={span} onChange={(v) => { setSpan(v); setHover(null); }}/>
+        <Seg label="Days shown" options={spans} value={span} onChange={(v) => { setSpan(v); setHover(null); }}/>
       </div>
       <div className="row" style={{ gap: 6, marginBottom: 4 }}>
         <span className="ov-big num" style={{ fontSize: 30 }}>{total?.sessions !== undefined ? <CountUp value={fmtInt(total.sessions)}/> : '—'}</span>
@@ -186,7 +293,7 @@ export function VisitsCard({ trend, total, baseTotal, scale }) {
             {fmtInt(s.sessions)} visits{hover === null ? ', the busiest day' : ''}<br/>{pct(s.conversion_rate)} converted · {fmtInt(s.completed_checkout)} checkouts completed
           </div>) : null}
         </div>
-        <div className="ov-vdays">{rows.map((r, i) => <span key={r.date}>{span === 14 || (rows.length - 1 - i) % 4 === 0 ? weekday(r.date).slice(0, 1) : ''}</span>)}</div>
+        <div className="ov-vdays">{rows.map((r, i) => <span key={r.date}>{rows.length <= 14 || (rows.length - 1 - i) % 4 === 0 ? weekday(r.date).slice(0, 1) : ''}</span>)}</div>
       </>) : <div className="muted small">No complete day in this range yet.</div>}
     </section>);
 }
@@ -304,8 +411,11 @@ function smooth(pts) {
  * at a day shows both periods. Area, bars or a table; the table downloads as CSV.
  * `current`/`previous`: the API's 28-day sales trend and the 28 days before. `events`: [{ date, name }].
  */
-export function SalesChart({ current, previous, events, changes, lastDay }) {
-    const [n, setN] = useState(28);
+export function SalesChart({ current, previous, events, changes, lastDay, chosen = 0 }) {
+    // `chosen`: how many days are picked. Two or more (a week or month tile, or dates from the picker) draw exactly
+    // those days against the same number before; 7D / 14D / 28D still work (owner, 7 Dec 2026).
+    const windows = chosen >= 2 && !WINDOWS.some((w) => w.key === chosen) ? [...WINDOWS, { key: chosen, label: `${chosen}D` }].sort((a, b) => a.key - b.key) : WINDOWS;
+    const [n, setN] = useState(chosen >= 2 ? chosen : 28);
     const [mode, setMode] = useState('area');
     const [field, setField] = useState('net');
     const [showPrev, setShowPrev] = useState(true);
@@ -444,7 +554,7 @@ export function SalesChart({ current, previous, events, changes, lastDay }) {
       </div>) : null}
       <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
         <span className="muted xs">The strip shows {all.length} days; the highlighted part is drawn above.</span>
-        <Seg label="Days shown" options={WINDOWS} value={n} onChange={(v) => { setN(v); setHover(null); }}/>
+        <Seg label="Days shown" options={windows} value={n} onChange={(v) => { setN(v); setHover(null); }}/>
       </div>
       {inWindow.length ? (<div className="small" style={{ marginTop: 10 }}><span className="muted">Store changes in these days:</span>
         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{inWindow.slice(0, 6).map((e) => <li key={e.id}><b>{fmtDay(e.entry_date)}</b> · {e.change}</li>)}</ul></div>) : null}

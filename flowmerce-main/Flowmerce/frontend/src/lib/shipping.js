@@ -33,6 +33,7 @@ export const CHIPS = [
     { key: 'checks', label: 'Needs checks' },
     { key: 'reshipped', label: 'Reshipped' },
     { key: 'resolved', label: 'Resolved' },
+    { key: 'lost', label: 'Lost' },
     { key: 'flagged', label: 'Flagged by team' },
 ];
 
@@ -50,7 +51,7 @@ export const AGE_FILTERS = [
     { key: '60', label: 'Last 60 days' },
 ];
 
-export const TEAM_LABEL = { delivered: 'Marked delivered', lost: 'Marked lost', failed: "Marked couldn't deliver", in_transit: 'Marked in transit' };
+export const TEAM_LABEL = { delivered: 'Marked delivered', lost: 'Marked lost', failed: "Marked couldn't deliver", in_transit: 'Marked in transit', checked: 'Checked – number is correct' };
 
 export const PART_LABEL = {
     shipments: 'Shipments',
@@ -132,3 +133,15 @@ export function ageSegments(kpis, go) {
     });
     return { total, onTrack, segments };
 }
+
+/* ------------------------------------------------------------------ In production (owner, 7 Dec 2026) */
+/** Colour of each "days waiting" group: the server decides the group, the browser only colours it. */
+export const PRODUCTION_GROUP_TONE = { '0_4': 'ok', '5_8': 'warn', '9_12': 'warn', '13_plus': 'crit' };
+/** Colour of each stage label. */
+export const PRODUCTION_STAGE_TONE = { not_sent: 'neutral', with_amazon: 'info' };
+/** Colour of each ERP production step (phase 2): made and handed to the shop is good news, the rest is in progress. */
+export const PRODUCTION_STEP_TONE = { no_step: 'neutral', planned: 'neutral', fabric_ready: 'info', cutting: 'info',
+    stitching: 'info', qc: 'info', press: 'info', ready: 'ok' };
+
+/** The orders of one group ('' = every order waiting). */
+export const ordersInGroup = (orders, group) => (group ? orders.filter((o) => o.group === group) : orders);

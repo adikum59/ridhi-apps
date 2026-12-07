@@ -6,6 +6,10 @@ connection_failed) so the page can explain what to do. /summary never fails: it 
 so a Shipping outage cannot break Home."""
 from __future__ import annotations
 
+import logging
+import threading
+import time
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Body, Request, Response
@@ -13,9 +17,11 @@ from fastapi import APIRouter, Body, Request, Response
 from ..seo.audit import audit
 from ..seo.auth import require_perm
 from ..seo.util import HttpError
-from . import board, dhl, fedex, mcf_sync, service
-from .supabase import SupabaseError
+from . import board, dhl, fedex, mcf_sync, production, service
+from .config import production_page_on
+from .supabase import SupabaseError, client
 
+_BODY: Any = Body(default={})
 shipping = APIRouter(prefix="/api/shipping")
 
 _STATUS_FOR = {"not_configured": 503, "schema_missing": 503, "permission_denied": 503,
@@ -33,7 +39,7 @@ _SOURCE_STATE = {"not_configured": "not_configured", "schema_missing": "schema_m
                  "permission_denied": "permission_denied", "connection_failed": "connection_failed"}
 
 
-def _unavailable(brand: str, e: SupabaseError) -> dict:
+def _unavailable(brand: str, e: SupabaseError) -> dict[str, Any]:
     state = _SOURCE_STATE.get(e.state, "connection_failed")
     reason = e.message
     if e.state == "schema_missing":
@@ -55,7 +61,7 @@ def _int(v: str, default: int, low: int = 0, high: int = 10_000) -> int:
 
 
 @shipping.get("/summary")
-def summary(request: Request, brand: str = "all"):
+def summary(request: Request, brand: str = "all") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -66,7 +72,7 @@ def summary(request: Request, brand: str = "all"):
 
 @shipping.get("/shipments")
 def shipments(request: Request, brand: str = "all", q: str = "", carrier: str = "", cat: str = "", status: str = "",
-              days: str = "", sort: str = "priority", page: str = "0", size: str = "25", channel: str = ""):
+              days: str = "", sort: str = "priority", page: str = "0", size: str = "25", channel: str = "") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -78,7 +84,7 @@ def shipments(request: Request, brand: str = "all", q: str = "", carrier: str = 
 
 
 @shipping.get("/shipments/{order}")
-def shipment(request: Request, order: str, brand: str = "all"):
+def shipment(request: Request, order: str, brand: str = "all") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -91,16 +97,16 @@ def shipment(request: Request, order: str, brand: str = "all"):
 
 
 @shipping.post("/shipments/{order}/note")
-def order_note(request: Request, order: str, brand: str = "all", body: dict = Body(default={})):
+def order_note(request: Request, order: str, brand: str = "all", body: dict[str, Any] = _BODY) -> dict[str, Any]:
     user = require_perm(request, "view")
-    action = body.get("action") if isinstance(body.get("action"), str) else ""
-    text = body.get("text") if isinstance(body.get("text"), str) else ""
+    action = body["action"] if isinstance(body.get("action"), str) else ""
+    text = body["text"] if isinstance(body.get("text"), str) else ""
     try:
         ds = _dataset(brand)
     except SupabaseError as e:
         raise _fail(e) from None
-    ref = body.get("ref") if isinstance(body.get("ref"), str) else ""
-    d = board.annotate(ds, order[:60], action, text, user.get("name") or user.get("email") or "team", ref)
+    ref = body["ref"] if isinstance(body.get("ref"), str) else ""
+    d = board.annotate(ds, order[:60], action, text, str(user.get("name") or user.get("email") or "team"), ref)
     audit(user, f"shipping.order_{action}", "order", order[:60], d.get("brand") or "",
           summary=f"Shipping: {action}{' ' + text.strip().lower()[:12] if action == 'outcome' else ''} on order {order[:60]}",
           details={"has_text": bool(text.strip())})
@@ -108,7 +114,7 @@ def order_note(request: Request, order: str, brand: str = "all", body: dict = Bo
 
 
 @shipping.get("/analytics")
-def analytics(request: Request, brand: str = "all", period: str = "30"):
+def analytics(request: Request, brand: str = "all", period: str = "30") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -118,7 +124,7 @@ def analytics(request: Request, brand: str = "all", period: str = "30"):
 
 
 @shipping.get("/checks")
-def checks(request: Request, brand: str = "all"):
+def checks(request: Request, brand: str = "all") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -128,7 +134,7 @@ def checks(request: Request, brand: str = "all"):
 
 
 @shipping.get("/overview")
-def overview(request: Request, brand: str = "all"):
+def overview(request: Request, brand: str = "all") -> dict[str, Any]:
     """The Overview tab's three reads in one request: /summary, /checks and /analytics (30 days), each exactly as
     its own route answers it. The orders are read once for all three, and the page waits for one answer, not three
     (the hosted server is small, so separate requests queue behind each other)."""
@@ -143,9 +149,71 @@ def overview(request: Request, brand: str = "all"):
             "analytics": board.envelope(ds, **board.analytics(ds, 30))}
 
 
+@shipping.get("/production")
+def production_orders(request: Request, brand: str = "all") -> dict[str, Any]:
+    """The In production page (owner, 7 Dec 2026): orders not dispatched yet, by days waiting, each with its journey
+    and its production step. One request: the board already loaded for the other Shipping pages, plus one read of
+    the ERP's production steps. Answers enabled=false while SHIPPING_PRODUCTION_PAGE is off."""
+    require_perm(request, "view")
+    if not production_page_on():
+        return {"brand": brand, "scope": brand, "enabled": False}
+    try:
+        ds = _dataset(brand)
+    except SupabaseError as e:
+        return {**_unavailable(brand, e), "enabled": True, "orders": None}
+    rows = production.board_rows(ds.snap, board.brand_stores(brand))
+    sent = production.sent_by_board(ds.snap.stock_orders)
+    steps = _production_steps()
+    return board.envelope(ds, enabled=True, **production.production_board(rows, ds.now, sent, steps))
+
+
+# The ERP's production steps are kept for a few minutes (owner, 7 Dec 2026): the view is worked out by the database on
+# every read (about 1,900 rows on 7 Dec), which took the page from 0.2-0.5 s to up to 1 s. One copy for both brands,
+# under 1 MB; a failed read is not kept, so the next request tries again. Steps change a few times a day, so five
+# minutes late is fine.
+STEPS_KEEP_SECONDS = 300
+_steps_kept: dict[str, Any] = {"at": None, "steps": None}
+_steps_lock = threading.Lock()
+
+
+def _production_steps(clock: Callable[[], float] = time.monotonic) -> dict[tuple[str, str], dict[str, Any]] | None:
+    """The ERP's production step of every order (both brands), read at most once every STEPS_KEEP_SECONDS; None when
+    the ERP view cannot be read."""
+    with _steps_lock:
+        at = _steps_kept["at"]
+        if at is not None and clock() - at < STEPS_KEEP_SECONDS:
+            return _steps_kept["steps"]  # type: ignore[no-any-return]
+        steps = _read_production_steps()
+        if steps is not None:
+            _steps_kept.update(at=clock(), steps=steps)
+        return steps
+
+
+def forget_production_steps() -> None:
+    """Drop the kept steps, so the next request reads the ERP again."""
+    with _steps_lock:
+        _steps_kept.update(at=None, steps=None)
+
+
+def _read_production_steps() -> dict[tuple[str, str], dict[str, Any]] | None:
+    """Every order's step from the ERP view flowmerce.order_production_stage. A quiet fallback: when the view cannot
+    be read the page shows its orders without steps, and the reason goes to the log."""
+    params = [("select", production.STEP_COLUMNS), ("order", "store.asc,order_id.asc,erp_order_no.asc")]
+    rows: list[dict[str, Any]] = []
+    try:
+        while True:     # Supabase answers at most 1000 rows a page
+            page = client().select("order_production_stage", params, offset=len(rows), limit=1000).rows
+            rows += page
+            if len(page) < 1000:
+                return production.steps_by_order(rows)
+    except SupabaseError as e:
+        logging.getLogger(__name__).warning("shipping: production steps not read (%s): %s", e.state, e.message)
+        return None
+
+
 @shipping.get("/export/{kind}")
 def export_kind(request: Request, kind: str, brand: str = "all", q: str = "", carrier: str = "", cat: str = "",
-                status: str = "", days: str = "", sort: str = "priority", channel: str = ""):
+                status: str = "", days: str = "", sort: str = "priority", channel: str = "") -> Response:
     user = require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -167,7 +235,7 @@ def export_kind(request: Request, kind: str, brand: str = "all", q: str = "", ca
 
 
 @shipping.get("/import/sample")
-def import_sample(request: Request, brand: str = "all"):
+def import_sample(request: Request, brand: str = "all") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         ds = _dataset(brand)
@@ -177,7 +245,7 @@ def import_sample(request: Request, brand: str = "all"):
 
 
 @shipping.post("/import/preview")
-def import_preview(request: Request, brand: str = "all", body: dict = Body(default={})):
+def import_preview(request: Request, brand: str = "all", body: dict[str, Any] = _BODY) -> dict[str, Any]:
     require_perm(request, "view")
     text = body.get("text")
     if not isinstance(text, str):
@@ -190,7 +258,7 @@ def import_preview(request: Request, brand: str = "all", body: dict = Body(defau
 
 
 @shipping.get("/parcel/{tracking_id}")
-def parcel(request: Request, tracking_id: str):
+def parcel(request: Request, tracking_id: str) -> dict[str, Any]:
     """One parcel by its tracking id (the earlier detail view)."""
     require_perm(request, "view")
     try:
@@ -203,7 +271,7 @@ def parcel(request: Request, tracking_id: str):
 
 
 @shipping.post("/shipments/{tracking_id}/mark")
-def mark(request: Request, tracking_id: str, body: dict = Body(default={})):
+def mark(request: Request, tracking_id: str, body: dict[str, Any] = _BODY) -> dict[str, Any]:
     user = require_perm(request, "view")
     mark_ = body.get("mark") if isinstance(body.get("mark"), str) else None
     note = body.get("note") if isinstance(body.get("note"), str) else None
@@ -213,12 +281,12 @@ def mark(request: Request, tracking_id: str, body: dict = Body(default={})):
     except SupabaseError as e:
         raise _fail(e) from None
     audit(user, "shipping.team_mark", "tracking_number", tracking_id,
-          summary=f"Team mark {mark_ or '(note)'}", details={"mark": mark_, "has_note": bool(note)})
+          summary=f"Team mark {mark_ or ('(note)' if (note or '').strip() else 'cleared')}", details={"mark": mark_, "has_note": bool(note)})
     return res
 
 
 @shipping.get("/diagnostics")
-def diagnostics(request: Request, brand: str = "all", problem: str = "", page: str = "1", size: str = "25"):
+def diagnostics(request: Request, brand: str = "all", problem: str = "", page: str = "1", size: str = "25") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         return service.diagnostics(brand, problem, page, size)
@@ -227,7 +295,7 @@ def diagnostics(request: Request, brand: str = "all", problem: str = "", page: s
 
 
 @shipping.get("/carriers")
-def carriers(request: Request, brand: str = "all"):
+def carriers(request: Request, brand: str = "all") -> dict[str, Any]:
     require_perm(request, "view")
     try:
         return service.carriers(brand)
@@ -236,10 +304,11 @@ def carriers(request: Request, brand: str = "all"):
 
 
 @shipping.post("/refresh")
-def refresh(request: Request):
+def refresh(request: Request) -> dict[str, Any]:
     user = require_perm(request, "view")
     try:
         res = service.refresh(user["email"])
+        forget_production_steps()            # and the ERP's production steps are read again
         try:
             board.snapshot(force=True)       # the person pressing Refresh sees the new figures at once
         except SupabaseError:
@@ -255,7 +324,7 @@ def refresh(request: Request):
 
 
 @shipping.post("/amazon-mcf/sync")
-def amazon_mcf_sync(request: Request):
+def amazon_mcf_sync(request: Request) -> dict[str, Any]:
     """Copy the Amazon MCF tracking sheet into Supabase now (the same copy that runs daily at 09:00 IST)."""
     user = require_perm(request, "view")
     try:
@@ -311,7 +380,7 @@ def dhl_check(request: Request) -> dict[str, Any]:
 
 @shipping.get("/export.csv")
 def export(request: Request, brand: str = "all", q: str = "", status: str = "", band: str = "",
-           carrier: str = "", view: str = "open", flag: str = ""):
+           carrier: str = "", view: str = "open", flag: str = "") -> Response:
     user = require_perm(request, "view")
     try:
         body = service.export_csv(brand, q, status, band, carrier, view, flag)

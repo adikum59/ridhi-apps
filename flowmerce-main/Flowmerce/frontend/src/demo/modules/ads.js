@@ -17,7 +17,9 @@
 import { DemoError, hoursAgo } from '../util.js';
 
 const DAY = 864e5;
-const HISTORY_DAYS = 90;
+// About 13 months of sample days (7 Dec 2026), as the CRO demo: the Overview's Month strip shows 12 months and the first
+// needs the month before it. With 90 days it showed only 3 months.
+const HISTORY_DAYS = 400;
 const BASE_FX = 88;
 const PLATFORMS = ['all', 'meta', 'google'];
 
@@ -243,7 +245,7 @@ function ctx(query, db) {
   if (to - from > 366) throw new DemoError(400, 'Pick at most 366 days.', 'bad_request');
   const days = to - from + 1;
   // The same comparisons as the Python module: previous period (default), previous year (same dates or same
-  // weekdays), custom (?cfrom= first day, same length) or none. The demo keeps 90 days, so a year back is empty.
+  // weekdays), custom (?cfrom= first day, same length) or none. The demo keeps about 13 months of days.
   let compare = COMPARES.includes(query.compare) ? query.compare : 'previous';
   if (compare === 'custom' && !ok(query.cfrom)) compare = 'previous';
   if (compare === 'custom' && dayNum(query.cfrom) >= from) throw new DemoError(400, 'The comparison must start before the chosen days.', 'bad_request');
@@ -539,6 +541,38 @@ export const routes = [
       gate_lines: { green: c.rules.gate_green_3d, red: c.rules.gate_red },
       notes: ['Platform sales are what Meta and Google each claim. They are never added together: the total is the store\'s own sales.',
         c.brand === 'ridhi' ? `Meta is billed in rupees and shown in dollars at Rs ${c.rules.fx_rate} = $1 (Rules tab).` : null].filter(Boolean) };
+  }],
+  // The Overview strip by week or month: one row a day from `from` to `to`, as in the overview's trend (sample data starts
+  // HISTORY_DAYS ago, so older days are left out).
+  ['GET', '/ads/days', ({ query, db }) => {
+    const c = ctx({ ...query, compare: 'none' }, db);
+    const trend = [];
+    for (let d = Math.max(c.from, todayNum() - HISTORY_DAYS); d <= c.to; d++) {
+      const meta = platformTotals(c.acc, 'meta', d, d, c.fx), google = platformTotals(c.acc, 'google', d, d, 1), store = storeDay(c.acc, d, c.rules);
+      const mer = div(store.sales_ex_bulk, meta.spend + google.spend);
+      trend.push({ date: isoOf(d), meta_spend: round2(meta.spend), google_spend: round2(google.spend), spend: round2(meta.spend + google.spend), sales: round2(store.sales), sales_ex_bulk: round2(store.sales_ex_bulk),
+        mer: ratio(store.sales, meta.spend + google.spend), mer_ex_bulk: mer === null ? null : round2(mer), orders: store.orders, colour: dayColour(mer, c.rules), in_range: true });
+    }
+    return { ...info(c), trend, gate_lines: { green: c.rules.gate_green_3d, red: c.rules.gate_red } };
+  }],
+  // Both brands' days added up (ads/service.py company_days).
+  ['GET', '/ads/company-days', ({ query, db }) => {
+    const daysOf = routes.find((r) => r[1] === '/ads/days')[2];
+    const added = new Map();
+    let one = null;
+    for (const brand of ['ridhi', 'cpc']) {
+      one = daysOf({ query: { ...query, brand, platform: 'all' }, db });
+      for (const r of one.trend) {
+        const t = added.get(r.date) ?? { date: r.date, spend: 0, sales_ex_bulk: 0, orders: 0 };
+        t.spend += r.spend; t.sales_ex_bulk += r.sales_ex_bulk; t.orders += r.orders;
+        added.set(r.date, t);
+      }
+    }
+    const trend = [...added.values()].sort((a, b) => (a.date < b.date ? -1 : 1)).map((t) => {
+      const m = div(t.sales_ex_bulk, t.spend);
+      return { ...t, spend: round2(t.spend), sales_ex_bulk: round2(t.sales_ex_bulk), mer_ex_bulk: m === null ? null : round2(m) };
+    });
+    return { from: one.from, to: one.to, trend };
   }],
   ['GET', '/ads/campaigns', ({ query, db }) => {
     const c = ctx(query, db);

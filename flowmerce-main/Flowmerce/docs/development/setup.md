@@ -33,6 +33,8 @@ Runtime dependencies of the core package: none (standard library only). The `seo
 | `CRO_BRIEF_HOUR` | `8` | Store-local hour from which the day's brief is emailed (once a day per store) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | (empty) / `587` | Mail server for the brief (STARTTLS); `SMTP_FROM` defaults to `SMTP_USER` |
 | `FLOWMERCE_APP_URL` | (empty) | The app's address, for the "Open the action plan" link at the end of the brief |
+| `CRO_CLARITY_READ` | `false` | Once a day per store, read the last 24 hours of Microsoft Clarity behaviour figures per page into `flowmerce.cro_behaviour_daily` (needs `new-database-sql/cro_behaviour_daily.sql` run). Switch on in one copy of the app only (Render, which runs the jobs) |
+| `RIDHI_CLARITY_TOKEN` / `CPC_CLARITY_TOKEN` | (empty) | Each store's Clarity Data Export token (Clarity → Settings → Data Export → Generate new API token). Without it that store is not read. Secret: `.env` and Render only |
 
 CRO uses Shipping's `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` and each brand's existing Shopify keys (`RIDHI_SHOPIFY_*`, `CPC_SHOPIFY_*`). Supabase must expose the `cro` schema (Data API → Exposed schemas), and `db/central/112_cro.sql`, `113_cro_orders.sql` and `114_cro_tracking.sql` (recommendation status, experiments, free-shipping amount) must have been run. Conversion figures need each store's app to have the `read_reports` scope and Level 2 protected customer data access. The Products tab's views and product groups use GA4 through the SEO module's Google service account (`GOOGLE_SERVICE_ACCOUNT_FILE`, `RIDHI_GA4_PROPERTY_ID`, `CPC_GA4_PROPERTY_ID`); without them the tab still shows sales, refunds, price bands and products bought together.
 
@@ -95,6 +97,7 @@ Without the two keys the Shipping page works as before, on Shopify's information
 | `FEDEX_CHECK_MINUTES` | `60` | How often the open FedEx parcels are checked; `0` turns the background check off ("Check FedEx now" still works). **Never on the new database**: the database team fills carrier tracking there |
 | `FEDEX_API_URL` | `https://apis.fedex.com` | `https://apis-sandbox.fedex.com` for FedEx's test data; any other address is ignored, so the keys only ever go to FedEx |
 | `FEDEX_TIMEOUT_SECONDS` | `20` | How long one FedEx request may take |
+| `SHIPPING_PRODUCTION_PAGE` | (off) | `on` shows Shipping > In production (orders not dispatched yet, by days waiting; owner, 7 Dec 2026). Off: the page says it is switched off and reads nothing. Switch it on locally first, then on Render; to undo, remove it |
 
 FedEx's answers are saved in Supabase, so `db/central/118_fedex_tracking.sql` must have been run (Shipping's
 `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`). The check runs in the shipping refresher's process; on the hosted app

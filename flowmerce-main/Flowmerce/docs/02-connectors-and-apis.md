@@ -139,12 +139,15 @@ Shopify's `themeFilesUpsert` mutation needs `write_themes` **and an exemption gr
 - **Reads**: PSI `runPagespeed` (lab data: performance score, LCP, CLS, TBT) for mobile and desktop; CrUX `queryRecord` for real-user field data (LCP, CLS, INP) where the URL or origin has enough traffic.
 - **Lands in**: `cro.speed_audit`, `page.validation_check (check_name='lighthouse')`.
 
-### 4.4 Microsoft Clarity Data Export API  (Verify)
+### 4.4 Microsoft Clarity Data Export API  (documentation checked 2026-12-07; first real reads the same day)
 
-- **Auth**: project API token.
-- **Reads**: aggregated behaviour metrics (for example dead clicks, rage clicks, scroll depth) by URL. The export has a small daily request quota and a short lookback, so pull once a day and store.
-- **Lands in**: `cro.page_attribute_snapshot.extra`.
-- **Not used yet (owner decision 2026-11-21)**: product views come from GA4 instead; Clarity may later add rage clicks, dead clicks and scroll depth to Site health.
+- **Auth**: one Data Export token per Clarity project (`RIDHI_CLARITY_TOKEN`, `CPC_CLARITY_TOKEN`), sent as `Authorization: Bearer`.
+- **Endpoint**: `GET https://www.clarity.ms/export-data/api/v1/project-live-insights?numOfDays=1&dimension1=URL[&dimension2=...]`.
+- **Limits**: 10 requests a day per project; only the last 1-3 days counted back from the call; up to 3 dimensions; at most 1,000 rows, no paging; UTC. Heatmap pictures and recordings are not offered.
+- **Reads**: rage clicks, dead clicks, quick backs, excessive scrolling, script errors, scroll depth, engagement time and traffic per page, per page x device and per page x channel.
+- **Seen in the first real read (2026-12-07)**: the page comes back as `Url` (not `URL`); metric names have no spaces (`DeadClickCount`, `RageClickCount`, `QuickbackClick`, `ExcessiveScroll`, `ScriptErrorCount`, `ErrorClickCount`, `ScrollDepth`, `Traffic`, `EngagementTime`); figures are numbers. The click metrics give `sessionsCount`, `sessionsWithMetricPercentage`, `pagesViews`, `subTotal`; ScrollDepth only `averageScrollDepth`; EngagementTime `totalTime`, `activeTime`; Traffic `totalSessionCount` (bots counted apart), `totalBotSessionCount`, `distinctUserCount`. URLs keep their ad tags (utm, fbclid, ad ids), so one page is many rows; Shopify theme previews (`*.shopifypreview.com`) appear too and are skipped. Ridhi hit the 1,000-row limit on the plain page read, and **each metric's 1,000 URLs were a different set** (Traffic and the click metrics shared none), so Ridhi's figures are partial samples. Rows are not ordered by traffic.
+- **Lands in**: `flowmerce.cro_behaviour_daily` (one 24-hour window per read, one row per page: a page's ad-tagged web addresses are merged, counts added up, averages weighted by visits; whether `totalTime`/`activeTime` are averages or totals is still to confirm), calls logged in `flowmerce.cro_clarity_call`. Code: `cro/clarity.py`, `cro/behaviour.py`. Switch `CRO_CLARITY_READ`.
+- **History**: the owner chose GA4 over Clarity for product views on 2026-11-21 (that stays). On 2026-12-07 the owner approved Clarity as a third source of behaviour data for CRO drop points (`docs/plans/cro-drop-points.md`). The earlier idea of storing it in `cro.page_attribute_snapshot.extra` was dropped: that table was never created in the new database and holds one snapshot per page, not daily rows.
 
 ---
 

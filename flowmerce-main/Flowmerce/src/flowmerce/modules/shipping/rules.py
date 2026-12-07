@@ -4,7 +4,8 @@ The database decides the facts (status, source, delivery confirmation, age band)
 how honestly to *describe* them, so the same words are used on every screen."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
 
 STATUS_LABELS = {
     "pending": "Unverified",
@@ -38,7 +39,7 @@ ALLOWED_FILTERS = {
 TEAM_MARKS = ("delivered", "lost", "failed", "in_transit", "checked")
 
 
-def status_view(status: str | None, source: str | None, delivery_confirmed: bool | None) -> dict:
+def status_view(status: str | None, source: str | None, delivery_confirmed: bool | None) -> dict[str, Any]:
     """Label, tone and an honest qualifier for one tracking status."""
     s = status or "pending"
     label = STATUS_LABELS.get(s, s.replace("_", " ").capitalize())
@@ -64,13 +65,13 @@ def parse_ts(value: str | None) -> datetime | None:
         d = datetime.fromisoformat(v)
     except ValueError:
         return None
-    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
 def freshness(last_ok_at: str | None, last_status: str | None, now: datetime | None = None,
-              warn_hours: float = 3, stale_hours: float = 26) -> dict:
+              warn_hours: float = 3, stale_hours: float = 26) -> dict[str, Any]:
     """How current a feed is. Never calls old data 'live'."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     ok = parse_ts(last_ok_at)
     if ok is None:
         return {"level": "none", "label": "Never synced", "hours": None}

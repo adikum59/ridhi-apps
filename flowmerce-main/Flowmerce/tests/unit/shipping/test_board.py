@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from flowmerce.modules.seo.db import open_db
+from flowmerce.modules.seo.util import HttpError
 from flowmerce.modules.shipping import board
 
-NOW = datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 
 
 def ago(days: float) -> str:
@@ -237,6 +238,9 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(by["F"]["cat"], "red")                         # "still in transit" changes nothing
         self.assertEqual({r["tracking_number"] for r in d.active}, {"F"})
         self.assertEqual(board.list_rows(d, cat="resolved")["total"], 4)      # a team "delivered" goes to Resolved too
+        # the Lost filter: only the lost ones (owner, 5 Dec 2026)
+        lost = board.list_rows(d, cat="lost")
+        self.assertEqual(sorted(r["tracking"] for r in lost["rows"]), ["A", "B"])
 
     def test_cancelled_and_refunded_are_left_out(self):
         d = self.ds([row(row_id="a", tracking_number="A", cancelled_at=ago(1)),
@@ -247,6 +251,16 @@ class BoardTest(unittest.TestCase):
         res = {r["order_number"]: r["resolved"] for r in d.resolved}   # refunded: shown under Resolved, cancelled: nowhere
         self.assertEqual(list(res), ["#2"])
         self.assertEqual((res["#2"]["label"], res["#2"]["by"]), ("Refunded", "shopify"))
+
+    def test_partly_refunded_orders_leave_every_list(self):
+        """Owner, 5 Dec 2026: # RBP9718, $10.16 of $52.99 refunded, was still a hand check."""
+        d = self.ds([row(row_id="a", tracking_number="A", order_name="#1", financial_status="PARTIALLY_REFUNDED",
+                         status="pending", last_scan_at=None, shipped_at=ago(20)),
+                     row(row_id="c", tracking_number="C", order_name="#3")])
+        self.assertEqual([r["order_number"] for r in d.rows], ["#3"])
+        self.assertEqual(board.exception_rows(d), [])
+        res = {r["order_number"]: r["resolved"] for r in d.resolved}
+        self.assertEqual((res["#1"]["label"], res["#1"]["by"]), ("Refunded (partly)", "shopify"))
 
     def test_each_order_is_in_one_section_only(self):
         d = self.ds([
@@ -344,6 +358,24 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(d.active, [])
         self.assertEqual({r["cat"] for r in d.everything}, {"delivered"})
 
+    def test_checked_number_leaves_invalid_tracking_for_a_few_days(self):
+        silent = {"carrier_name": "FedEx", "status": "pending", "last_scan_at": None, "shipped_at": ago(6)}
+        d = self.ds([
+            # # RBP10056: the team checked the number on FedEx and it is correct; FedEx just has not scanned it yet
+            row(row_id="a", tracking_number="A", order_name="#1", team_mark="checked", team_mark_at=ago(1), **silent),
+            # checked longer ago than the hold and FedEx is still silent: listed again
+            row(row_id="b", tracking_number="B", order_name="#2", team_mark="checked",
+                team_mark_at=ago(board.CHECKED_HOLD_DAYS + 0.5), **silent),
+            # not checked: still a hand check
+            row(row_id="c", tracking_number="C", order_name="#3", **silent),
+        ])
+        by = {r["tracking_number"]: r for r in d.rows}
+        self.assertEqual({t: by[t]["cat"] for t in by}, {"A": "orange", "B": "invalid", "C": "invalid"})
+        self.assertEqual({e["order"] for e in board.exception_rows(d)}, {"#2", "#3"})
+        self.assertEqual(by["A"]["checkedUntil"], NOW - timedelta(days=1) + timedelta(days=board.CHECKED_HOLD_DAYS))
+        self.assertIsNone(by["B"]["checkedUntil"])
+        self.assertEqual(by["A"]["manual"]["status"], "checked")
+
     def test_value_at_risk_counts_each_order_once(self):
         d = self.ds([row(row_id="a", tracking_number="A", total=40.0, last_scan_at=ago(10)),
                      row(row_id="b", tracking_number="B", total=40.0, last_scan_at=ago(10)),
@@ -385,7 +417,7 @@ class BoardTest(unittest.TestCase):
         r = board.annotate(d, "#M1", "note", "Called the carrier", "Ops")
         self.assertEqual(r["annotation"]["notes"][0]["text"], "Called the carrier")
         self.assertEqual(board.list_rows(d, cat="flagged")["total"], 1)
-        with self.assertRaises(Exception):
+        with self.assertRaises(HttpError):
             board.annotate(d, "#M1", "note", "   ", "Ops")
 
     def test_team_outcome_takes_an_order_out_of_critical(self):
@@ -406,9 +438,9 @@ class BoardTest(unittest.TestCase):
         board.annotate(d, "#U1", "outcome", "Delivered", "Ops")                     # the team's delivered: under Resolved
         self.assertEqual((board.list_rows(d, cat="red")["total"], board.list_rows(d, cat="resolved")["total"]), (0, 1))
         self.assertEqual(board.list_rows(d, cat="resolved")["rows"][0]["resolved"]["label"], "Delivered")
-        with self.assertRaises(Exception):
+        with self.assertRaises(HttpError):
             board.annotate(d, "#U1", "outcome", "sold", "Ops")
-        with self.assertRaises(Exception):
+        with self.assertRaises(HttpError):
             board.annotate(d, "#U1", "outcome", "failed", "Ops")                  # a parcel mark, not an order outcome
         board.annotate(d, "#U1", "clear_outcome", "", "Ops")
 
@@ -535,22 +567,27 @@ class BoardTest(unittest.TestCase):
             row(row_id="c", tracking_number="C", order_id=33, order_name="#33", carrier_name="FedEx", status="exception",
                 last_scan_at=ago(1), last_scan_text="Manufacturer name and address or MID required"),
             row(row_id="e", tracking_number="E", order_id=34, order_name="#34", last_scan_at=ago(1)),
+            # FedEx's routine customs step for every international parcel: not a hold (5 Dec 2026)
+            row(row_id="f", tracking_number="F", order_id=35, order_name="#35", carrier_name="FedEx",
+                last_scan_at=ago(0.2), last_scan_text="Package available for clearance"),
         ]
         sn = snap(rows)
         sn.stock_orders = {31: "archived", 32: "not_ready:in stitching", 34: "archived"}
         d = board.build("all", now=NOW, snap=sn)
         cats = {r["order_number"]: r["cat"] for r in d.rows}
-        self.assertEqual(cats, {"#31": "red", "#32": "on_track", "#33": "on_track", "#34": "on_track"})   # sections unchanged
+        self.assertEqual(cats, {"#31": "red", "#32": "on_track", "#33": "on_track", "#34": "on_track", "#35": "on_track"})
         types = {(x["order"], x["type"]) for x in board.exception_rows(d)}
-        self.assertEqual(types, {("#32", "note_not_ready"), ("#33", "customs_hold")})
+        # the note ("in stitching") is the team's own reminder: never a hand check (owner, 5 Dec 2026)
+        self.assertEqual(types, {("#33", "customs_hold")})
         pub = {r["order"]: r for r in board.list_rows(d)["rows"]}
         self.assertTrue(pub["#31"]["archived"])
         self.assertFalse(pub["#32"]["archived"])
         h = {x["key"]: x["orders"] for x in board.health(d)["items"]}
-        self.assertEqual((h["archived_problem"], h["critical"], h["customs"], h["note_not_ready"]), (1, 1, 1, 1))
-        self.assertEqual(board.health(d)["needAction"], 2)                    # #31 and #33; the note check is info only
+        self.assertEqual((h["archived_problem"], h["critical"], h["customs"]), (1, 1, 1))
+        self.assertNotIn("note_not_ready", h)
+        self.assertEqual(board.health(d)["needAction"], 2)                    # #31 and #33
         body, n = board.csv_health(d)
-        self.assertEqual(n, 4)
+        self.assertEqual(n, 3)                                                # #32 (only its note) is not a problem order
         self.assertIn("Customs paperwork needed", body)
 
     def test_aftn_parcels_follow_amazon_through_the_tiktok_order_id(self):
@@ -582,7 +619,7 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(h["aftn_unchecked"], 1)
 
     def test_new_aftn_parcels_wait_for_amazon_then_become_a_hand_check(self):
-        now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
         at = lambda d: (now - timedelta(days=d)).isoformat()   # noqa: E731
         rows = [
             row(row_id="a", tracking_number="AFTN2001", order_id=51, order_name="#51", carrier_name="Other",
@@ -661,6 +698,18 @@ class BoardTest(unittest.TestCase):
         self.assertIn(("#A1", "amazon_not_in_shopify"), exc)
         self.assertIn(("#A5", "amazon_not_in_shopify"), exc)
         self.assertIn("Mark it fulfilled in Shopify", board.order_detail(d, "#A1")["packages"][0]["action"])
+
+    def test_shipped_by_amazon_unfulfilled_waits_two_days(self):
+        """Marking an Amazon-shipped order fulfilled in Shopify takes the team a day or two (owner, 5 Dec 2026)."""
+        def amz(n, days):
+            return row(row_id=f"9:{n}", row_kind="amazon", order_name=f"#A{n}", order_id=n, kind="mcf", carrier_name="USPS",
+                       tracking_number=f"94001{n}", status="in_transit", source="amazon", shipped_at=ago(days),
+                       last_scan_at=ago(0.2), fulfillment_status="UNFULFILLED")
+        d = self.ds([amz(1, 0.3), amz(2, 1.5), amz(3, board.AMAZON_FULFIL_DAYS + 0.1)])
+        exc = {(x["order"], x["type"]) for x in board.exception_rows(d)}
+        self.assertEqual(exc, {("#A3", "amazon_not_in_shopify")})
+        by = {r["order_number"]: r["cat"] for r in d.rows}
+        self.assertEqual(by, {"#A1": "on_track", "#A2": "on_track", "#A3": "checks"})
 
     def test_reshipped_parcels_leave_the_delay_figures(self):
         rows = [
@@ -1049,6 +1098,87 @@ class BoardTest(unittest.TestCase):
                                          events=[], received_at=ago(3))])
         self.assertEqual([(r["cat"], r["amazonUnshipped"]) for r in d.rows], [("checks", 3)])
 
+    UNSHIPPED = {"order_status": "Planning", "shipment_status": None, "shipped_at": None, "package_number": None,
+                 "tracking_number": None, "tracking_status": None, "delivered_at": None, "last_event_at": None, "events": [],
+                 "estimated_arrival": None}
+
+    def test_stuck_amazon_part_of_an_order_sent_another_way_is_a_hand_check(self):
+        # RBP9829 (5 Dec 2026): FedEx from India on its way, Amazon's part still "Planning" 5 days on
+        fedex = row(row_id="f", order_name="# RBP1", carrier_name="FedEx", tracking_number="FX1", shipped_at=ago(2),
+                    last_scan_at=ago(0.5), placed_at=ago(6))
+        d = self.mds([fedex], [self._mcf(**self.UNSHIPPED, received_at=ago(5))])
+        got = {r["tracking_number"] or "amazon": r for r in d.rows}
+        self.assertEqual((got["amazon"]["cat"], got["amazon"]["amazonUnshipped"]), ("checks", 5))
+        text = dict(got["amazon"]["issues"])["amazon_not_shipped"]
+        self.assertIn("FedEx FX1", text)
+        self.assertIn("cancel it in Seller Central", text)
+        # requested yesterday: not late yet, so not listed
+        d = self.mds([fedex], [self._mcf(**self.UNSHIPPED, received_at=ago(1))])
+        self.assertEqual([r["tracking_number"] for r in d.rows], ["FX1"])
+        # a request that shipped is not added a second time as "not shipped"
+        d = self.mds([fedex], [self._mcf(tracking_status="IN_TRANSIT", delivered_at=None),
+                               self._mcf(**{**self.UNSHIPPED, "package_number": "2"}, received_at=ago(5))])
+        self.assertFalse(any(r.get("amazonUnshipped") for r in d.everything))
+
+    def test_stuck_amazon_request_stays_open_when_the_order_was_delivered(self):
+        # CPC #9143: one Amazon box delivered, a second MCF order still "Planning" 3 days later
+        order = row(row_id="o", row_kind="order", order_name="# RBP1", tracking_number=None, carrier_name=None, status=None,
+                    shipped_at=None, last_scan_at=None, placed_at=ago(4), fulfillment_status="UNFULFILLED")
+        d = self.mds([order], [self._mcf(received_at=ago(3.5)),
+                               self._mcf(**self.UNSHIPPED, sfo_id="SHOP-RBP1-2", received_at=ago(3.2))])
+        open_ = [r for r in d.rows if r["cat"] != "delivered"]
+        self.assertEqual([(r["cat"], r["amazonUnshipped"]) for r in open_], [("checks", 3)])
+
+    def test_second_amazon_box_still_moving_is_not_closed_by_the_first(self):
+        # CPC #9268: Amazon shipped an order in two boxes; one arrived, the other is still scanning
+        order = row(row_id="o", row_kind="order", order_name="# RBP1", tracking_number=None, carrier_name=None, status=None,
+                    shipped_at=None, last_scan_at=None, placed_at=ago(4), fulfillment_status="UNFULFILLED")
+        moving = self._mcf(package_number="2", tracking_number="TBA222", tracking_status="IN_TRANSIT", delivered_at=None,
+                           last_event_at=ago(0.2), estimated_arrival=ago(-1))
+        d = self.mds([order], [self._mcf(), moving])
+        r = next(x for x in d.everything if x["tracking_number"] == "TBA222")
+        self.assertNotEqual(r["cat"], "delivered")
+        self.assertEqual(r["partial"], {"delivered": 1, "of": 2})
+        # RBP9734: both boxes on one Shopify fulfilment; the delivered one must not close the moving one
+        rows = [row(row_id="a", order_name="# RBP1", carrier_name="Amazon Logistics US", tracking_number="TBA111", status="pending",
+                    last_scan_at=None, kind="mcf", shipped_at=ago(7), shipment_id="s1"),
+                row(row_id="b", order_name="# RBP1", carrier_name="Amazon Logistics US", tracking_number="TBA222", status="pending",
+                    last_scan_at=None, kind="mcf", shipped_at=ago(7), shipment_id="s1")]
+        sn = board.Snapshot(rows, [{"source": "shopify", "kind": "import", "last_ok_at": ago(0.05), "last_status": "ok"}], NOW,
+                            mcf=[self._mcf(), moving], numbers={"s1": {"TBA111", "TBA222"}})
+        d = board.build("all", now=NOW, snap=sn)
+        r = next(x for x in d.everything if x["tracking_number"] == "TBA222")
+        self.assertNotEqual(r["cat"], "delivered")
+
+    def test_amazon_delay_is_a_hand_check_only_after_the_expected_date(self):
+        shop = row(row_id="a", order_name="# RBP1", carrier_name="Amazon Logistics US", tracking_number="TBA111", status="pending",
+                   last_scan_at=None, kind="mcf", shipped_at=ago(1))
+        delayed = {"tracking_status": "DELAYED", "delivered_at": None, "shipped_at": ago(1), "last_event_at": ago(0.2),
+                   "last_event_text": "Package delayed in transit"}
+        # due today: Amazon's "delayed" is not a hand check yet
+        d = self.mds([shop], [self._mcf(**delayed, estimated_arrival=NOW.date().isoformat())])
+        self.assertNotIn("amazon_problem", dict(d.rows[0]["issues"]))
+        self.assertNotIn(d.rows[0]["cat"], board.HAND_CHECKS)
+        # due yesterday: it is
+        d = self.mds([shop], [self._mcf(**delayed, estimated_arrival=(NOW - timedelta(days=1)).date().isoformat())])
+        self.assertIn("amazon_problem", dict(d.rows[0]["issues"]))
+        self.assertEqual(d.rows[0]["cat"], "checks")
+
+    def test_amazon_failed_attempt_and_pickup_are_named_for_what_they_are(self):
+        shop = row(row_id="a", order_name="# RBP1", carrier_name="Amazon Logistics US", tracking_number="TBA111", status="pending",
+                   last_scan_at=None, kind="mcf", shipped_at=ago(4))
+        # RBP8489: a failed attempt was ignored (Amazon's DELIVERY_ATTEMPTED had no meaning on the board)
+        d = self.mds([shop], [self._mcf(tracking_status="DELIVERY_ATTEMPTED", delivered_at=None, last_event_at=ago(0.5),
+                                        last_event_text="Delivery attempted, but security access code is required")])
+        self.assertIn("failed delivery attempt", dict(d.rows[0]["issues"])["amazon_problem"])
+        # RBP9854: Amazon's code says DELAYED, its words say the post office holds it for the customer
+        d = self.mds([shop], [self._mcf(tracking_status="DELAYED", delivered_at=None, last_event_at=ago(3),
+                                        estimated_arrival=ago(2), last_event_text="Package available for pickup.")])
+        issues = dict(d.rows[0]["issues"])
+        self.assertEqual(list(issues), ["carrier_pickup"])
+        self.assertIn("customer to collect", issues["carrier_pickup"])
+        self.assertEqual(d.rows[0]["cat"], "checks")       # a hand check: someone must tell the customer (owner, 5 Dec)
+
     def test_cancelled_amazon_order_is_shown_nowhere(self):
         order = row(row_id="o", row_kind="order", order_name="# RBP1", tracking_number=None, carrier_name=None, status=None,
                     shipped_at=None, last_scan_at=None, placed_at=ago(3))
@@ -1087,9 +1217,10 @@ class BoardTest(unittest.TestCase):
         d = self.mds([shop], [self._mcf(tracking_number="TBA9", tracking_status="IN_TRANSIT", delivered_at=None, last_event_at=ago(1))])
         extra = next(r for r in d.rows if r["tracking_number"] == "TBA9")
         self.assertEqual((extra["row_kind"], extra["amazon_extra"]), ("amazon", ["FedEx FX1"]))
-        exc = [(e["type"], e["tracking"]) for e in board.exception_rows(d)]
-        self.assertIn(("amazon_tracking_missing", "TBA9"), exc)
-        self.assertNotIn("amazon_not_in_shopify", [t for t, _ in exc])
+        # a split order (part from India with FedEx, part from Amazon's US stock): both parcels are tracked, so it is
+        # not a hand check (owner, 5 Dec 2026)
+        self.assertEqual(board.exception_rows(d), [])
+        self.assertEqual(extra["cat"], "on_track")
         # the same Amazon parcel already on the Shopify order is not an extra
         d = self.mds([shop], [self._mcf(tracking_number="FX1")])
         self.assertEqual(len(d.everything), 1)

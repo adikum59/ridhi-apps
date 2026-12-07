@@ -46,6 +46,12 @@ def shipping_config() -> ShippingConfig:
     )
 
 
+def production_page_on() -> bool:
+    """The Shipping "In production" page (owner, 7 Dec 2026): off until SHIPPING_PRODUCTION_PAGE=on, switched on
+    locally first, then on Render. To undo, remove the setting: the page then says it is switched off."""
+    return _env("SHIPPING_PRODUCTION_PAGE").lower() in ("on", "1", "true", "yes")
+
+
 NEW_DB_SCHEMA = "flowmerce"   # SHIPPING_SCHEMA of the new database (multi-workspace design, its own Shopify sync)
 
 

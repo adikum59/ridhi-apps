@@ -14,14 +14,14 @@ import {
     ACTION_GROUPS, ACTION_STATUS, AD_STATUS, BRANDS, CAMPAIGN_TYPES, DEFAULT_RANGE, PLATFORMS, PLATFORM_LABEL, RULE_GROUPS, TABS, VERDICTS, VERDICT_ORDER,
     changeOf, filterAds, filterCampaigns, pct1, platformFor, ratioTone, usd, x2,
 } from '../lib/ads';
-import { effectiveCompare, isRangeKey, presetRange, todayIn } from '../lib/cro';
+import { effectiveCompare, fmtSpan, isRangeKey, presetRange, stripFrom, stripUnit, todayIn } from '../lib/cro';
 import { LineChart } from '../components/charts';
 import { Seg } from '../components/cro';
 import {
     AdStatus, AdsError, AdsGate, AdsRangeBar, DropOff, FunnelSteps, GapPill, Pick, PlatformTag, Ratio, SearchBox, Tag,
     VerdictPill, useSort,
 } from '../components/ads';
-import { AdsDayStrip, BrandCard, ChangeChip, GoalCard, KpiTile, MiniStats, TodayPlan } from '../components/adsOverview';
+import { AdsDayStrip, AdsPeriodStrip, BrandCard, ChangeChip, GoalCard, KpiTile, MiniStats, TodayPlan } from '../components/adsOverview';
 import { BRAND_COLOR } from '../components/metrics';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/overlays';
@@ -80,8 +80,10 @@ function AdsPage({ globalBrand, tab }) {
     // The chosen comparison stays when the dates change, as in Shopify.
     const setRange = (patch) => {
         if ('cmp' in patch) update({ cmp: patch.cmp === 'previous' ? null : patch.cmp, cfrom: patch.cmp === 'custom' ? patch.cfrom : null });
-        else if (patch.r && patch.r !== 'custom') update({ r: patch.r === DEFAULT_RANGE ? null : patch.r, from: null, to: null });
-        else update({ r: 'custom', from: patch.from, to: patch.to });
+        else if (patch.r && patch.r !== 'custom') update({ r: patch.r === DEFAULT_RANGE ? null : patch.r, from: null, to: null, g: null });
+        // ?g= is the day strip's own Day / Week / Month switch (or the unit of the tile a range was picked from), as on
+        // the CRO page; dates from the picker clear it, so the strip follows the picker again.
+        else update({ r: 'custom', from: patch.from, to: patch.to, g: patch.g ?? null });
     };
     const rq = { brand, platform: tabDef.only ?? platform, from: range.from, to: range.to, compare: range.cmp, cfrom: range.cmp === 'custom' ? range.cfrom : undefined };
     const lines = settings.data?.product_lines ?? [];
@@ -103,11 +105,24 @@ function AdsPage({ globalBrand, tab }) {
               : tab === 'gap' ? <GapTab brand={brand}/>
               : tab === 'actions' ? <ActionsTab brand={brand} platform={platform}/>
               : tab === 'rules' ? <RulesTab brand={brand} onSaved={settings.reload}/>
-              : company ? <CompanyOverview rq={rq} onOpen={(b) => { setBrand(b); update({ campaign: null }); }}/>
-              : <OverviewTab rq={rq} onTab={goTab} onPickDay={(day) => setRange({ r: 'custom', from: day, to: day })}/>}
+              : company ? <CompanyOverview rq={rq} onOpen={(b) => { setBrand(b); update({ campaign: null }); }} today={today} unit={stripUnit(rKey, sp.get('g'))}
+                  onUnit={(g) => update({ g })} onPickDay={(day, last = day, g = null) => setRange({ r: 'custom', from: day, to: last, g })}/>
+              : <OverviewTab rq={rq} onTab={goTab} today={today} unit={stripUnit(rKey, sp.get('g'))} onUnit={(g) => update({ g })}
+                  onPickDay={(day, last = day, g = null) => setRange({ r: 'custom', from: day, to: last, g })}/>}
         </div>
       </>)}
     </>);
+}
+
+/**
+ * The days the Overview's charts draw: exactly the chosen days, so picking a day, week or month on the strip changes
+ * the charts too (owner, 7 Dec 2026). One chosen day cannot make a line, so it keeps the 14 days ending on it. `span`
+ * names the days drawn, for the charts' titles.
+ */
+function chartDays(trend, from, to) {
+    const inRange = trend.filter((r) => r.date >= from && r.date <= to);
+    const shown = inRange.length >= 2 ? inRange : trend.slice(-14);
+    return { shown, span: shown.length ? fmtSpan(shown[0].date, shown[shown.length - 1].date) : '' };
 }
 
 /* ------------------------------------------------------------------ Both brands (top bar on All) */
@@ -116,15 +131,23 @@ function AdsPage({ globalBrand, tab }) {
  * cost per order with their change and 14-day trend; one card per brand with its own spend call (open it to act); and
  * the days, with each brand's MER. Platform-claimed sales are never added across brands or platforms.
  */
-function CompanyOverview({ rq, onOpen }) {
-    const q = useApi(`/ads/company${qs({ from: rq.from, to: rq.to, compare: rq.compare, cfrom: rq.cfrom })}`);
+function CompanyOverview({ rq, onOpen, today, unit, onUnit, onPickDay }) {
+    // One request (GET /api/batch): the company answer and, by week or month, the strip's days (both brands added).
+    const { q, strip } = useBatch({ q: `/ads/company${qs({ from: rq.from, to: rq.to, compare: rq.compare, cfrom: rq.cfrom })}`,
+        strip: unit === 'day' ? null : `/ads/company-days${qs({ from: stripFrom(unit, today), to: today })}` });
     return (<AdsGate query={q} rows={8}>
       {(d) => {
           const m = d.metrics;
           const last14 = d.trend.slice(-14);
           const spark = (field) => last14.map((r) => r[field]);
+          const { shown, span } = chartDays(d.trend, d.from ?? rq.from, d.to ?? rq.to);
           const ready = d.brands.filter((b) => b.ready);
           return (<>
+            {/* The Day / Week / Month strip leads the page, as on Home and CRO (owner, 7 Dec 2026); the charts below follow it. */}
+            <section className="card ov-card" aria-label="Both brands by day, week or month">
+              {unit === 'day' ? <AdsDayStrip days={last14.map((r) => ({ ...r, in_range: r.date >= rq.from && r.date <= rq.to }))} onPick={onPickDay} onUnit={onUnit} relative/>
+                  : <AdsPeriodStrip q={strip} unit={unit} today={today} from={rq.from} to={rq.to} onPick={onPickDay} onUnit={onUnit}/>}
+            </section>
             <div className="ads-kpi-row">
               <KpiTile label="Company ad spend" block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
                 help="Meta and Google ad spend of both brands in these days, in dollars."/>
@@ -140,14 +163,14 @@ function CompanyOverview({ rq, onOpen }) {
             </div>
             <section className="card ov-card" aria-label="Both brands by day">
               <div className="grid cols-2">
-                <div><div className="muted small mb-8">Store sales and ad spend a day, both brands</div>
+                <div><div className="muted small mb-8">Store sales and ad spend a day, both brands · {span}</div>
                   <LineChart ariaLabel="Both brands' store sales and ad spend by day" height={200} yFormat={usd} area
-                    series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: d.trend.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
-                        { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: d.trend.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
-                <div><div className="muted small mb-8">MER a day, by brand</div>
+                    series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
+                        { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
+                <div><div className="muted small mb-8">MER a day, by brand · {span}</div>
                   <LineChart ariaLabel="Each brand's MER by day" height={200} yFormat={x2}
                     series={ready.map((b) => ({ key: b.brand, label: b.label, color: BRAND_COLOR[b.brand] ?? 'var(--accent)',
-                        points: d.trend.map((r) => ({ x: r.date, y: r[`${b.brand}_mer_ex_bulk`] ?? null })) }))}/></div>
+                        points: shown.map((r) => ({ x: r.date, y: r[`${b.brand}_mer_ex_bulk`] ?? null })) }))}/></div>
               </div>
               <div className="muted xs mt-8">{d.notes.join(' ')}</div>
             </section>
@@ -170,9 +193,11 @@ function AccountsLine({ settings, platform }) {
  * plain words and the top suggestions), then the four headline figures with their change and 14-day trend, four
  * smaller ones, the daily sales goal (editable), the platforms, and the last 14 days. Definitions are in tooltips.
  */
-function OverviewTab({ rq, onPickDay, onTab }) {
-    // One request (GET /api/batch, the "Light pages" rule); saving the goal reads both again.
-    const { q, acts } = useBatch({ q: `/ads/overview${qs(rq)}`, acts: `/ads/actions${qs({ brand: rq.brand, platform: rq.platform })}` });
+function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
+    // One request (GET /api/batch, the "Light pages" rule); saving the goal reads both again. By week or month the strip
+    // reads its own days (up to a year, ending today) in the same request.
+    const { q, acts, strip } = useBatch({ q: `/ads/overview${qs(rq)}`, acts: `/ads/actions${qs({ brand: rq.brand, platform: rq.platform })}`,
+        strip: unit === 'day' ? null : `/ads/days${qs({ brand: rq.brand, platform: rq.platform, from: stripFrom(unit, today), to: today })}` });
     const toast = useToast();
     const saveGoal = async (n) => {
         try {
@@ -191,12 +216,18 @@ function OverviewTab({ rq, onPickDay, onTab }) {
           const meta = d.platforms.find((p) => p.platform === 'meta');
           const last14 = d.trend.slice(-14);
           const spark = (field) => last14.map((r) => r[field]);
+          const { shown, span } = chartDays(d.trend, d.from ?? rq.from, d.to ?? rq.to);
           const incomplete = d.meta_saved_to && d.meta_saved_to < d.to
               ? `Meta figures are saved up to ${fmtDate(d.meta_saved_to)} only: the days after show store sales without their ad spend, so MER and this plan are not reliable until the next read.`
               : null;
           const roas = one ? m.roas : { value: meta?.roas ?? null, baseline_value: meta?.prev_roas ?? null, change_pct: changeOf(meta?.roas, meta?.prev_roas) };
           const vs = d.compare ? `vs ${d.compare.label}` : null;
           return (<>
+            {/* The Day / Week / Month strip leads the page, as on Home and CRO (owner, 7 Dec 2026); the charts below follow it. */}
+            <section className="card ov-card" aria-label="Store sales by day, week or month">
+              {unit === 'day' ? <AdsDayStrip days={last14} onPick={onPickDay} onUnit={onUnit}/>
+                  : <AdsPeriodStrip q={strip} unit={unit} today={today} from={rq.from} to={rq.to} onPick={onPickDay} onUnit={onUnit}/>}
+            </section>
             <TodayPlan gate={d.gate} lines={d.gate_lines} targets={d.targets} actions={acts.data} onAllActions={() => onTab('actions')} warning={incomplete}/>
             <div className="ads-kpi-row">
               <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ad spend` : 'Ad spend'} block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
@@ -240,16 +271,15 @@ function OverviewTab({ rq, onPickDay, onTab }) {
                 </div>
               </section>
             </div>
-            <section className="card ov-card" aria-label="The last 14 days">
-              <AdsDayStrip days={last14} onPick={onPickDay}/>
-              <div className="grid cols-2 mt-16">
-                <div><div className="muted small mb-8">Store sales and ad spend a day</div>
+            <section className="card ov-card" aria-label="Store sales, ad spend and MER by day">
+              <div className="grid cols-2">
+                <div><div className="muted small mb-8">Store sales and ad spend a day · {span}</div>
                   <LineChart ariaLabel="Store sales and ad spend by day" height={200} yFormat={usd} area
-                    series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: d.trend.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
-                        { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: d.trend.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
-                <div><div className="muted small mb-8">MER a day, against the target</div>
+                    series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
+                        { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
+                <div><div className="muted small mb-8">MER a day, against the target · {span}</div>
                   <LineChart ariaLabel="MER by day" height={200} yFormat={x2} refLine={{ y: d.targets.mer, label: `Target ${x2(d.targets.mer)}` }} extremes="high"
-                    series={[{ key: 'mer', label: 'MER', color: SERIES.mer, points: d.trend.map((r) => ({ x: r.date, y: r.mer_ex_bulk })) }]}/></div>
+                    series={[{ key: 'mer', label: 'MER', color: SERIES.mer, points: shown.map((r) => ({ x: r.date, y: r.mer_ex_bulk })) }]}/></div>
               </div>
             </section>
           </>);

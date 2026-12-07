@@ -1,7 +1,8 @@
 """Background job: every CRO_SYNC_MINUTES (default 15) copy new Shopify orders into schema `cro`
 (on the new database the shared Shopify sync does that instead; see sync.py), reload the page
-snapshot, check the alarms of each store and keep its product list cached; then
-read the CRO pages' default views (service.warm_views) so a visit answers from the cache. At
+snapshot, check the alarms of each store and keep its product list cached; then, once a day per
+store, read Microsoft Clarity's behaviour figures (behaviour.py, only with CRO_CLARITY_READ=true);
+then read the CRO pages' default views (service.warm_views) so a visit answers from the cache. At
 start-up it first loads both stores' snapshots, timezones and product lists, so the first visit to
 Home or the CRO page does not wait for them; the first round, 30 s later, warms the views.
 
@@ -20,7 +21,7 @@ from typing import Any
 
 from ..shipping.config import shipping_config
 from ..shipping.supabase import SupabaseError
-from . import alarms, brief_mail, data, service, shopify, sync
+from . import alarms, behaviour, brief_mail, data, service, shopify, sync
 from .config import STORE_BRAND, cro_config
 
 log = logging.getLogger(__name__)
@@ -31,8 +32,8 @@ last_run: dict[str, Any] = {"state": "not_run_yet"}
 
 def run_once() -> dict[str, Any]:
     """One round for every store: the order sync, the alarms and the product list first, for all
-    stores, then the CRO pages' default views (service.warm_views), so a slow warm-up never delays
-    another store's orders or alarms. Never raises."""
+    stores, then the daily Clarity read, then the CRO pages' default views (service.warm_views), so
+    a slow Clarity or warm-up never delays another store's orders or alarms. Never raises."""
     global last_run
     out: dict[str, Any] = {"at": datetime.now(UTC).isoformat(), "stores": {}}
     for store, brand in STORE_BRAND.items():
@@ -52,6 +53,8 @@ def run_once() -> dict[str, Any]:
             res = {"store": store, "state": "failed", "error": str(e)[:300]}
         out["stores"][store] = res
     last_run = out  # orders and alarms are up to date: say so before the warm-up
+    for store in STORE_BRAND:  # after every store's orders and alarms: a slow Clarity delays none
+        out["stores"][store]["clarity"] = _read_clarity(store)
     if not cro_config().warm_views:  # CRO_WARM_VIEWS=false (the hosted copy): pages read on demand
         for store in STORE_BRAND:
             out["stores"][store]["warm"] = "off"
@@ -63,6 +66,17 @@ def run_once() -> dict[str, Any]:
             log.exception("CRO warm-up for %s crashed", brand)
             out["stores"][store]["warm"] = {"failed": ["all"], "error": str(e)[:300]}
     return out
+
+
+def _read_clarity(store: str) -> dict[str, Any]:
+    """The store's daily Clarity read when due (behaviour.py; off unless CRO_CLARITY_READ). Never
+    raises."""
+    try:
+        local_now = datetime.now(UTC).astimezone(service.store_timezone(store))
+    except Exception as e:  # noqa: BLE001 - the read waits for the next round
+        log.warning("CRO: no time zone for %s, Clarity read skipped: %s", store, e)
+        return {"state": "failed", "error": str(e)[:300]}
+    return behaviour.read_clarity_if_due(store, local_now)
 
 
 def _warm_catalog(store: str) -> str:

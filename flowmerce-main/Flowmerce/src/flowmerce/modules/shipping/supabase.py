@@ -129,7 +129,8 @@ class SupabaseClient:
 
     def insert_returning(self, table: str, row: dict[str, Any]) -> dict[str, Any]:
         r = self._send("POST", f"/{table}", json=row, headers={"Prefer": "return=representation"})
-        return r.json()[0]
+        saved: dict[str, Any] = r.json()[0]
+        return saved
 
     def upsert(self, table: str, rows: list[dict[str, Any]], on_conflict: str) -> None:
         """Insert or update on the given unique column(s). Every row must carry the same keys."""
@@ -190,6 +191,7 @@ def public_client() -> SupabaseClient:
     """Reads the hub's own tables (schema `public`). Flowmerce only ever SELECTs there: never a write."""
     global _public
     import dataclasses
+
     from .config import shipping_config
     if _public is None:
         _public = SupabaseClient(dataclasses.replace(shipping_config(), schema="public"))

@@ -1,11 +1,13 @@
 'use client';
 import Link from 'next/link';
 import { Icon } from './Icon';
-import { BrandTag, Empty } from './ui';
+import { BrandTag, Empty, Skeleton } from './ui';
 import { LineChart } from './charts';
 import { CountUp } from './motion';
 import { PLATFORM_LABEL, explainAdsError, ratioTone, usd, x2 } from '../lib/ads';
-import { conversionBand, pct } from '../lib/cro';
+import { conversionBand, conversionScale, groupStrip, money, stripReady, tileDays, pct } from '../lib/cro';
+import { PeriodTiles, UnitSwitch, changeText, periodName } from './croOverview';
+import { ExplainedError } from './cro';
 import { fmtDay, fmtInt, timeAgo } from '../lib/format';
 
 /** A titled list on Home with a real empty state and an optional link to the full page. */
@@ -91,12 +93,12 @@ function Spark({ values, color = 'var(--theme-primary)', height = 34 }) {
     </svg>);
 }
 
-/** Columns for the last days, the last one in navy; `colors` overrides a column's colour. */
-function Columns({ days, value, colors, height = 56, letters = true }) {
+/** Columns for the last days, the last one in navy; `colors` overrides a column's colour, `format` the tooltip figure. */
+export function Columns({ days, value, colors, height = 56, letters = true, format = fmtInt }) {
     const max = Math.max(1, ...days.map((d) => value(d) || 0));
     return (<div>
-      <div className="hb-cols" style={{ height }}>
-        {days.map((d, i) => (<span key={d.date} title={`${fmtDay(d.date)}: ${fmtInt(value(d))}`}
+      <div className={`hb-cols${days.length > 14 ? ' dense' : ''}`} style={{ height }}>
+        {days.map((d, i) => (<span key={d.date} title={`${fmtDay(d.date)}: ${format(value(d))}`}
           style={{ height: `${Math.max(3, ((value(d) || 0) / max) * 100)}%`, background: i === days.length - 1 ? 'var(--theme-primary)' : colors?.[i] ?? 'var(--theme-primary-soft)' }}/>))}
       </div>
       {letters ? <div className="hb-cols-l">{days.map((d) => <span key={d.date}>{weekday(d.date)}</span>)}</div> : null}
@@ -197,14 +199,15 @@ export function StoreTiles({ h, scale }) {
     const chart = h.chart?.current ?? [];
     const days = (h.days ?? []).filter((d) => d.date <= h.to);
     const reported = days.filter((d) => has(d.sessions));
-    const lastVisits = reported.slice(-6);
+    const orderDays = tileDays(chart, h, 7);
+    const lastVisits = tileDays(reported, h, 6);
     const cvr = m.conversion_rate;
     return (<>
       <Tile label="Orders" help={HELP.orders} block={m.orders} format={fmtInt}>
-        <Columns days={chart.slice(-7)} value={(d) => d.orders}/>
+        <Columns days={orderDays} value={(d) => d.orders} letters={orderDays.length <= 7}/>
       </Tile>
       <Tile label="Average order" help={HELP.aov} block={m.aov} format={(v) => usd(v, 2)}>
-        <Spark values={days.slice(-Math.max(14, chart.length)).map((d) => d.aov)}/>
+        <Spark values={tileDays(days, h, Math.max(14, chart.length)).map((d) => d.aov)}/>
       </Tile>
       <Tile label="Conversion" help={HELP.conversion} block={cvr} format={(v) => pct(v)}
         foot={<div className="hb-was">{has(cvr?.sessions) ? `from ${fmtInt(cvr.sessions)} visits` : 'complete days only'}</div>}>
@@ -220,7 +223,7 @@ export function StoreTiles({ h, scale }) {
 
 /** The wide Ads tile: ad spend and its Meta / Google split, sales per $1 of ads on the cut back / hold / grow zones with
  *  the target, and ad cost per order. `ads` is useHomeAds' data. */
-export function AdsTile({ ads, error, scope, today = false }) {
+export function AdsTile({ ads, error, scope, h, today = false }) {
     // Today the ad accounts' day runs ahead of the stores' day (seen live 27 Nov: $1,711 spent by 03:30 store time,
     // $199 of sales), so the two ratios and every change against the full day before would be false alarms. Today
     // shows the spend so far only; the ratios are for complete days, like Conversion and Visits.
@@ -269,7 +272,7 @@ export function AdsTile({ ads, error, scope, today = false }) {
             <div className="hb-well" title={HELP.cpo}>
               <div className="hb-label">Ad cost per order</div>
               <div className="hb-fig"><span className="hb-mid num">{has(m.cost_per_order?.value) ? usd(m.cost_per_order.value, 2) : '—'}</span><Chip v={change(m.cost_per_order)} good="down"/></div>
-              <Spark values={(ads.trend ?? []).map((d) => d.spend)} color="var(--theme-usual-strong)" height={28}/>
+              <Spark values={tileDays(ads.trend ?? [], h, (ads.trend ?? []).length).map((d) => d.spend)} color="var(--theme-usual-strong)" height={28}/>
               <div className="hb-mini">ad spend by day</div>
             </div>
           </>)}
@@ -338,8 +341,12 @@ export function GoalTile({ goal, oneBrand = false }) {
     </section>);
 }
 
-/** The small row of operations figures: delivery problems, on-time delivery, decisions waiting, data freshness. */
-export function OpsRow({ shipProblems, shipSummary, waiting, ordersSyncedAt, adsBrands }) {
+/**
+ * The small row of operations figures: delivery problems, on-time delivery, decisions waiting, revenue from blogs, data
+ * freshness. Blog revenue (owner, 7 Dec 2026) is the last 30 days of orders from shoppers who read a blog article first
+ * (GET /api/home `blogRevenue`); null until Shopify's orders have been read, shown as "—".
+ */
+export function OpsRow({ shipProblems, shipSummary, waiting, blogRevenue, ordersSyncedAt, adsBrands }) {
     const oldest = (vals) => vals.filter(Boolean).sort()[0] ?? null;
     const adsTo = oldest((adsBrands ?? []).map((b) => b.meta_saved_to));
     const onTime = shipSummary?.delivery30?.onTimePct;
@@ -351,6 +358,63 @@ export function OpsRow({ shipProblems, shipSummary, waiting, ordersSyncedAt, ads
       {op('Delivery problems', `${fmtInt(shipSummary?.activeTotal)} parcels on the way`, fmtInt(shipProblems), shipProblems ? 'crit' : '', '/shipping')}
       {op('On time · 30 days', 'delivered parcels', has(onTime) ? `${onTime}%` : '—', has(onTime) ? (onTime >= 90 ? 'ok' : onTime >= 75 ? 'warn' : 'crit') : '', '/shipping')}
       {op('Waiting for you', 'SEO & Blog decisions', fmtInt(waiting), waiting ? 'warn' : '', '/publishing')}
+      {op(`Blog revenue · ${blogRevenue?.days ?? 30} days`, blogRevenue ? `${fmtInt(blogRevenue.orders)} ${blogRevenue.orders === 1 ? 'order' : 'orders'} from readers` : 'not measured yet',
+          blogRevenue ? money(blogRevenue.cents / 100, 'USD', 0) : '—', '', '/blog')}
       {op('Data as of', adsTo ? `orders · ads to ${fmtDay(adsTo)}` : 'store orders', ordersSyncedAt ? timeAgo(ordersSyncedAt).replace(' ago', '') : '—', '', '/settings/data')}
     </div>);
+}
+
+/* ------------------------------------------------------------------ the strip by day, week or month */
+const day3 = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
+const CVR_LEGEND = (<div className="row" style={{ gap: 6 }}>
+  <span className="lane-chip lane-live">Converted well</span><span className="lane-chip lane-event">Usual</span><span className="lane-chip lane-due">Below usual</span>
+</div>);
+
+/**
+ * Home's strip (owner, 7 Dec 2026), as on the CRO and Ads Overviews: the last 14 days, 12 weeks or 12 months ending
+ * today, switched with Day / Week / Month beside its title. Each tile: total sales, orders and the sales change against
+ * the day, week or month before (the unfinished week or month on its complete days against the same days before); the
+ * bar is how well it converted against the other tiles. Clicking a tile shows its days in every tile below (again: back).
+ * `q` is GET /api/cro/home-strip (both brands added on All).
+ */
+export function HomeStrip({ q, unit, onUnit, scope, picked, onPick }) {
+    if (q.error && !q.data) return <section className="card hb-strip"><ExplainedError error={q.error} onRetry={q.reload}/></section>;
+    if (!q.data || !stripReady(q.data.from, unit, q.data.today)) return <section className="card hb-strip"><Skeleton h={88} r={12}/></section>;
+    const today = q.data.today;
+    const days = (q.data.days ?? []).map((d) => ({ ...d, cvr: d.conversion_rate ?? null }));
+    if (unit !== 'day') {
+        const word = unit === 'week' ? 'week' : 'month';
+        const periods = groupStrip(days, unit, today, 12, { field: 'revenue' });
+        const scale = conversionScale(periods.map((p) => p.cvr));
+        return (<section className="card hb-strip" aria-label={`Sales by ${word}, ${scope}`}>
+          <PeriodTiles title="sales" legend={CVR_LEGEND} unit={unit} onUnit={onUnit} periods={periods} from={picked?.from} to={picked?.to} onPick={onPick}
+            lines={(p) => [usd(p.value), `${fmtInt(p.orders)} orders`]} band={(p) => conversionBand(p.cvr, scale)}
+            tip={(p) => `${periodName(p, unit)} (${fmtDay(p.from)} – ${fmtDay(p.to)}${p.partial ? ', so far' : ''}): total sales ${usd(p.value)}${changeText(p, word, usd)}, ${fmtInt(p.orders)} orders${p.cvr !== null ? `, ${pct(p.cvr)} converted` : ''}`}/>
+        </section>);
+    }
+    const scale = conversionScale(days.map((d) => d.cvr));
+    return (<section className="card hb-strip" aria-label={`Sales by day, ${scope}`}>
+      <div className="ov-strip-wrap">
+        <div className="ov-strip-head">
+          <div className="row" style={{ gap: 12 }}><b>Last {days.length} days</b><UnitSwitch unit="day" onUnit={onUnit}/></div>
+          {CVR_LEGEND}
+        </div>
+        <div className="ov-strip" role="group" aria-label="Pick a day" style={{ gridTemplateColumns: `repeat(${Math.max(1, days.length)}, minmax(58px, 1fr))` }}>
+          {days.map((d, i) => {
+              const before = days[i - 1];
+              const change = d.date < today && before && before.revenue ? ((d.revenue - before.revenue) / before.revenue) * 100 : null;
+              const band = conversionBand(d.cvr, scale);
+              const one = picked?.from === d.date && picked?.to === d.date;
+              return (<button key={d.date} type="button" className={`ov-day${one ? ' sel' : ''}`} aria-pressed={one} onClick={() => onPick(d.date, d.date)}
+                title={`${day3(d.date)} ${fmtDay(d.date)}${d.date === today ? ' (so far)' : ''}: total sales ${usd(d.revenue)}, ${fmtInt(d.orders)} orders${change !== null ? `, ${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}% vs the day before` : ''}${d.cvr !== null ? `, ${pct(d.cvr)} converted` : ''}`}>
+                <span className="w">{day3(d.date)}</span>
+                <span className="n">{Number(d.date.slice(8))}</span>
+                <span className="o">{usd(d.revenue)}</span>
+                <span className="o">{fmtInt(d.orders)} orders</span>
+                <span className={`ov-day-bar ${band ? `z-${band}` : 'z-none'}`}/>
+              </button>);
+          })}
+        </div>
+      </div>
+    </section>);
 }
