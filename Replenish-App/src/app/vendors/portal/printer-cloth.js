@@ -5,8 +5,10 @@
  * (flow-challan.js, CLOTH ON ITS WAY TO THE PRINTER). Above the Bulk orders the portal lists them: challan, date, our orders
  * and SKUs, metres, and In transit / Received. With nothing searched only the ones in transit show; a search (order no., SKU,
  * challan no., fabric) shows every match, received ones too.
- * "Cloth received" is pressed by the printer's own sign-in, or by an admin looking at the portal as that printer; it writes
- * received = { at, by } on the copy, and the Greige Desk then stops counting those metres as in transit.
+ * "Cloth received" is pressed by the printer's own sign-in ONLY (Ravi, 8 Dec: "cloth received vendor ke liye h, mere portal par
+ * show ho rha h" — whether the cloth has actually reached the printer's own door is something only the printer knows, unlike
+ * "Receive" on what the printer sends back to us, which is ours to confirm); it writes received = { at, by } on the copy, and
+ * the Greige Desk then stops counting those metres as in transit.
  * A HELD copy (kind 'held', Ravi 3 Dec) is an instruction instead of a delivery: "Use the fabric you already hold: 8 pcs 60×90 · <challan no>".
  * It has the same Received button; pressing it is what the Printer ledger counts as that fabric used. It is never in transit.
  * Once the store cancels the challan its copy carries `cancelled`: it shows "Cancelled", has no button, and pressing Received is refused.
@@ -100,8 +102,9 @@ function pclLineHtml(o, l) {
       : `<div style="font-size:10.5px;font-weight:600;color:#92400e;margin-top:3px">${esc(txt)} sent to you · ${esc(c.no)} · ${esc(c.date || '')} · in transit</div>` + (may ? pclRecvButton(c) : '');
   }).join('');
 }
-/** The printer's own sign-in, or an admin looking as the printer. Someone who may only look does not mark cloth received. */
-const pclMayReceive = () => !!((typeof NAV_IS_VENDOR !== 'undefined' && NAV_IS_VENDOR) || (ME && ME.admin));
+/** The printer's own sign-in only — not an admin looking at the portal as that printer (8 Dec: only the printer knows whether the
+ *  cloth has actually reached them). "Only the printer marks cloth received" below is said to anyone else, admin included. */
+const pclMayReceive = () => !!(typeof NAV_IS_VENDOR !== 'undefined' && NAV_IS_VENDOR);
 
 /** Reads this printer's copies once, then draws the portal again. Never throws. */
 async function pclLoad(code) {

@@ -2,7 +2,7 @@
  *   - every RFD challan to a printer leaves the printer its own copy (pt_vendorChallans/<code>/<no>, kind 'cloth'); a test
  *     order, cloth already standing with the printer and a record of cloth given earlier leave none
  *   - the printer's portal lists them above the Bulk orders: in transit ones with nothing searched, every match when searched
- *     (our order no., SKU, challan no.); "Cloth received" marks the copy, once, only for the printer (or an admin looking as it)
+ *     (our order no., SKU, challan no.); "Cloth received" marks the copy, once, only for the printer's own sign-in — never an admin
  *   - the portal's search finds a printer's order by OUR order number (AMZ-…), from the lines' forOrders
  *   - the printer's own Daily challan list does not show our copies
  *   - Greige Desk → Inventory: RFD on shelf gets a small "+ N m in transit to printers" line; the RFD drop-down lists them
@@ -128,7 +128,8 @@ async function portal() {
     !/data-pclrecv/.test(office.P.pclSection('')) && /Only the printer/.test(await office.P.pclReceive('RFD-202611-455')) && writes.length === 1);
   const admin = make({ admin: true, email: 'ravi@x' }, false);
   await admin.P.pclLoad('P1');
-  ok('an admin looking as the printer may press it', /data-pclrecv="RFD-202611-455"/.test(admin.P.pclSection('')));
+  ok('an admin looking at the portal as the printer does NOT see the button — only the printer knows what reached them',
+    !/data-pclrecv="RFD-202611-455"/.test(admin.P.pclSection('')) && /Only the printer/.test(await admin.P.pclReceive('RFD-202611-455')));
   const refused = make({ admin: false, email: 'p1@x' }, true);
   await refused.P.pclLoad('P1'); refused.ctx.ptPut = async () => { throw new Error('permission denied'); };
   ok('a refused save says so and marks nothing', /was not marked received: permission denied/.test(await refused.P.pclReceive('RFD-202611-455')) && !refused.P.PCL.rows.find(c => c.no === 'RFD-202611-455').received);
