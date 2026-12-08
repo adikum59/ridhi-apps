@@ -2988,7 +2988,7 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
 <div id="loginView" class="login">
   <div class="card">
     <div class="signin">
-      <img src="/r-one-wordmark.png" alt="Ridhi Operations" width="230" height="76"
+      <img src="/ridhi-wordmark.svg" alt="Ridhi Operations" width="230" height="76"
         style="width:230px;height:auto;margin:0 auto 4px">
     </div>
     <div id="loginErr" class="err hide"></div>
@@ -3033,7 +3033,7 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
   <div id="ptStuckCover" aria-live="polite"><div class="ptLoading"><img src="/loading-print.svg" alt="" width="108" height="110"><span id="ptStuckWords">Still working…</span></div></div>
   <aside class="side">
     <div class="brand">
-      <span class="brandname r1-brand"><img src="/r-one-wordmark.png" alt="Ridhi Operations"></span>
+      <span class="brandname r1-brand"><img src="/ridhi-wordmark.svg" alt="Ridhi Operations"></span>
       <button id="navClose" class="navclose" type="button" aria-label="Hide menu">&#8249;</button>
     </div>
 
@@ -38338,7 +38338,10 @@ async function flowShMake(v, go, note, fabric, extra) {
   const orders = [...new Set(go.map(l => l.x.r.orderNo))];
   const ch = { no: '', date: dToday(), orderNo: orders.join(', '), orders, vendor: { code: v.code, name: v.desc || v.name || v.code },
     note, at: new Date().toISOString(), by: ME.email || '', from: 'Greige Desk inventory',
-    lines: go.map(l => Object.assign({ key: l.key, sku: obUC(l.x.r.sku), item: flowChItem(l.x.r), print: l.print,
+    /* ITS OWN ORDER, NOT THE WHOLE CHALLAN'S (2026-12-07): a challan combining many small orders of the same printed fabric
+     * named every order on every line (orderNo fell back to the challan's own joined list) — Printed fabric in and the
+     * Store's receiving queue then showed the full list on each one. Each line keeps the order it was actually for. */
+    lines: go.map(l => Object.assign({ key: l.key, sku: obUC(l.x.r.sku), orderNo: l.x.r.orderNo, item: flowChItem(l.x.r), print: l.print,
       /* the ruffle cloth goes once, on the first challan for the line — never when it has a printer of its own */
       extras: l.x.s.fabSent > 0 || flowRufflePrinter(l.x.s.plan) ? [] : flowPrintExtras(l.x.r, l.x.s.plan, flowPoRemOf(l.x.r, l.x.s)),
       fabric: ((l.x.s.plan || {}).fabric || {}).name || fabric, pcs: l.pcs, metres: l.metres },
@@ -47212,7 +47215,7 @@ async function ctsSendWrite(v, fabric, plan, note) {
     note: note, at: new Date().toISOString(), by: (typeof ME !== 'undefined' && ME && ME.email) || '', from: 'Greige Desk cut to size',
     lines: picks.map(function (p) {
       var ln = p.line;
-      return { key: ln.key, sku: obUC(ln.x.r.sku), item: flowChItem(ln.x.r), print: ln.print, extras: [],
+      return { key: ln.key, sku: obUC(ln.x.r.sku), orderNo: ln.x.r.orderNo, item: flowChItem(ln.x.r), print: ln.print, extras: [],
         fabric: ((ln.x.s.plan || {}).fabric || {}).name || fabric, pcs: p.pcs, metres: p.metres, cutSize: ctsSizeKey(z) };
     }) };
   var err = await flowChallanWrite(ch, v, { isTest: picks.every(function (p) { return !!p.line.x.r.__t; }),
@@ -61743,8 +61746,11 @@ function vpHistRows() {
 /** Shopify work, which the buyer's side writes as one standing order per printer. */
 const vpIsShop = o => String((o && o.demandSource) || '') === 'shopify';
 /* A PPC ORDER FOR A SHOPIFY / ONLINE ORDER IS CUSTOM WORK TOO (Ravi, 15 Oct: "shopify wale order custom field me dikhne
- * chahiye"): it sits under Custom orders, not Bulk — drawn the way every PPC order is (colour board, table or cards). */
-const vpIsPpcShop = o => String((o && o.demandSource) || '') === 'ppc' && (/shopify/i.test(String(o.channel || ''))
+ * chahiye"): it sits under Custom orders, not Bulk — drawn the way every PPC order is (colour board, table or cards).
+ * AN ORDER PLACED BY HAND IS THE SAME (Ravi, 7 Dec: "custom orders me dikhe yadi me shopify select karu to") — the
+ * Vendor Portal's own "+ New order" always marks a cut order demandSource 'bulk' (reserve.js voPlace), whoever placed
+ * it, so the channel picked on the form, or a line typed with a Shopify/online order number, decides it here instead. */
+const vpIsPpcShop = o => ['ppc', 'bulk'].indexOf(String((o && o.demandSource) || '')) >= 0 && (/shopify/i.test(String(o.channel || ''))
   || voLines(o).some(l => (l && l.forOrders || []).some(x => /^(SHP|ONL)-/i.test(String((x && x.orderNo) || '')))));
 const vpIsCustom = o => vpIsShop(o) || vpIsPpcShop(o);
 /* COMPLETED (Ravi, 2026-09-28): a line sent in full, or cancelled, or on an order closed as Received or Cancelled, is
@@ -101249,7 +101255,7 @@ function mobBuild() {
   if (!app || !main) return;
   const head = document.createElement('div');
   head.id = 'mobHead';
-  head.innerHTML = '<span class="mob-brand"><img src="/r-one-wordmark.png" alt="Ridhi Operations" class="r1-mob"></span><b id="mobTitle"></b>';
+  head.innerHTML = '<span class="mob-brand"><img src="/ridhi-wordmark.svg" alt="Ridhi Operations" class="r1-mob"></span><b id="mobTitle"></b>';
   main.insertBefore(head, main.firstChild);
 
   const bar = document.createElement('nav');
