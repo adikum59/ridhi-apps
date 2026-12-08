@@ -582,12 +582,17 @@ def ad_copy(a: dict[str, Any]) -> dict[str, str | None]:
     )
     return {
         "primary_text": _first(
-            cr.get("body"), link_data.get("message"), video_data.get("message"),
+            cr.get("body"),
+            link_data.get("message"),
+            video_data.get("message"),
             _feed_text(feed, "bodies"),
         ),
         "headline": _first(
-            cr.get("title"), link_data.get("name"), video_data.get("title"),
-            _feed_text(feed, "titles"), *(c.get("name") for c in children),
+            cr.get("title"),
+            link_data.get("name"),
+            video_data.get("title"),
+            _feed_text(feed, "titles"),
+            *(c.get("name") for c in children),
         ),
         "link_url": _first(
             link_data.get("link"), *(c.get("link") for c in children), cta, feed_link

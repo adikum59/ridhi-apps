@@ -20,9 +20,8 @@ The view holds no names, street addresses, phone numbers or e-mails.
 from __future__ import annotations
 
 import re
-from typing import Any
-
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from .supabase import SupabaseError, client
 
@@ -33,6 +32,8 @@ COLUMNS = ("sfo_id,store,displayable_order_id,order_status,received_at,order_sta
 # Amazon's package status -> Flowmerce tracking status
 STATUS = {"DELIVERED": "delivered", "IN_TRANSIT": "in_transit", "AVAILABLE_FOR_PICKUP": "out_for_delivery",
           "OUT_FOR_DELIVERY": "out_for_delivery",
+          # a delivery that failed (no access code, nobody home): a problem to act on, not "still moving" (# RBP8489)
+          "DELIVERY_ATTEMPTED": "exception",
           "DELAYED": "exception", "UNDELIVERABLE": "exception", "CUSTOMER_ACTION": "exception",
           "RETURNING": "returned", "RETURNED": "returned"}
 CLOSED_ORDER = {"cancelled", "invalid", "unfulfillable"}
@@ -117,7 +118,7 @@ def _digits(text: str | None) -> str:
 
 def _store_of(p: dict[str, Any]) -> str | None:
     if p.get("store"):
-        return p["store"]
+        return str(p["store"])
     text = f"{p.get('displayable_order_id') or ''} {p.get('sfo_id') or ''}".upper()
     return "RBP" if re.search(r"RBP|SHOP-R", text) else None
 
@@ -219,6 +220,20 @@ def overlay(rows: list[dict[str, Any]], packages: list[dict[str, Any]] | None) -
                                           "carrier": _carrier(later.get("carrier_code")), "at": later.get("received_at"),
                                           "ref": later.get("sfo_id")}
             row["row_id"] = f"{base.get('order_id')}:mcf-extra:{p.get('sfo_id')}:{p.get('package_number') or 0}"
+            row["amazon_extra"] = sorted({f"{x.get('carrier_name') or 'Unknown'} {x.get('tracking_number') or ''}".strip()
+                                          for x in shopify[key]})
+            out.append(row)
+        # an MCF request Amazon has not shipped yet, for an order Shopify already shows sent another way (part from
+        # India, part from Amazon; or a request nobody cancelled): one "with Amazon, not shipped" row per MCF order, so
+        # the board can list it once Amazon is late (# RBP9829, 5 Dec 2026). Without it the stuck part was never shown.
+        shipped_ids = {p.get("sfo_id") for p in mcf if p.get("tracking_number") or p.get("shipped_at")}
+        for p in live:
+            sfo = p.get("sfo_id")
+            if sfo in shipped_ids or p.get("tracking_number") or p.get("shipped_at"):
+                continue
+            shipped_ids.add(sfo)                 # one row per MCF order
+            row = _amazon_row(base, p)
+            row["row_id"] = f"{base.get('order_id')}:mcf-extra:{sfo}:0"
             row["amazon_extra"] = sorted({f"{x.get('carrier_name') or 'Unknown'} {x.get('tracking_number') or ''}".strip()
                                           for x in shopify[key]})
             out.append(row)

@@ -1391,10 +1391,16 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .ov-day.in { box-shadow: inset 0 0 0 1.5px var(--ink-2); }
 .ov-day.sel { background: var(--ink); color: #fff; }
 .ov-day.sel .w, .ov-day.sel .o { color: #d9d2cb; }
+.ov-day.still { cursor: default; } .ov-day.still:hover { background: var(--surface-3); transform: none; }
+.ov-day .c { font-size: 11px; font-weight: 650; white-space: nowrap; color: var(--muted); }
+.ov-day.sel .c.chg-up { color: #9fd6a6; } .ov-day.sel .c.chg-down { color: #f2a99f; }
 .ov-day-bar { height: 4px; border-radius: 4px; margin-top: auto; }
 .z-high { background: var(--z-high); } .z-mid { background: var(--z-mid); } .z-low { background: var(--z-low); } .z-none { background: var(--line); }
-/* the three cards */
-.ov-trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: end; }
+/* the three cards: tops and bottoms level (owner, 8 Dec 2026). The conversion card stretches to the side columns'
+   height and spreads its parts evenly, so no gap opens above or under it. */
+.ov-trio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
+.ov-trio > .ov-halo { display: flex; flex-direction: column; }
+.ov-trio > .ov-halo > .card { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
 @media (max-width: 1100px) { .ov-trio { grid-template-columns: minmax(0, 1fr); } }
 .ov-halo { padding: 6px; border-radius: 22px; background: var(--surface-2); border: 1px solid var(--line); box-shadow: 0 14px 34px rgba(30, 26, 23, 0.08); }
 .ov-halo > .card { border-radius: 17px; box-shadow: none; }
@@ -1677,6 +1683,26 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .cro-vital .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 650; }
 .cro-vital .v { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
 .cro-vital .s { font-size: 12px; color: var(--ink-2); }
+/* CRO Drop points (8 Dec 2026): six step cards level in one row, the biggest drop outlined; page grid cells tinted. */
+.drop-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; align-items: stretch; }
+.drop-steps.seen-wide { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.drop-step .v { font-size: 26px; }
+.drop-step.drop-worst { border: 2px solid var(--crit); }
+.seen-wide .drop-seen { grid-column: span 2; }
+.drop-seen-lines { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.drop-seen-line { display: flex; flex-direction: column; gap: 3px; }
+.drop-seen-rate { font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+.drop-grid td.drop-poor { background: var(--crit-soft); }
+.drop-grid td.drop-good { background: var(--ok-soft); }
+.drop-grid tr.drop-picked td { box-shadow: inset 0 2px 0 var(--line), inset 0 -2px 0 var(--line); background-color: var(--surface-2); }
+.drop-grid tr.drop-picked td.drop-poor { background: var(--crit-soft); }
+.drop-grid tr.drop-picked td.drop-good { background: var(--ok-soft); }
+@media (max-width: 1200px) {
+  .drop-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .drop-steps.seen-wide { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .seen-wide .drop-seen { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) { .drop-steps, .drop-steps.seen-wide { grid-template-columns: minmax(0, 1fr); } }
 .cro-vd { display: inline-flex; align-items: center; gap: 5px; font-weight: 650; }
 .cro-vd i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: currentColor; }
 .cro-panel { background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px; }
@@ -2276,6 +2302,7 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
    the Sales tile spans two columns and two rows, four smaller tiles beside it, then the wide Ads tile, the brands'
    (or channels') shares and the month's goal; a row of small operations figures under it. Tile size shows how
    important a figure is. Rows stretch, so no tile ends short of its neighbour. Colours: the --theme-* tokens. */
+.hb-strip { padding: 14px 16px; margin-bottom: 14px; border-radius: 16px; }
 .hb-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: stretch; margin-bottom: 14px; }
 .hb-tile { display: flex; flex-direction: column; padding: 16px 18px; min-width: 0; border-radius: 16px; }
 .hb-hero { grid-column: 1 / 3; grid-row: 1 / 3; }
@@ -2302,6 +2329,7 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .hb-spark { display: block; width: 100%; overflow: visible; }
 .hb-cols { display: flex; align-items: flex-end; gap: 5px; border-bottom: 1px solid var(--line-2); }
 .hb-cols > span { flex: 1; min-width: 0; border-radius: 5px 5px 2px 2px; transform-origin: bottom; animation: ov-grow-y 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.hb-cols.dense { gap: 2px; } .hb-cols.dense > span { border-radius: 2px 2px 1px 1px; }
 .hb-cols-l { display: flex; gap: 5px; margin-top: 5px; } .hb-cols-l span { flex: 1; text-align: center; font-size: 10.5px; color: var(--faint); }
 .hb-bullet { position: relative; height: 12px; border-radius: 999px; overflow: hidden; background: var(--line-2); margin-top: 10px; }
 .hb-bullet .z { position: absolute; top: 0; bottom: 0; opacity: 0.55; }
@@ -2321,7 +2349,7 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .hb-ring-n { font-family: var(--serif); font-size: 18px; fill: var(--ink); }
 .hb-ring-s { font-size: 11px; fill: var(--muted); }
 .hb-note { margin-bottom: 14px; }
-.hb-ops { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.hb-ops { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
 .hb-op { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; border-radius: 16px; color: inherit; text-decoration: none; }
 .hb-op:hover { box-shadow: var(--shadow-2); }
 .hb-op-n { font-family: var(--serif); font-size: 28px; white-space: nowrap; }
@@ -2329,11 +2357,55 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 @media (max-width: 1240px) {
   .hb-grid, .hb-ops { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hb-hero, .hb-ads { grid-column: 1 / -1; grid-row: auto; }
+  .hb-ops > :last-child:nth-child(odd) { grid-column: 1 / -1; }   /* 5 tiles in 2 columns: no gap beside the last */
 }
 @media (max-width: 700px) {
   .hb-grid, .hb-ops { grid-template-columns: minmax(0, 1fr); }
   .hb-ads-grid { grid-template-columns: minmax(0, 1fr); }
   .hb-huge { font-size: 44px; }
+}
+
+/* SEO & Blog Overview (views/BlogHome.jsx, owner 7 Dec 2026): what the blogs bring first (revenue, conversion rate,
+   visitors, Google clicks, each against the 30 days before), then the top articles beside the seasonal dates ahead, then
+   one slim bar for the automatic blogs. Built from Home's hb-* pieces so both dashboards read alike. */
+.bo-results { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 14px; align-items: stretch; margin-bottom: 14px; }
+.bo-tile { color: inherit; text-decoration: none; transition: box-shadow .12s, border-color .12s; }
+.bo-tile:hover { box-shadow: var(--shadow-2); border-color: var(--line-2); text-decoration: none; }   /* owner, 8 Dec: no underline on tiles */
+.bo-shares { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.bo-shares i { margin-right: 6px; vertical-align: 1px; }
+.bo-shares b { color: var(--ink); font-weight: 650; }
+.bo-axis { display: flex; justify-content: space-between; margin-top: 4px; font-size: 10.5px; color: var(--faint); }
+.bo-cmp { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.bo-cmp b { color: var(--ink-2); font-weight: 650; min-width: 40px; text-align: right; }
+.bo-cmp-bar { height: 8px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+.bo-cmp-bar i { display: block; height: 100%; border-radius: inherit; background: var(--theme-primary); transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.bo-cmp.before .bo-cmp-bar i { background: var(--theme-primary-soft); }
+.bo-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: stretch; margin-bottom: 14px; }
+.bo-row > .card { margin: 0; height: 100%; }
+/* Both columns end level whatever the number of rows: each list card fills its height, its rows share the extra space. */
+.bo-row .card { display: flex; flex-direction: column; }
+.bo-row .card > .card-body { flex: 1; display: flex; flex-direction: column; }
+.bo-row .card > .card-body > .alert-list { flex: 1; }
+.bo-row .card > .card-body > .alert-list > .alert-item { flex: 1; align-items: center; }
+.bo-money { font-family: var(--serif); font-size: 17px; white-space: nowrap; }
+.bo-engine { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); padding: 16px 0; border-radius: 16px; margin-bottom: 14px; }
+.bo-engine > * { padding: 0 18px; min-width: 0; }
+.bo-engine > * + * { border-left: 1px solid var(--line-2); }
+.bo-engine-fig { display: flex; flex-direction: column; gap: 4px; }
+.bo-engine-fig .viz-meter { margin-top: auto; }
+.bo-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.bo-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }
+.bo-legend b { color: var(--ink-2); }
+@media (max-width: 1240px) {
+  .bo-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bo-row { grid-template-columns: minmax(0, 1fr); }
+  .bo-engine { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 16px; }
+  .bo-engine-plan { grid-column: 1 / -1; }
+  .bo-engine > :nth-child(2) { border-left: 0; }
+}
+@media (max-width: 700px) {
+  .bo-results, .bo-engine { grid-template-columns: minmax(0, 1fr); }
+  .bo-engine > * + * { border-left: 0; border-top: 1px solid var(--line-2); padding-top: 14px; }
 }
 
 /* Pictures in a picture-led blog (components/BlogScenes.jsx): each AI lifestyle scene with its thumbnail and state. */
@@ -2564,3 +2636,90 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .learn-add .input { flex: 1; min-width: 0; width: auto; }
 .learn-add .select { flex: none; width: 170px; }
 .learn-aside summary { cursor: pointer; }
+
+/* Side room for the notch when a phone is held sideways (wider than the phone block below). The page is drawn edge to
+   edge (viewportFit 'cover' in app/layout.jsx); elsewhere the insets are 0, so this is the usual gutter. */
+.topbar { padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
+.content { padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
+
+/* The Shipments Filters button exists only on a phone; on a wider screen the filters show in the toolbar as before. */
+.ship-filters-btn { display: none; }
+.ship-more { display: contents; }
+
+/* ---------- phone (owner, 8 Dec 2026: the CEO reads Flowmerce mostly on a phone) ----------
+   Everything here applies only below 640px wide, so the desktop layout is unchanged. Last in the file so it wins over the
+   page rules above. Thumb-sized controls (at least 40px tall), text no smaller than 12px, room for the iPhone notch and
+   home bar, figures before advice, and wide tables that keep their first column in view while the rest slides. */
+@media (max-width: 640px) {
+  /* Room for the notch and the home bar upright (the side room, for a phone held sideways, is above this block). */
+  .topbar { padding-top: env(safe-area-inset-top); height: calc(var(--topbar-h) + env(safe-area-inset-top)); }
+  .content { padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
+  .toasts { bottom: calc(12px + env(safe-area-inset-bottom)); }
+
+  /* Page heading: the menu is the way back, so no Back link; a single button (Refresh now, Sync now) stays beside the
+     title instead of taking a line of its own. */
+  .page-back { display: none; }
+  .page-head { margin-bottom: 12px; gap: 10px; }
+  .page-head:has(> .page-actions > .btn:only-child) { flex-wrap: nowrap; align-items: center; }
+  .page-head:has(> .page-actions > .btn:only-child) > .page-actions { width: auto; margin-left: auto; flex: none; }
+  .page-sub { font-size: 12.5px; }
+
+  /* Thumb-sized controls. */
+  .btn, .btn.sm { min-height: 40px; }
+  .btn.xs { min-height: 36px; }
+  .chip, button.lane-chip { min-height: 36px; }
+  .seg button, .seg.sm button { height: 36px; }
+  .input, .select, .textarea, .input.sm, .select.sm { font-size: 16px; }   /* 16px: iPhone does not zoom into the field */
+  input.input, select.input, .select, input.input.sm, select.input.sm, .select.sm { height: 40px; }
+
+  /* Button groups and chip rows stay on one line and slide sideways instead of stacking into several lines. */
+  .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap !important; }   /* !important: cro.jsx Seg sets wrap inline */
+  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: calc(-1 * var(--gutter)); padding-right: var(--gutter); }
+  .chips > .chip { flex: none; }
+  .toolbar > .spacer { display: none; }   /* a toolbar wraps on a phone: the spacer would only push the next line right */
+
+  /* Readable small text. */
+  .xs, .hb-cols-l span, .hb-bullet-s, .lane-chip { font-size: 12px; }
+  .ov-strip { grid-template-columns: repeat(14, minmax(76px, 1fr)); }
+  .ov-day .w, .ov-day .o, .ov-day .c { font-size: 12px; }
+
+  /* Wide tables marked `sticky-first` (Ads campaigns, CBO health, ads): the name column stays in view while the rest
+     slides; its shadow shows there is more to the right. Opt-in, because the white cell would hide the row tints other
+     tables use (flagged, picked, usual rows); full-width detail rows (colspan) are left alone. */
+  .table-wrap > .t.sticky-first th:first-child, .table-wrap > .t.sticky-first td:first-child:not([colspan]) { position: sticky; left: 0; z-index: 1;
+    background: var(--surface); box-shadow: 1px 0 0 var(--line-2), 6px 0 8px -6px rgba(30, 26, 23, 0.18); }
+  .table-wrap > .t.sticky-first thead th:first-child { z-index: 2; background: var(--surface-2); }
+  .table-wrap > .t.sticky-first tr[style] > td:first-child { background: inherit; }   /* rows tinted inline (opened campaign's ad sets) keep the tint */
+
+  /* Home: the headline figures two to a row, so the day reads at a glance. */
+  .hb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .hb-grid > .hb-tile:not(.hb-small) { grid-column: 1 / -1; }
+  .hb-small { padding: 12px; }
+  .hb-small .hb-num { font-size: 26px; }
+  .hb-small .hb-fig { gap: 4px 6px; }
+  .hb-small .hb-was { font-size: 12px; }
+  .hb-hero-chart { min-height: 150px; }
+  .hb-ops { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .hb-ops > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .hb-op { padding: 12px 14px; }
+  .hb-op-n { font-size: 24px; }
+
+  /* Shipments: the five filters fold behind one Filters button; each order is a card (order and days on top, status
+     below) instead of a table row. */
+  .ship-filters-btn { display: inline-flex; }
+  .ship-more { display: none; }
+  .ship-more.open { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+  .ship-more.open > .select { flex: 1 1 100%; width: 100% !important; }
+  .ship-toolbar > .input-icon { flex: 1; width: auto !important; }
+  .table-wrap > .t.ship-list thead { display: none; }
+  .table-wrap > .t.ship-list, .table-wrap > .t.ship-list tbody { display: block; }
+  .table-wrap > .t.ship-list tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center;
+    padding: 10px 12px; border-bottom: 1px solid var(--line-2); }
+  .table-wrap > .t.ship-list td { display: block; padding: 0; border: 0; }
+  .table-wrap > .t.ship-list td:nth-child(5) { grid-column: 2; grid-row: 1; font-weight: 650; }
+  .table-wrap > .t.ship-list td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+
+  /* Ads overview: the figures come before Today's plan. */
+  .cro-page > .ads-strip { order: -2; }
+  .cro-page > .ads-kpi-row, .cro-page > .ads-minis { order: -1; }
+}

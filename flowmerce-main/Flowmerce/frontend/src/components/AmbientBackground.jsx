@@ -2,6 +2,10 @@
 import { useEffect, useRef } from 'react';
 import { createAmbient } from './ambient.worker';
 
+/* The same width as the phone rules in globals.css: no moving background there (owner, 8 Dec 2026). */
+const PHONE_QUERY = '(max-width: 640px)';
+const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE_QUERY).matches;
+
 /**
  * The slow "thread" behind every page (drawing in ambient.worker.js). Purely decorative (aria-hidden, no pointer
  * events). It draws every frame with time-based motion, and where the browser allows it the drawing runs in a Web
@@ -10,12 +14,15 @@ import { createAmbient } from './ambient.worker';
  *
  * The canvas is created here rather than in JSX: a canvas handed to a worker can never be handed over again, and
  * React (strict mode) mounts effects twice in development, so each mount gets a fresh canvas.
+ *
+ * Not drawn at all on a phone (owner, 8 Dec 2026): the CEO reads Flowmerce mostly on a phone, where a picture that
+ * moves all the time only costs battery.
  */
 export function AmbientBackground() {
     const ref = useRef(null);
     useEffect(() => {
         const box = ref.current;
-        if (!box)
+        if (!box || isPhone())
             return undefined;
         const canvas = document.createElement('canvas');
         canvas.className = 'ambient-bg';

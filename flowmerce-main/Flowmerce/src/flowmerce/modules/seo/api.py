@@ -104,7 +104,15 @@ def me(request: Request):
     """The local operator: the administrator record every local request acts as, with its permissions."""
     u = auth.require_user(request)
     return {"user": {**u, "roleLabel": ROLE_LABELS[u["role"]]}, "permissions": perms_for(u["role"]), "brands": all_brands(),
-            "livePublishing": config.allow_live_publish, "demoLoaded": demo_loaded(), "demoMode": config.demo_mode, "localOperator": True}
+            "livePublishing": config.allow_live_publish, "demoLoaded": demo_loaded(), "demoMode": config.demo_mode, "localOperator": True,
+            "pagesOff": pages_off()}
+
+
+def pages_off() -> list[str]:
+    """Pages a setting has switched off, so the sidebar leaves them out (owner, 7 Dec 2026). Each name matches a
+    sidebar item's `switch` in frontend/src/lib/routes.mjs. An empty list means every page is on."""
+    from ..shipping.config import production_page_on  # Shipping's own switch reader; it only reads the environment
+    return [] if production_page_on() else ["shippingProduction"]
 
 
 @api.post("/auth/password")
@@ -735,7 +743,7 @@ def calendar_view(request: Request):
     # `slots`: the blogs Flowmerce writes for a day in this range (automatic ones and topics a person put on a day), so any
     # month or year can be shown, not only the weeks the SEO & Blog overview covers.
     return {"from": start, "to": end, "events": calendar_plan.events_between(b, start, end), "schedule": calendar_plan.list_schedule(b, start, end),
-            "slots": auto_blog.slots(b, start, end), "today": ai_budget.today(),
+            "slots": auto_blog.slots(b, start, end), "today": ai_budget.today(), "blogEstimateUsd": round(auto_blog.BLOG_ESTIMATE_USD, 2),
             "upcoming": calendar_plan.upcoming(b), "budget": ai_budget.status(),
             "scheduledPublishes": all_rows("SELECT id, brand_id, title, publish_at, status FROM articles WHERE publish_at IS NOT NULL AND substr(publish_at,1,10) BETWEEN ? AND ?"
                                            + (" AND brand_id = ?" if b else ""), start, end, *([b] if b else []))}
@@ -830,6 +838,12 @@ def blog_slot_schedule(request: Request, body: dict = JSONBody):
 def blog_slot_cancel(sid: str, request: Request):
     """Cancel one automatic blog: skipped if it has not started, stopped and skipped while Claude is writing it."""
     return auto_blog.cancel(auth.require_perm(request, "workflow:run"), to_int(sid))
+
+
+@api.post("/blog/slots/{sid}/plan-again")
+def blog_slot_plan_again(sid: str, request: Request):
+    """Put a stopped, missed or cancelled blog back on the calendar for its own day ("Try again" / "Plan again")."""
+    return auto_blog.plan_again(auth.require_perm(request, "workflow:run"), to_int(sid))
 
 
 @api.get("/articles/{aid}/answer-checks")

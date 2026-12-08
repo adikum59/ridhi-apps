@@ -26,7 +26,7 @@ from typing import Any
 
 from . import mcf_sheet
 from .config import DATABASE_TEAM_FILLS, shipping_config
-from .supabase import SupabaseError, client
+from .supabase import SupabaseClient, SupabaseError, client
 
 log = logging.getLogger("flowmerce.shipping")
 IST = timedelta(hours=5, minutes=30)          # India has no daylight saving time
@@ -169,7 +169,7 @@ def _copy_aftn(c: Any, packages: list[dict[str, Any]], now: datetime) -> int | N
     return len(rows)
 
 
-def last_ok(c=None) -> datetime | None:
+def last_ok(c: SupabaseClient | None = None) -> datetime | None:
     """When the last good copy finished: from the run log, or this process's memory when the log has none.
     On the new database `cursor` is JSON, so it is not filtered on (only the sheet copy logs source amazon + import)."""
     c = c or client()

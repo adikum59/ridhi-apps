@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { demoRequest, resetDemo } from '../src/demo/index.js';
 import { DEFAULT_RANGE, filterAds, filterCampaigns, platformFor, ratioTone, sortRows, tabsFor } from '../src/lib/ads.js';
-import { presetRange } from '../src/lib/cro.js';
+import { groupStrip, presetRange, stripFrom } from '../src/lib/cro.js';
 
 const get = (p) => demoRequest('GET', p);
 const close = (a, b, tol = 0.02) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -268,4 +268,16 @@ test('diagnosis answers with the journey, what moved ROAS and leaks that can be 
     assert.ok(st.fits.F1.actions[0].includes('free shipping'));
     assert.ok(st.sale.code_share > st.sale.code_share_before);
     await assert.rejects(demoRequest('PATCH', '/ads/diagnosis/dx:Z9:nope?brand=ridhi', { status: 'done' }), (e) => e.status === 404);
+});
+
+test('the Month strip has 12 months of sample days, for one brand and for both', async () => {
+    resetDemo();
+    const settings = await get('/ads/settings?brand=ridhi');
+    const today = settings.today;
+    const from = stripFrom('month', today);
+    for (const path of [`/ads/days?brand=ridhi&platform=all&from=${from}&to=${today}`, `/ads/company-days?from=${from}&to=${today}`]) {
+        const { trend } = await get(path);
+        assert.equal(trend[0].date, from, path);
+        assert.equal(groupStrip(trend, 'month', today, 12, { field: 'sales_ex_bulk', sums: ['spend'] }).length, 12, path);
+    }
 });

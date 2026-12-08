@@ -12,6 +12,8 @@ export const TABS = [
     // Shopify's own reports do not give. They were under Advanced from 2026-11-21.
     { key: 'recommendations', label: 'Action plan' },
     { key: 'experiments', label: 'Experiments' },
+    // Where visitors drop between being seen and buying (owner, 7-8 Dec 2026; docs/plans/cro-drop-points.md).
+    { key: 'drop-points', label: 'Drop points' },
     { key: 'conversion', label: 'Conversion' },
     { key: 'landing', label: 'Landing pages' },
     { key: 'checkout', label: 'Cart & checkout' },
@@ -247,6 +249,88 @@ export function presetRange(key, today) {
     return { from: y, to: y };
 }
 
+/* ------------------------------------------------------------------ the Overview's strip by day, week or month
+ * The strip at the top of the Overview follows the date picker (owner, 7 Dec 2026): weeks picked (Last N weeks, Week to
+ * date, or a week tile) show the last 12 weeks, week on week; months, quarters or a year show the last 12 months, month
+ * on month; anything else shows the last 14 days. */
+
+/** 'day', 'week' or 'month' for a range key. `g` (?g=) is the strip's own Day / Week / Month switch, or the unit of the
+ * tile a range was picked from: it wins until the date picker is used again. */
+export function stripUnit(key, g) {
+    if (g === 'day' || g === 'week' || g === 'month') return g;
+    const k = LEGACY[key] ?? key;
+    if (k === 'custom') return 'day';
+    if (k === 'wtd') return 'week';
+    if (k === 'mtd' || k === 'qtd' || k === 'ytd' || /^q-\d{4}-[1-4]$/.test(k ?? '')) return 'month';
+    const last = parseLast(k);
+    if (last?.unit === 'weeks') return 'week';
+    return last && last.unit !== 'days' ? 'month' : 'day';
+}
+
+/** The first day the strip reads: 14 days; 13 weeks (12 shown, one more so the first has a week before it); 12 months
+ * (a 13th would pass the 366-day limit, so the oldest month has no comparison). */
+export function stripFrom(unit, today) {
+    if (unit === 'week') return shiftDay(weekStart(today), -7 * 12);
+    if (unit === 'month') return addMonths(monthStart(today), -11);
+    return shiftDay(today, -13);
+}
+
+/** Whether a strip answer starting on `answerFrom` is the one `unit` needs. While a switch of the Day / Week / Month
+ *  switch loads (a year takes seconds on the real app), the page still holds the answer for the unit before; grouped
+ *  under the new unit it showed 2 weeks or 3 months as if that were all (owner, 7 Dec 2026). Not ready: show loading. */
+export function stripReady(answerFrom, unit, today) {
+    return answerFrom === stripFrom(unit, today);
+}
+
+/**
+ * Daily rows ({ date, orders, sessions, cvr }) grouped into weeks (Sunday to Saturday, as in Shopify) or months, newest
+ * last, each with its orders change against the period before. The current, unfinished period is compared on its
+ * complete days (today left out) with the same number of days at the start of the period before, so a half-finished
+ * week or day is not set against a whole one. `compared` ({ now, days }) says what was compared for that period.
+ * Conversion is the visit-weighted rate of the period's complete days (null without any).
+ */
+export function groupStrip(days, unit, today, keep = 12, { field = 'orders', sums = [] } = {}) {
+    const startOf = unit === 'week' ? weekStart : monthStart;
+    const endOf = (first) => (unit === 'week' ? shiftDay(first, 6) : shiftDay(addMonths(first, 1), -1));
+    const map = new Map();
+    for (const d of days || []) {
+        const k = startOf(d.date);
+        if (!map.has(k)) map.set(k, []);
+        map.get(k).push(d);
+    }
+    // `field` is the figure compared period on period (orders on CRO, store sales on Ads and Home); `sums` are other
+    // figures added up for the tile (Ads: spend). `value` is the period's `field`, `totals` its `sums`.
+    const sumOf = (rows, upTo, f = field) => rows.reduce((a, r) => a + (upTo && r.date > upTo ? 0 : Number(r[f]) || 0), 0);
+    const sumOrders = (rows, upTo) => sumOf(rows, upTo);
+    // A period whose figures start part-way (the store's data begins later) is neither shown nor compared against.
+    const list = [...map.keys()].sort().filter((from) => map.get(from).some((r) => r.date === from)).map((from) => {
+        const rows = map.get(from);
+        const end = endOf(from);
+        const withRate = rows.filter((r) => typeof r.cvr === 'number' && r.sessions > 0);
+        const sessions = withRate.reduce((a, r) => a + r.sessions, 0);
+        return { from, to: end < today ? end : today, partial: end > today, rows, value: sumOf(rows), orders: sumOf(rows, null, 'orders'), sessions,
+            totals: Object.fromEntries(sums.map((k) => [k, sumOf(rows, null, k)])),
+            cvr: sessions ? withRate.reduce((a, r) => a + r.cvr * r.sessions, 0) / sessions : null };
+    });
+    list.forEach((p, i) => {
+        const before = list[i - 1];
+        // Only a whole period before can be compared (the oldest one read may start part-way).
+        if (!before || before.from !== (unit === 'week' ? shiftDay(p.from, -7) : addMonths(p.from, -1))) { p.change = null; return; }
+        // A period that still has today in it is compared on its complete days only (today is still filling up, so
+        // counting it against a whole day of the period before made the change look too low): days 1..n-1 against
+        // the same days before. On its first day there is nothing complete yet, so no change is shown.
+        const open = p.to >= today;
+        const n = open ? rangeDays(p.from, today) - 1 : 0;
+        if (open && n < 1) { p.change = null; return; }
+        const now = open ? sumOrders(p.rows, shiftDay(today, -1)) : p.value;
+        const base = open ? sumOrders(before.rows, shiftDay(before.from, n - 1)) : before.value;
+        p.base = base;
+        p.compared = open ? { now, days: n } : null;
+        p.change = base ? ((now - base) / base) * 100 : null;
+    });
+    return list.slice(-keep).map(({ rows, ...p }) => p);
+}
+
 /** Number of days in an inclusive YYYY-MM-DD range. */
 export const rangeDays = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5) + 1;
 
@@ -372,5 +456,52 @@ export function bestHours(cells, n = 3) {
     return (cells ?? []).filter((c) => c.cvr !== null && c.cvr !== undefined).sort((a, b) => b.cvr - a.cvr || b.sessions - a.sessions).slice(0, n);
 }
 
+/* ------------------------------------------------------------------ drop points */
+/** The Drop points steps after Visits (modules/cro/drop_funnel.py FLOW): what each card is called, what its rate is
+ *  a share of, and what one of its visits is called in "348 fewer carts". */
+export const DROP_STEPS = {
+    viewed_product: { label: 'Viewed a product', of: 'of visits', unit: 'product views' },
+    added_to_cart: { label: 'Added to cart', of: 'of product viewers', unit: 'carts' },
+    reached_checkout: { label: 'Reached checkout', of: 'of carts', unit: 'checkouts' },
+    completed_checkout: { label: 'Bought', of: 'of checkouts', unit: 'orders' },
+};
+
+/** The Seen card's sources. Search Console is only read for blog pages (SEO & Blog), so the label says so (owner's
+ *  choice, 8 Dec 2026: search for product and collection pages comes later). */
+export const SEEN_SOURCES = [
+    { key: 'search', label: 'Google search, blog pages', went: 'clicked' },
+    { key: 'ads', label: 'Meta ads', went: 'visited' },
+];
+
+/** A step's verdict against our usual (drop_funnel.verdict) as a chip label and a tint. */
+export const DROP_STATE = {
+    worse: { label: 'Worse than usual', tint: 'poor' },
+    better: { label: 'Better than usual', tint: 'good' },
+    usual: { label: 'As usual', tint: '' },
+    too_little: { label: 'Too little data', tint: '' },
+    no_usual: { label: 'No usual to compare', tint: '' },
+};
+
+/** "348 fewer carts than usual" / "12 more orders than usual" for a step the server judged worse or better. */
+export function lostText(lost, unit) {
+    if (lost === null || lost === undefined || lost === 0) return null;
+    return `${Math.abs(lost).toLocaleString('en-US')} ${lost > 0 ? 'fewer' : 'more'} ${unit} than usual`;
+}
+
+/** A page's orders against its own usual: "8 fewer", "4 more", "as usual" or "—" without a usual. */
+export function ordersVsUsual(lost) {
+    if (lost === null || lost === undefined) return '—';
+    if (lost === 0) return 'as usual';
+    return `${Math.abs(lost).toLocaleString('en-US')} ${lost > 0 ? 'fewer' : 'more'}`;
+}
+
 /** '14:00' for an hour of the day. */
 export const fmtHour = (h) => `${String(h).padStart(2, '0')}:00`;
+
+/** The rows a small chart on Home draws (owner, 7 Dec 2026: the strip's tiles change the charts below). A picked week or
+ *  month (period "custom" of two or more days, as cro/company.py chart_start) shows exactly its own days, even when only
+ *  one of them is finished yet; a preset, or one picked day, keeps the `latest` rows. */
+export function tileDays(rows, h, latest) {
+    if (h.period === 'custom' && h.from < h.to) return rows.filter((d) => d.date >= h.from && d.date <= h.to);
+    return rows.slice(-latest);
+}

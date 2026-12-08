@@ -11,8 +11,8 @@ import { tabLabel } from '../lib/routes.mjs';
 import { fmtDate, fmtDateTime, fmtDay, fmtInt, isoDay, timeAgo } from '../lib/format';
 import {
     ADVICE_AREA, AREAS, EFFORT_TONE, IMPACT_TONE, PRIORITY_TONE, RULE_KIND, TABS, storeTimezone,
-    RATING, VITALS, areaLabel, conversionScale, effectiveCompare, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seriesOf, shiftDay, signedPct,
-    signedPts, todayIn,
+    RATING, VITALS, areaLabel, conversionScale, effectiveCompare, fmtSpan, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seriesOf, shiftDay, signedPct,
+    signedPts, stripFrom, stripUnit, todayIn,
 } from '../lib/cro';
 import { LineChart } from '../components/charts';
 import { CroEmpty, CroGate, ExplainedError, KpiTile, RangeBar, Seg } from '../components/cro';
@@ -20,6 +20,8 @@ import { RingBody } from '../components/dash';
 import { Gauge } from '../components/motion';
 import { DayStrip, GaugeCard, HealthTile, HeatmapCard, JourneyCard, MoversCard, OrdersCard, SalesChart, SalesTile, TrendsRow, VisitsCard } from '../components/croOverview';
 import { FunnelByPage, LandingCompare, PageDive, PagesDaily } from '../components/croLanding';
+import { PageGrid, StepCards } from '../components/croDropPoints';
+import { DateRangePicker } from '../components/croDates';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/overlays';
 import { Button, Card, Field, LoadingBlock, OneBrandOnly, PageHead, Paged, Pill, Skeleton } from '../components/ui';
@@ -67,8 +69,9 @@ function CroPage({ brand }) {
     // The comparison the team chose stays when the dates change, as in Shopify.
     const setRange = (patch) => {
         if ('cmp' in patch) update({ cmp: patch.cmp, cfrom: patch.cmp === 'custom' ? patch.cfrom : null });
-        else if (patch.r && patch.r !== 'custom') update({ r: patch.r === 'yesterday' ? null : patch.r, from: null, to: null });
-        else update({ r: 'custom', from: patch.from, to: patch.to });
+        else if (patch.r && patch.r !== 'custom') update({ r: patch.r === 'yesterday' ? null : patch.r, from: null, to: null, g: null });
+        // ?g= keeps the strip in weeks or months after a week or month tile is picked; dates from the picker clear it.
+        else update({ r: 'custom', from: patch.from, to: patch.to, g: patch.g ?? null });
     };
     const syncNow = async () => {
         setSyncing(true);
@@ -99,6 +102,7 @@ function CroPage({ brand }) {
           <button type="button" className="link-btn" onClick={() => update({ tab: 'recommendations' })}>Action plan →</button></div>) : null}
         {RANGE_TABS.includes(tab) && !rq ? null
             : tab === 'conversion' ? <ConversionTab rq={rq}/>
+              : tab === 'drop-points' ? <DropPointsTab brand={brand} range={range} today={today} onRange={setRange}/>
               : tab === 'landing' ? <LandingTab rq={rq}/>
               : tab === 'site' ? <SiteHealthTab rq={rq}/>
                 : tab === 'checkout' ? <CheckoutTab rq={rq}/>
@@ -108,7 +112,8 @@ function CroPage({ brand }) {
                             : tab === 'experiments' ? (today ? <ExperimentsTab brand={brand} today={today} draft={draft} onDraftUsed={() => setDraft(null)}/> : <LoadingBlock rows={3}/>)
                                 : tab === 'alarms' ? <AlarmsTab brand={brand}/>
                                     : tab === 'changes' ? <ChangeLogTab brand={brand}/>
-                                        : <OverviewTab rq={rq} today={today} onTab={(t) => update({ tab: t })} onPickDay={(day) => setRange({ r: 'custom', from: day, to: day })}/>}
+                                        : <OverviewTab rq={rq} today={today} unit={stripUnit(range?.r, sp.get('g'))} onUnit={(g) => update({ g })} onTab={(t) => update({ tab: t })}
+                                          onPickDay={(day, last = day, g = null) => setRange({ r: 'custom', from: day, to: last, g })}/>}
       </div>
     </>);
 }
@@ -133,9 +138,13 @@ function trendRange(rq) {
  * all of its answers are in and then changes at once; requests that do not depend on the range are not sent again.
  * Answers already remembered in this tab show at once.
  */
-function OverviewTab({ rq: wanted, today, onTab, onPickDay }) {
+function OverviewTab({ rq: wanted, today, unit, onUnit, onTab, onPickDay }) {
     const wFrom28 = shiftDay(wanted.to, -27);
-    const wStrip = { brand: wanted.brand, from: shiftDay(today, -13), to: today, compare: 'none' };
+    // The charts draw the chosen days (owner, 7 Dec 2026): read at least 28 days, more when more are chosen (a month).
+    const chosenDays = rangeDays(wanted.from, wanted.to);
+    const wFromT = chosenDays > 28 ? wanted.from : wFrom28;
+    // The strip follows the picker: 14 days, or 12 weeks / 12 months when weeks or months are picked.
+    const wStrip = { brand: wanted.brand, from: stripFrom(unit, today), to: today, compare: 'none' };
     const wMonth = presetRange('this_month', today);
     // Every read in ONE request (GET /api/batch; the "Light pages" rule): 15 separate requests used to queue behind each
     // other on the hosted server. Each part is still its own route's answer and fails on its own. The page is drawn
@@ -143,8 +152,8 @@ function OverviewTab({ rq: wanted, today, onTab, onPickDay }) {
     const [{ q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, movers, heat, trends, breakdown, health }, rq, updating] = useSettled(useBatch({
         q: `/cro/overview${qs(wanted)}`,
         conv: `/cro/conversion${qs(wanted)}`,
-        conv28: `/cro/conversion${qs({ brand: wanted.brand, from: wFrom28, to: wanted.to, compare: 'previous' })}`,
-        trend: `/cro/sales-trend${qs({ brand: wanted.brand, from: wFrom28, to: wanted.to, compare: 'previous' })}`,
+        conv28: `/cro/conversion${qs({ brand: wanted.brand, from: wFromT, to: wanted.to, compare: 'previous' })}`,
+        trend: `/cro/sales-trend${qs({ brand: wanted.brand, from: wFromT, to: wanted.to, compare: 'previous' })}`,
         cal: `/calendar${qs({ brand: wanted.brand, from: shiftDay(wanted.to, -55), to: wanted.to })}`,
         changes: `/cro/change-log${qs({ brand: wanted.brand, days: 63 })}`,
         // The strip always shows the store's latest 14 days (today included), so it stays put when a day is picked from it.
@@ -154,14 +163,16 @@ function OverviewTab({ rq: wanted, today, onTab, onPickDay }) {
         goal: `/cro/goal${qs({ brand: wanted.brand })}`,
         movers: `/cro/traffic-changes${qs(wanted)}`,
         heat: `/cro/buy-heatmap${qs({ brand: wanted.brand, days: 28 })}`,
-        trends: `/cro/overview-trends${qs({ brand: wanted.brand, from: wFrom28, to: wanted.to, compare: 'previous' })}`,
+        // Average order by day: the chosen days when there are two or more, else the 28 days ending on the one day.
+        trends: `/cro/overview-trends${qs({ brand: wanted.brand, from: chosenDays >= 2 ? wanted.from : wFrom28, to: wanted.to, compare: 'previous' })}`,
         // The side tiles: the range's sales breakdown, and page speed for the latest 7 days Shopify has published (2 days late).
         breakdown: `/cro/sales-breakdown${qs(wanted)}`,
         health: `/cro/site-health${qs({ brand: wanted.brand, from: shiftDay(today, -8), to: shiftDay(today, -2), compare: 'previous' })}`,
     }), wanted);
     const history = conv28.data?.trend ?? [];
     const cvrByDate = new Map([...(stripConv.data?.trend ?? []), ...history].map((r) => [r.date, r.conversion_rate]));
-    const stripDays = (stripSales.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null }));
+    const visitsByDate = new Map((stripConv.data?.trend ?? []).map((r) => [r.date, r.sessions]));
+    const stripDays = (stripSales.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null, sessions: visitsByDate.get(r.date) ?? 0 }));
     const days = (trend.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null }));
     // Calendar events (built-in ones apply to every store) shade the sales chart. No events is fine: the chart just has no bands.
     const events = (cal.data?.events ?? []).filter((e) => !e.brand_id || e.brand_id === rq.brand).map((e) => ({ date: e.date, name: e.name }));
@@ -174,19 +185,19 @@ function OverviewTab({ rq: wanted, today, onTab, onPickDay }) {
             const value = d.metrics.conversion_rate?.value ?? null;
             const scale = conversionScale(history.map((r) => r.conversion_rate), value);
             return (<>
-              <DayStrip days={stripDays} from={rq.from} to={rq.to} scale={scale} onPick={onPickDay}/>
+              <DayStrip days={stripDays} startsOn={stripSales.data?.from} from={rq.from} to={rq.to} scale={scale} onPick={onPickDay} unit={unit} today={today} onUnit={onUnit}/>
               <div className="muted small">{d.period_label} · {d.timezone} time{d.health.last_order_at ? ` · last order ${timeAgo(d.health.last_order_at)}` : ''}</div>
               <div className="ov-trio">
                 <div className="ov-side"><SalesTile q={breakdown} onOpen={() => onTab('sales')}/><OrdersCard block={d.metrics.orders} days={days}/></div>
                 <GaugeCard value={value} scale={scale} single={rq.from === rq.to} revenue={d.metrics.revenue} aov={d.metrics.aov} perVisit={d.metrics.revenue_per_session}/>
-                <div className="ov-side"><HealthTile q={health} onOpen={() => onTab('site')}/><VisitsCard trend={history} total={conv.data?.total} baseTotal={conv.data?.baseline_total} scale={scale}/></div>
+                <div className="ov-side"><HealthTile q={health} onOpen={() => onTab('site')}/><VisitsCard key={`${rq.from}-${rq.to}`} trend={history} total={conv.data?.total} baseTotal={conv.data?.baseline_total} scale={scale} from={rq.from} to={rq.to}/></div>
               </div>
               {d.cvr_error ? <ExplainedError error={{ code: d.cvr_error.state, message: d.cvr_error.message }}/> : null}
             </>);
         }}
       </CroGate>
       <CroGate query={trend}>
-        {(x) => <SalesChart current={x.current} previous={x.previous} events={events} changes={changes.data?.entries ?? []} lastDay={rq.to}/>}
+        {(x) => <SalesChart key={`${rq.from}-${rq.to}`} current={x.current} previous={x.previous} events={events} changes={changes.data?.entries ?? []} lastDay={rq.to} chosen={rangeDays(rq.from, rq.to)}/>}
       </CroGate>
       {/* The figures first, then what to do about them (owner, 2 Dec 2026). */}
       <TopActions brand={rq.brand} onTab={onTab}/>
@@ -663,6 +674,46 @@ function MissingNote({ errors, names }) {
 }
 
 const pctChange = (a, b) => (a === null || a === undefined || !b ? null : ((a - b) / b) * 100);
+
+/* ------------------------------------------------------------------ Drop points */
+/**
+ * Drop points (owner, 7-8 Dec 2026; docs/plans/cro-drop-points.md): the funnel from Seen to Bought for the whole store
+ * or one picked page, against our usual (the 28 days before) and the same days last year, with the landing pages
+ * worst first. One request when the tab opens (/api/cro/drop-points); the device switch and Next ask again. The
+ * comparison is fixed, so the tab has the date picker without the comparison picker. Missing sources go to Updates.
+ */
+const DEVICE_OPTIONS = [{ key: 'all', label: 'All devices' }, { key: 'mobile', label: 'Mobile' }, { key: 'desktop', label: 'Desktop' }, { key: 'tablet', label: 'Tablet' }];
+const DROP_MISSING_TITLE = {
+    usual: 'No usual to compare with', last_year: 'No last-year figures', ads: 'Meta ad impressions not shown',
+    search: 'Google search impressions not shown', ga4: 'GA4 behaviour not shown',
+};
+
+function DropPointsTab({ brand, range, today, onRange }) {
+    const [device, setDevice] = useState('all');
+    const [offset, setOffset] = useState(0);
+    const [picked, setPicked] = useState(null);   // a page row: the cards show its funnel instead of the store's
+    const q = useApi(range ? `/cro/drop-points${qs({ brand, from: range.from, to: range.to, device, offset })}` : null);
+    const restart = () => { setOffset(0); setPicked(null); };
+    return (<>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {range ? <DateRangePicker value={range} today={today} onChange={(p) => { restart(); onRange(p); }}/> : null}
+        <Seg label="Device" options={DEVICE_OPTIONS} value={device} onChange={(d) => { restart(); setDevice(d); }}/>
+      </div>
+      {range ? <CroGate query={q}>
+        {(d) => (<>
+          <div className="muted small">
+            {picked ? <>Funnel of <b>{picked.path}</b> · <button type="button" className="link-btn" onClick={() => setPicked(null)}>Back to the whole store</button></> : 'Funnel of the whole store'}
+            {` · ${fmtSpan(d.window.from, d.window.to)} against our usual (${fmtSpan(d.periods.usual.from, d.periods.usual.to)}) and the same days last year (${fmtSpan(d.periods.last_year.from, d.periods.last_year.to)})`}
+          </div>
+          <StepCards funnel={picked ?? d.store}
+            seenNote={device !== 'all' ? 'Impressions are not split by device: pick All devices.' : picked ? 'No search or ad impressions led to this page.' : 'No impressions for these days.'}/>
+          <PageGrid d={d} picked={picked?.path} onPick={setPicked} onOffset={setOffset}/>
+          {Object.entries(d.missing).map(([k, msg]) => <Notice key={k} tone="warn" title={DROP_MISSING_TITLE[k] ?? 'Not shown'}>{msg}</Notice>)}
+          {d.cut_off ? <Notice tone="info" title="The quietest pages are left out">Shopify gave its first 5,000 page rows for these days; the pages after them have the fewest visits.</Notice> : null}
+        </>)}
+      </CroGate> : <LoadingBlock rows={4}/>}
+    </>);
+}
 
 /* ------------------------------------------------------------------ Landing pages */
 /**

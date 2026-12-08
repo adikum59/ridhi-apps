@@ -137,7 +137,7 @@ def parse(values: list[list[Any]], now: datetime | None = None) -> list[dict[str
 
     out: list[dict[str, Any]] = []
     for raw in values[1:]:
-        def cell(k: str) -> str:
+        def cell(k: str, raw: list[Any] = raw) -> str:
             i = ix[k]
             return str(raw[i]).strip() if i is not None and i < len(raw) and raw[i] is not None else ""
 
@@ -184,14 +184,16 @@ def load() -> list[dict[str, Any]] | None:
                 _remember(False, _reason(res))
                 return None
             tabs = [s["properties"]["title"] for s in res.json().get("sheets") or []]
-        res = httpx.get(f"{base}/values:batchGet", params=[("ranges", "'" + t_.replace("'", "''") + "'") for t_ in tabs] +
-                        [("majorDimension", "ROWS"), ("valueRenderOption", "FORMATTED_VALUE")], headers=headers, timeout=60)
+        params: list[tuple[str, str | int | float | bool | None]] = [
+            ("ranges", "'" + t_.replace("'", "''") + "'") for t_ in tabs]
+        params += [("majorDimension", "ROWS"), ("valueRenderOption", "FORMATTED_VALUE")]
+        res = httpx.get(f"{base}/values:batchGet", params=params, headers=headers, timeout=60)
         if res.status_code >= 300:
             _remember(False, _reason(res))
             return None
         rows: list[dict[str, Any]] = []
         used = []
-        for title, vr in zip(tabs, res.json().get("valueRanges") or []):
+        for title, vr in zip(tabs, res.json().get("valueRanges") or [], strict=False):
             try:
                 part = parse(vr.get("values") or [])
             except ValueError:          # a tab without the MCF columns (notes, a summary): not MCF data

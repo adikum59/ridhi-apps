@@ -2,6 +2,303 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-08 (Flowmerce on a phone)
+
+### Changed
+- **Every page reads better on a phone** (owner, 8 Dec 2026: the CEO reads Flowmerce mostly on a phone). Phone-only
+  rules (below 640 px wide) at the end of `frontend/src/app/globals.css`; the desktop layout is unchanged (checked at
+  1280 px). Buttons, chips and Day / Week / Month are at least 36-40 px tall (before: 12 to 92 controls a page under
+  32 px; after: 0 on Home, Shipments and Ads, 1-4 text links on CRO). Small labels are at least 12 px (Home: 66 below
+  11.5 px before, 11 after). No Back link (the menu is the way back); a single page button such as Refresh now sits
+  beside the title. Period and chip rows stay on one line and slide sideways. On the Ads Campaigns, CBO health and ads
+  tables the name column stays in view while the rest slides (opt-in class `sticky-first`, so other tables keep their
+  row tints). The top bar, page edges and messages leave room for the iPhone notch and home bar, upright and sideways. Form fields use 16 px text so the iPhone does not zoom in.
+- **Home on a phone:** Orders, Average order, Conversion and Visits sit two to a row (`hb-small` on the small tiles in
+  `components/home.jsx`), and the operations figures too; the page is about 15% shorter (3,188 px to 2,645 px).
+- **Shipments on a phone:** the five drop-downs and Export CSV fold behind one **Filters** button that counts the
+  filters set ("Filters (1)"; a changed sort is not counted, since it hides no order), and each order is a card (order and days since the last scan on top, status below)
+  instead of a table row (`ship-list` in `components/shipping.jsx`, `ShipmentsTab` in `views/Shipping.jsx`). The first
+  orders now show on the first screen. The filters work as before (same address parameters); new
+  `activeFilterCount` in `lib/shipping.js` with 4 tests (`frontend/tests/shipping-filters.test.mjs`).
+- **Ads Overview on a phone:** the headline figures come before Today's plan (`ads-strip` in `views/Ads.jsx`).
+- **No moving background on a phone** (`components/AmbientBackground.jsx`): it only cost battery there.
+- Not checked on a real iPhone or Android phone (browser at 390 px only); the notch spacing in particular needs a real
+  iPhone. Some CRO chart labels are still under 12 px.
+
+## 2026-12-08 (SEO & Blog: a stopped blog can be tried again)
+
+### Added
+- **CRO > Drop points: where visitors drop, as a funnel** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md`). A new
+  CRO tab shows step cards Seen → Visits → Viewed product → Added to cart → Reached checkout → Bought for the chosen
+  dates and device, each against our usual 28 days before and the same days last year ("348 fewer carts than usual"),
+  with the biggest drop marked. Below, the 15 landing pages losing the most orders against their own usual, each step
+  tinted worse or better, with GA4 engaged, scrolled and time per visit; picking a page switches the cards to it, and
+  "Next" pages through the rest on the server. Seen counts Meta ad impressions and Google search impressions for blog
+  pages only (search for product pages comes later). Read only, one request when the tab opens
+  (`GET /api/cro/drop-points`, `cro/drop_funnel.py`); a missing source shows as an Updates notice. Ad impressions are
+  now passed on by `ads/service.ad_spend_with_links`, and `seo/services/analytics.search_pages` is new. 40 unit tests
+  (`tests/unit/cro/test_drop_funnel.py`) and 8 screen tests (`frontend/tests/cro-drop-points.test.mjs`); checked in the
+  browser on demo data and on live data for both stores.
+- **CRO drop points, phase 2: GA4's page report** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md`). Once per
+  store's local day the CRO round reads the last 3 GA4 days per page, per page x device and per page x channel:
+  page views, sessions, engaged sessions, engagement time, users, 90% scrolls, add to carts, checkouts and
+  purchases. Rows go to `flowmerce.cro_behaviour_daily` as `source='ga4'`, one per GA4 day in the GA4 property's own
+  time zone; re-reading a day overwrites it. Pages under 5 sessions a day are skipped. GA4 is asked through the new
+  `google.ga4_run_report` (60 s limit, 3 attempts for network failures and 5xx only). Behind `CRO_GA4_PAGE_READ`
+  (off by default; switched on in the local app on 8 Dec at the owner's request, still off on Render). The first
+  saved read stored 1,525 rows for Ridhi and 1,014 for Cotton Print Club (3 days x page, device, channel); a repeat
+  read left the counts unchanged. 39 unit tests (`tests/unit/cro/test_behaviour_ga4.py`, including the CRO round filing both reads).
+
+### Fixed
+- **CRO Overview: the three cards line up** (owner, 8 Dec 2026). The Store conversion card sat about 40 px lower
+  than Sales and Site health, because the row lined its cards up at the bottom. The row now stretches all three to
+  the same height and the conversion card spreads its parts evenly. CSS only (`.ov-trio` in `app/globals.css`).
+- **A paid blog draft is no longer thrown away over a long picture description** (owner, 8 Dec 2026). On 7 Dec the
+  Ridhi blog for 11 Dec ("How to Host Christmas Dinner at Home") stopped: Claude wrote the article ($0.77), but one
+  lifestyle picture's alt text ran past 250 characters, a limit Claude had never been told, so the whole draft was
+  rejected. Claude is now told the limits (alt text 250, description 800; `SCENE_ALT_MAX`, `SCENE_DESCRIPTION_MAX` in
+  `integrations/claude.py`), and a picture description or alt text that is still too long is shortened at a word and
+  logged (`services/ai_results.py`). Every other check, including unsafe markup and the our-products-only picture
+  rules, still rejects the draft.
+- **No underline on the Overview's results tiles** when the mouse is over them (owner, 8 Dec 2026): the hover style
+  for every link was overriding the tiles' own (`.bo-tile:hover` in `globals.css`).
+
+### Added
+- **Try again / Plan again** for a blog that did not happen (`auto_blog.plan_again`, `POST /api/blog/slots/{id}/plan-again`,
+  `PlanAgainButton` in `components/calendar.jsx`), on the SEO & Blog Overview's day panel and the Content calendar:
+  "Try again" for a stopped or missed blog, "Plan again" for a cancelled one (Overview only; the Content calendar does
+  not show cancelled blogs). It keeps the blog's day and topic, starts at once if the day is within 5 days, and says
+  roughly what it costs. Refused, with the reason, when the day is today or past, an article was already written (open
+  it instead), or the topic is already on another day.
+
+### Known limits
+- "Move to another day" for a planned blog is not built; cancel it and use "Blog on a day".
+- A missed blog cannot be tried again in practice: it is only marked missed once its day has come, and Try again needs a
+  day still ahead. Use "Blog on a day" for a later day.
+- The stopped blog's own message still reads as Claude's technical reason.
+
+## 2026-12-08 (Ads: figures before 1 June)
+
+### Added
+- **Ads back-fill** (owner, 8 Dec 2026): `scripts/ads_backfill.py` (rules in `modules/ads/backfill.py`) copies,
+  once, the ad days older than each account's first copy. The new database was first loaded from 1 Jun 2026 and the
+  hourly sync only re-reads recent days, so Home showed $0 of ad spend for every earlier month although Meta and
+  Google hold them. It reads from `--since` up to the day before the stored history starts, with the sync's own
+  readers, saving functions and lock, and moves the account's first day back only when every span is saved. A dry
+  run (the default) only reads and prints rows and spend. Dry run 8 Dec from 1 Dec 2025: Ridhi Meta 913 rows,
+  Rs 25,82,241.73; Ridhi Google 1,515 rows, $904.84; CPC Meta 2,922 rows, $68,775.42 (both Meta totals equal what
+  Meta's own reporting shows for those months). Written the same day on the owner's yes (same counts, exit 0); the
+  accounts now start on 1 Dec 2025 and Home shows May 2026 ad spend as $10,756 for Ridhi. 17 unit tests.
+
+### Changed
+- **Home Ads and Channels tiles** say "No ad data before <day>" for days before the stored ad history, instead of
+  $0 of spend, and "ad figures from <day>" when the chosen days start before it. The Ads answers
+  (`/api/ads/overview`, `/api/ads/company`) now carry `data_from`: the later first day of the accounts shown.
+  No new request. Code: `ads/service.py` (`data_from`), `frontend/src/lib/ads.js` (`adsCoverage`),
+  `frontend/src/components/home.jsx`. Tests: `tests/unit/ads/test_sync_service.py`, `frontend/tests/ads-coverage.test.mjs`.
+
+## 2026-12-07 (CRO: plan for "Where visitors drop", and phase 1: the daily Clarity read)
+
+### Added
+- **Daily Microsoft Clarity read** (owner approved phase 1 of `docs/plans/cro-drop-points.md`, 7 Dec 2026), off
+  until `CRO_CLARITY_READ=true`. From the first CRO round after each store's midnight, it reads Clarity's last 24
+  hours (pages, pages x device, pages x channel) into the new table `flowmerce.cro_behaviour_daily`, and logs every
+  call in `flowmerce.cro_clarity_call`. A read counts as done only once its rows are saved, so a failed read is
+  tried again next round. It makes at most 8 calls in any 24 hours (Clarity allows 10 a day), stops for 24 hours
+  after a refused token or Clarity's limit, and removes rows after 400 days. It runs after both stores' orders and
+  alarms, so a slow Clarity never delays them. Code: `cro/clarity.py`, `cro/behaviour.py`, hooked into
+  `cro/scheduler.py`. SQL: `new-database-sql/cro_behaviour_daily.sql` (run by the owner the same day). Tokens:
+  `RIDHI_CLARITY_TOKEN`, `CPC_CLARITY_TOKEN`. First real read the same day: Clarity answers `Url`, not `URL`
+  (the first read saved nothing), so the page field is now read whatever its case. Only the store's own web
+  address and its myshopify address are kept (Shopify theme previews are skipped and counted). Findings are in
+  `docs/02-connectors-and-apis.md` §4.4. Then, on the owner's yes, Clarity is stored **one row per page**: ad tags
+  had split one page into up to 249 web addresses (2,150 rows from one Ridhi read, now 149 pages). Counts are
+  added up, click shares are worked out over all the page's sessions, and scroll depth and time are weighted by
+  visits; a figure with no rule is left out and logged. 60 unit tests.
+  The 3,009 rows saved per web address that morning were rebuilt as 627 page rows on the owner's yes (backup
+  and dry run first; one-off script kept outside the project).
+- `docs/plans/cro-drop-points.md`: plan (phase 1 built, see above) to find where shoppers leave each page, using Shopify, GA4
+  and Microsoft Clarity as three witnesses (a page counts only when two agree), with Meta ads and Search Console as
+  context, a fixed table of causes and a page-specific fix. Waits for the owner's yes, phase by phase.
+
+## 2026-12-07 (SEO & Blog: revenue from blogs)
+
+### Added
+- **Revenue from blogs** (owner, 7 Dec 2026): Shopify orders whose customer visited a blog article before buying,
+  with the money going to the first blog article they read (also under a market prefix such as /en-ca; not the
+  blog's index or tag pages). Fully refunded orders do not count. "Last 30 days" uses each store's own dates. Shown on Home (a "Blog revenue · 30 days" tile in the
+  small row), on SEO & Blog > Overview (first tile, with the top article) and as Orders and Revenue columns in
+  Traffic by article. No page makes an extra request.
+- `seo/services/blog_orders.py`, `list_orders_with_journey` in `seo/integrations/shopify.py` (read-only order query),
+  table `blog_orders` (migration in `seo/db.py`; only blog orders, no customer details), demo figures, and
+  `tests/unit/seo/test_blog_orders.py`.
+- Switch `SEO_BLOG_ORDERS=true`, **off by default**: while off, nothing is read and the tiles show "—". When on, the
+  6-hour Performance tracking refresh also reads orders (first time 60 days, then only orders changed since the last
+  read). Switched on locally first; Render later, with the owner's yes.
+
+### Changed
+- **SEO & Blog > Overview redesigned** (owner, 7 Dec 2026: a dashboard the CRO and heads of department can read at a
+  glance). Top: four results cards for the last 30 days against the 30 before: revenue from blogs (with its daily
+  columns), the blog conversion rate (orders from blog readers divided by visits that began on a blog page, over the
+  visitors card's days; on All only brands with both figures count), blog visitors (Google Analytics) and Google clicks (Search Console, which settles about 3 days late, so
+  its 30 days end 3 days ago). On All each card shows both brands added, with each brand's share under it (owner's
+  choice "Combined with split", this page only). Then the top 5 articles (money first, then clicks, then visitors)
+  beside "Dates ahead" (the next 3 seasonal dates from the blog calendar); both stretch so their bottoms line up.
+  The "Needs you" panel was removed (owner, 7 Dec 2026); blogs to authorize stay on Publishing and its sidebar count.
+  The ring and six small tiles became one slim bar for the automatic blogs (next 4 weeks by state, average quality,
+  projected clicks, Claude cost). Featured images open with "Show", so the page makes 2 requests on open instead of 3.
+- `blog_orders.revenue()` reads each brand's orders once and also gives each brand's and each article's share, the
+  30 days before and the money per day; `analytics.blog_results()` and `analytics.top_articles()` give the results
+  band, reusing those orders so the top articles add up to the revenue card; `blog_orders.orders_in_windows()` counts
+  blog orders in the visitors card's days and the days before, in one read, for the conversion rate; `analytics.article_rows()` is
+  `article_performance()` with the orders passed in; Home's `Columns` takes a `format`.
+- Home: the small row holds five tiles; on a tablet the last one spans the row so there is no gap.
+
+Known limits: Shopify shows only the last 60 days of orders, and about 8% of orders have no first landing page, so
+the figure is a minimum. Not yet copied to the ERP database. For the first days after blog orders are first read, the conversion
+rate's "30 days before" misses a couple of days of orders (that window starts 62 days back, the first read 60), so it
+reads a little low until the stored history covers it.
+Undo: remove `SEO_BLOG_ORDERS` (nothing is read; the tiles show "—"). To remove the code, delete the new files and
+revert the edits listed above; the empty `blog_orders` table can stay.
+
+## 2026-12-07 (Shipping: In production page, phase 1)
+
+### Added
+- Shipping > **In production** (owner, 7 Dec 2026): orders placed but not dispatched yet, in four groups by calendar
+  days waiting in India time (0-4, 5-8, 9-12, 13+). Orders sent to Amazon (MCF) that Amazon has not shipped show the
+  stage "With Amazon", read from Amazon's own MCF data as on the Shipping board (shipped or cancelled by Amazon wins
+  over the team's note). Partly fulfilled orders are tagged "Partially shipped" and stay in the shipping lists for the
+  parcel already sent (the owner's chosen exception to one place per order); a split order whose other part is at
+  Amazon shows "With Amazon", and one whose Amazon part shipped is not listed. Left out: cancelled, refunded and
+  partly refunded orders, and orders the board counts as sent from Amazon instead (out-of-stock note, Amazon MCF
+  location). Clicking an order shows its journey: placed, sent to Amazon, each parcel dispatched, its latest
+  scan and delivery, then what it is waiting for.
+- `shipping/production.py` (the rules), `GET /api/shipping/production` (one request; reads the board already loaded
+  for the other Shipping pages, no extra database read), `components/shippingProduction.jsx`, the sidebar item, demo
+  answers, and tests `tests/unit/shipping/test_production.py` and `frontend/tests/shipping-production.test.mjs`.
+- Switch `SHIPPING_PRODUCTION_PAGE=on`, **off by default**: while off, the page says it is switched off and reads
+  nothing. Switch it on locally first, then on Render.
+- Known limits: the database lists orders with nothing sent for 60 days after they were placed (partly shipped orders
+  are listed at any age). Production stages (cutting, QC, press...) are phase 2 and need a new database view.
+- Checked on real orders (local, 7 Dec): three rules were fixed before release. An Amazon parcel with a tracking
+  number but no ship date counts as shipped; a fully fulfilled order is never listed whatever its MCF note says;
+  a sent parcel carrying Amazon's own tracking is Amazon's parcel, not a request still at Amazon. The "With
+  Amazon" hint shows the word of the request still waiting.
+- **Run 7 Dec on the ERP database** `new-database-sql/shipping_production_stage.sql` (undo: `_rollback.sql`), phase 2: a read-only view
+  `flowmerce.order_production_stage`, one row per waiting Shopify order with its slowest line's production step
+  (planned, fabric ready, cutting, stitching, QC, press, ready) and the board's "Need from printer" / "OOS" flags.
+  It runs with its owner's rights like `erp_order_link`, readable by Flowmerce's server account only.
+- In production shows each order's **production step** (the ERP step of its slowest item, with when it got there),
+  "Waiting for printer" and "Out of stock" pills, and the step in the order's journey. Orders the ERP has no items
+  for say "Not in the ERP". The view (about 1,900 rows on 7 Dec, two pages of 1,000, each worked out by the
+  database) took the page from 0.16-0.54 s to up to 0.97 s, so the steps of both brands are kept in memory for
+  5 minutes (owner's OK, 7 Dec; under 1 MB; `STEPS_KEEP_SECONDS` in `shipping/api.py`). A failed read is not kept,
+  and "Refresh now" reads them again. An order with
+  two ERP rows shows the slower one with all items and flags. If the view cannot be read, the page shows the
+  orders without steps ("Step not read"), says so, and logs why. Live check (7 Dec): of 1,016 waiting orders, 737 have a step
+  (272 nothing recorded yet, 147 planned, 122 fabric ready, 13 cutting, 46 stitching, 46 QC, 55 press, 36 ready),
+  194 waiting for printer, 150 out of stock; 279 are not in the ERP (most placed in the last 4 days or with Amazon).
+- The **In production** sidebar item is hidden while `SHIPPING_PRODUCTION_PAGE` is off (owner, 7 Dec 2026), so no one
+  opens a page that only says it is switched off. `/api/auth/me` (the answer every page already asks for on opening, no
+  extra request) now lists `pagesOff`; the sidebar item carries `switch: 'shippingProduction'` and `navItemShown` in
+  `lib/routes.mjs` leaves it out. Typing the address still opens the page, which says it is switched off. The demo
+  shows every page. Tests: `tests/integration/seo/test_http.py` (off, empty, on) and `frontend/tests/routes.test.mjs`.
+- Undo: remove `SHIPPING_PRODUCTION_PAGE` (the page reads nothing and leaves the sidebar). To remove the code, delete the new files and
+  revert the edits to `shipping/api.py`, `shipping/config.py`, `seo/api.py` (`pages_off`), `views/Shipping.jsx`,
+  `components/Shell.jsx`, `demo/modules/core.js`, `lib/routes.mjs`,
+  `lib/shipping.js`, `demo/modules/shipping.js`, `tests/routes.test.mjs` and `tests/integration/seo/test_http.py`.
+
+## 2026-12-07 (Ads: the credential check works again)
+
+### Fixed
+- `scripts/ads_check_access.py` crashed before checking anything: it was written on 25 Nov for the first Ads module
+  and still imported `ads/google.py` and `metric_row`, which went when the Ads teammate's module replaced it. It now
+  uses today's Ads settings and clients. Per brand and platform it names the `.env` values that are empty (and a
+  Google customer ID without ten digits), shows the ad account's name, currency and time zone, when a Meta token
+  stops working, and the spend and impressions of the last complete days in the store's time zone. Still read-only.
+  The list of every account a token can see and Meta's usage meter were dropped: today's clients have no such calls.
+  Run on 7 Dec against the real accounts: Ridhi Meta and Google and CPC Meta answered; CPC Google is not set up.
+- Tests: `tests/unit/ads/test_check_access_script.py` (no network).
+- Undo: restore the script with `git checkout <commit before this> -- scripts/ads_check_access.py` and delete the test.
+
+## 2026-12-07 (Working rules: CLAUDE.md and new project rules)
+
+### Added
+- `CLAUDE.md` at the top of the repository, so Claude reads `PROJECT_RULES.md` and the project's commands and traps at
+  the start of every session (before, the rules were only read when someone opened them).
+
+### Changed
+- `PROJECT_RULES.md`, adopted from the owner's general working rules: an error strategy stated per feature; time in
+  UTC with business dates in the store's time zone; time limits and retries for outside calls that never use up a
+  daily limit; risky changes behind a switch that is off by default; saves and syncs safe to repeat, with a dry run
+  before bulk changes; tests that fail on broken code and cover date and time edges; find the cause before fixing;
+  the completion report now says how to undo the change.
+- Undo: delete `CLAUDE.md` and revert this `PROJECT_RULES.md` change with git.
+
+## 2026-12-07 (CRO: the top strip follows the date picker, week on week and month on month)
+
+### Changed
+- The CRO Overview's "Last 14 days" strip now follows the date picker. Pick weeks (Last N weeks, Week to date) and it
+  shows the last 12 weeks; pick months, quarters or a year (Last N months, Month to date, a quarter, Year to date) and
+  it shows the last 12 months. Each tile has its orders, the change against the week or month before (green up, red
+  down) and a line coloured by how well it converted against the other tiles. The unfinished current week or month is
+  compared with the same days of the one before. Clicking a tile picks that week or month and keeps the strip in weeks
+  or months (?g=week|month). A week or month whose figures start part-way is left out. Other picks keep the 14 days.
+- A Day / Week / Month switch sits beside the strip's title, so the strip can be changed without opening the date
+  picker. It changes only the strip, not the chosen dates, and holds until the date picker is used again.
+- The same Day / Week / Month switch on the Ads Overview's strip (store sales, ad spend and MER a week or month, the
+  change in store sales against the one before, the bar coloured by MER against the spend call's lines; it follows the
+  date picker as on CRO) and on Home, where a new strip above the tiles shows total sales and orders by day, week or
+  month for the brand chosen in the top bar (both added on All), coloured by conversion. Clicking a Home tile shows
+  that day, week or month in every tile below, against the same number of days before (GET /api/cro/home-period
+  takes period=custom&from=&to=); a period button, or the same tile again, goes back.
+- CRO Overview: picking two or more days (a week or month tile, or dates from the picker) now shows exactly those days
+  in Net sales by day (against the same number of days before), Visits by day and Average order. The first two get a
+  button for the chosen length (e.g. 7D, 30D), selected, beside 7D / 14D / 28D. They now read the whole chosen month;
+  before, they read 28 days, so a month was cut short and a week showed four weeks. Best hours to sell keeps its 28
+  days (fewer would leave most hours empty).
+- Ads Overview (one brand and the company view): the two daily charts under the strip now draw exactly the chosen
+  days, named in their titles, so picking a day, week or month tile changes them too. Before, they always drew at least
+  14 days, so a picked week showed the week before as well and looked unchanged. One chosen day keeps the 14 days
+  ending on it (one point cannot make a line).
+- Home's Month strip on All was slow: 24 s the first time on the local app (each store about 3 s alone). The strip
+  read the CRO page's full conversion report for a year, which also asks Shopify for a year's split by device that the
+  strip never shows; six year-long analytics queries at once got Cotton Print Club throttled, and each refusal waits
+  2, 4, 6 then 8 s. The strip now reads only each store's daily visits (`cro/company.py` `_daily_visits`): 6.0 s the
+  first time, 0.008 s after. If Shopify's visits cannot be read, the strip keeps its sales and shows visits as not
+  reported (logged). The demo now holds about 13 months of sample days (was 70), so its Month strip shows 12 months
+  and its Week strip 12 weeks; before, it showed 3 months and 10 weeks.
+- Day / Week / Month switch on Home, CRO and Ads: while the new strip loaded (seconds for a year on the real app), the
+  page kept the answer for the unit before and drew it under the new one, so Week showed 2 weeks and Month showed only
+  Oct, Nov and Dec, and a tile clicked then picked from those. The strip now shows its loading block until the answer
+  for the chosen unit arrives (`lib/cro.js` `stripReady`). Only the demo hid this: it answers at once.
+- Ads Overview (one brand and the company view): the Day / Week / Month strip now leads the page, under the date
+  picker, as on Home and CRO. It used to sit near the bottom, in the card with the two daily charts; those charts stay
+  where they were and still follow a picked tile.
+- The Ads demo also holds about 13 months of sample days (was 90), so the Ads Overview's Month strip shows 12 months
+  for one brand and for the company view. Only the demo changes.
+- Home: picking a week or month tile now draws exactly those days in the Sales chart (against the same number of
+  days before), the Orders and Visits columns, the Average order line and the ad spend line in the Ads tile. Before,
+  the Sales chart always drew at least 14 days and the small tiles their last 6-14 days, so a picked month was cut
+  short and a week showed the week before too. One picked day, or a period button, keeps today's charts.
+  (`cro/company.py` `chart_start`; `lib/cro.js` `tileDays`. A picked week early on shows only its finished days.)
+- The Ads company view (top bar on All) gets the same strip with Day / Week / Month: both brands' store sales, ad spend
+  and MER added up. The brands have different spend-call lines, so the bar there compares each tile's MER with the
+  other tiles shown (above usual, usual, below usual).
+
+### Added
+- GET /api/ads/days (daily spend, store sales and MER for up to 366 days), GET /api/ads/company-days (the same for both
+  brands added up) and GET /api/cro/home-strip (Home's days for
+  the last 14 days, 13 weeks or 12 months ending today). Both are read in the page's one batch request.
+
+## 2026-12-05 (SEO & Blog: a refused picture key says what is wrong)
+
+### Fixed
+- When Google Gemini refuses GEMINI_API_KEY, the picture window now says which problem it is: not a valid key,
+  restricted to other IP addresses, websites or apps, limited to other Google APIs, the Gemini API switched off in the
+  key's project, or the project suspended. It names the key by its last 4 characters so it can be compared with the
+  working one. Before, every case said only "Gemini rejected the API key", and a wrong key showed as a refused request.
+
 ## 2026-12-05 (SEO & Blog: AI pictures stop inventing a plain green tablecloth)
 
 ### Fixed
@@ -29,6 +326,34 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
   lesson. Lessons can be rejected, retired, restored, or written by hand; a new lesson can replace an older one.
 - "Look now" runs the look at once instead of waiting for the week.
 
+## 2026-12-05 (Shipping: Hand checks match Amazon's real MCF timings)
+
+Checked against Amazon's own data (9,965 MCF parcels since 1 Jun: 9 in 10 ship within 2 business days of the request
+and arrive 1-2 business days after shipping).
+
+### Fixed
+- An **Amazon (MCF) request not shipped** for an order Shopify already shows sent another way (part from India, or a
+  request nobody cancelled) was never shown; it is now an "Amazon has not shipped it" hand check after 3 days, naming
+  the other parcel and saying to cancel Amazon's part if it is not needed (# RBP9829, #9190, # RBP10092, #9127, #9048,
+  #8955).
+- A stuck Amazon request no longer closes because another parcel of the order was delivered (#9143, #9049, #9167).
+- A second Amazon box still moving is no longer closed by the first box's delivery, including when one Shopify
+  fulfilment lists both numbers: the order shows as partly delivered (#9268, # RBP9734).
+- Amazon's **DELIVERY_ATTEMPTED** status was ignored; it is now an "Amazon reports a problem" hand check worded as a
+  failed delivery attempt (# RBP8489).
+- A parcel waiting at the post office or a pickup point ("available for pickup", "ready for pickup") is its own hand
+  check, **Waiting for customer pickup** (button "Tell customer"), not an Amazon delay; it counts under "held" in the
+  health check (owner, 5 Dec 2026: # RBP9854).
+
+### Changed
+- Amazon's **"delayed"** flag is a hand check only once the parcel's expected date has passed (Amazon flags parcels
+  delayed the day after shipping). Live: 8 orders shipped 2-4 Dec, due 4-5 Dec, left Hand checks for now.
+- Live Hand checks: 45 to 50 orders.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: 5 new tests. 207 shipping tests pass; ruff and mypy clean (also fixed an import
+  order in fedex.py and a return type in shopify_source.py).
+
 ## 2026-12-05 (SEO & Blog: discard a made picture)
 
 ### Added
@@ -36,6 +361,103 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
   It leaves the article's list, so neither "Add made pictures" nor a Claude revision puts it in later; the file stays in
   Shopify Files and Dropbox; audited. Not for a picture in the text (use Remove) or one being made.
   `POST /api/articles/{id}/scenes/{sceneId}/discard`.
+
+## 2026-12-05 (Shipping: partly refunded orders leave every list)
+
+### Changed
+- An order Shopify shows as **partly refunded** now counts as refunded, like a full refund: out of every list and the
+  active figures, listed under Resolved as "Refunded (partly)" (owner, 5 Dec 2026: # RBP9718, $10.16 of $52.99, was a
+  hand check). Live: 4 orders, active 710 to 706; # RBP6372 left Today's triage. Resolved orders (team or carrier
+  outcome) were already out of every list.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: a partly refunded order is in no list and shows under Resolved. 202 shipping
+  tests pass.
+
+## 2026-12-05 (Shipping: no "Note says not ready"; routine customs clearance is not a hold)
+
+### Removed
+- The **Note says not ready** hand check (and its health-check line and "Update note" button). The order note ("in
+  stitching", "ready to ship") is a reminder the team writes for itself, not shipping data: a parcel in transit follows
+  its tracking only (owner, 5 Dec 2026). Live: 18 orders out of Today's triage.
+
+### Fixed
+- FedEx's "Package available for clearance" (every international parcel reaching US customs) counted as **Customs
+  paperwork needed**: 6 Ridhi parcels on 5 Dec. It is a routine step and no longer a hold; "MID required" and the like
+  still are. Live: customs 7 to 1 (#8702, MID). Today's triage now 47.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: a note saying "in stitching" is no hand check; "available for clearance" is no
+  customs hold. 201 shipping tests pass.
+
+## 2026-12-05 (Shipping: a Lost filter on Shipments)
+
+### Added
+- **Lost** filter next to Resolved on the Shipments tab (`cat=lost`): only orders resolved as Lost, by a team mark or
+  outcome or by the carrier's own word ("dispose of the shipment", destroyed). Live: 5 orders. No extra request.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: the Lost filter lists only the lost parcels. 201 shipping tests pass.
+
+## 2026-12-05 (Shipping: Amazon hand checks wait 2 days, split MCF orders, one brand per order panel)
+
+### Changed
+- **Shipped by Amazon, unfulfilled in Shopify** is a hand check only once Amazon shipped it 2+ days ago
+  (`AMAZON_FULFIL_DAYS`): marking it fulfilled in Shopify takes the team a day or two (owner, 5 Dec). Before that the
+  parcel is on its normal clock. Live: 41 orders to 1.
+- **Amazon parcel not on the Shopify order** is no longer a hand check: these are split orders (part from India with
+  FedEx International Priority, part from Amazon's US stock), both parcels real and tracked (checked 5 Dec: # RBP10045,
+  # RBP8453 and 6 more, FedEx parcels received 3-4 Dec and moving). The Amazon parcel is listed as one more parcel of
+  the order. Live: 27 orders to 0. Today's triage 129 to 63.
+
+### Fixed
+- The order panel opened every order with that number in both brands: Ridhi #5798 (DHL, label only) and CPC #5798
+  (FedEx, delivered 31 Aug) showed as one order. It now opens with the row's brand and says it in the title
+  ("Order #5798 · Ridhi").
+
+### Tests
+- `tests/unit/shipping/test_board.py`: 2-day wait (0.3, 1.5 and 2.1 days); a split MCF order is not a hand check.
+  201 shipping tests pass.
+
+## 2026-12-05 (Shipping: Flowmerce asks FedEx again on the new database)
+
+### Fixed
+- Since the move to the new database (1 Dec) the hourly FedEx check was off there ("the database team fills carrier
+  tracking"), but nothing filled `flowmerce.fedex_tracking` (0 rows), so FedEx parcels Shopify never heard about showed
+  as Invalid tracking even when FedEx had delivered them (CPC #8268 delivered 24 Nov, Ridhi # RBP9559 delivered 1 Dec).
+  The FedEx check now follows the DHL switch: with `fedex` in `NEW_DB_FLOWMERCE_FILLS` Flowmerce asks FedEx and saves
+  into `flowmerce.fedex_tracking` itself (owner, 5 Dec 2026). Same table shape and rights as `dhl_tracking`: no
+  database change.
+- First check, 5 Dec 05:22 UTC from the local app: 482 open FedEx parcels asked, 482 saved (478 received by FedEx,
+  4 label only, 0 unknown). Invalid tracking went from 4 orders to 0.
+
+### Needs
+- `fedex` added to `NEW_DB_FLOWMERCE_FILLS` locally (`ads,dhl,fedex`). On Render it is still `ads,dhl`: add `fedex`
+  there together with the Shipping commit, or the hourly check does not run there (the hosted board already reads the
+  saved answers).
+
+### Tests
+- `tests/unit/shipping/test_fedex.py`: off on the new database without `fedex` in the list; checks and saves with it.
+
+## 2026-12-05 (Shipping: "Checked – number is correct" takes an order off Invalid tracking)
+
+### Added
+- Team mark **Checked – number is correct** in the order panel: for a number the carrier has not scanned yet but the team
+  has confirmed is right. The order leaves Invalid tracking (and today's triage) for 5 days from the mark
+  (`CHECKED_HOLD_DAYS`) and sits in its clock band meanwhile; if the carrier has still said nothing by then it is listed
+  again. The panel shows the date it comes back. Saved on the parcel in the shared database (the `checked` value it
+  already allowed): no database change, nothing sent to Shopify or the carrier.
+
+### Fixed
+- "Not checked" in the order panel never cleared a team mark: the app refused it ("Choose a mark or write a note") and
+  the database's `set_team_mark` kept the old mark whenever the new one was empty. The app now sends the clear (no mark
+  and no note = cleared; a note alone still keeps the mark). The database half is
+  `new-database-sql/team_mark_clear.sql` (undo: `team_mark_clear_rollback.sql`), run on the live ERP database on
+  5 Dec 2026 (checked after: fixed, security definer, empty search path and EXECUTE rights unchanged).
+
+### Tests
+- `tests/unit/shipping/test_board.py`: checked within the hold, checked longer ago, not checked.
+- `tests/unit/shipping/test_shipping.py`: no mark and no note is sent as a clear. 199 shipping tests pass.
 
 ## 2026-12-04 (Creative: an ad's details on Video hooks)
 

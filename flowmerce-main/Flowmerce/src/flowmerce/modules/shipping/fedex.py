@@ -36,7 +36,14 @@ from typing import Any
 
 import httpx
 
-from .config import DATABASE_TEAM_FILLS, FedExConfig, fedex_config, is_new_db, shipping_config
+from .config import (
+    DATABASE_TEAM_FILLS,
+    FedExConfig,
+    fedex_config,
+    flowmerce_fills,
+    is_new_db,
+    shipping_config,
+)
 from .supabase import SupabaseClient, SupabaseError, client
 
 log = logging.getLogger(__name__)
@@ -426,6 +433,12 @@ def set_api(c: FedExClient | None) -> None:
 
 
 # ------------------------------------------------------------------------------ Supabase
+def filled_elsewhere(c: SupabaseClient | None = None) -> bool:
+    """New database, unless NEW_DB_FLOWMERCE_FILLS lists "fedex": Flowmerce does not ask FedEx there. Owner, 5 Dec
+    2026: on the new database nothing filled flowmerce.fedex_tracking, so Flowmerce fills it (as DHL since 4 Dec)."""
+    return is_new_db(c or client()) and not flowmerce_fills("fedex")
+
+
 def load(c: SupabaseClient | None = None, table: str = TABLE) -> dict[str, dict[str, Any]] | None:
     """FedEx's saved answers by tracking number (checked in the last KEEP_DAYS days, without the
     scans), or None when they cannot be read (118 not run yet, or Supabase unreachable): the board
@@ -564,7 +577,7 @@ def check(triggered_by: str, skip_if_checked_within: float | None = None) -> dic
     from . import board  # noqa: I001 - board imports this module, so it is imported when a check runs
     result: dict[str, Any] = {"state": "ok", "asked": 0, "saved": 0, "received": 0,
                               "labelOnly": 0, "notFound": 0, "error": None}
-    if is_new_db(client()):   # new database: the database team fills carrier tracking (30 Nov 2026)
+    if filled_elsewhere():    # new database without "fedex" in NEW_DB_FLOWMERCE_FILLS
         return {**result, "state": "off", "error": DATABASE_TEAM_FILLS}
     if not fedex_config().configured:
         return {**result, "state": "not_configured", "error": NOT_CONFIGURED}
@@ -604,7 +617,11 @@ def state(feeds: list[dict[str, Any]], known: dict[str, dict[str, Any]] | None) 
     """FedEx on the Shipping page's data-source card: set up or not, the last check and its
     result, the next one."""
     cfg = fedex_config()
-    if is_new_db(client()):   # new database: the database team fills carrier tracking
+    try:
+        off = filled_elsewhere()
+    except Exception:  # noqa: BLE001 - Supabase not configured
+        off = False
+    if off:                   # new database without "fedex" in NEW_DB_FLOWMERCE_FILLS: Flowmerce asks FedEx nothing
         return {"configured": cfg.configured, "loaded": known is not None, "byDatabaseTeam": True,
                 "everyMinutes": 0, "sandbox": "sandbox" in cfg.base_url, "lastOkAt": None,
                 "lastAttemptAt": None, "lastStatus": None, "nextAt": None, "problem": None}
@@ -721,7 +738,7 @@ def start() -> bool:
     if (not cfg.configured or cfg.check_minutes <= 0 or not shipping_config().configured
             or (_thread and _thread.is_alive())):
         return False
-    if is_new_db(client()):
+    if filled_elsewhere():
         log.info("FedEx check not started: %s", DATABASE_TEAM_FILLS)
         return False
     _stop.clear()

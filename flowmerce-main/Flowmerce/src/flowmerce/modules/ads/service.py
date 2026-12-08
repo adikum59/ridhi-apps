@@ -368,7 +368,18 @@ def _info(c: Ctx) -> dict[str, Any]:
         "to": c.to.isoformat(),
         "days": c.days,
         "compare": cmp,
+        "data_from": data_from(c),
     }
+
+
+def data_from(c: Ctx) -> str | None:
+    """The first day the shown ad figures are complete from: the later first day of the accounts
+    shown (Meta, and Google when it is shown). Before it the pages have no ad figures, which is not
+    the same as no spend (Home, 8 Dec 2026)."""
+    days = [str(c.account["first_day"])] if c.meta_on and c.account.get("first_day") else []
+    if c.google_on and c.g_account and c.g_account.get("first_day"):
+        days.append(str(c.g_account["first_day"]))
+    return max(days) if days else None
 
 
 def _rate_now(c: Ctx) -> float:
@@ -512,7 +523,68 @@ def _side(
     }
 
 
+def _trend_rows(
+    c: Ctx,
+    meta: dict[str, Any],
+    google: dict[str, Any],
+    store: dict[str, Any],
+    start: date,
+    end: date,
+) -> list[dict[str, Any]]:
+    """One row a day from `start` to `end`: every platform's spend, store sales, MER and the day's
+    colour on the strip."""
+    trend: list[dict[str, Any]] = []
+    d = start
+    while d <= end:
+        m = meta.get(d.isoformat()) or {}
+        gd = google.get(d.isoformat()) or {}
+        s = store.get(d.isoformat()) or {}
+        m_spend = float(m.get("spend") or 0)
+        g_spend = float(gd.get("spend") or 0)
+        spend = m_spend + g_spend
+        sales = float(s.get("sales") or 0)
+        ex = sales - float(s.get("bulk_amount") or 0)
+        day_mer = div(ex, spend)
+        trend.append(
+            {
+                "date": d.isoformat(),
+                "meta_spend": round(m_spend, 2),
+                "google_spend": round(g_spend, 2) if c.g_key else None,
+                "spend": round(spend, 2),
+                "sales": round(sales, 2),
+                "sales_ex_bulk": round(ex, 2),
+                "mer": ratio(sales, spend),
+                "mer_ex_bulk": None if day_mer is None else round(day_mer, 2),
+                "meta_roas": ratio(float(m.get("value") or 0), m_spend),
+                "google_roas": ratio(float(gd.get("value") or 0), g_spend) if c.g_key else None,
+                "purchases": float(m.get("purchases") or 0) + float(gd.get("purchases") or 0),
+                "orders": int(s.get("orders") or 0),
+                "colour": metrics.day_colour(day_mer, c.rules),
+                "in_range": c.frm <= d <= c.to,
+            }
+        )
+        d += timedelta(days=1)
+    return trend
+
+
 # ------------------------------------------------------------------ overview
+@_kept
+def days(brand: str, platform: str, frm: str | None, to: str | None) -> dict[str, Any]:
+    """The Overview strip's days by week or month (owner, 7 Dec 2026): one row a day from `frm` to
+    `to` (up to 366 days), as in the overview's trend, with the gate lines that colour them."""
+    c = context(brand, platform, frm, to, "none", None)
+    meta, google, store = _together(
+        lambda: _meta_days(c, c.frm, c.to),
+        lambda: _google_days(c, c.frm, c.to),
+        lambda: _store(c, c.frm, c.to),
+    )
+    return {
+        **_info(c),
+        "trend": _trend_rows(c, meta, google, store, c.frm, c.to),
+        "gate_lines": {"green": c.rules["gate_green_3d"], "red": c.rules["gate_red"]},
+    }
+
+
 @_kept
 def overview(
     brand: str,
@@ -568,37 +640,7 @@ def overview(
     complete = all(x is not None and x >= c.to for x in saved)
     week = _side(every, store, c.to - timedelta(days=6), c.to)
     g = metrics.gate(mer(3), mer(7), week["total_spend"] / 7, c.rules, complete)
-    trend = []
-    d = trend_from
-    while d <= c.to:
-        m = meta.get(d.isoformat()) or {}
-        gd = google.get(d.isoformat()) or {}
-        s = store.get(d.isoformat()) or {}
-        m_spend = float(m.get("spend") or 0)
-        g_spend = float(gd.get("spend") or 0)
-        spend = m_spend + g_spend
-        sales = float(s.get("sales") or 0)
-        ex = sales - float(s.get("bulk_amount") or 0)
-        day_mer = div(ex, spend)
-        trend.append(
-            {
-                "date": d.isoformat(),
-                "meta_spend": round(m_spend, 2),
-                "google_spend": round(g_spend, 2) if c.g_key else None,
-                "spend": round(spend, 2),
-                "sales": round(sales, 2),
-                "sales_ex_bulk": round(ex, 2),
-                "mer": ratio(sales, spend),
-                "mer_ex_bulk": None if day_mer is None else round(day_mer, 2),
-                "meta_roas": ratio(float(m.get("value") or 0), m_spend),
-                "google_roas": ratio(float(gd.get("value") or 0), g_spend) if c.g_key else None,
-                "purchases": float(m.get("purchases") or 0) + float(gd.get("purchases") or 0),
-                "orders": int(s.get("orders") or 0),
-                "colour": metrics.day_colour(day_mer, c.rules),
-                "in_range": d >= c.frm,
-            }
-        )
-        d += timedelta(days=1)
+    trend = _trend_rows(c, meta, google, store, trend_from, c.to)
     goal = c.rules["goal_daily_sales"]
     avg_sales = week["sales_ex_bulk"] / 7
 
@@ -844,7 +886,8 @@ def _ads(c: Ctx) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, dict[s
 def ad_spend_with_links(brand: str, frm: str, to: str) -> dict[str, Any]:
     """Every Meta ad with spend in frm..to (store-local days, YYYY-MM-DD) and the page it links to,
     for CRO's "Ads x landing pages" (2026-11-30): spend, Meta purchases and value, landing page
-    views and the link. Ads without a saved link are counted in `unlinked_spend`."""
+    views, impressions (CRO's drop points, 8 Dec 2026) and the link. Ads without a saved link are
+    counted in `unlinked_spend`."""
     c = context(brand, "meta", frm, to)
     (rows, _st, _w), links = _together(lambda: _ads(c), lambda: data.ad_links(c.key))
     out, unlinked = [], 0.0
@@ -864,6 +907,7 @@ def ad_spend_with_links(brand: str, frm: str, to: str) -> dict[str, Any]:
                 "purchases": a["purchases"],
                 "value": a["value"],
                 "lpv": a["lpv"],
+                "impressions": a["impressions"],
                 "link_url": link,
             }
         )
@@ -1660,6 +1704,46 @@ BRAND_LABEL = {"ridhi": "Ridhi Block Print", "cpc": "Cotton Print Club"}
 
 
 @_kept
+def company_days(frm: str | None, to: str | None) -> dict[str, Any]:
+    """The company view's strip by week or month (owner, 7 Dec 2026): both brands' ad spend and
+    store sales added up a day, from `frm` to `to` (up to 366 days), with the company MER. As in
+    `company`, only spend, store sales and orders are added; a brand not ready is left out."""
+    from .config import BRANDS
+
+    def one(brand: str) -> dict[str, Any] | None:
+        try:
+            return days(brand, "all", frm, to)
+        except NotReadyError:
+            return None
+
+    parts = [p for p in _together(*(lambda b=b: one(b) for b in BRANDS)) if p is not None]
+    if not parts:
+        raise NotReadyError("not_configured", "No brand's ad account is ready yet.")
+    added: dict[str, dict[str, Any]] = {}
+    for p in parts:
+        for r in p["trend"]:
+            t = added.setdefault(
+                r["date"], {"date": r["date"], "spend": 0.0, "sales_ex_bulk": 0.0, "orders": 0}
+            )
+            t["spend"] += float(r["spend"] or 0)
+            t["sales_ex_bulk"] += float(r["sales_ex_bulk"] or 0)
+            t["orders"] += int(r["orders"] or 0)
+    trend = []
+    for d in sorted(added):
+        t = added[d]
+        m = div(t["sales_ex_bulk"], t["spend"])
+        trend.append(
+            {
+                **t,
+                "spend": round(t["spend"], 2),
+                "sales_ex_bulk": round(t["sales_ex_bulk"], 2),
+                "mer_ex_bulk": None if m is None else round(m, 2),
+            }
+        )
+    return {"from": parts[0]["from"], "to": parts[0]["to"], "trend": trend}
+
+
+@_kept
 def company(
     frm: str | None,
     to: str | None,
@@ -1768,6 +1852,7 @@ def company(
                 "goal": o["goal"],
                 "meta_saved_to": o["meta_saved_to"],
                 "google_saved_to": o["google_saved_to"],
+                "data_from": o["data_from"],
             }
         )
     # Each platform's spend over the brands that use it (Home's Meta / Google split, 2026-11-27).
@@ -1787,6 +1872,8 @@ def company(
         "to": first["to"],
         "days": first["days"],
         "compare": first["compare"],
+        # Both brands' figures are complete only from the later brand's first day.
+        "data_from": max((p["o"]["data_from"] for p in ready if p["o"]["data_from"]), default=None),
         "metrics": out_metrics,
         "brands": brands,
         "platforms": platforms,

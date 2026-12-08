@@ -12,9 +12,17 @@ import io
 import re
 from typing import Any
 
-from .rules import (ALLOWED_FILTERS, ALLOWED_SORTS, TEAM_MARKS, clamp_int, freshness, search_filter,
-                    status_view)
+from ..seo.util import HttpError
 from .config import is_new_db
+from .rules import (
+    ALLOWED_FILTERS,
+    ALLOWED_SORTS,
+    TEAM_MARKS,
+    clamp_int,
+    freshness,
+    search_filter,
+    status_view,
+)
 from .supabase import SupabaseError, client
 
 # The frontend's brand switch uses the SEO ids; the database uses store codes.
@@ -115,7 +123,7 @@ def home_snapshot(brand_ids: list[str]) -> dict[str, Any] | None:
         return {"loading": True}
     try:
         ds = board.dataset("all")    # the board Shipping already built; home_figures keeps only the selected brands
-    except (SupabaseError, RuntimeError, ValueError, board.HttpError):
+    except (SupabaseError, RuntimeError, ValueError, HttpError):
         return None
     return board.home_figures(ds, brands)
 
@@ -202,7 +210,7 @@ def diagnostics(brand: str | None = None, problem: str | None = None, page: Any 
     p.append(("order", "severity.desc,order_name.asc.nullslast"))
     res = client().select("diagnostics_list", p, count=True, offset=(page_n - 1) * size_n, limit=size_n)
     for r in res.rows:
-        r["label"] = PROBLEM_LABELS.get(r.get("problem"), r.get("problem"))
+        r["label"] = PROBLEM_LABELS.get(str(r.get("problem")), r.get("problem"))
     return {"rows": res.rows, "total": res.total, "page": page_n, "size": size_n, "labels": PROBLEM_LABELS}
 
 
@@ -262,9 +270,10 @@ def set_mark(tracking_id: str, mark: str | None, note: str | None, by: str) -> d
     if mark is not None and mark not in TEAM_MARKS:
         raise SupabaseError("bad_request", f"Mark must be one of: {', '.join(TEAM_MARKS)}.")
     note = (note or "").strip()[:1000] or None
-    if mark is None and note is None:
-        raise SupabaseError("bad_request", "Choose a mark or write a note.")
-    return client().rpc("set_team_mark", {"p_tracking_id": tracking_id, "p_mark": mark, "p_note": note, "p_by": by})
+    # no mark and no note clears the parcel's mark ("Not checked"); a note alone keeps the mark (set_team_mark)
+    res: dict[str, Any] = client().rpc("set_team_mark", {"p_tracking_id": tracking_id, "p_mark": mark, "p_note": note,
+                                                          "p_by": by})
+    return res
 
 
 # ---------------------------------------------------------------------------------------- CSV export

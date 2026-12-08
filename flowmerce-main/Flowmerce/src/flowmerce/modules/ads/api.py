@@ -102,6 +102,13 @@ def overview(request: Request, brand: str = "ridhi", platform: str = "all") -> d
     )
 
 
+@ads.get("/days")
+def days(request: Request, brand: str = "ridhi", platform: str = "all") -> dict[str, Any]:
+    """Daily spend, store sales and MER for up to 366 days: the Overview strip by week or month."""
+    require_perm(request, "view")
+    return _call(lambda: service.days(brand, platform, _q(request, "from"), _q(request, "to")))
+
+
 @ads.get("/company")
 def company(request: Request) -> dict[str, Any]:
     """Both brands together (the company view): spend, store sales, MER, each brand's spend call."""
@@ -111,6 +118,13 @@ def company(request: Request) -> dict[str, Any]:
             _q(request, "from"), _q(request, "to"), _q(request, "compare"), _q(request, "cfrom")
         )
     )
+
+
+@ads.get("/company-days")
+def company_days(request: Request) -> dict[str, Any]:
+    """Both brands' daily spend, store sales and MER (up to 366 days): the company strip."""
+    require_perm(request, "view")
+    return _call(lambda: service.company_days(_q(request, "from"), _q(request, "to")))
 
 
 @ads.get("/campaigns")
