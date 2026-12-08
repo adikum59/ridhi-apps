@@ -4,7 +4,7 @@
  * 14-day. The same reports Apps Script asks for (Pricing-API/SalesLive.gs liveAdsTick_). */
 
 import { gunzipSync } from 'node:zlib';
-import { call, callJson, HttpError } from './http.ts';
+import { call, callJson, HttpError, downloadSignal } from './http.ts';
 import { lwaToken, type LwaCred } from './amazon.ts';
 
 export const ADS_HOST = 'https://advertising-api.amazon.com';
@@ -82,7 +82,8 @@ export async function reportStatus(x: AdsCtx, id: string): Promise<ReportStatus>
 
 /** A finished report's rows. The link is a plain pre-signed download: none of our headers go with it. */
 export async function downloadReport(url: string): Promise<any[]> {
-  const r = await call('Amazon Ads report download', url);
+  // a long limit, not the ordinary 20 s: a week of campaign rows is a big download (http.ts, downloadSignal)
+  const r = await call('Amazon Ads report download', url, { signal: downloadSignal() });
   const buf = Buffer.from(await r.arrayBuffer());
   let text: string;
   try { text = gunzipSync(buf).toString('utf8'); } catch { text = buf.toString('utf8'); }

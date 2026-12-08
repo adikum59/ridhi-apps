@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { foldBreakdown, totals } from '../src/shopbreakdown.ts';
+import { foldBreakdown, totals } from '../src/mis/shopbreakdown.ts';
 
 test("the store's own timezone decides the day (India: 8 PM Pacific is the next morning)", () => {
   const o = [{ id: 9, created_at: '2026-11-20T20:00:00-08:00', financial_status: 'paid', total_discounts: '0', total_tax: '0',

@@ -6,7 +6,7 @@
  * Every parser keeps figures and product names only — no customer names, comments, addresses or order numbers. */
 
 import { gunzipSync } from 'node:zlib';
-import { call, callJson } from './http.ts';
+import { call, callJson, downloadSignal } from './http.ts';
 import { lwaToken, SP_HOST, MARKETPLACE_US, type LwaCred } from './amazon.ts';
 
 const r2 = (v: unknown) => Math.round((Number(v) || 0) * 100) / 100;
@@ -49,7 +49,8 @@ export async function reportState(c: LwaCred, id: string): Promise<SpReportStatu
 /** The report's text (unzipped when Amazon zipped it). */
 export async function reportText(c: LwaCred, documentId: string): Promise<string> {
   const d = await sp<any>(c, 'Amazon report document', `/reports/2021-06-30/documents/${encodeURIComponent(documentId)}`);
-  const r = await call('Amazon report download', d.url, {}, 4, 3000);
+  // a long limit, not the ordinary 20 s: a returns or traffic report runs to megabytes (http.ts, downloadSignal)
+  const r = await call('Amazon report download', d.url, { signal: downloadSignal() }, 4, 3000);
   const buf = Buffer.from(await r.arrayBuffer());
   return String(d.compressionAlgorithm || '').toUpperCase() === 'GZIP' ? gunzipSync(buf).toString('utf8') : buf.toString('utf8');
 }

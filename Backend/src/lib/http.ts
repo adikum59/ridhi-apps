@@ -1,4 +1,4 @@
-/* One way to call the outside world (same as Sellora-Backend/src/http.ts): retries on rate limits (429) and server
+/* One way to call the outside world, the MIS jobs included (src/mis/http.ts points here): retries on 429 and server
  * hiccups (5xx, network), honours Retry-After, and an error that says which service answered what. Uses the global
  * fetch, so tests can stand in for every service. */
 

@@ -24,7 +24,7 @@ import { BRANDS, brandConfig, type Env, type Brand, type BrandConfig } from './c
 import { ptDay, ptMidnight, shiftDay, PT } from './time.ts';
 import * as sp from './spapi.ts';
 import * as sx from './shopextra.ts';
-import type { StepResult } from './tick.ts';
+import type { StepResult } from './live.ts';
 
 const HOUR = 3600000;
 const msg = (e: unknown) => String((e as Error)?.message || e).slice(0, 500);

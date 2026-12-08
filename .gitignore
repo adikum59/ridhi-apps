@@ -18,8 +18,7 @@
 !/.github/
 !/meera-router/
 !/meera/
-# Sellora's own backend (Firebase Functions → Supabase schema sellora), Ravi 21 Nov 2026
-!/Sellora-Backend/
+# Sellora's own backend was here (Ravi, 21 Nov 2026). It is now Backend/src/mis, 7 Dec 2026.
 # Flowmerce's sync backend (Firebase Functions → Supabase schema flowmerce), Ravi 24 Nov 2026
 !/Flowmerce-Sync/
 # R-one's own backend, replacing Apps Script one job at a time (Firebase Functions → Supabase schema backend), 24 Nov 2026

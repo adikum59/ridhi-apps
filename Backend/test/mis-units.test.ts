@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ptDay, ptMidnight, isoPT, shiftDay, offsetMin, daysBetween, zonedHour, dayIn } from '../src/time.ts';
-import { parseMetric } from '../src/amazon.ts';
-import { foldShop, storeHost } from '../src/shopify.ts';
-import { foldAds } from '../src/ads.ts';
-import { parseSnapshotCsv, historyRows } from '../src/backfill.ts';
-import { brandConfig } from '../src/config.ts';
-import { env } from './fakes.ts';
+import { ptDay, ptMidnight, isoPT, shiftDay, offsetMin, daysBetween, zonedHour, dayIn } from '../src/mis/time.ts';
+import { parseMetric } from '../src/mis/amazon.ts';
+import { foldShop, storeHost } from '../src/mis/shopify.ts';
+import { foldAds } from '../src/mis/ads.ts';
+import { parseSnapshotCsv, historyRows } from '../src/mis/backfill.ts';
+import { brandConfig } from '../src/mis/config.ts';
+import { env } from './mis-fakes.ts';
 
 test('Pacific day boundaries, winter and summer', () => {
   assert.equal(new Date(ptMidnight('2026-11-20')).toISOString(), '2026-11-20T08:00:00.000Z');
