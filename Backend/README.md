@@ -23,6 +23,7 @@ The full list, and where each route stands, is in [ROUTES.md](ROUTES.md).
 | Speed limit store | `src/lib/limiter.ts` + `backend.take_token` (`sql/backend_gateway.sql`): one count shared by every running copy |
 | Supabase | `src/lib/db.ts`, schema `backend` (`sql/backend_core.sql`) |
 | Same-answer check | `src/lib/parity.ts`, `tools/parity.ts`, recorded answers in `test/golden/` |
+| **MIS** | `src/mis/`: the Management dashboard's figures, with `src/jobs/mis-live.ts` and `src/jobs/mis-feeds.ts` as its two jobs. Was Sellora-Backend. See below |
 | Runs on | Firebase project `price-research-48ff3`, codebase `rone-backend`, function `roneApi`, region `asia-south1` (Mumbai) |
 
 ## Working on it
@@ -53,6 +54,51 @@ Compare a route on real data, once deployed (settings in your shell, never in a 
 ```
 node tools/parity.ts ping
 ```
+
+## MIS: the Management dashboard's figures
+
+`src/mis/` is what used to be its own service, `Sellora-Backend` — two Firebase functions reading Amazon, Shopify and
+Meta into Supabase schema `sellora`. The work is unchanged; it is now two jobs on this backend's own timers, so there
+is one service, one set of settings and one place the Droplet deploys.
+
+| Job | How often | What it reads | Where it writes |
+|---|---|---|---|
+| `mis-live` | every 30 minutes | Amazon Sales API and Ads API, Shopify, Meta | `sellora.sales_hourly`, `sales_daily`, `ads_daily`, `shop_breakdown` |
+| `mis-feeds` | every 60 minutes | FBA stock, traffic, returns, account health, aged and stranded stock, inbound, sales rank, fees and refunds, Shopify extras | `sellora.mis_snapshot` |
+
+The pages read it back through two read-only functions, `sellora.page_data()` and `sellora.mis_data()`:
+Management → Dashboard (`Pricing-App/public/mis.html`) and Live vs Last Year. **The schema keeps the name `sellora`** —
+those functions are called by name from the pages, so renaming it would mean changing the pages in the same breath.
+
+Each step inside a run catches its own failure and writes a row to `sellora.fetch_runs`, so one source being down never
+stops the others; the job itself counts as failed only when *every* step failed (`src/jobs/mis-run.ts`).
+
+`mis-feeds` must stay hourly. Most of its steps pace themselves inside `src/mis/feeds.ts` — hourly, or every 6 or 24
+hours — but that pacing only gets a chance to fire when the job runs at least as often as its fastest step. Slowing the
+timer would quietly slow stock, traffic and the Shopify extras to match.
+
+### Switching it on
+
+Both jobs are off until `MIS_LIVE` and `MIS_FEEDS` are set to `on`, and they are never scheduled on the test server
+(`TIMERS=off`). **Only one copy may ever run them.** While the Firebase functions `selloraLiveTick` and
+`selloraMisTick` still exist, turning these on would ask Amazon for everything twice and have two writers on the same
+rows.
+
+1. Put the MIS settings in `/opt/rone/.env` (the names are in `.env.example`, and the values are the ones already in
+   Firebase's Secret Manager for `sellora-live` — copy them across one for one).
+2. Leave `MIS_LIVE` and `MIS_FEEDS` empty, deploy, and check `/health` still shows the timers it had before.
+3. Delete the two Firebase functions and their Cloud Scheduler jobs. From that moment the dashboard's figures stop
+   being refreshed, so do steps 3 and 4 in the same sitting.
+4. Set both to `on`, restart, and watch:
+
+```sql
+select distinct on (job, brand) job, brand, finished_at, ok, rows_written, error
+from sellora.fetch_runs order by job, brand, started_at desc;
+```
+
+   A `mis-live` row in `backend.job_runs` within half an hour, and `sellora.fetch_runs` rows for each brand and source,
+   mean it is running. To go back, set both to empty and redeploy the Firebase functions from the commit before this
+   change.
 
 ## Setup, once
 

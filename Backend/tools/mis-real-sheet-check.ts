@@ -1,7 +1,7 @@
 /* By hand only (not part of npm test): reads the REAL published sheet and shows what the one-time history import would
- * write. Writes nothing anywhere.   node test/real-sheet-check.ts */
-import { LIVE_CSV, parseSnapshotCsv, historyRows } from '../src/backfill.ts';
-import { ptDay } from '../src/time.ts';
+ * write. Writes nothing anywhere.   node tools/mis-real-sheet-check.ts */
+import { LIVE_CSV, parseSnapshotCsv, historyRows } from '../src/mis/backfill.ts';
+import { ptDay } from '../src/mis/time.ts';
 
 const now = Date.now(), today = ptDay(now);
 const snap = parseSnapshotCsv(await (await fetch(LIVE_CSV + '&t=' + now)).text());

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runTick } from '../src/tick.ts';
-import { FakeDb, fakeFetch, json, gz, metricsAnswer, env } from './fakes.ts';
+import { runTick } from '../src/mis/live.ts';
+import { FakeDb, fakeFetch, json, gz, metricsAnswer, env } from './mis-fakes.ts';
 
 // 20 Nov 2026, 9:35 PM Pacific
 const NOW = Date.parse('2026-11-21T05:35:00Z');
@@ -152,8 +152,8 @@ test('a "duplicate" report (Apps Script asked for the same one) is collected ins
       ? json({ status: 'COMPLETED', url: 'https://s3.example/dup.gz' }) : null,
     u => u.hostname === 's3.example' ? gz([{ date: '2026-11-19', impressions: 5, clicks: 1, cost: 42, purchases7d: 1, sales7d: 30, purchases: 1, sales: 30 }]) : null,
   ]);
-  const { amazonAds } = await import('../src/tick.ts');
-  const { brandConfig } = await import('../src/config.ts');
+  const { amazonAds } = await import('../src/mis/live.ts');
+  const { brandConfig } = await import('../src/mis/config.ts');
   try {
     const cfg = brandConfig(env, 'CPC');
     const first = await amazonAds(db as any, cfg, NOW) as any;

@@ -2,11 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
-import { FakeDb, fakeFetch, json, env } from './fakes.ts';
-import { runMis } from '../src/mis.ts';
-import * as sp from '../src/spapi.ts';
-import * as sx from '../src/shopextra.ts';
-import { ptDay } from '../src/time.ts';
+import { FakeDb, fakeFetch, json, env } from './mis-fakes.ts';
+import { runMis } from '../src/mis/feeds.ts';
+import * as sp from '../src/mis/spapi.ts';
+import * as sx from '../src/mis/shopextra.ts';
+import { ptDay } from '../src/mis/time.ts';
 
 const NOW = Date.parse('2026-11-30T18:00:00Z');
 

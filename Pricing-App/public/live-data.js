@@ -1,7 +1,7 @@
 /* LIVE VS LAST YEAR — THE NEW BACKEND (Ravi, 21 Nov 2026: "switch both to the new backend").
  *
  * Both pages — public/live.html and Sellora's Live vs Last Year (src/app/sales/live-yoy.js) — now read their figures from
- * Supabase (schema sellora, filled every 10 minutes by Sellora-Backend), with ONE call: sellora.page_data. This file turns
+ * Supabase (schema sellora, filled every 30 minutes by the backend's mis-live job), with ONE call: sellora.page_data. This file turns
  * that answer into the very shapes the pages were drawn from before (Apps Script's ?live=yoy / ?live=range / ?live=hist
  * and its published-sheet snapshot), so no drawing code changed — only where the numbers come from.
  *

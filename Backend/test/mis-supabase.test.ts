@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Db } from '../src/supabase.ts';
-import { fakeFetch, json } from './fakes.ts';
+import { Db } from '../src/mis/supabase.ts';
+import { fakeFetch, json } from './mis-fakes.ts';
 
 test('writes go to schema sellora with only the apikey header, in pieces of 500, merging on the key', async () => {
   const seen: { url: string; headers: Record<string, string>; n: number }[] = [];

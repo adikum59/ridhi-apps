@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { usdRates } from '../src/fx.ts';
-import { lwaToken } from '../src/amazon.ts';
-import { fakeFetch, json } from './fakes.ts';
+import { usdRates } from '../src/mis/fx.ts';
+import { lwaToken } from '../src/mis/amazon.ts';
+import { fakeFetch, json } from './mis-fakes.ts';
 
 test('a weekend, a holiday and today take the latest working-day rate; dollars are 1', async () => {
   const f = fakeFetch([u => u.hostname === 'api.frankfurter.dev'

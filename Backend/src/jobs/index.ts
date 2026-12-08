@@ -3,7 +3,12 @@
 
 import type { JobDef } from '../lib/tasks.ts';
 import { heartbeat } from './heartbeat.ts';
+import { misLive } from './mis-live.ts';
+import { misFeeds } from './mis-feeds.ts';
 
 export const JOBS: Record<string, JobDef> = {
   heartbeat,
+  // MIS (src/mis): Sellora's two ticks, moved off Firebase. Both do nothing unless MIS_LIVE / MIS_FEEDS are "on".
+  'mis-live': misLive,
+  'mis-feeds': misFeeds,
 };
