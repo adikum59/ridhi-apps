@@ -973,3 +973,56 @@ $('rPo').onclick = () => {
     + (dropped ? ', and ' + dropped + ' SKU(s) needed nothing at all' : '') + '.');
 };
 
+/* Open an Amazon sales order from the SKUs currently in view that need reorder (Ravi, 8 Dec: "shopify par
+ * already h amazon replenish par chahiye" — shopify-stock.js's shOpenSo, mirrored here). Netted off India
+ * stock and goods in production exactly as $('rPo') nets a PO — a sales order is one shipping mode (AIR or
+ * SEA) for the whole order, unlike a PO's mixed per-line Air/Sea, so this opens on one mode at a time;
+ * qty, lines and the mode itself are all still editable on the form before it is saved or placed. */
+async function rSoOpen(mode) {
+  if (!apxOn('so.dlg.form')) { rMsg(SO_NOT_OPEN, true); return; }
+  const needy = R_RENDER.rows.filter(r => r._req.air > 0 || r._req.sea > 0 || r._req.awd > 0);
+  if (!needy.length) { rMsg('Nothing in the current view needs reordering.', true); return; }
+  const brand = $('rBrand').value === 'CPC' ? 'CPC' : 'SP';
+  const brandRows = needy.filter(r => r.brand === brand);
+  const use = brandRows.length ? brandRows : needy;
+  const pmap = R_PMAP || inProdMap();
+
+  let dropped = 0;
+  const lines = use.map(r => {
+    const k = String(r.sku || '').toUpperCase();
+    let air = r._req.air || 0;
+    let sea = (r._req.sea || 0) + (r._req.awd || 0);
+
+    let ind = Number(INDIA_STOCK[k]) || 0;
+    const iAir = Math.min(air, ind); air -= iAir; ind -= iAir;
+    const iSea = Math.min(sea, ind); sea -= iSea; ind -= iSea;
+
+    let pr = Number((pmap[k] || {}).qty) || 0;
+    const pSea = Math.min(sea, pr); sea -= pSea; pr -= pSea;
+    const pAir = Math.min(air, pr); air -= pAir; pr -= pAir;
+
+    const qty = mode === 'air' ? air : sea;
+    if (!(qty > 0)) { dropped++; return null; }
+    return { sku: k, qty, deliveryDate: '', orderTypeKey: 'regular', priority: '' };
+  }).filter(Boolean);
+
+  if (!lines.length) {
+    rMsg(`Nothing left to raise on ${mode === 'air' ? 'Air' : 'Sea'}: every SKU in this view is already `
+      + 'covered by India stock and goods in production, or needs nothing on this mode.', true);
+    return;
+  }
+  await ptNeed(PTG_ALL, { why: 'amazon replenishment', has: ['masters', 'mdb'] });
+  if (SOX.rows === null) { try { SOX.rows = ptList(await ptGet('pt_salesOrders')); } catch (e) { SOX.rows = SOX.rows || []; } }
+  soFormOpen();
+  const ch = soChannels().find(c => c.code === 'AMZ');
+  if (ch && $('sof_channel')) $('sof_channel').value = ch.code;
+  if ($('sof_modeL') && $('sof_modeL').style) $('sof_modeL').style.display = '';
+  if ($('sof_mode')) $('sof_mode').value = mode === 'air' ? 'AIR' : 'SEA';
+  SOF.lines = lines;
+  soFormLines(); soIdPreview();
+  ptDlgMsg(`${nf(lines.length)} SKU(s) brought over from this view's ${mode === 'air' ? 'Air' : 'Sea'} requirement`
+    + (dropped ? ` · ${nf(dropped)} SKU(s) needed nothing on this mode and were left out` : '') + ' — check the quantities, then save or place it.');
+}
+if ($('rSoAir')) $('rSoAir').onclick = () => rSoOpen('air');
+if ($('rSoSea')) $('rSoSea').onclick = () => rSoOpen('sea');
+
