@@ -741,7 +741,8 @@ function vpCustKpis(orders, histOrders, histOn) {
   const chip = (label, v) => `<span class="pill" style="background:var(--card,#fff);border:1px solid var(--line,#e3e6ed);color:var(--muted);font-weight:500">${label} <b style="color:var(--ink,#17202b)">${v}</b></span>`;
   const nHist = histOrders.reduce((a, o) => a + voLines(o).filter(l => l && vpLineIsHist(o, l)).length, 0);
   return `<div class="vpbar" style="gap:8px">${chip('Sent', amt(t.sent))}${chip('Received', amt(t.recv))}${chip('Waiting approval', amt(t.wait))}`
-    + `<span style="flex:1"></span><button type="button" data-vphist="1" class="${histOn ? '' : 'ghost'}" style="width:auto;padding:4px 14px;font-size:12.5px" title="Every line that has reached Ridhi in full">${histOn ? '← Back to my orders' : `History (${nf(nHist)})`}</button></div>`;
+    + `<span style="flex:1"></span>${!histOn && vpVsCan() ? `<button type="button" id="vpVsAll" style="width:auto;padding:4px 14px;font-size:12.5px" title="Type pcs/m into any Send now boxes below, then press this once to send all of them">Send all</button>` : ''}`
+    + `<button type="button" data-vphist="1" class="${histOn ? '' : 'ghost'}" style="width:auto;padding:4px 14px;font-size:12.5px" title="Every line that has reached Ridhi in full">${histOn ? '← Back to my orders' : `History (${nf(nHist)})`}</button></div>`;
 }
 /** A row's colour for its due date (voDueTone, vendor-orders.js): 'vo-late' red, 'vo-near' yellow, '' white. */
 const vpDueClass = x => { const t = voDueTone(x); return t ? 'vo-' + t : ''; };
@@ -1180,6 +1181,43 @@ async function vpVsAdd(id, i) {
 }
 /** How a typed figure divides: what fits in what is still open on the order counts now; the rest is extra, waiting for approval. */
 const vpVsSplit = (typed, room) => { const counts = vpVsRound(Math.min(typed, Math.max(0, room))); return { counts, extra: vpVsRound(typed - counts) }; };
+let VP_VS_RECORDING = false;
+/** SEND ALL AT ONCE (Ravi, 8 Dec: "1 1 pcs sent me add krke one time me sabhi ko sent me bhej sake") — type into several rows'
+ *  boxes on the Custom orders sheet, then one click saves every one of them, instead of a Send click per row. Every box is read
+ *  before the first write, so an earlier row's save (and the redraw after it all) cannot lose a later row's typed figure. */
+async function vpVsAddAll() {
+  if (VP_VS_RECORDING) return;
+  const plan = Array.from(document.querySelectorAll('[data-vsq]')).map(el => ({
+    id: el.getAttribute('data-vsq'), i: el.getAttribute('data-i'), raw: el.value,
+  })).filter(p => parseFloat(p.raw) > 0);
+  if (!plan.length) return vpSay('', 'Type how much in at least one row\'s box first.', true);
+  VP_VS_RECORDING = true;
+  plan.forEach(p => { const el = document.querySelector(`[data-vsq="${p.id}"][data-i="${p.i}"]`); if (el) el.disabled = true; });
+  const done = [], bad = [];
+  try {
+    for (const p of plan) {
+      const o = (VP.rows || []).find(x => x && x.id === p.id), l = o && voLines(o)[+p.i];
+      if (!o || !l || l.cancelled || !vpVsCan()) continue;
+      const run = o.orderType === 'running', unit = run ? 'm' : 'pcs';
+      const typed = run ? vpVsRound(parseFloat(p.raw)) : Math.floor(parseFloat(p.raw));
+      if (!(typed > 0)) continue;
+      const list = vpVsOf(o, l), room = Math.max(0, vpVsRound(vpOrdOf(o, l) - vpSentKept(o, l) - vpVsWait(list)));
+      const now = vpVsSplit(typed, room), at = new Date().toISOString();
+      const base = { lineId: l.lineId || '', sku: l.sku || '', color: l.color || '', fabricType: l.fabricType || '', printDirection: l.printDirection || '', unit, at, by: ME.email || '' };
+      const recs = [now.counts > 0 && Object.assign({ qty: now.counts }, base), now.extra > 0 && Object.assign({ qty: now.extra, ask: true }, base)].filter(Boolean);
+      let ok = true;
+      for (const rec of recs) {
+        const key = 'vs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        try { await ptPut('pt_vendorOrders/' + VP.code + '/' + o.id + '/vSent/' + key, rec); }
+        catch (e) { ok = false; bad.push(`${l.sku || l.fabricType || o.orderNo || o.id}: ${e.message || e}`); break; }
+        o.vSent = Object.assign({}, o.vSent, { [key]: rec });
+      }
+      if (ok) done.push(`${nf(typed)} ${unit} of ${l.sku || l.fabricType || ''}`.trim());
+    }
+  } finally { VP_VS_RECORDING = false; }
+  renderVp();
+  vpSay('', [done.length ? `Sent: ${done.join(', ')}.` : '', bad.length ? `Not saved — ${bad.join(' · ')}` : ''].filter(Boolean).join(' ') || 'Nothing to send.', !done.length || !!bad.length);
+}
 async function vpVsDel(id, key) {
   const o = (VP.rows || []).find(x => x && x.id === id), b = o && o.vSent && o.vSent[key];
   if (!b || b.removed || !vpVsCan() || !confirm(`Strike off ${nf(+b.qty || 0)} ${b.unit || ''} of ${b.sku || ''} sent ${vpVsWhen(b.at)}?`)) return;
@@ -1740,6 +1778,7 @@ $('vpBody').addEventListener('click', e => {
 if ($('vpKpis') && typeof $('vpKpis').addEventListener === 'function') $('vpKpis').addEventListener('click', e => {
   const h = e.target && e.target.closest && e.target.closest('[data-vphist]');
   if (h) { e.preventDefault(); VP.shopHist = !VP.shopHist; renderVp(); return; }
+  if (e.target && e.target.closest && e.target.closest('#vpVsAll')) { e.preventDefault(); return vpVsAddAll(); }
   const b = e.target && e.target.closest && e.target.closest('[data-vpdue]'); if (!b) return;
   e.preventDefault(); VP.dueOnly = VP.dueOnly === b.dataset.vpdue ? '' : b.dataset.vpdue; renderVp();
 });
