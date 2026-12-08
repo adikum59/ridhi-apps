@@ -489,6 +489,7 @@ function renderVp() {
     ${vpDueChip('wait', tot.wait, nf(tot.wait) + ' waiting for cloth from us', '#92400e')}
     ${vpViewAll() ? '' : vpDueChip('nodate', tot.noDate, nf(tot.noDate) + ' with no date from you', '#7f6000')}
     <span style="flex:1"></span>
+    ${!doneTab && vpVsCan() ? `<button type="button" id="vpVsAll" style="width:auto;padding:4px 14px;font-size:12.5px" title="Type pcs/m into any Send now boxes below, then press this once to send all of them">Send all</button>` : ''}
     <span class="muted" style="font-size:11px">your orders only${VP.at ? ' · ' + esc(VP.at) : ''}</span>
   </div>`;
 
