@@ -984,28 +984,37 @@ $('rPo').onclick = () => {
  * month wise sales order open kar saku" — shopify-stock.js's shOpenSo, mirrored, but reading the Reorder
  * summary's own month-by-month Projection instead of the Air/Sea stock-gap figure, and in one button, not two).
  * $('rSoMonth') picks the month (the same horizon as the "Oct '26 / Nov '26 / Dec '26" columns); the qty per SKU
- * is supplyPlan's "fresh" figure for that month — the forecast's shortfall after India stock and goods already in
- * production are both carried forward and used up, exactly as Create PO nets a PO. AIR or SEA is picked on the
- * form itself, which is why only one window opens now — that choice was the only reason for two buttons. */
+ * is supplyPlan's "needProd" figure for that month — the customer-facing Projection shortfall after India stock
+ * (real, physical goods) is carried forward and used up, same as Create PO does for its own PO. Unlike Create PO
+ * it is NOT also netted off what is already in production — that is a production-facing number, a different thing
+ * from what Amazon's customers need, and reconciling the two is Ravi's own call, not this tool's to assume (8 Dec:
+ * "qty in production me show hoti h wo production hoti h or jo projection me qty hoti h wo customer facing hoti
+ * h" — his own April example: ~17,000 customer-facing across both brands fell to ~3,000 once production was
+ * netted off too). AIR or SEA is picked on the form itself, which is why only one window opens now. */
 async function rSoOpen() {
   if (!apxOn('so.dlg.form')) { rMsg(SO_NOT_OPEN, true); return; }
   const plan = FC_PLAN.find(p => p.key === ($('rSoMonth') || {}).value);
   if (!plan) { rMsg('Pick a month first.', true); return; }
   const idx = FC_PLAN.indexOf(plan);
-  const brand = $('rBrand').value === 'CPC' ? 'CPC' : 'SP';
-  const brandRows = R_RENDER.rows.filter(r => r.brand === brand);
-  const use = brandRows.length ? brandRows : R_RENDER.rows;
+  // Unlike Create PO (one vendor's factory per PO, so it always narrows to one brand), a sales order answers
+  // Amazon and can carry SKUs from both brands in one order — so this keeps whatever the view is already
+  // filtered to (R_RENDER.rows), with no extra brand restriction of its own.
+  const use = R_RENDER.rows;
 
   let dropped = 0;
   const lines = use.map(r => {
-    const qty = (supplyPlan(r).m[idx] || {}).fresh || 0;
+    // supplyPlan's needProd, NOT fresh (Ravi, 8 Dec: "jo qty in production me show hoti h wo production hoti h
+    // or jo projection me qty hoti h wo customer facing hoti h" — a sales order states the customer-facing
+    // requirement, netted off India stock like any on-hand goods, but NOT off what is already in production;
+    // whether an existing batch can cover part of it is a production-side decision, not this tool's to assume).
+    const qty = (supplyPlan(r).m[idx] || {}).needProd || 0;
     if (!(qty > 0)) { dropped++; return null; }
     return { sku: String(r.sku || '').toUpperCase(), qty, deliveryDate: '', orderTypeKey: 'regular', priority: '' };
   }).filter(Boolean);
 
   if (!lines.length) {
     rMsg(`Nothing left to raise for ${plan.label}: every SKU in this view is already covered by India stock `
-      + 'and goods in production for that month.', true);
+      + 'for that month.', true);
     return;
   }
   await ptNeed(PTG_ALL, { why: 'amazon replenishment', has: ['masters', 'mdb'] });
