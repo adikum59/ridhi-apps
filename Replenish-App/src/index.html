@@ -275,8 +275,8 @@
           <button id="rProj" class="ghost" title="Upload a month's projection from Excel (SKU + QTY)">Projection</button>
           <button id="rCsv" class="ghost">Export</button>
           <button id="rPo" class="ghost">Create PO from view</button>
-          <button id="rSoAir" class="ghost" title="Open an Amazon sales order on the Air requirement in this view, netted off India stock and goods in production the same way Create PO is — then adjust quantities and save or place it.">Sales order (Air)</button>
-          <button id="rSoSea" class="ghost" title="Open an Amazon sales order on the Sea requirement in this view (AWD folded in), netted off India stock and goods in production the same way Create PO is — then adjust quantities and save or place it.">Sales order (Sea)</button>
+          <select id="rSoMonth" title="The month to raise the sales order for — the same months as the Reorder summary's columns"></select>
+          <button id="rSo" class="ghost" title="Open an Amazon sales order for this month's Projection in this view, netted off India stock and goods in production the same way Create PO is — pick Air or Sea on the form, then adjust quantities and save or place it.">Sales order from Projection</button>
           <button id="rHide" class="ghost" title="Show the hidden SKUs in this table, with their real stock and sales — press again for all SKUs">Hidden SKUs</button>
           <button id="rHideEdit" class="ghost" style="padding:4px 10px;font-size:12px" title="SKUs kept out of this tool — parents, placeholders, dead codes. Add or unhide them here.">Edit hidden list</button>
           <button id="rGo" title="The table updates by itself from FabriCrush Inventory every three hours; this asks for a fresh round now">Refresh</button>

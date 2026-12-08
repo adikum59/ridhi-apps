@@ -3210,8 +3210,8 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
           <button id="rProj" class="ghost" title="Upload a month's projection from Excel (SKU + QTY)">Projection</button>
           <button id="rCsv" class="ghost">Export</button>
           <button id="rPo" class="ghost">Create PO from view</button>
-          <button id="rSoAir" class="ghost" title="Open an Amazon sales order on the Air requirement in this view, netted off India stock and goods in production the same way Create PO is — then adjust quantities and save or place it.">Sales order (Air)</button>
-          <button id="rSoSea" class="ghost" title="Open an Amazon sales order on the Sea requirement in this view (AWD folded in), netted off India stock and goods in production the same way Create PO is — then adjust quantities and save or place it.">Sales order (Sea)</button>
+          <select id="rSoMonth" title="The month to raise the sales order for — the same months as the Reorder summary's columns"></select>
+          <button id="rSo" class="ghost" title="Open an Amazon sales order for this month's Projection in this view, netted off India stock and goods in production the same way Create PO is — pick Air or Sea on the form, then adjust quantities and save or place it.">Sales order from Projection</button>
           <button id="rHide" class="ghost" title="Show the hidden SKUs in this table, with their real stock and sales — press again for all SKUs">Hidden SKUs</button>
           <button id="rHideEdit" class="ghost" style="padding:4px 10px;font-size:12px" title="SKUs kept out of this tool — parents, placeholders, dead codes. Add or unhide them here.">Edit hidden list</button>
           <button id="rGo" title="The table updates by itself from FabriCrush Inventory every three hours; this asks for a fresh round now">Refresh</button>
@@ -10336,6 +10336,12 @@ function renderRepl() {
   INPROD_READY = inProdReadyMap();
   // Forecast months (+ which "Rec." column feeds each) — built once per render, before the row walk.
   FC_PLAN = buildFcPlan([...new Set(brands.flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
+  // The sales-order month box follows the same horizon — kept filled in, the ticked value kept if it still exists.
+  if ($('rSoMonth')) {
+    const cur = $('rSoMonth').value;
+    $('rSoMonth').innerHTML = FC_PLAN.map(p => `<option value="${p.key}">${esc(p.label)}</option>`).join('');
+    if (cur && FC_PLAN.some(p => p.key === cur)) $('rSoMonth').value = cur;
+  }
   // Drop the forecast cache only when something it actually depends on changed: the horizon, a manual
   // projection, or the snapshot itself (row count + its timestamp identify a refresh).
   const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + (typeof GROWTH !== 'undefined' ? 'g' + GROWTH.CPC + '/' + GROWTH.SP : '') + 'xm1' + '|' + brands.map(b =>
@@ -10902,42 +10908,33 @@ $('rPo').onclick = () => {
     + (dropped ? ', and ' + dropped + ' SKU(s) needed nothing at all' : '') + '.');
 };
 
-/* Open an Amazon sales order from the SKUs currently in view that need reorder (Ravi, 8 Dec: "shopify par
- * already h amazon replenish par chahiye" — shopify-stock.js's shOpenSo, mirrored here). Netted off India
- * stock and goods in production exactly as $('rPo') nets a PO — a sales order is one shipping mode (AIR or
- * SEA) for the whole order, unlike a PO's mixed per-line Air/Sea, so this opens on one mode at a time;
- * qty, lines and the mode itself are all still editable on the form before it is saved or placed. */
-async function rSoOpen(mode) {
+/* Open an Amazon sales order, one window, for the Projection's own month (Ravi, 8 Dec: "shopify par already h
+ * amazon replenish par chahiye", then "sales order ko 1 hi window me karo and mere projection ke according sale
+ * month wise sales order open kar saku" — shopify-stock.js's shOpenSo, mirrored, but reading the Reorder
+ * summary's own month-by-month Projection instead of the Air/Sea stock-gap figure, and in one button, not two).
+ * $('rSoMonth') picks the month (the same horizon as the "Oct '26 / Nov '26 / Dec '26" columns); the qty per SKU
+ * is supplyPlan's "fresh" figure for that month — the forecast's shortfall after India stock and goods already in
+ * production are both carried forward and used up, exactly as Create PO nets a PO. AIR or SEA is picked on the
+ * form itself, which is why only one window opens now — that choice was the only reason for two buttons. */
+async function rSoOpen() {
   if (!apxOn('so.dlg.form')) { rMsg(SO_NOT_OPEN, true); return; }
-  const needy = R_RENDER.rows.filter(r => r._req.air > 0 || r._req.sea > 0 || r._req.awd > 0);
-  if (!needy.length) { rMsg('Nothing in the current view needs reordering.', true); return; }
+  const plan = FC_PLAN.find(p => p.key === ($('rSoMonth') || {}).value);
+  if (!plan) { rMsg('Pick a month first.', true); return; }
+  const idx = FC_PLAN.indexOf(plan);
   const brand = $('rBrand').value === 'CPC' ? 'CPC' : 'SP';
-  const brandRows = needy.filter(r => r.brand === brand);
-  const use = brandRows.length ? brandRows : needy;
-  const pmap = R_PMAP || inProdMap();
+  const brandRows = R_RENDER.rows.filter(r => r.brand === brand);
+  const use = brandRows.length ? brandRows : R_RENDER.rows;
 
   let dropped = 0;
   const lines = use.map(r => {
-    const k = String(r.sku || '').toUpperCase();
-    let air = r._req.air || 0;
-    let sea = (r._req.sea || 0) + (r._req.awd || 0);
-
-    let ind = Number(INDIA_STOCK[k]) || 0;
-    const iAir = Math.min(air, ind); air -= iAir; ind -= iAir;
-    const iSea = Math.min(sea, ind); sea -= iSea; ind -= iSea;
-
-    let pr = Number((pmap[k] || {}).qty) || 0;
-    const pSea = Math.min(sea, pr); sea -= pSea; pr -= pSea;
-    const pAir = Math.min(air, pr); air -= pAir; pr -= pAir;
-
-    const qty = mode === 'air' ? air : sea;
+    const qty = (supplyPlan(r).m[idx] || {}).fresh || 0;
     if (!(qty > 0)) { dropped++; return null; }
-    return { sku: k, qty, deliveryDate: '', orderTypeKey: 'regular', priority: '' };
+    return { sku: String(r.sku || '').toUpperCase(), qty, deliveryDate: '', orderTypeKey: 'regular', priority: '' };
   }).filter(Boolean);
 
   if (!lines.length) {
-    rMsg(`Nothing left to raise on ${mode === 'air' ? 'Air' : 'Sea'}: every SKU in this view is already `
-      + 'covered by India stock and goods in production, or needs nothing on this mode.', true);
+    rMsg(`Nothing left to raise for ${plan.label}: every SKU in this view is already covered by India stock `
+      + 'and goods in production for that month.', true);
     return;
   }
   await ptNeed(PTG_ALL, { why: 'amazon replenishment', has: ['masters', 'mdb'] });
@@ -10946,14 +10943,14 @@ async function rSoOpen(mode) {
   const ch = soChannels().find(c => c.code === 'AMZ');
   if (ch && $('sof_channel')) $('sof_channel').value = ch.code;
   if ($('sof_modeL') && $('sof_modeL').style) $('sof_modeL').style.display = '';
-  if ($('sof_mode')) $('sof_mode').value = mode === 'air' ? 'AIR' : 'SEA';
+  if ($('sof_smonth')) $('sof_smonth').value = plan.key;
   SOF.lines = lines;
   soFormLines(); soIdPreview();
-  ptDlgMsg(`${nf(lines.length)} SKU(s) brought over from this view's ${mode === 'air' ? 'Air' : 'Sea'} requirement`
-    + (dropped ? ` · ${nf(dropped)} SKU(s) needed nothing on this mode and were left out` : '') + ' — check the quantities, then save or place it.');
+  ptDlgMsg(`${nf(lines.length)} SKU(s) brought over from this view's ${plan.label} projection`
+    + (dropped ? ` · ${nf(dropped)} SKU(s) need nothing that month and were left out` : '')
+    + ' — pick Air or Sea, check the quantities, then save or place it.');
 }
-if ($('rSoAir')) $('rSoAir').onclick = () => rSoOpen('air');
-if ($('rSoSea')) $('rSoSea').onclick = () => rSoOpen('sea');
+if ($('rSo')) $('rSo').onclick = () => rSoOpen();
 
 /* ============================== FILE: src/app/replenishment/new-launch.js ============================== */
 /* ================= NEW LAUNCH — a size set for a new colour, from what the same colour family sells =================
