@@ -1,0 +1,27 @@
+import type { CampaignStatus, CreatorStatus } from "@prisma/client";
+import { cn } from "cn";
+import {
+  CAMPAIGN_STATUS_LABELS,
+  CAMPAIGN_STATUS_TONES,
+  CREATOR_STATUS_LABELS,
+  CREATOR_STATUS_TONES,
+  TONE_CLASSES,
+  type StatusTone,
+} from "@/lib/status";
+
+/** A small tinted chip in the tone's colour; the colours themselves come from TONE_CLASSES in lib/status. */
+export function Pill({ tone, className, children }: { tone: StatusTone; className?: string; children: React.ReactNode }) {
+  return (
+    <span className={cn("inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold whitespace-nowrap", TONE_CLASSES[tone], className)}>
+      {children}
+    </span>
+  );
+}
+
+export function CreatorStatusPill({ status }: { status: CreatorStatus }) {
+  return <Pill tone={CREATOR_STATUS_TONES[status]}>{CREATOR_STATUS_LABELS[status]}</Pill>;
+}
+
+export function CampaignStatusPill({ status }: { status: CampaignStatus }) {
+  return <Pill tone={CAMPAIGN_STATUS_TONES[status]}>{CAMPAIGN_STATUS_LABELS[status]}</Pill>;
+}
