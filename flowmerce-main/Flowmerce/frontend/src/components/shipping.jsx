@@ -89,8 +89,9 @@ const SECTIONS = ['tracking_missing', 'invalid', 'checks', 'red', 'orange', 'yel
 export function ShipmentsTable({ rows, onOpen, empty }) {
     if (!rows.length)
         return <Empty icon="truck" title="No shipments match">{empty ?? 'Nothing matches these filters.'}</Empty>;
+    // `ship-list`: on a phone each row is drawn as a card (globals.css); the cell order below is what places them.
     return (<div className="table-wrap">
-      <table className="t compact">
+      <table className="t compact ship-list">
         <thead><tr><th>Order</th><th>Status</th><th className="hide-sm">Carrier</th><th className="hide-sm">Tracking</th><th>Since update</th><th className="hide-md">Last scan</th><th className="hide-md">Dispatched</th></tr></thead>
         <tbody>
           {rows.map((r) => (<tr key={r.key}>

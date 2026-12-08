@@ -1295,6 +1295,7 @@ export const routes = [
     return { brand, path: pg[0], days: daily.length, week: blocks.week, month: blocks.month, daily, ...segs, funnel,
       what_changed: lpWhatChanged(blocks.week, blocks.month, segs.sources_week), revenue_available: true, errors: {} };
   }],
+  ['GET', '/cro/drop-points', ({ query, db }) => dropPoints(db, query)],
 ];
 
 /* ------------------------------------------------------------------ store notes and landing pages (demo) */
@@ -1405,4 +1406,100 @@ function adviceState(db, brand) {
       ],
     },
   };
+}
+
+/* ------------------------------------------------------------------ drop points (demo) */
+// The same answer shape as modules/cro/drop_funnel.py (8 Dec 2026). The step rule is a demo copy of the server's
+// two-proportion test, so the demo marks steps the way the real page does. Figures are generated from the store's
+// own days: one page (quilts on mobile, cart step) is made worse this week so the screen has a drop to show.
+const DP_FLOW = ['visits', 'viewed_product', 'added_to_cart', 'reached_checkout', 'completed_checkout'];
+const DP_DEVICES = { all: 1, mobile: 0.84, desktop: 0.11, tablet: 0.05 };
+const DP_MIN = 30;
+const DP_Z = 1.96;
+const DP_ROWS = 15;
+const dpAdd = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+function dpCounts(db, brand, [from, to], scale) {
+  const days = complete(db, brand).filter((d) => d.date >= from && d.date <= to);
+  const visits = Math.round(sum(days, 'sessions') * scale.share);
+  const done = Math.round(sum(days, 'done') * scale.share * scale.buy);
+  const checkout = Math.max(done, Math.round(sum(days, 'checkout') * scale.share * scale.buy));
+  const cart = Math.max(checkout, Math.round(sum(days, 'cart') * scale.share * scale.cart));
+  const viewed = Math.min(visits, Math.max(cart, Math.round(visits * scale.view)));
+  return { visits, viewed_product: viewed, added_to_cart: cart, reached_checkout: checkout, completed_checkout: done };
+}
+
+function dpVerdict([n1, b1], [n0, b0]) {
+  if (b1 < DP_MIN || b0 < DP_MIN) return 'too_little';
+  const pooled = (Math.min(n1, b1) + Math.min(n0, b0)) / (b1 + b0);
+  const spread = Math.sqrt(pooled * (1 - pooled) * (1 / b1 + 1 / b0));
+  if (!spread) return 'usual';
+  const z = (Math.min(n1, b1) / b1 - Math.min(n0, b0) / b0) / spread;
+  return z <= -DP_Z ? 'worse' : z >= DP_Z ? 'better' : 'usual';
+}
+
+function dpCard([before, key], t, digits = 1) {
+  const judged = (c) => (c && c[before] >= DP_MIN ? rate(c[key], c[before], digits) : null);
+  const state = t.usual ? dpVerdict([t.now[key], t.now[before]], [t.usual[key], t.usual[before]]) : 'no_usual';
+  const lost = t.usual && (state === 'worse' || state === 'better') ? Math.round((t.usual[key] / t.usual[before]) * t.now[before] - t.now[key]) : null;
+  return { key, count: t.now[key], before: t.now[before], rate: rate(t.now[key], t.now[before], digits), usual_rate: judged(t.usual),
+    last_year_rate: judged(t.last_year), state, lost };
+}
+
+function dpFunnel(t, periods) {
+  const days = (p) => (Date.parse(p.to) - Date.parse(p.from)) / 864e5 + 1;
+  const perDay = (c, p) => (c && c.visits ? round(c.visits / days(p), 1) : null);
+  const steps = DP_FLOW.slice(1).map((k, i) => dpCard([DP_FLOW[i], k], t));
+  const worse = steps.filter((s) => s.state === 'worse' && s.usual_rate);
+  const worst = worse.length ? worse.reduce((a, b) => ((b.rate || 0) / b.usual_rate < (a.rate || 0) / a.usual_rate ? b : a)).key : null;
+  return { visits: { count: t.now.visits, per_day: perDay(t.now, periods.now), usual_per_day: perDay(t.usual, periods.usual),
+    last_year_per_day: perDay(t.last_year, periods.last_year) }, steps, worst };
+}
+
+function dpSeen(by) {
+  const line = (went, p) => (p.now.impressions ? dpCard(['impressions', went], p, 2) : null);
+  return { search: by.search ? line('clicks', by.search) : null, ads: by.ads ? line('lpv', by.ads) : null };
+}
+
+function dropPoints(db, query) {
+  const { brand } = storeOf(query);
+  const device = query.device || 'all';
+  if (!(device in DP_DEVICES)) throw new DemoError(400, 'device must be one of: all, mobile, desktop, tablet.', 'bad_request');
+  const last = complete(db, brand).at(-1).date;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(query.to ?? '') && query.to <= last ? query.to : last;
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(query.from ?? '') && query.from <= to ? query.from : to;
+  const periods = { now: { from, to }, usual: { from: dpAdd(from, -28), to: dpAdd(from, -1) }, last_year: { from: dpAdd(from, -364), to: dpAdd(to, -364) } };
+  const span = (p) => [periods[p].from, periods[p].to];
+  const share = DP_DEVICES[device];
+  const trio = (scale, nowScale = scale) => ({ now: dpCounts(db, brand, span('now'), nowScale), usual: dpCounts(db, brand, span('usual'), scale),
+    last_year: dpCounts(db, brand, span('last_year'), { ...scale, share: scale.share * 0.7 }) });
+  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1;
+  const least = days <= 1 ? 30 : 100;
+  const store = dpFunnel(trio({ share, view: 0.6, cart: 1, buy: 1 }), periods);
+  const pages = DEMO_PAGES.map(([path, pageType, pageShare, bounce, cvr, source]) => {
+    const scale = { share: share * pageShare, view: pageType === 'Product' ? 1 : 0.55, cart: cvr / 2, buy: cvr / 2 };
+    const dropped = path === '/collections/quilts' && device !== 'desktop' ? { ...scale, cart: scale.cart * 0.55, buy: scale.buy * 0.6 } : scale;
+    const t = trio(scale, dropped);
+    const lost = t.usual.visits >= least ? Math.round((t.usual.completed_checkout / t.usual.visits) * t.now.visits - t.now.completed_checkout) : null;
+    const seen = (k, went, mult) => Object.fromEntries(Object.entries(t).map(([p, c]) => [p, { impressions: c.visits * mult, [went]: Math.round(c.visits * (k === 'search' ? 0.8 : 0.55)) }]));
+    const row = { path, page_type: pageType, ...dpFunnel(t, periods), orders_lost: lost,
+      ga4: { visits: Math.round(t.now.visits * 0.9), engaged_pct: round(100 - bounce, 1), scrolled_pct: round(12 + pageShare * 60, 1), seconds_per_visit: Math.round(14 + cvr * 4), days: Math.min(days, 3), of_days: days } };
+    if (device === 'all') row.seen = dpSeen({ search: source === 'search' ? seen('search', 'clicks', 30) : null, ads: source === 'social' ? seen('ads', 'lpv', 22) : null });
+    return row;
+  }).filter((r) => r.visits.count >= least);
+  pages.sort((a, b) => (a.orders_lost === null) - (b.orders_lost === null) || (b.orders_lost ?? 0) - (a.orders_lost ?? 0) || b.visits.count - a.visits.count);
+  if (device === 'all') {
+    // Search impressions are for blog pages only, as on the real page; Cotton Print Club's demo shows the "not read" note.
+    const v = trio({ share, view: 0.6, cart: 1, buy: 1 });
+    const search = { now: { impressions: Math.round(v.now.visits * 0.9), clicks: Math.round(v.now.visits * 0.02) },
+      usual: { impressions: Math.round(v.usual.visits * 0.9), clicks: Math.round(v.usual.visits * 0.022) }, last_year: null };
+    const ads = { now: { impressions: v.now.visits * 14, lpv: Math.round(v.now.visits * 0.48) },
+      usual: { impressions: v.usual.visits * 14, lpv: Math.round(v.usual.visits * 0.5) },
+      last_year: { impressions: v.last_year.visits * 14, lpv: Math.round(v.last_year.visits * 0.45) } };
+    store.seen = dpSeen({ search: brand === 'cpc' ? null : search, ads });
+  }
+  const offset = Math.max(0, Number(query.offset) || 0);
+  return { brand, window: { from, to, base_from: null, base_to: null }, device, periods, min_visits: least, store,
+    pages: pages.slice(offset, offset + DP_ROWS), left_out: DEMO_PAGES.length - pages.length, offset, page_size: DP_ROWS, total_pages: pages.length,
+    cut_off: false, missing: brand === 'cpc' ? { search: 'Google search impressions could not be read: demo shows this note for Cotton Print Club.' } : {} };
 }

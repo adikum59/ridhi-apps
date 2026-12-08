@@ -23,6 +23,7 @@ from . import (
     brief,
     conversion,
     data,
+    drop_funnel,
     experiments,
     landing,
     landing_detail,
@@ -39,7 +40,9 @@ from . import site_health as site_health_mod
 from .config import (
     MIN_ORDERS_FOR_COMPARISON,
     MIN_SESSIONS_FOR_COMPARISON,
+    cro_client,
     free_shipping_threshold,
+    is_new_db,
     store_for,
 )
 from .metrics import SalesReport
@@ -881,6 +884,155 @@ def ads_landing_report(brand: str) -> dict[str, Any]:
         "unlinked_spend": spend["unlinked_spend"] if spend else None,
         "flagged_spend": round(sum(r["spend"] for r in rows if r["verdict"] == "fix_page"), 2),
     }
+
+
+# ----------------------------------------------------------------------------- drop points
+# The Drop points funnel (drop_funnel.py has the rules and the error strategy). Shopify not
+# answering for the range fails the page; every other source falls back to "no figure", is listed
+# under `missing` and logged here.
+SeenByPeriod = dict[str, dict[str, dict[str, Any]] | None]
+
+
+@_kept
+def drop_points(brand: str, rq: RangeQuery, device: str) -> dict[str, Any]:
+    """The store's funnel and every landing page with enough visits for one device ('all' for
+    every device), against our usual and the same days last year, worst page first."""
+    if device not in drop_funnel.DEVICES:
+        raise InputError(f"device must be one of: {', '.join(drop_funnel.DEVICES)}.")
+    store, tz, now, p = _plan(brand, rq)
+    cur, _ = _windows(p, _today(tz, now))
+    w = drop_funnel.windows(cur)
+    seen = _seen_by_period if device == "all" else _no_seen  # impressions are not split by device
+    (rows, errors), (ads, ads_why), (search, search_why) = _together(
+        lambda: drop_funnel.read_shopify(store, w),
+        lambda: seen(brand, w, _ad_impressions),
+        lambda: seen(brand, w, _search_impressions),
+    )
+    for name in ("pages_now", "store_now"):
+        traffic.required(rows, errors, name)
+    src = drop_funnel.Sources(
+        pages={
+            x: drop_funnel.page_counts(rows.get(f"pages_{x}"), device) for x in drop_funnel.PERIODS
+        },
+        store={
+            x: drop_funnel.store_counts(rows.get(f"store_{x}"), device) for x in drop_funnel.PERIODS
+        },
+        search=search,
+        ads=ads,
+    )
+    return {
+        "brand": brand,
+        **_window_info(cur, None),
+        **drop_funnel.build(src, w, device),
+        "cut_off": any(
+            len(rows.get(f"pages_{x}") or []) >= drop_funnel.ROW_LIMIT for x in drop_funnel.PERIODS
+        ),
+        "missing": _drop_missing(brand, errors, {"ads": ads_why, "search": search_why}),
+    }
+
+
+def drop_points_page(brand: str, rq: RangeQuery, device: str, offset: int) -> dict[str, Any]:
+    """drop_points with GRID_ROWS landing pages from `offset`, each with GA4's behaviour figures
+    (read only for the pages shown)."""
+    full = drop_points(brand, rq, device)
+    shown = full["pages"][offset : offset + drop_funnel.GRID_ROWS]
+    cur = (parse_day(full["window"]["from"]), parse_day(full["window"]["to"]))
+    ga4, why = _ga4_pages(brand, [r["path"] for r in shown], cur, device)
+    return {
+        **full,
+        "pages": [{**r, "ga4": ga4.get(r["path"])} for r in shown],
+        "offset": offset,
+        "page_size": drop_funnel.GRID_ROWS,
+        "total_pages": len(full["pages"]),
+        "missing": {**full["missing"], **({"ga4": why} if why else {})},
+    }
+
+
+def _seen_by_period(
+    brand: str, w: drop_funnel.Windows, read: Callable[[str, Days], dict[str, dict[str, Any]]]
+) -> tuple[SeenByPeriod, str | None]:
+    """One Seen source per period ({path: figures}); a period it cannot answer is None, with the
+    first reason given."""
+    out: SeenByPeriod = {}
+    why = None
+    for period in drop_funnel.PERIODS:
+        try:
+            out[period] = read(brand, getattr(w, period))
+        except Exception as e:  # noqa: BLE001 - another module's read only hides this figure
+            log.info("CRO drop points: %s for %s %s not read: %s", read.__name__, brand, period, e)
+            out[period] = None
+            why = why or str(getattr(e, "message", "") or e)[:200] or type(e).__name__
+    return out, why
+
+
+def _no_seen(
+    brand: str, w: drop_funnel.Windows, read: Callable[[str, Days], dict[str, dict[str, Any]]]
+) -> tuple[SeenByPeriod, str | None]:
+    """No Seen read for one device: its figures are not split by device, so the page has none."""
+    return dict.fromkeys(drop_funnel.PERIODS), None
+
+
+def _ad_impressions(brand: str, w: Days) -> dict[str, dict[str, Any]]:
+    """Meta ad impressions and landing page views per landing path (the Ads module's figures)."""
+    from ..ads import service as ads_service
+
+    spend = ads_service.ad_spend_with_links(brand, w[0].isoformat(), w[1].isoformat())
+    return ads_landing.by_page(spend["ads"])
+
+
+def _search_impressions(brand: str, w: Days) -> dict[str, dict[str, Any]]:
+    """Google search clicks and impressions per path (the SEO module's blog pages)."""
+    from ..seo.services import analytics
+
+    out: dict[str, dict[str, Any]] = {}
+    for url, figs in analytics.search_pages(brand, w[0].isoformat(), w[1].isoformat()).items():
+        page = out.setdefault(landing.norm_path(url), {"clicks": 0, "impressions": 0})
+        page["clicks"] += figs["clicks"]
+        page["impressions"] += figs["impressions"]
+    return out
+
+
+DROP_MISSING = {
+    "usual": "Shopify did not answer for our usual 28 days, so there is no usual to compare with.",
+    "last_year": "Shopify did not answer for the same days last year.",
+    "ads": "Meta ad impressions could not be read",
+    "search": "Google search impressions could not be read",
+}
+
+
+def _drop_missing(
+    brand: str, errors: dict[str, str], seen_why: dict[str, str | None]
+) -> dict[str, str]:
+    """What the page could not show and why, for its Updates drawer; each one is logged."""
+    out: dict[str, str] = {}
+    for period in ("usual", "last_year"):
+        failed = [errors[k] for k in (f"pages_{period}", f"store_{period}") if k in errors]
+        if failed:
+            log.info("CRO drop points: %s %s not read: %s", brand, period, failed[0])
+            out[period] = DROP_MISSING[period]
+    for source, why in seen_why.items():
+        if why:
+            out[source] = f"{DROP_MISSING[source]}: {why}"
+    return out
+
+
+def _ga4_pages(
+    brand: str, paths: list[str], cur: tuple[date | None, date | None], device: str
+) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """GA4's stored behaviour figures for the pages shown, or ({}, why) when they cannot be read."""
+    first, last = cur
+    if not paths or first is None or last is None:
+        return {}, None
+    store = _ctx(brand)[0]
+    try:
+        c = cro_client()
+        if not is_new_db(c):
+            return {}, "GA4 page figures need the new database."
+        ask = drop_funnel.Ga4Ask(data.store_row(store, c)["id"], paths, (first, last), device)
+        return drop_funnel.ga4_figures(drop_funnel.read_ga4(c, ask), (first, last)), None
+    except SupabaseError as e:
+        log.warning("CRO drop points: GA4 page figures for %s not read: %s", brand, e.message)
+        return {}, f"GA4 page figures could not be read: {e.message[:200]}"
 
 
 def _store_rates(

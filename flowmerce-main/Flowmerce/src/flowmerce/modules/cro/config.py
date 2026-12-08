@@ -72,6 +72,7 @@ class CroConfig:
     cache_max: int  # ShopifyQL answers kept in memory at most
     read_workers: int  # ShopifyQL queries one report runs at the same time (traffic.run_many)
     clarity_read: bool  # the daily Clarity read (behaviour.py); off unless CRO_CLARITY_READ=true
+    ga4_page_read: bool  # daily GA4 page report (behaviour.py); off unless CRO_GA4_PAGE_READ=true
 
 
 def cro_config() -> CroConfig:
@@ -91,6 +92,9 @@ def cro_config() -> CroConfig:
         read_workers=_int_env("CRO_READ_WORKERS", 8, 1, 16),
         # Owner, 7 Dec 2026 (docs/plans/cro-drop-points.md): off until switched on, Render first.
         clarity_read=(os.environ.get("CRO_CLARITY_READ") or "").strip().lower()
+        in ("true", "1", "yes"),
+        # Owner, 8 Dec 2026 (phase 2 of the same plan): off until switched on.
+        ga4_page_read=(os.environ.get("CRO_GA4_PAGE_READ") or "").strip().lower()
         in ("true", "1", "yes"),
     )
 

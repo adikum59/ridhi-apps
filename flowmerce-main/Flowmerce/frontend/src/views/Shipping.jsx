@@ -7,7 +7,7 @@ import { tabLabel } from '../lib/routes.mjs';
 import { useApi, partOf, qs, download } from '../lib/api';
 import { useBrandParam } from '../lib/app';
 import { fmtDateTime, fmtInt, timeAgo } from '../lib/format';
-import { AGE_FILTERS, CAT, CHIPS, SORTS, ageSegments, dayText, fmtMoney } from '../lib/shipping';
+import { AGE_FILTERS, CAT, CHIPS, SORTS, activeFilterCount, ageSegments, dayText, fmtMoney } from '../lib/shipping';
 import { Button, Card, Empty, ErrorState, LoadingBlock, PAGE_SIZE, PageHead, Paged, Pill } from '../components/ui';
 import { useToast } from '../components/overlays';
 import { Icon } from '../components/Icon';
@@ -443,6 +443,8 @@ function ShipmentsTab({ brand, sp, update, onOpen }) {
     const days = sp.get('days') ?? '';
     const page = Number(sp.get('page') ?? '0');
     const [text, setText] = useState(sp.get('q') ?? '');
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const setCount = activeFilterCount({ carrier, channel, status, days });
     const toast = useToast();
     useEffect(() => {
         const t = setTimeout(() => update({ q: text || null, page: null }), 250);
@@ -456,9 +458,13 @@ function ShipmentsTab({ brand, sp, update, onOpen }) {
             {CHIPS.map((c) => <button key={c.key || 'all'} className="chip" aria-pressed={cat === c.key} onClick={() => update({ cat: c.key || null, page: null })}>{c.label}</button>)}
             {cat && !CHIPS.some((c) => c.key === cat) ? <button className="chip" aria-pressed onClick={() => update({ cat: null, page: null })}>{CAT[cat]?.label ?? cat} ✕</button> : null}
           </div>
-          <div className="toolbar" style={{ marginBottom: 0 }}>
+          <div className="toolbar ship-toolbar" style={{ marginBottom: 0 }}>
             <div className="input-icon" style={{ width: 240, maxWidth: '100%' }}><Icon name="search"/>
               <input className="input sm" placeholder="Order or tracking number" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search orders and tracking numbers"/></div>
+            {/* Phone only (globals.css): the drop-downs and Export fold behind this button, which counts the filters set. */}
+            <Button size="sm" icon="filter" className="ship-filters-btn" aria-expanded={filtersOpen} aria-controls="ship-more"
+              onClick={() => setFiltersOpen((o) => !o)}>{setCount ? `Filters (${setCount})` : 'Filters'}</Button>
+            <div id="ship-more" className={`ship-more${filtersOpen ? ' open' : ''}`}>
             <select className="select sm" style={{ width: 'auto' }} value={carrier} onChange={(e) => update({ carrier: e.target.value || null, page: null })} aria-label="Carrier">
               <option value="">All carriers</option>{d.facets.carriers.map((c) => <option key={c}>{c}</option>)}</select>
             <select className="select sm" style={{ width: 'auto' }} value={channel} onChange={(e) => update({ channel: e.target.value || null, page: null })} aria-label="Sales channel">
@@ -471,6 +477,7 @@ function ShipmentsTab({ brand, sp, update, onOpen }) {
               {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select>
             <span style={{ marginLeft: 'auto' }}/>
             <Button size="sm" icon="download" onClick={() => download(`/shipping/export/shipments${qs(filters)}`).catch(toast.error)}>Export CSV</Button>
+            </div>
           </div>
           <Card flush foot={(<div className="pager" style={{ display: 'contents' }}>
               <span className="muted small">{d.total === 0 ? 'No matches' : `${page * PAGE + 1}–${Math.min((page + 1) * PAGE, d.total)} of ${fmtInt(d.total)}`}</span><span className="spacer"/>

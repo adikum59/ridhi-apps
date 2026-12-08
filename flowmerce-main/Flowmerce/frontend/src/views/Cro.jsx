@@ -11,7 +11,7 @@ import { tabLabel } from '../lib/routes.mjs';
 import { fmtDate, fmtDateTime, fmtDay, fmtInt, isoDay, timeAgo } from '../lib/format';
 import {
     ADVICE_AREA, AREAS, EFFORT_TONE, IMPACT_TONE, PRIORITY_TONE, RULE_KIND, TABS, storeTimezone,
-    RATING, VITALS, areaLabel, conversionScale, effectiveCompare, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seriesOf, shiftDay, signedPct,
+    RATING, VITALS, areaLabel, conversionScale, effectiveCompare, fmtSpan, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seriesOf, shiftDay, signedPct,
     signedPts, stripFrom, stripUnit, todayIn,
 } from '../lib/cro';
 import { LineChart } from '../components/charts';
@@ -20,6 +20,8 @@ import { RingBody } from '../components/dash';
 import { Gauge } from '../components/motion';
 import { DayStrip, GaugeCard, HealthTile, HeatmapCard, JourneyCard, MoversCard, OrdersCard, SalesChart, SalesTile, TrendsRow, VisitsCard } from '../components/croOverview';
 import { FunnelByPage, LandingCompare, PageDive, PagesDaily } from '../components/croLanding';
+import { PageGrid, StepCards } from '../components/croDropPoints';
+import { DateRangePicker } from '../components/croDates';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/overlays';
 import { Button, Card, Field, LoadingBlock, OneBrandOnly, PageHead, Paged, Pill, Skeleton } from '../components/ui';
@@ -100,6 +102,7 @@ function CroPage({ brand }) {
           <button type="button" className="link-btn" onClick={() => update({ tab: 'recommendations' })}>Action plan →</button></div>) : null}
         {RANGE_TABS.includes(tab) && !rq ? null
             : tab === 'conversion' ? <ConversionTab rq={rq}/>
+              : tab === 'drop-points' ? <DropPointsTab brand={brand} range={range} today={today} onRange={setRange}/>
               : tab === 'landing' ? <LandingTab rq={rq}/>
               : tab === 'site' ? <SiteHealthTab rq={rq}/>
                 : tab === 'checkout' ? <CheckoutTab rq={rq}/>
@@ -671,6 +674,46 @@ function MissingNote({ errors, names }) {
 }
 
 const pctChange = (a, b) => (a === null || a === undefined || !b ? null : ((a - b) / b) * 100);
+
+/* ------------------------------------------------------------------ Drop points */
+/**
+ * Drop points (owner, 7-8 Dec 2026; docs/plans/cro-drop-points.md): the funnel from Seen to Bought for the whole store
+ * or one picked page, against our usual (the 28 days before) and the same days last year, with the landing pages
+ * worst first. One request when the tab opens (/api/cro/drop-points); the device switch and Next ask again. The
+ * comparison is fixed, so the tab has the date picker without the comparison picker. Missing sources go to Updates.
+ */
+const DEVICE_OPTIONS = [{ key: 'all', label: 'All devices' }, { key: 'mobile', label: 'Mobile' }, { key: 'desktop', label: 'Desktop' }, { key: 'tablet', label: 'Tablet' }];
+const DROP_MISSING_TITLE = {
+    usual: 'No usual to compare with', last_year: 'No last-year figures', ads: 'Meta ad impressions not shown',
+    search: 'Google search impressions not shown', ga4: 'GA4 behaviour not shown',
+};
+
+function DropPointsTab({ brand, range, today, onRange }) {
+    const [device, setDevice] = useState('all');
+    const [offset, setOffset] = useState(0);
+    const [picked, setPicked] = useState(null);   // a page row: the cards show its funnel instead of the store's
+    const q = useApi(range ? `/cro/drop-points${qs({ brand, from: range.from, to: range.to, device, offset })}` : null);
+    const restart = () => { setOffset(0); setPicked(null); };
+    return (<>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {range ? <DateRangePicker value={range} today={today} onChange={(p) => { restart(); onRange(p); }}/> : null}
+        <Seg label="Device" options={DEVICE_OPTIONS} value={device} onChange={(d) => { restart(); setDevice(d); }}/>
+      </div>
+      {range ? <CroGate query={q}>
+        {(d) => (<>
+          <div className="muted small">
+            {picked ? <>Funnel of <b>{picked.path}</b> · <button type="button" className="link-btn" onClick={() => setPicked(null)}>Back to the whole store</button></> : 'Funnel of the whole store'}
+            {` · ${fmtSpan(d.window.from, d.window.to)} against our usual (${fmtSpan(d.periods.usual.from, d.periods.usual.to)}) and the same days last year (${fmtSpan(d.periods.last_year.from, d.periods.last_year.to)})`}
+          </div>
+          <StepCards funnel={picked ?? d.store}
+            seenNote={device !== 'all' ? 'Impressions are not split by device: pick All devices.' : picked ? 'No search or ad impressions led to this page.' : 'No impressions for these days.'}/>
+          <PageGrid d={d} picked={picked?.path} onPick={setPicked} onOffset={setOffset}/>
+          {Object.entries(d.missing).map(([k, msg]) => <Notice key={k} tone="warn" title={DROP_MISSING_TITLE[k] ?? 'Not shown'}>{msg}</Notice>)}
+          {d.cut_off ? <Notice tone="info" title="The quietest pages are left out">Shopify gave its first 5,000 page rows for these days; the pages after them have the fewest visits.</Notice> : null}
+        </>)}
+      </CroGate> : <LoadingBlock rows={4}/>}
+    </>);
+}
 
 /* ------------------------------------------------------------------ Landing pages */
 /**

@@ -12,6 +12,8 @@ export const TABS = [
     // Shopify's own reports do not give. They were under Advanced from 2026-11-21.
     { key: 'recommendations', label: 'Action plan' },
     { key: 'experiments', label: 'Experiments' },
+    // Where visitors drop between being seen and buying (owner, 7-8 Dec 2026; docs/plans/cro-drop-points.md).
+    { key: 'drop-points', label: 'Drop points' },
     { key: 'conversion', label: 'Conversion' },
     { key: 'landing', label: 'Landing pages' },
     { key: 'checkout', label: 'Cart & checkout' },
@@ -452,6 +454,45 @@ export function heatLevel(cvr, avg) {
 /** The best weekday-hours by conversion (cells with a rate only), best first. */
 export function bestHours(cells, n = 3) {
     return (cells ?? []).filter((c) => c.cvr !== null && c.cvr !== undefined).sort((a, b) => b.cvr - a.cvr || b.sessions - a.sessions).slice(0, n);
+}
+
+/* ------------------------------------------------------------------ drop points */
+/** The Drop points steps after Visits (modules/cro/drop_funnel.py FLOW): what each card is called, what its rate is
+ *  a share of, and what one of its visits is called in "348 fewer carts". */
+export const DROP_STEPS = {
+    viewed_product: { label: 'Viewed a product', of: 'of visits', unit: 'product views' },
+    added_to_cart: { label: 'Added to cart', of: 'of product viewers', unit: 'carts' },
+    reached_checkout: { label: 'Reached checkout', of: 'of carts', unit: 'checkouts' },
+    completed_checkout: { label: 'Bought', of: 'of checkouts', unit: 'orders' },
+};
+
+/** The Seen card's sources. Search Console is only read for blog pages (SEO & Blog), so the label says so (owner's
+ *  choice, 8 Dec 2026: search for product and collection pages comes later). */
+export const SEEN_SOURCES = [
+    { key: 'search', label: 'Google search, blog pages', went: 'clicked' },
+    { key: 'ads', label: 'Meta ads', went: 'visited' },
+];
+
+/** A step's verdict against our usual (drop_funnel.verdict) as a chip label and a tint. */
+export const DROP_STATE = {
+    worse: { label: 'Worse than usual', tint: 'poor' },
+    better: { label: 'Better than usual', tint: 'good' },
+    usual: { label: 'As usual', tint: '' },
+    too_little: { label: 'Too little data', tint: '' },
+    no_usual: { label: 'No usual to compare', tint: '' },
+};
+
+/** "348 fewer carts than usual" / "12 more orders than usual" for a step the server judged worse or better. */
+export function lostText(lost, unit) {
+    if (lost === null || lost === undefined || lost === 0) return null;
+    return `${Math.abs(lost).toLocaleString('en-US')} ${lost > 0 ? 'fewer' : 'more'} ${unit} than usual`;
+}
+
+/** A page's orders against its own usual: "8 fewer", "4 more", "as usual" or "—" without a usual. */
+export function ordersVsUsual(lost) {
+    if (lost === null || lost === undefined) return '—';
+    if (lost === 0) return 'as usual';
+    return `${Math.abs(lost).toLocaleString('en-US')} ${lost > 0 ? 'fewer' : 'more'}`;
 }
 
 /** '14:00' for an hour of the day. */

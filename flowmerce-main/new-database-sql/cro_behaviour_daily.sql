@@ -6,11 +6,11 @@
 --   * flowmerce.cro_behaviour_daily: once a day the CRO job reads each store's last 24 hours from Microsoft
 --     Clarity (rage clicks, dead clicks, quick backs, scroll depth, engagement time, script errors, traffic)
 --     per page, per page x device and per page x channel. Each read is one 24-hour window with its real
---     start and end (UTC); the figures are kept as Clarity sends them, in `metrics`. Phase 2 adds GA4 rows
+--     start and end (UTC); the figures are kept as Clarity sends them, in `metrics`. Phase 2 (built 2026-12-08) adds GA4 rows
 --     (source = 'ga4') to the same table.
 --   * flowmerce.cro_clarity_call: one row per call to Clarity, so Flowmerce never uses more than 8 of
 --     Clarity's 10 calls a day per store.
--- One row per URL as Clarity sends it (a page's variants, e.g. with ad tags, are merged per page_path later).
+-- One row per page: a page's URL variants (e.g. with ad tags) are merged before saving (changed 2026-12-07).
 -- Pages whose URL variants together have fewer than 5 Clarity visits in the 24 hours are not stored. Rows older than 400 days (calls: 30
 -- days) are removed by the job. Nothing is read until CRO_CLARITY_READ=true and a <BRAND>_CLARITY_TOKEN is set.
 -- Changes no existing table or data. The last statement prints a short report.

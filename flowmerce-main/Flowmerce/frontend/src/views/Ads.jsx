@@ -144,7 +144,7 @@ function CompanyOverview({ rq, onOpen, today, unit, onUnit, onPickDay }) {
           const ready = d.brands.filter((b) => b.ready);
           return (<>
             {/* The Day / Week / Month strip leads the page, as on Home and CRO (owner, 7 Dec 2026); the charts below follow it. */}
-            <section className="card ov-card" aria-label="Both brands by day, week or month">
+            <section className="card ov-card ads-strip" aria-label="Both brands by day, week or month">
               {unit === 'day' ? <AdsDayStrip days={last14.map((r) => ({ ...r, in_range: r.date >= rq.from && r.date <= rq.to }))} onPick={onPickDay} onUnit={onUnit} relative/>
                   : <AdsPeriodStrip q={strip} unit={unit} today={today} from={rq.from} to={rq.to} onPick={onPickDay} onUnit={onUnit}/>}
             </section>
@@ -224,7 +224,7 @@ function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
           const vs = d.compare ? `vs ${d.compare.label}` : null;
           return (<>
             {/* The Day / Week / Month strip leads the page, as on Home and CRO (owner, 7 Dec 2026); the charts below follow it. */}
-            <section className="card ov-card" aria-label="Store sales by day, week or month">
+            <section className="card ov-card ads-strip" aria-label="Store sales by day, week or month">
               {unit === 'day' ? <AdsDayStrip days={last14} onPick={onPickDay} onUnit={onUnit}/>
                   : <AdsPeriodStrip q={strip} unit={unit} today={today} from={rq.from} to={rq.to} onPick={onPickDay} onUnit={onUnit}/>}
             </section>
@@ -312,7 +312,7 @@ function CampaignsTab({ rq, lines, onAds }) {
               {cbos.length ? <DxFig value={`${fixCbo}/${cbos.length}`} label="CBOs need ads fixed" tone={fixCbo ? 'warn' : 'ok'}/> : null}
             </div>
             {cbos.length ? (<Card title="CBO health" flush>
-              <div className="table-wrap"><table className="t">
+              <div className="table-wrap"><table className="t sticky-first">
                 <thead><tr><th>Campaign</th><th className="r">Budget a day</th><th className="r">Delivering ads</th><th className="r">Top ad&rsquo;s share</th><th className="r">7-day ROAS</th><th className="r">3-day ROAS</th><th>Budget call</th></tr></thead>
                 <tbody>{cbos.map((c) => {
                     const h = c.health;
@@ -351,7 +351,7 @@ function CampaignTable({ campaigns, target, lines, onAds, resetKey }) {
     const line = (key) => lines.find((l) => l.key === key)?.label ?? key;
     const multi = new Set(campaigns.map((c) => c.platform)).size > 1;
     return (<Paged rows={rows} size={15} resetKey={resetKey}>
-      {(page) => (<div className="table-wrap"><table className="t compact">
+      {(page) => (<div className="table-wrap"><table className="t compact sticky-first">
         <thead><tr>{th('name', 'Campaign', { right: false })}<th>Kind</th><th>Status</th>{th('daily_budget', 'Budget/day')}{th('spend', 'Spend')}{th('purchases', 'Purch.')}{th('roas', 'ROAS')}
           {th('roas_3d', '3-day', { className: 'hide-sm', title: 'ROAS of the last 3 days' })}{th('cpa', 'CPA')}{th('ctr', 'CTR', { className: 'hide-sm' })}</tr></thead>
         <tbody>{page.map((c) => (<Fragment key={c.id}>
@@ -437,7 +437,7 @@ function AdsTable({ ads, d, resetKey }) {
     // One figure of an opened ad: its value, the account's beside it when there is one to compare.
     const fig = (label, value, account) => (<div className="ad-fig"><span>{label}</span><b>{value}</b>{account !== undefined ? <em>acct {account}</em> : null}</div>);
     return (<Paged rows={rows} size={15} resetKey={resetKey}>
-      {(page) => (<div className="table-wrap"><table className="t compact">
+      {(page) => (<div className="table-wrap"><table className="t compact sticky-first">
         <thead><tr>{th('name', 'Ad', { right: false })}<th>Verdict</th>{th('spend', 'Spend')}{th('purchases', 'Purch.')}{th('roas', 'ROAS')}{th('roas_3d', '3-day')}
           {th('ctr', 'CTR')}{th('atc_rate', 'Cart rate', { title: 'Add to cart as a share of landing page views' })}
           <th title="Hook rate (watched 3 seconds), then the share of viewers who stay from 25% to 50%, 50% to 75% and 75% to 95% of the video">Hook and drop-off</th>

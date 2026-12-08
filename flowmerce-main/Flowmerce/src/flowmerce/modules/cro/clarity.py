@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ..seo.config import config
+from ..seo.config import BrandConfig, config
 from .landing import norm_path
 
 INSIGHTS_URL = "https://www.clarity.ms/export-data/api/v1/project-live-insights"
@@ -111,8 +111,13 @@ def project_for(brand: str) -> ClarityProject | None:
     web = (b.storefront_domain or "").lower()
     shop = (b.shop_domain or "").lower()
     hosts = frozenset(d for d in (web, f"www.{web}" if web else "", shop) if d)
-    # Pages are stored on the web address; a store without one falls back to its myshopify address.
-    return ClarityProject(brand, token, hosts, web or shop)
+    return ClarityProject(brand, token, hosts, web_address(b))
+
+
+def web_address(b: BrandConfig) -> str:
+    """The host each stored page is built on (`https://<host><path>`), for Clarity and GA4 alike:
+    the store's web address, or its myshopify address when it has none."""
+    return (b.storefront_domain or b.shop_domain or "").lower()
 
 
 def read_insights(

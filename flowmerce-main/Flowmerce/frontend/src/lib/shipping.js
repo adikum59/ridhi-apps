@@ -43,6 +43,16 @@ export const SORTS = [
     { key: 'order', label: 'Order number' },
 ];
 
+/**
+ * How many of the Shipments drop-down filters are set (carrier, sales channel, tracking status, order date). On a phone
+ * these fold behind one Filters button (owner, 8 Dec 2026), so the button shows this count: a filtered list never looks
+ * like the full one. The sort folds there too but is not counted, because it never hides an order. The status chips
+ * and the search box stay in view and are not counted.
+ */
+export function activeFilterCount({ carrier, channel, status, days }) {
+    return [carrier, channel, status, days].filter(Boolean).length;
+}
+
 export const AGE_FILTERS = [
     { key: '', label: 'Any order date' },
     { key: '7', label: 'Ordered in the last 7 days' },

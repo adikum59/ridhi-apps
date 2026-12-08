@@ -5,7 +5,17 @@ Status: **written 7 Dec 2026. Phase 1 built 7 Dec 2026** (owner's yes the same d
 owner ran the SQL, and the first real reads for both stores were saved on 7 Dec 2026. **Updated 7 Dec 2026** (owner):
 the screen is step cards and a page grid starting at impressions, compared with our usual, last year, typical home
 stores and competitors' public signals (section 5), and Clarity is stored one row per page (section 6;
-built 7 Dec 2026). Every phase below waits for the owner's yes. Facts about outside services were checked
+built 7 Dec 2026). **Phase 2 built 8 Dec 2026** (owner's yes the same day): GA4's page report in `cro/behaviour.py`
+behind `CRO_GA4_PAGE_READ`, asked through `google.ga4_run_report`. Switched on in the local app on 8 Dec 2026 (owner's
+yes); the first saved read stored 1,525 Ridhi and 1,014 Cotton Print Club rows, and a repeat read left the counts
+unchanged. Still off on Render. **Drop points screen built 8 Dec 2026** (owner chose "funnel screen now", so the
+screen came before phase 3's votes and causes): CRO > Drop points, `cro/drop_funnel.py`, `GET /api/cro/drop-points`,
+`components/croDropPoints.jsx`. Step cards Seen → Visits → Viewed product → Added to cart → Reached checkout → Bought,
+each against our usual 28 days and the same days last year; a page grid of 15 pages worst first, by device, with GA4
+scroll and engaged time. Seen shows Meta ad impressions and Google search impressions **for blog pages only** (owner's
+choice; search for product and collection pages is a later change). Benchmarks, competitor signals, votes and causes
+are left out until about 28 Dec, when Clarity has 21 days. Checked on demo data and on live data for both stores
+(read only); uncommitted. Every phase below waits for the owner's yes. Facts about outside services were checked
 against their documentation on 7 Dec 2026; items marked *(to confirm)* were not.
 
 ## 1. The goal
@@ -256,9 +266,9 @@ file, for the owner to run.
 |---|---|---|
 | 0 | Setup | Makes a Clarity API token for each store and puts them in `.env` and Render as `<BRAND>_CLARITY_TOKEN` (the same prefix as `<BRAND>_GA4_PROPERTY_ID`). Checks that GA4 enhanced measurement (scrolls) is on. Answers section 12 |
 | 1 | Clarity reader + table + one recorded test call per brand. Tests with a fake Clarity | Runs the SQL |
-| 2 | GA4 page-behaviour report (new function beside `ga4_report`), stored in the same table | — |
+| 2 | GA4 page-behaviour report (new function beside `ga4_report`), stored in the same table. **Built 8 Dec 2026.** Each GA4 day is placed in the GA4 property's own time zone (Ridhi: New York; Cotton Print Club: Los Angeles, which may differ from the store's) | Switches `CRO_GA4_PAGE_READ` on |
 | 3 | Witness votes, money at stake and the cause patterns, as plain functions with tests | — |
-| 4 | "Drop points" screen, demo data first, then live. Browser check | — |
+| 4 | "Drop points" screen, demo data first, then live. Browser check. **Funnel part built 8 Dec 2026, before phase 3** (owner); votes and causes join it after phase 3 | — |
 | 5 | Cards go into Claude's CRO action plan, plus the "Start experiment" link | — |
 | Later | Optional: Shopify custom pixel for the whole journey of each visit (`cro.web_event` design in `db/schema.sql`). Hotjar or Lucky Orange if installed | Approval needed: it adds something to the stores |
 
@@ -268,7 +278,9 @@ file, for the owner to run.
 |---|---|---|
 | `src/flowmerce/modules/cro/clarity.py` | New | The only place that calls Clarity: time limit, retries, daily call counter |
 | `src/flowmerce/modules/cro/behaviour.py` | New | Daily reads of Clarity and GA4 into `cro_behaviour_daily`, safe to repeat |
-| `src/flowmerce/modules/cro/drop_points.py` | New | Witness votes, money at stake, cause patterns, evidence cards (pure functions) |
+| `src/flowmerce/modules/cro/drop_points.py` | New (phase 3, not built) | Witness votes, money at stake, cause patterns, evidence cards (pure functions) |
+| `src/flowmerce/modules/cro/drop_funnel.py` | New (built 8 Dec 2026) | The step cards and page grid: Shopify sessions per step, verdicts against usual and last year, GA4 page figures |
+| `src/flowmerce/modules/ads/service.py`, `cro/ads_landing.py`, `seo/services/analytics.py` | Changed (8 Dec 2026) | Ad impressions passed on per page; `search_pages` gives Search Console impressions per page (blog pages) |
 | `src/flowmerce/modules/seo/integrations/google.py` | Changed | A GA4 page-behaviour report beside `ga4_report` |
 | `src/flowmerce/modules/cro/config.py`, `scheduler.py`, `service.py`, `api.py`, `ai_advice.py` | Changed | Switches and tokens, the daily job, `/api/cro/drop-points`, the cards passed to Claude |
 | `new-database-sql/cro_behaviour_daily.sql` + `_rollback.sql` | New | The table |

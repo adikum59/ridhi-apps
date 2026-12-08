@@ -4,11 +4,11 @@ import { Icon } from './Icon';
 import { BrandTag, Empty, Skeleton } from './ui';
 import { LineChart } from './charts';
 import { CountUp } from './motion';
-import { PLATFORM_LABEL, explainAdsError, ratioTone, usd, x2 } from '../lib/ads';
+import { PLATFORM_LABEL, adsCoverage, explainAdsError, ratioTone, usd, x2 } from '../lib/ads';
 import { conversionBand, conversionScale, groupStrip, money, stripReady, tileDays, pct } from '../lib/cro';
 import { PeriodTiles, UnitSwitch, changeText, periodName } from './croOverview';
 import { ExplainedError } from './cro';
-import { fmtDay, fmtInt, timeAgo } from '../lib/format';
+import { fmtDate, fmtDay, fmtInt, timeAgo } from '../lib/format';
 
 /** A titled list on Home with a real empty state and an optional link to the full page. */
 export function ListCard({ title, sub, to, linkLabel, emptyTitle, emptyText, icon, children }) {
@@ -184,7 +184,7 @@ export function SalesHero({ h, scope }) {
 
 /** A smaller tile: label, the figure, its change, what it was, and a small chart at the bottom. */
 function Tile({ label, help, block, format, good = 'up', foot, children }) {
-    return (<section className="card hb-tile" title={help}>
+    return (<section className="card hb-tile hb-small" title={help}>
       <div className="hb-label">{label}</div>
       <div className="hb-fig"><span className="hb-num num">{has(block?.value) ? <CountUp value={format(block.value)}/> : '—'}</span><Chip v={change(block)} good={good}/></div>
       {foot ?? <Was block={block} format={format}/>}
@@ -239,11 +239,13 @@ export function AdsTile({ ads, error, scope, h, today = false }) {
     const top = Math.max(3.5, (target ?? 0) + 0.5, (mer ?? 0) + 0.3);
     const split = (ads?.platforms ?? []).filter((p) => p.spend > 0);
     const colors = ['var(--theme-primary)', 'var(--theme-primary-soft)'];
+    const cover = adsCoverage(ads);
     return (<section className="card hb-tile hb-ads">
       <div className="hb-head"><h2 className="hb-title">Ads</h2><span className="hb-sub">Meta and Google · {scope}</span></div>
       {note ? <div className={`callout ${note.tone}`}><Icon name="info"/><div><b>{note.title}.</b> {note.text}</div></div>
         : error ? <div className="muted small">Ad figures could not be read.</div>
-        : !m ? <div className="muted small">Reading the ad accounts…</div> : (<div className="hb-ads-grid">
+        : !m ? <div className="muted small">Reading the ad accounts…</div>
+        : cover.state === 'none' ? <div className="hb-was">{noAdData(cover.from)}</div> : (<div className="hb-ads-grid">
           <div title={HELP.spend}>
             <div className="hb-label">{today ? 'Ad spend so far' : 'Ad spend'}</div>
             <div className="hb-fig"><span className="hb-num num">{has(m.spend?.value) ? <CountUp value={usd(m.spend.value)}/> : '—'}</span>{today ? null : <Chip v={change(m.spend)} good="none"/>}</div>
@@ -251,6 +253,7 @@ export function AdsTile({ ads, error, scope, h, today = false }) {
               <div className="hb-split">{split.map((p, i) => <span key={p.platform} style={{ width: `${p.share_of_spend ?? 0}%`, background: colors[i % 2] }}/>)}</div>
               <div className="hb-was">{split.map((p) => `${PLATFORM_LABEL[p.platform] ?? p.platform} ${Math.round(p.share_of_spend ?? 0)}%`).join(' · ')}</div>
             </>) : null}
+            {cover.state === 'part' ? <div className="hb-was">ad figures from {fmtDate(cover.from)}</div> : null}
           </div>
           {today ? (<>
             <div className="hb-well" title={partNote}>
@@ -280,6 +283,11 @@ export function AdsTile({ ads, error, scope, h, today = false }) {
     </section>);
 }
 
+/** Days before the stored ad history are unknown, not $0 of spend (owner, 8 Dec 2026). */
+function noAdData(from) {
+    return `No ad data before ${fmtDate(from)}: the ad accounts are copied into Flowmerce from that day.`;
+}
+
 /** On All: each brand's share of sales, with its sales per $1 of ads. On one brand: Meta's and Google's share of the ad
  *  spend, with each one's return. */
 export function MixTile({ h, ads, brands, oneBrand, today = false }) {
@@ -303,9 +311,10 @@ export function MixTile({ h, ads, brands, oneBrand, today = false }) {
     }
     const rows = ads?.platforms ?? [];
     const lead = rows[0];
+    const cover = adsCoverage(ads);
     return (<section className="card hb-tile">
       <div className="hb-label">Channels · share of ad spend</div>
-      {rows.length ? (<div className="hb-mix">
+      {cover.state === 'none' ? <div className="hb-was">{noAdData(cover.from)}</div> : rows.length ? (<div className="hb-mix">
         <Ring parts={rows.map((r, i) => ({ value: r.spend, color: colors[i % 2] }))} center={lead ? `${Math.round(lead.share_of_spend ?? 0)}%` : '—'} sub={lead ? PLATFORM_LABEL[lead.platform] : ''}/>
         <div className="hb-mix-list">{rows.map((r, i) => (<div key={r.platform}>
           <div className="hb-kv"><span><i style={{ background: colors[i % 2] }}/>{PLATFORM_LABEL[r.platform] ?? r.platform}</span><b>{usd(r.spend)}</b></div>

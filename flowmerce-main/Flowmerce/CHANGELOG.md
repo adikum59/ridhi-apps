@@ -2,6 +2,101 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-08 (Flowmerce on a phone)
+
+### Changed
+- **Every page reads better on a phone** (owner, 8 Dec 2026: the CEO reads Flowmerce mostly on a phone). Phone-only
+  rules (below 640 px wide) at the end of `frontend/src/app/globals.css`; the desktop layout is unchanged (checked at
+  1280 px). Buttons, chips and Day / Week / Month are at least 36-40 px tall (before: 12 to 92 controls a page under
+  32 px; after: 0 on Home, Shipments and Ads, 1-4 text links on CRO). Small labels are at least 12 px (Home: 66 below
+  11.5 px before, 11 after). No Back link (the menu is the way back); a single page button such as Refresh now sits
+  beside the title. Period and chip rows stay on one line and slide sideways. On the Ads Campaigns, CBO health and ads
+  tables the name column stays in view while the rest slides (opt-in class `sticky-first`, so other tables keep their
+  row tints). The top bar, page edges and messages leave room for the iPhone notch and home bar, upright and sideways. Form fields use 16 px text so the iPhone does not zoom in.
+- **Home on a phone:** Orders, Average order, Conversion and Visits sit two to a row (`hb-small` on the small tiles in
+  `components/home.jsx`), and the operations figures too; the page is about 15% shorter (3,188 px to 2,645 px).
+- **Shipments on a phone:** the five drop-downs and Export CSV fold behind one **Filters** button that counts the
+  filters set ("Filters (1)"; a changed sort is not counted, since it hides no order), and each order is a card (order and days since the last scan on top, status below)
+  instead of a table row (`ship-list` in `components/shipping.jsx`, `ShipmentsTab` in `views/Shipping.jsx`). The first
+  orders now show on the first screen. The filters work as before (same address parameters); new
+  `activeFilterCount` in `lib/shipping.js` with 4 tests (`frontend/tests/shipping-filters.test.mjs`).
+- **Ads Overview on a phone:** the headline figures come before Today's plan (`ads-strip` in `views/Ads.jsx`).
+- **No moving background on a phone** (`components/AmbientBackground.jsx`): it only cost battery there.
+- Not checked on a real iPhone or Android phone (browser at 390 px only); the notch spacing in particular needs a real
+  iPhone. Some CRO chart labels are still under 12 px.
+
+## 2026-12-08 (SEO & Blog: a stopped blog can be tried again)
+
+### Added
+- **CRO > Drop points: where visitors drop, as a funnel** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md`). A new
+  CRO tab shows step cards Seen → Visits → Viewed product → Added to cart → Reached checkout → Bought for the chosen
+  dates and device, each against our usual 28 days before and the same days last year ("348 fewer carts than usual"),
+  with the biggest drop marked. Below, the 15 landing pages losing the most orders against their own usual, each step
+  tinted worse or better, with GA4 engaged, scrolled and time per visit; picking a page switches the cards to it, and
+  "Next" pages through the rest on the server. Seen counts Meta ad impressions and Google search impressions for blog
+  pages only (search for product pages comes later). Read only, one request when the tab opens
+  (`GET /api/cro/drop-points`, `cro/drop_funnel.py`); a missing source shows as an Updates notice. Ad impressions are
+  now passed on by `ads/service.ad_spend_with_links`, and `seo/services/analytics.search_pages` is new. 40 unit tests
+  (`tests/unit/cro/test_drop_funnel.py`) and 8 screen tests (`frontend/tests/cro-drop-points.test.mjs`); checked in the
+  browser on demo data and on live data for both stores.
+- **CRO drop points, phase 2: GA4's page report** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md`). Once per
+  store's local day the CRO round reads the last 3 GA4 days per page, per page x device and per page x channel:
+  page views, sessions, engaged sessions, engagement time, users, 90% scrolls, add to carts, checkouts and
+  purchases. Rows go to `flowmerce.cro_behaviour_daily` as `source='ga4'`, one per GA4 day in the GA4 property's own
+  time zone; re-reading a day overwrites it. Pages under 5 sessions a day are skipped. GA4 is asked through the new
+  `google.ga4_run_report` (60 s limit, 3 attempts for network failures and 5xx only). Behind `CRO_GA4_PAGE_READ`
+  (off by default; switched on in the local app on 8 Dec at the owner's request, still off on Render). The first
+  saved read stored 1,525 rows for Ridhi and 1,014 for Cotton Print Club (3 days x page, device, channel); a repeat
+  read left the counts unchanged. 39 unit tests (`tests/unit/cro/test_behaviour_ga4.py`, including the CRO round filing both reads).
+
+### Fixed
+- **CRO Overview: the three cards line up** (owner, 8 Dec 2026). The Store conversion card sat about 40 px lower
+  than Sales and Site health, because the row lined its cards up at the bottom. The row now stretches all three to
+  the same height and the conversion card spreads its parts evenly. CSS only (`.ov-trio` in `app/globals.css`).
+- **A paid blog draft is no longer thrown away over a long picture description** (owner, 8 Dec 2026). On 7 Dec the
+  Ridhi blog for 11 Dec ("How to Host Christmas Dinner at Home") stopped: Claude wrote the article ($0.77), but one
+  lifestyle picture's alt text ran past 250 characters, a limit Claude had never been told, so the whole draft was
+  rejected. Claude is now told the limits (alt text 250, description 800; `SCENE_ALT_MAX`, `SCENE_DESCRIPTION_MAX` in
+  `integrations/claude.py`), and a picture description or alt text that is still too long is shortened at a word and
+  logged (`services/ai_results.py`). Every other check, including unsafe markup and the our-products-only picture
+  rules, still rejects the draft.
+- **No underline on the Overview's results tiles** when the mouse is over them (owner, 8 Dec 2026): the hover style
+  for every link was overriding the tiles' own (`.bo-tile:hover` in `globals.css`).
+
+### Added
+- **Try again / Plan again** for a blog that did not happen (`auto_blog.plan_again`, `POST /api/blog/slots/{id}/plan-again`,
+  `PlanAgainButton` in `components/calendar.jsx`), on the SEO & Blog Overview's day panel and the Content calendar:
+  "Try again" for a stopped or missed blog, "Plan again" for a cancelled one (Overview only; the Content calendar does
+  not show cancelled blogs). It keeps the blog's day and topic, starts at once if the day is within 5 days, and says
+  roughly what it costs. Refused, with the reason, when the day is today or past, an article was already written (open
+  it instead), or the topic is already on another day.
+
+### Known limits
+- "Move to another day" for a planned blog is not built; cancel it and use "Blog on a day".
+- A missed blog cannot be tried again in practice: it is only marked missed once its day has come, and Try again needs a
+  day still ahead. Use "Blog on a day" for a later day.
+- The stopped blog's own message still reads as Claude's technical reason.
+
+## 2026-12-08 (Ads: figures before 1 June)
+
+### Added
+- **Ads back-fill** (owner, 8 Dec 2026): `scripts/ads_backfill.py` (rules in `modules/ads/backfill.py`) copies,
+  once, the ad days older than each account's first copy. The new database was first loaded from 1 Jun 2026 and the
+  hourly sync only re-reads recent days, so Home showed $0 of ad spend for every earlier month although Meta and
+  Google hold them. It reads from `--since` up to the day before the stored history starts, with the sync's own
+  readers, saving functions and lock, and moves the account's first day back only when every span is saved. A dry
+  run (the default) only reads and prints rows and spend. Dry run 8 Dec from 1 Dec 2025: Ridhi Meta 913 rows,
+  Rs 25,82,241.73; Ridhi Google 1,515 rows, $904.84; CPC Meta 2,922 rows, $68,775.42 (both Meta totals equal what
+  Meta's own reporting shows for those months). Written the same day on the owner's yes (same counts, exit 0); the
+  accounts now start on 1 Dec 2025 and Home shows May 2026 ad spend as $10,756 for Ridhi. 17 unit tests.
+
+### Changed
+- **Home Ads and Channels tiles** say "No ad data before <day>" for days before the stored ad history, instead of
+  $0 of spend, and "ad figures from <day>" when the chosen days start before it. The Ads answers
+  (`/api/ads/overview`, `/api/ads/company`) now carry `data_from`: the later first day of the accounts shown.
+  No new request. Code: `ads/service.py` (`data_from`), `frontend/src/lib/ads.js` (`adsCoverage`),
+  `frontend/src/components/home.jsx`. Tests: `tests/unit/ads/test_sync_service.py`, `frontend/tests/ads-coverage.test.mjs`.
+
 ## 2026-12-07 (CRO: plan for "Where visitors drop", and phase 1: the daily Clarity read)
 
 ### Added
@@ -20,6 +115,8 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
   had split one page into up to 249 web addresses (2,150 rows from one Ridhi read, now 149 pages). Counts are
   added up, click shares are worked out over all the page's sessions, and scroll depth and time are weighted by
   visits; a figure with no rule is left out and logged. 60 unit tests.
+  The 3,009 rows saved per web address that morning were rebuilt as 627 page rows on the owner's yes (backup
+  and dry run first; one-off script kept outside the project).
 - `docs/plans/cro-drop-points.md`: plan (phase 1 built, see above) to find where shoppers leave each page, using Shopify, GA4
   and Microsoft Clarity as three witnesses (a page counts only when two agree), with Meta ads and Search Console as
   context, a fixed table of causes and a page-specific fix. Waits for the owner's yes, phase by phase.

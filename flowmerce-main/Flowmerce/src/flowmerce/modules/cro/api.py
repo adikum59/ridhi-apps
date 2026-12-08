@@ -222,6 +222,18 @@ def landing_grids(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     return _call(lambda: service.landing_grids(brand, _rq(request, 28, today=False)))
 
 
+@cro.get("/drop-points")
+def drop_points(
+    request: Request, brand: str = "ridhi", device: str = "all", offset: str = "0"
+) -> dict[str, Any]:
+    """The Drop points funnel: the store's steps and GRID_ROWS landing pages from `offset`, worst
+    first, against our usual and last year (default: yesterday)."""
+    require_perm(request, "view")
+    rq = _rq(request)
+    at = _int(offset, 0, 0, 100_000)
+    return _call(lambda: service.drop_points_page(brand, rq, device[:10], at))
+
+
 @cro.get("/traffic-changes")
 def traffic_changes(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     """Device and channel changes with the top movers (default: last 7 complete days)."""
