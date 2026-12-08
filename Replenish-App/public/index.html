@@ -10944,11 +10944,16 @@ async function rSoOpen() {
   if (ch && $('sof_channel')) $('sof_channel').value = ch.code;
   if ($('sof_modeL') && $('sof_modeL').style) $('sof_modeL').style.display = '';
   if ($('sof_smonth')) $('sof_smonth').value = plan.key;
+  // A default mode so Delivery is already filled in when the dialog opens (Ravi, 8 Dec: "sale month se delivery
+  // date bhi auto set ho jaye") — Sea, the usual lane for a month this far out; switching to Air re-fills it,
+  // the same soAutoDelivery() a hand-typed order already uses.
+  if ($('sof_mode')) $('sof_mode').value = 'SEA';
+  soAutoDelivery();
   SOF.lines = lines;
   soFormLines(); soIdPreview();
   ptDlgMsg(`${nf(lines.length)} SKU(s) brought over from this view's ${plan.label} projection`
     + (dropped ? ` · ${nf(dropped)} SKU(s) need nothing that month and were left out` : '')
-    + ' — pick Air or Sea, check the quantities, then save or place it.');
+    + ' — Sea is picked and Delivery filled in by default; switch to Air if needed, check the quantities, then save or place it.');
 }
 if ($('rSo')) $('rSo').onclick = () => rSoOpen();
 
