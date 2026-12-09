@@ -95,18 +95,32 @@ test('mis-sales is registered under the name its timer queues', () => {
   assert.equal(JOBS['mis-sales'].name, 'mis-sales');
 });
 
-test('with MIS_SALES off it does nothing and says which switch is off', async () => {
-  const db = new JobFakeDb();
-  const r = await runTask({ job: 'mis-sales' }, deps({ MIS_SALES: '' }, db));
-  assert.equal(r.outcome, 'done');
-  assert.equal(r.rows, 0);
-  assert.deepEqual(db.runs[0].details, { skipped: 'MIS_SALES is not "on"' });
-  assert.deepEqual(db.tables, {}, 'mis-sales wrote something while switched off');
-});
+/* It has NO switch of its own to turn on: it follows MIS_LIVE. The rollback for the whole MIS move is "blank
+ * MIS_LIVE and resume the Firebase schedulers", so a switch of its own would have survived that rollback and gone
+ * on calling Amazon beside Firebase. These two tests are what hold that rule in place. */
 
-test('"on" without a Supabase key fails loudly rather than running half-configured', async () => {
+test('it needs no switch of its own: MIS_LIVE on is enough', async () => {
   const db = new JobFakeDb();
-  const r = await runTask({ job: 'mis-sales' }, deps({ MIS_SALES: 'on', SUPABASE_SERVICE_KEY: '' }, db));
+  const r = await runTask({ job: 'mis-sales' }, deps({ MIS_LIVE: 'on', MIS_SALES: '', SUPABASE_SERVICE_KEY: '' }, db));
+  // it got past the switch and only then complained about the key — which is the point
   assert.equal(r.outcome, 'failed');
   assert.match(db.runs[0].error!, /SUPABASE_SERVICE_KEY is not set/);
+});
+
+test('blanking MIS_LIVE stops the fast tick too, so the rollback really is one switch', async () => {
+  const db = new JobFakeDb();
+  const r = await runTask({ job: 'mis-sales' }, deps({ MIS_LIVE: '', MIS_SALES: '' }, db));
+  assert.equal(r.outcome, 'done');
+  assert.equal(r.rows, 0);
+  assert.deepEqual(db.runs[0].details, { skipped: 'MIS_LIVE is not "on"' });
+  assert.deepEqual(db.tables, {}, 'mis-sales wrote something while MIS_LIVE was off');
+});
+
+test('MIS_SALES=off stops this one alone, even with MIS_LIVE on', async () => {
+  const db = new JobFakeDb();
+  const r = await runTask({ job: 'mis-sales' }, deps({ MIS_LIVE: 'on', MIS_SALES: 'off' }, db));
+  assert.equal(r.outcome, 'done');
+  assert.equal(r.rows, 0);
+  assert.deepEqual(db.runs[0].details, { skipped: 'MIS_SALES is "off"' });
+  assert.deepEqual(db.tables, {}, 'mis-sales wrote something while turned off');
 });
