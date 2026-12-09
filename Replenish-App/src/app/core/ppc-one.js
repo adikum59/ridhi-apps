@@ -558,6 +558,8 @@ function p1PlanXl() {
   return `<div class="p1-bar" style="margin-top:-8px">
     <button type="button" class="ghost" data-p1xlout title="The lines waiting for a plan, as an Excel sheet">Download plan (Excel)</button>
     <button type="button" class="ghost" data-p1xlin title="The sheet back, with Raise = yes on the lines to plan now">Import plan (Excel)</button>
+    <!-- Ravi, 9 Dec: a Refresh button beside the plan buttons; it is the top-right link's own handler (data-p1r). -->
+    <button type="button" class="ghost" data-p1r title="Read the PPC lines again">↻ Refresh</button>
     <input type="file" id="p1XlFile" accept=".xlsx,.csv" style="display:none">
     ${left.length ? `<button type="button" class="ghost" data-p1xlnext title="The sheet opened the first 40 (or fewer) ticked for Raise; this opens the rest, 40 at a time">Open imported (${p1N(left.length)})</button>` : ''}
     <span id="p1XlMsg" class="muted" style="font-size:12.5px"></span></div>`;
