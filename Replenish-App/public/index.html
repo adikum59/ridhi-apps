@@ -28889,8 +28889,15 @@ function ordLinesBuild() {
       handedBy: shp0 ? (shp0.handedBy || '') : '',
       spRemarks: shp0 ? String(shp0.remarks || '') : '',
       /* A SHOPIFY LINE IS OPEN UNTIL PRODUCTION HANDS IT OVER (2026-10-05) — with or without its own record. It used to
-       * close on "made in full" when nobody had written a record for it (20 lines), skipping the hand-over. */
-      open: l.shopDoneAt ? false : (mto ? !spHanded(shp0) : pressed + stk < l.qty),
+       * close on "made in full" when nobody had written a record for it (20 lines), skipping the hand-over.
+       *
+       * A B2B/AMAZON/SPY LINE USED TO WAIT ON PRESSED HERE, back when pressing was its own entry (press.js). Since
+       * 5 Oct 2026 that entry screen is off — a piece counts as made once QC passes it, nothing writes pt_pressInventory
+       * any more — so a line finished after that date could never clear "pressed + stk < qty" and sat open forever
+       * (Ravi, 9 Dec: four Piping Pillow Cover lines and a Metered Corner Napkin line, all QC passed in full, stuck
+       * 14-16 days waiting on a press entry nobody could make). This follows the same made/received figure QC already
+       * drives everywhere else on this line. */
+      open: l.shopDoneAt ? false : (mto ? !spHanded(shp0) : made < l.qty),
       mto, mtoOpen: mto ? (l.openIso || '') : '', mtoDue: mto && l.openIso ? mtoAddWorkDays(l.openIso, MTO_DAYS) : '',
     });
   }).map(l => {
