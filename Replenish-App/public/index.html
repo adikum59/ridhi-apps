@@ -59032,7 +59032,7 @@ function soGuessOf(sku) {
     color: g.color || '', size: g.size || '' };
 }
 /** What a B2B line carries beyond SKU and quantity. */
-const SO_B2B_KEYS = ['brand', 'img', 'itemName', 'color', 'label', 'material', 'size', 'customization', 'extra'];
+const SO_B2B_KEYS = ['brand', 'img', 'itemName', 'subtype', 'color', 'label', 'material', 'size', 'customization', 'extra'];
 /** Ravi's sheet, column by column, with the names people actually type. 19 Oct: "Item Name" is now "Article", and the
  * colour name has a column of its own (Brand Name · Image Link · SKU · Article · Color · Size · LABEL · Material · Qty ·
  * Customization · Delivery Date). An old sheet with Item Name still reads. */
@@ -59041,6 +59041,7 @@ const SO_B2B_COLS = [
   { k: 'img', t: 'Image Link', alias: ['image link', 'image', 'image url', 'photo', 'picture'] },
   { k: 'sku', t: 'SKU', alias: ['sku'] },
   { k: 'itemName', t: 'Article', alias: ['article', 'article name', 'item name', 'item', 'product name', 'product'] },
+  { k: 'subtype', t: 'Subtype', alias: ['subtype', 'sub type', 'sub-type', 'article subtype', 'shape'] },
   { k: 'color', t: 'Color', alias: ['color', 'colour', 'color name', 'colour name'] },
   { k: 'size', t: 'Size', alias: ['size'] },
   { k: 'label', t: 'LABEL', alias: ['label', 'label details'] },
@@ -59258,8 +59259,8 @@ function soFormLines() {
   if (soIsB2B(($('sof_channel') || {}).value)) {
     const inp = (i, f, l, w, ph) => `<input data-sof="${f}" data-i="${i}" value="${esc(l[f] == null ? '' : l[f])}" placeholder="${ph || ''}"${d} style="width:${w}px">`;
     $('sof_table').innerHTML = '<thead><tr>'
-      + ['#', 'Image', 'Brand', 'SKU', 'Article', 'Color', 'Size', 'Label', 'Material', 'Qty', 'Customization', 'Delivery', ''].map((h, i) =>
-        `<th${i === 9 ? ' class="num"' : ''}${sofColPart(h)}>${h}</th>`).join('') + '</tr></thead><tbody>'
+      + ['#', 'Image', 'Brand', 'SKU', 'Article', 'Subtype', 'Color', 'Size', 'Label', 'Material', 'Qty', 'Customization', 'Delivery', ''].map((h, i) =>
+        `<th${i === 10 ? ' class="num"' : ''}${sofColPart(h)}>${h}</th>`).join('') + '</tr></thead><tbody>'
       + slice.map((l, k) => {
         const i = from + k;
         const extra = l.extra && Object.keys(l.extra).length ? Object.entries(l.extra).map(([a, b]) => a + ': ' + b).join(' · ') : '';
@@ -59272,6 +59273,7 @@ function soFormLines() {
           + `<td><input data-sof="sku" data-i="${i}" value="${esc(l.sku)}" placeholder="blank = new code"${d} style="width:140px;font-family:ui-monospace,monospace;text-transform:uppercase">`
           + `<div id="sof_meta_${i}" style="font-size:10.5px;text-align:left">${soB2BMeta(l.sku)}</div></td>`
           + `<td>${inp(i, 'itemName', l, 160, 'article')}</td>`
+          + `<td>${inp(i, 'subtype', l, 110, 'subtype / shape')}</td>`
           + `<td>${inp(i, 'color', l, 110, 'color name')}</td>`
           + `<td>${inp(i, 'size', l, 80, 'size')}</td>`
           + `<td${sofColPart('Label')}>${inp(i, 'label', l, 120, 'No, or the details')}</td>`
@@ -59548,7 +59550,7 @@ function soB2BRows(rows) {
     extraCols.forEach(([h, i]) => { const v = String(r[i] == null ? '' : r[i]).trim(); if (v) extra[h] = v; });
     const line = { sku, qty, deliveryDate: dd || '', orderTypeKey: ($('sof_type') || {}).value || 'regular', priority: '' };
     if (r.r) line.__row = r.r;          // the sheet's row number: a picture in that row belongs to this line
-    ['brand', 'img', 'itemName', 'color', 'label', 'material', 'size', 'customization'].forEach(k => { const v = cell(k); if (v) line[k] = v; });
+    ['brand', 'img', 'itemName', 'subtype', 'color', 'label', 'material', 'size', 'customization'].forEach(k => { const v = cell(k); if (v) line[k] = v; });
     if (line.img && !/^(https?:|data:)/i.test(line.img)) delete line.img;    // words in the picture cell are not a link
     if (line.img) { const lk = soImgLink(line.img); line.img = lk.url; if (lk.page) line.imgPage = true; }
     if (Object.keys(extra).length) line.extra = extra;
@@ -59799,10 +59801,17 @@ async function soFormSave(place) {
         let was = null;
         try { was = await ptGet('pt_customSkus/' + sku); } catch (e) { customUnread++; continue; }
         if (was && typeof was === 'object' && Object.keys(was).length) continue;
-        const art = typeof ptArticleNamed === 'function' ? ptArticleNamed(l.itemName) : '';
-        const tcCut = typeof ptTcCutReq === 'function' ? ptTcCutReq(art || l.itemName, l.itemName) : null;
+        /* THE MATCH IS ONLY A GUESS. A buyer's Article text that matches nothing yet in the master (a product
+         * line this app has never carried before, e.g. "Tote Bag") used to leave articleType blank — worse than
+         * useless, since the rest of production keys off it. The buyer's own words are what the article and
+         * subtype actually are, so they are kept as typed when nothing in the master already matches (Ravi,
+         * 9 Dec: "b2b template se custom sku me data feed hona chahiye" — RTBE327-40X38X18 and its siblings,
+         * a Tote Bag the master had never seen, went on the list with both fields empty). */
+        const art = (typeof ptArticleNamed === 'function' ? ptArticleNamed(l.itemName) : '') || String(l.itemName || '').trim();
+        const subtype = String(l.subtype || '').trim();
+        const tcCut = typeof ptTcCutReq === 'function' ? ptTcCutReq(art, subtype || l.itemName) : null;
         patch['pt_customSkus/' + sku] = {
-          sku, articleType: art, subtype: '', color: l.color || '', size: l.size || '',
+          sku, articleType: art, subtype, color: l.color || '', size: l.size || '',
           brand: l.brand || '', packOf: '', fabric: '', cuttingRequired: tcCut == null ? true : tcCut, consumption: 0,
           isZip: false, chainLength: null, zipQty: null, isRuffle: false, ruffleMeters: null, ruffleFabric: '',
           fillerFabricRequired: false, standardFillingQty: null, inventoryValuationPrice: 0,
@@ -59902,10 +59911,10 @@ function soReview(id) {
           value="${esc(o.saRemarks || '')}" placeholder="Required to send it back; optional to approve"></label>
       </div>
       <div class="xlwrap" style="max-height:34vh;border:1px solid var(--line);border-radius:10px;margin-top:10px">
-        <table class="xl"><thead><tr><th>SKU</th><th${soPart('so.dlg.review.col.image')}>Image</th>${soIsB2B(o.channel) ? '<th>Brand</th><th>Article</th><th>Color</th><th>Size</th><th>Label</th><th>Material</th><th>Customization</th>' : ''}<th class="num">Qty</th><th>Delivery</th><th${soPart('so.dlg.review.col.inBook')}>In order book</th></tr></thead>
+        <table class="xl"><thead><tr><th>SKU</th><th${soPart('so.dlg.review.col.image')}>Image</th>${soIsB2B(o.channel) ? '<th>Brand</th><th>Article</th><th>Subtype</th><th>Color</th><th>Size</th><th>Label</th><th>Material</th><th>Customization</th>' : ''}<th class="num">Qty</th><th>Delivery</th><th${soPart('so.dlg.review.col.inBook')}>In order book</th></tr></thead>
         <tbody>${s.groups.slice(0, 300).map(g => { const bl = soIsB2B(o.channel) ? (soLines(o).find(x => obUC(x.sku) === obUC(g.sku)) || {}) : null; return `<tr><td style="font-family:ui-monospace,monospace;text-align:left">${esc(g.sku)}${bl && !(PTG.mdb || []).some(m => obUC(m.sku) === obUC(g.sku)) ? '<div style="font-size:10px;color:#7f6000">custom SKU</div>' : ''}</td>`
           + soMarkTd(bl && bl.img ? ptImgCellSrc(g.sku, bl.img) : ptImgCell(g.sku), 'so.dlg.review.col.image')
-          + (bl ? ['brand', 'itemName', 'color', 'size', 'label', 'material', 'customization'].map(k => `<td style="text-align:left;white-space:normal;max-width:180px;font-size:12px">${esc(bl[k] || '') || '<span class="muted">—</span>'}</td>`).join('') : '')
+          + (bl ? ['brand', 'itemName', 'subtype', 'color', 'size', 'label', 'material', 'customization'].map(k => `<td style="text-align:left;white-space:normal;max-width:180px;font-size:12px">${esc(bl[k] || '') || '<span class="muted">—</span>'}</td>`).join('') : '')
           + `<td class="num" style="font-weight:700">${nf(g.qty)}</td>`
           + `<td>${esc(g.delivery) || '<span class="muted">—</span>'}</td>`
           + `<td${soPart('so.dlg.review.col.inBook')}>${g.inBook ? '<span class="pill pill-ok">already</span>' : '<span class="muted">will be added</span>'}</td></tr>`; }).join('')}</tbody>
