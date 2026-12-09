@@ -2594,6 +2594,18 @@ const K = 'AMZ-1__S1';
     ok('channel from the order number', R.flowRepChannel({ orderNo: 'AMZ-1' }) === 'Amazon' && R.flowRepChannel({ orderNo: 'SHP-2' }) === 'Shopify' && R.flowRepChannel({ orderNo: 'B2B-3' }) === 'B2B');
     const came = R.flowRepLines({ from: '2026-10-11', to: '2026-10-11', on: 'came', today: '2026-10-13' });
     ok('came into PPC: by order date, planned or not', came.length === 1 && came[0].sku === 'S9');
+    /* 9 Dec (Ravi: the Excel "is not having all the order details"): the order's own details ride on every line, and are the last cells of the row */
+    const det = load({ lines: [L({ orderNo: 'AMZ-7', sku: 'S7', shopOrderNo: '#9082', itemName: 'Piping Flap Pillow Cover', material: 'Cotton', openIso: '2026-10-12' })], ppc: {} });
+    /* 9 Dec: "everything open on the PPC page" — an old, never-planned line is in it whatever the days, and in none of the day-based ones */
+    const opn = load({ lines: [L({ orderNo: 'AMZ-5', sku: 'S5', orderDate: '2026-08-01' })], ppc: {} });
+    const win = { from: '2026-10-01', to: '2026-10-13', today: '2026-10-13' };
+    ok('open report: an old line nobody has planned is listed, and the day-based reports leave it out',
+      opn.flowRepLines(Object.assign({ on: 'open' }, win)).map(x => x.sku).join() === 'S5' && opn.flowRepLines(Object.assign({ on: 'planned' }, win)).length === 0 && opn.flowRepLines(Object.assign({ on: 'came' }, win)).length === 0);
+    const dl = det.flowRepLines({ from: '2026-10-12', to: '2026-10-12', on: 'came', today: '2026-10-13' });
+    const dRow = det.flowRepSheets(dl)[0].rows[3].map(c0 => (c0 && typeof c0 === 'object' ? c0.v : c0));
+    ok('order details: Shopify order no, item name, material and the day it was opened are on the line and in the sheet row',
+      dl.length === 1 && dl[0].shopNo === '#9082' && dl[0].itemName === 'Piping Flap Pillow Cover' && dl[0].material === 'Cotton' && dl[0].openedOn === '2026-10-12'
+      && dRow.slice(-4, -3).concat(dRow.slice(-2)).join('|') === '#9082|Piping Flap Pillow Cover|Cotton', JSON.stringify(dRow.slice(-5)));
     const wait = R.flowRepLines({ from: '2026-10-13', to: '2026-10-13', on: 'waiting', today: '2026-10-13' });
     ok('still waiting: the unplanned line whatever the days, with how long it has waited', wait.length === 1 && wait[0].sku === 'S9' && wait[0].waitDays === 2, JSON.stringify(wait.map(x => [x.sku, x.waitDays])));
     const T = load({ lines: [L({ orderNo: 'TEST-1', __t: true })], ppc: { 'TEST-1__S1': plan({ orderNo: 'TEST-1', at: '2026-10-12T05:00:00Z' }) } });
@@ -2603,19 +2615,19 @@ const K = 'AMZ-1__S1';
     const tot = sh[0].rows[0], grp = sh[0].rows[1].map(cv), hd = sh[0].rows[2].map(cv);
     ok('two sheets: Lines and Summary — no late-lines sheet', sh.map(x => x.name).join() === 'Lines,Summary', sh.map(x => x.name).join());
     /* 25 Nov: a stage column for every place a piece can be, Completed beside Ordered — so a row adds up to its order */
-    ok('Lines: the headings, in order', hd.join('|') === 'Plan date|Order no|Order date|Channel|SKU|Category|Sub-category|Parent ASIN|Colour|Size|Fabric|Process|Printed by|Ordered|Completed|RFD|At RFD|At printer|Embroidery|Printing in store|Cutting|Cut, in store|Karigar|Received|QC|Press|Due|Exp. completion|Days late|Last moved|Last step', hd.join('|'));
-    ok('…the groups over them, each name merged over its columns — Stitching is now Karigar', ['Order', 'Product', 'Qty', 'RFD', 'Printing', 'Cutting', 'Karigar', 'QC', 'Press', 'Dates'].join() === grp.filter(Boolean).join()
-      && ['A2:D2', 'E2:M2', 'N2:O2', 'P2:Q2', 'R2:T2', 'U2:V2', 'W2:X2', 'Y2', 'Z2', 'AA2:AE2'].every(m => sh[0].merges.includes(m)), sh[0].merges.join());
+    ok('Lines: the headings, in order', hd.join('|') === 'Plan date|Order no|Order date|Channel|SKU|Category|Sub-category|Parent ASIN|Colour|Size|Fabric|Process|Printed by|Ordered|Completed|RFD|At RFD|At printer|Embroidery|Printing in store|Cutting|Cut, in store|Karigar|Received|QC|Press|Due|Exp. completion|Days late|Last moved|Last step|Buyer|Shopify order no|Opened in production|Item name|Material', hd.join('|'));
+    ok('…the groups over them, each name merged over its columns — Stitching is now Karigar', ['Order', 'Product', 'Qty', 'RFD', 'Printing', 'Cutting', 'Karigar', 'QC', 'Press', 'Dates', 'Order details'].join() === grp.filter(Boolean).join()
+      && ['A2:D2', 'E2:M2', 'N2:O2', 'P2:Q2', 'R2:T2', 'U2:V2', 'W2:X2', 'Y2', 'Z2', 'AA2:AE2', 'AF2:AJ2'].every(m => sh[0].merges.includes(m)), sh[0].merges.join());
     ok('…row 1 adds the counts with SUBTOTAL (a filter re-adds them) — never the RFD words, the printer or the dates',
       cv(tot[0]) === 'Total (shown lines)' && tot[13].f === 'SUBTOTAL(109,N4:N6)' && tot[14].f === 'SUBTOTAL(109,O4:O6)' && tot[16].f === 'SUBTOTAL(109,Q4:Q6)' && tot[22].f === 'SUBTOTAL(109,W4:W6)' && !tot[15].f && !tot[12].f && !tot[26].f,
       JSON.stringify([tot[13], tot[15], tot[16]]));
-    ok('…filters on the headings; frozen through SKU and the three heading rows', sh[0].filter === 'A3:AE6' && sh[0].freeze.x === 5 && sh[0].freeze.y === 3, sh[0].filter);
+    ok('…filters on the headings; frozen through SKU and the three heading rows', sh[0].filter === 'A3:AJ6' && sh[0].freeze.x === 5 && sh[0].freeze.y === 3, sh[0].filter);
     const r4 = sh[0].rows[3];
     ok('…dates as real Excel dates (dd-mmm-yy), counts blank when nothing', r4[0].v === R.flowRepSerial('2026-10-08') && r4[0].st.fmt === 165 && r4[20].v === '', JSON.stringify([r4[0], r4[20]]));
     ok('…a late line tinted, its days late in red', r4[1].st.fill === 'FCEBEB' && r4[28].v === 3 && r4[28].st.color === 'A32D2D', JSON.stringify([r4[1].st, r4[28]]));
     ok('…only where the pieces are: At RFD 100, the other stages blank, still tinted', cv(r4[16]) === 100 && [14, 17, 18, 19, 20, 21, 22, 23, 24, 25].every(i => cv(r4[i]) === '') && r4[20].st.fill === 'FCEBEB', JSON.stringify(r4.slice(14, 26).map(cv)));
     const files = R.flowRepXlsx(sh), x1 = files.find(f => f[0] === 'xl/worksheets/sheet1.xml')[1], wb = files.find(f => f[0] === 'xl/workbook.xml')[1];
-    ok('written as Excel: SUBTOTAL formulas, filter, frozen panes, the date format, two sheets', /<f>SUBTOTAL\(109,N4:N6\)<\/f>/.test(x1) && /<autoFilter ref="A3:AE6"\/>/.test(x1)
+    ok('written as Excel: SUBTOTAL formulas, filter, frozen panes, the date format, two sheets', /<f>SUBTOTAL\(109,N4:N6\)<\/f>/.test(x1) && /<autoFilter ref="A3:AJ6"\/>/.test(x1)
       && /xSplit="5" ySplit="3"/.test(x1) && /formatCode="dd-mmm-yy"/.test(files.find(f => f[0] === 'xl/styles.xml')[1]) && !/<sheet name="Late lines"/.test(wb) && /_xlnm._FilterDatabase/.test(wb) && /fullCalcOnLoad="1"/.test(wb));
     /* WHERE THE PIECES ARE NOW: each place holds only what sits at it today, and the places of a line add up to its order. */
     const D = load({ lines: [L({ issued: 100, received: 60, cutReq: true, cut: 100 })], ppc: { [KA]: plan({ route: 'stitch', print: { need: false }, at: '2026-10-12T05:00:00Z' }) } });

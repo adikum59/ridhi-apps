@@ -185,10 +185,12 @@ function flowRepLines(o) {
     if (!r || r.__t) return;
     /* each Shopify line in ONE report: the SHP board's in the SHP report, the rest in PPC's */
     const board = flowBoardOwns(r) && (typeof shpbIsMine !== 'function' || shpbIsMine(r));
-    if (shp ? !board : board) return;
+    const open = !shp && o.on === 'open';
+    if (!open && (shp ? !board : board)) return;
     const s = flowState(r), p = s.plan || null;
     const first = p ? flowRepDay(p.firstAt || p.at) : '';
     const keep = shp ? (o.on === 'waiting' || inRange(ptIsoDate(r.orderDate)))
+      : open ? s.bucket !== 'done' && s.bucket !== 'board'   // the rule the PPC page lists its lines by (p1InvBuild)
       : o.on === 'waiting' ? s.bucket === 'ppc'
       : o.on === 'came' ? inRange(ptIsoDate(r.orderDate))
       : !!p && inRange(first);
@@ -199,6 +201,9 @@ function flowRepLines(o) {
     const x = {
       key: s.key, planned: first, plannedKnown: !!(p && p.firstAt), orderNo: String(r.orderNo || ''), orderDate: ptIsoDate(r.orderDate) || '',
       channel: flowRepChannel(r), sku: obUC(r.sku),
+      /* THE ORDER'S OWN DETAILS (Ravi, 9 Dec: "not having all the order details" in the Excel) — what the order screens already show */
+      buyer: typeof ordBuyerOf === 'function' ? ordBuyerOf(r.orderNo) : '', shopNo: String(r.shopOrderNo || ''),
+      itemName: String(r.itemName || ''), material: String(r.material || ''), openedOn: String(r.openIso || ''),
       category: String(m.articleType || r.articleType || ''), subCategory: String(m.subtype || m.articleSubtype || r.articleSubtype || ''),
       parent: String(m.parentAsin || ''), colour: String(m.color || r.color || ''), size: String(m.size || r.size || ''),
       fabric: String((p && p.fabric && p.fabric.name) || m.fabric || ''), pcs: qty,
@@ -228,7 +233,7 @@ function flowRepLines(o) {
 /* ---- the workbook, cell for cell as Ravi's v6 ---- */
 /* The groups over the columns: [name, fill, text colour] — the colours of his sheet. */
 const FLOW_REP_GRP = { Order: ['E6F1FB', '0C447C'], Product: ['F1EFE8', '444441'], Qty: ['EEEDFE', '3C3489'], Pieces: ['EEEDFE', '3C3489'],
-  RFD: ['E6F1FB', '0C447C'], Printing: ['FBEAF0', '72243E'], Cutting: ['FAEEDA', '633806'], Karigar: ['E1F5EE', '085041'], QC: ['EAF3DE', '27500A'], Press: ['EEEDFE', '3C3489'], Dates: ['FAECE7', '712B13'] };
+  RFD: ['E6F1FB', '0C447C'], Printing: ['FBEAF0', '72243E'], Cutting: ['FAEEDA', '633806'], Karigar: ['E1F5EE', '085041'], QC: ['EAF3DE', '27500A'], Press: ['EEEDFE', '3C3489'], Dates: ['FAECE7', '712B13'], 'Order details': ['E6F1FB', '0C447C'] };
 /* Lines sheet: [group, heading, value, kind, width, list]; kind: date · num (a count, blank when 0) · qty · late · sku · list (a drop-down
  * of the values in the sixth place). Each stage column is a place of flowRepWhere, so a line's stage columns and Completed add up to
  * Ordered (25 Nov). */
@@ -244,7 +249,10 @@ const FLOW_REP_COLS = [
   ['Karigar', 'Karigar', x => x.at.kar, 'num', 12], ['Karigar', 'Received', x => x.at.recv, 'num', 12],
   ['QC', 'QC', x => x.at.qc, 'num', 12], ['Press', 'Press', x => x.at.press, 'num', 12],
   ['Dates', 'Due', x => x.due, 'date', 13.5], ['Dates', 'Exp. completion', x => x.completion, 'date', 13.5], ['Dates', 'Days late', x => x.process === 'Completed' ? 'Completed' : (x.late || ''), 'late', 12],
-  ['Dates', 'Last moved', x => x.moved && x.moved.day, 'date', 13.5], ['Dates', 'Last step', x => x.moved && x.moved.step, '', 24]];
+  ['Dates', 'Last moved', x => x.moved && x.moved.day, 'date', 13.5], ['Dates', 'Last step', x => x.moved && x.moved.step, '', 24],
+  /* the order's own details, after everything else so no column above moves (Ravi, 9 Dec) */
+  ['Order details', 'Buyer', x => x.buyer, '', 16], ['Order details', 'Shopify order no', x => x.shopNo, '', 16], ['Order details', 'Opened in production', x => x.openedOn, 'date', 15],
+  ['Order details', 'Item name', x => x.itemName, '', 26], ['Order details', 'Material', x => x.material, '', 16]];
 /* REJECTED (Ravi, 27 Nov): the pieces scrapped on a line, beside Completed. Not a place — a line's stages still add up to its
  * order without it. The column is there only when some line of the report has scrapped pieces. */
 const FLOW_REP_REJ_COL = ['Qty', 'Rejected', x => x.rejected, 'num', 11];
@@ -378,7 +386,12 @@ function flowRepXlsx(sheets) {
 }
 
 /* ---- the panel ---- */
-const FLOW_REP_ON = [['planned', 'Planned in PPC (plans first saved on these days)'], ['came', 'Came into PPC (orders dated these days)'], ['waiting', 'Still waiting in PPC (today — the dates do not apply)']];
+/* 9 Dec (Ravi: "saare orders aane chahiye jo PPC page pe hain"): 'open' is the PPC page's own list — every line not finished, planned or not,
+ * Greige lots included — where 'planned' only holds lines whose plan was first saved on the chosen days. */
+const FLOW_REP_ON = [['planned', 'Planned in PPC (plans first saved on these days)'], ['came', 'Came into PPC (orders dated these days)'], ['waiting', 'Still waiting in PPC (today — the dates do not apply)'],
+  ['open', 'Everything open on the PPC page (today — the dates do not apply)']];
+/** A report of today's list, not of chosen days. */
+const flowRepIsToday = on => on === 'waiting' || on === 'open';
 const FLOW_REP_SHP_ON = [['came', 'Orders dated these days'], ['waiting', 'Still open (today — the dates do not apply)']];
 const flowRepOnList = () => FLOW_REP.kind === 'shp' ? FLOW_REP_SHP_ON : FLOW_REP_ON;
 function flowRepSoDue() { try { return typeof SOX !== 'undefined' && SOX.rows && typeof ordDueIndex === 'function' ? ordDueIndex() : null; } catch (e) { return null; } }
@@ -386,7 +399,7 @@ function flowRepNow() { return flowRepLines({ from: FLOW_REP.from, to: FLOW_REP.
 function flowRepBody() {
   const lines = flowRepNow(), tot = lines.reduce((a, x) => a + x.pcs, 0), skus = new Set(lines.map(x => x.sku)).size;
   const late = lines.filter(x => x.late > 0).length, orders = new Set(lines.map(x => x.orderNo)).size, old = lines.filter(x => x.planned && !x.plannedKnown).length;
-  const rng = FLOW_REP.on === 'waiting' ? (FLOW_REP.kind === 'shp' ? 'open on the SHP board today' : 'waiting in PPC today') : `${flowRepShow(FLOW_REP.from)} – ${flowRepShow(FLOW_REP.to)}`;
+  const rng = flowRepIsToday(FLOW_REP.on) ? (FLOW_REP.kind === 'shp' ? 'open on the SHP board today' : FLOW_REP.on === 'open' ? 'open on the PPC page today' : 'waiting in PPC today') : `${flowRepShow(FLOW_REP.from)} – ${flowRepShow(FLOW_REP.to)}`;
   const cols = flowRepCols(lines), groups = []; cols.forEach(c =>{ const l = groups[groups.length - 1]; if (l && l[0] === c[0]) l[1]++; else groups.push([c[0], 1]); });
   const show = (v, c) => c[3] === 'date' ? flowRepShow(v) : (c[3] === 'num' || c[3] === 'late') ? (typeof v === 'string' && v ? v : +v > 0 ? nf(+v) : '') : c[3] === 'qty' ? nf(+v || 0) : (v == null ? '' : v);
   const td = (v, c, x) => `<td style="white-space:nowrap${['num', 'qty', 'late'].includes(c[3]) ? ';text-align:right' : ''}${x.late > 0 ? ';background:#fcebeb' : ''}${c[3] === 'late' && x.late > 0 ? ';color:#a32d2d;font-weight:700' : ''}${c[3] === 'sku' ? ';font-weight:600' : ''}">${esc(show(v, c))}</td>`;
@@ -443,7 +456,7 @@ async function flowRepOpen(kind) {
 function flowRepDownload(lines, o) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([flowRepXlsx(flowRepSheets(lines))], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-  a.download = (o.kind === 'shp' ? 'shp-report-' : 'ppc-report-') + (o.on === 'waiting' ? 'waiting-' + dToday() : (o.from || 'start') + '-to-' + (o.to || dToday())) + '.xlsx';
+  a.download = (o.kind === 'shp' ? 'shp-report-' : 'ppc-report-') + (flowRepIsToday(o.on) ? o.on + '-' + dToday() : (o.from || 'start') + '-to-' + (o.to || dToday())) + '.xlsx';
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
 /** The sales orders' delivery dates: read once, only for a report, and only when no other screen has read them already. Says
