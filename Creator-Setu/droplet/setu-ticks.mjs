@@ -1,4 +1,5 @@
-// Setu's scheduler on the Droplet (container "setu-ticks"). Lives at /opt/setu/setu-ticks.mjs; docker-compose.yml runs it.
+// FALLBACK ONLY since 8 Dec 2026: the scheduler now runs inside the app (src/lib/in-app-scheduler.ts, same table; a test
+// keeps the two the same). Kept for README.md, "Way back": the old separate container "setu-ticks" at /opt/setu/setu-ticks.mjs.
 // It only rings the bell: it calls the app's own /api/cron addresses with the shared CRON_SECRET, exactly as Netlify's
 // scheduled functions do (netlify/functions/*.mts and netlify/lib/call-app.mts). The rules live in the app.
 //

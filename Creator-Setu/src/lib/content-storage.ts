@@ -2,10 +2,14 @@ import { withBase } from "@/lib/base-path";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type { S3Client } from "@aws-sdk/client-s3";
 import type { ContentKind } from "@prisma/client";
 import { dropboxKeyParts, dropboxWebUrl, isDropboxKey } from "@/lib/dropbox";
+
+// The AWS libraries load the first time S3 is used, not when the server starts (no S3 keys are set today, so they never
+// load at all). Memory plan, 8 Dec 2026.
+const s3sdk = () => import("@aws-sdk/client-s3");
+const presigner = () => import("@aws-sdk/s3-request-presigner");
 
 /**
  * Where creators' original files live. Server-side only.
@@ -65,7 +69,8 @@ export function storageMode(): StorageMode | null {
 }
 
 let client: S3Client | null = null;
-function s3(): { client: S3Client; bucket: string } {
+async function s3(): Promise<{ client: S3Client; bucket: string }> {
+  const { S3Client } = await s3sdk();
   const config = s3Config();
   if (!config) throw new Error("Content storage is not configured.");
   client ??= new S3Client({
@@ -164,7 +169,9 @@ export function verifyLocalGrant(key: string, params: URLSearchParams, method: "
 export async function presignUpload(key: string, contentType: string, size: number): Promise<{ url: string; headers: Record<string, string> }> {
   const headers = { "Content-Type": contentType };
   if (storageMode() === "s3") {
-    const { client, bucket } = s3();
+    const { client, bucket } = await s3();
+    const { PutObjectCommand } = await s3sdk();
+    const { getSignedUrl } = await presigner();
     const url = await getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType, ContentLength: size }), { expiresIn: UPLOAD_SECONDS });
     return { url, headers };
   }
@@ -186,7 +193,9 @@ export async function presignView(key: string, contentType: string, download?: s
   contentType = allowed ? contentType : "application/octet-stream";
   const disposition = download ? `attachment; filename="${safeFileName(download)}"` : undefined;
   if (mode === "s3") {
-    const { client, bucket } = s3();
+    const { client, bucket } = await s3();
+    const { GetObjectCommand } = await s3sdk();
+    const { getSignedUrl } = await presigner();
     return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key, ResponseContentType: contentType, ResponseContentDisposition: disposition }), { expiresIn: VIEW_SECONDS });
   }
   return localUrl({ method: "GET", key, exp: Math.floor(Date.now() / 1000) + VIEW_SECONDS, size: 0, type: contentType, download: download ? safeFileName(download) : "" });
@@ -195,7 +204,8 @@ export async function presignView(key: string, contentType: string, download?: s
 /** The stored file's size in bytes, or null when nothing is stored under the key. */
 export async function storedSize(key: string): Promise<number | null> {
   if (storageMode() === "s3") {
-    const { client, bucket } = s3();
+    const { client, bucket } = await s3();
+    const { HeadObjectCommand } = await s3sdk();
     try {
       const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
       return head.ContentLength ?? null;

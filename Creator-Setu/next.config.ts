@@ -32,7 +32,15 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },
+  // No page uses next/image (product photos are plain <img> tags), so the image optimizer is never needed. Turning it
+  // off means the server can never load sharp for it (20-50 MB) if someone calls /_next/image (memory plan, 8 Dec 2026).
+  images: { unoptimized: true },
   experimental: {
+    // Load each page's code the first time it is opened, not every page at start. Measured idle 176 -> 84 MB with the
+    // other memory fixes, and no slower first visits (2.84 s -> 2.85 s for the first round of pages).
+    preloadEntriesOnStart: false,
+    // Pull in only the Radix parts a page uses, not the whole radix-ui bundle.
+    optimizePackageImports: ["radix-ui"],
     serverActions: {
       // CSV imports are posted through a Server Action.
       bodySizeLimit: "4mb",

@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { Prisma, type EmailStatus, type RunStatus, type UsSignal } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -9,6 +9,10 @@ import { PLATFORM_LABELS } from "@/lib/profile-url";
 import { SLICE_LOCK_MS, unlocked } from "@/lib/run-lock";
 import { activePromptFor, type ActivePrompt } from "@/lib/scoring-prompts";
 import { statusChangeText } from "@/lib/status";
+
+// The Anthropic library loads the first time scoring really calls the AI, not when the server starts (memory plan,
+// 8 Dec 2026).
+const anthropicSdk = async () => (await import("@anthropic-ai/sdk")).default;
 
 const PRIORITY_SCORE = 75;
 export const LOW_FIT_SCORE = 40;
@@ -131,10 +135,11 @@ async function assess(client: Anthropic, prompt: ActivePrompt, campaign: Campaig
       // Out-of-range score or empty reasons: ask once more, then give up on this creator.
     } catch (error) {
       // The SDK has already retried rate limits and server errors with backoff.
-      if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) return { ok: false, error: "Anthropic rejected the API key.", fatal: "auth" };
-      if (error instanceof Anthropic.RateLimitError) return { ok: false, error: "Anthropic's rate limit was reached.", fatal: "rate_limit" };
-      if (error instanceof Anthropic.BadRequestError) return { ok: false, error: `Request rejected: ${error.message}` };
-      if (error instanceof Anthropic.APIError) return { ok: false, error: `Anthropic API error ${error.status ?? ""}`.trim() };
+      const A = await anthropicSdk();
+      if (error instanceof A.AuthenticationError || error instanceof A.PermissionDeniedError) return { ok: false, error: "Anthropic rejected the API key.", fatal: "auth" };
+      if (error instanceof A.RateLimitError) return { ok: false, error: "Anthropic's rate limit was reached.", fatal: "rate_limit" };
+      if (error instanceof A.BadRequestError) return { ok: false, error: `Request rejected: ${error.message}` };
+      if (error instanceof A.APIError) return { ok: false, error: `Anthropic API error ${error.status ?? ""}`.trim() };
       if (!(error instanceof SyntaxError)) throw error;
       // SyntaxError: the answer was not valid JSON. Try once more.
     }
@@ -237,7 +242,7 @@ export async function scoringSlice(runId: string, now = new Date()): Promise<Sco
   ]);
   if (batch.length === 0) return finish("completed", cursor.failedIds.length > 0 ? `${cursor.failedIds.length} could not be scored and stay Discovered.` : null);
 
-  const client = new Anthropic({ maxRetries: 4 });
+  const client = new (await anthropicSdk())({ maxRetries: 4 });
   const usage: Usage = { requests: 0, inputTokens: 0, outputTokens: 0 };
   const failedIds: string[] = [];
   let scored = 0;

@@ -85,8 +85,8 @@ RUN mkdir -p .next/cache && chown setu:setu .next/cache
 
 USER setu
 EXPOSE 3000
-# /health answers 200 when the app and the database are up (503 when the database is not). No curl in the image,
-# so Node asks.
+# /health answers 200 when the app and the database are up (503 when the database is not). No curl in the image, so
+# bash (part of node:22-bookworm-slim) asks over /dev/tcp: no second Node process (about 45 MB) every 30 s.
 HEALTHCHECK --interval=30s --timeout=8s --start-period=60s --retries=5 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:3000' + (process.env.NEXT_PUBLIC_BASE_PATH || '') + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3000 && printf \"GET %s/health HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n\" \"$NEXT_PUBLIC_BASE_PATH\" >&3 && read -r line <&3 && [[ \"$line\" == *\" 200 \"* ]]"]
 CMD ["node", "server.js"]

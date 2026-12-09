@@ -3,7 +3,9 @@
 # Updates Creator Setu on the Droplet to that image, waits until it says healthy, and goes back to the last good version if
 # it isn't healthy in time. Same pattern as /opt/flowmerce/deploy-flowmerce.sh.
 # There is ONE app container, so a deploy stops the old one and then starts the new one: Setu is unavailable for about a
-# minute. The scheduler container (setu-ticks) is switched to the same image.
+# minute. The scheduler timer lives inside that container (no separate setu-ticks container since the 8 Dec 2026 memory plan).
+# --remove-orphans: a container whose service is no longer in docker-compose.yml (the old setu-ticks, say, after going back
+# to it and forward again) is removed, so two schedulers can never run side by side.
 # Also the way to make a changed /opt/setu/.env take effect: run it again with the tag in /opt/setu/.last_good.
 set -euo pipefail
 [[ "${1:-}" =~ ^[a-zA-Z0-9._-]+$ ]] || { echo "bad tag"; exit 1; }
@@ -21,13 +23,13 @@ is_healthy() {
 
 export IMAGE_TAG="$NEW"
 docker compose pull
-docker compose up -d
+docker compose up -d --remove-orphans
 
 waited=0
 until is_healthy; do
   if [ "$waited" -ge "$WAIT_SECONDS" ]; then
     if [ -n "$OLD" ]; then
-      IMAGE_TAG="$OLD" docker compose up -d
+      IMAGE_TAG="$OLD" docker compose up -d --remove-orphans
       echo "failed: not healthy after ${WAIT_SECONDS}s, rolled back to $OLD"
     else
       # First deploy and it never came up: stop it, so a restarting container doesn't eat the Droplet's memory.

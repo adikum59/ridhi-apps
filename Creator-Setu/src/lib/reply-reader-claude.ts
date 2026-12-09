@@ -1,4 +1,3 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { isReplyClass, REPLY_CLASSES } from "@/lib/replies";
 import { feeIn, isWarmth, MAX_FEE, MAX_QUESTIONS, NOT_SURE_SUMMARY, questionsIn, readWithRules, SURE, WARMTH_OF, type Reading } from "@/lib/reply-reader";
 import { scoringConfigured } from "@/lib/scoring";
@@ -91,6 +90,8 @@ export async function readReply(text: string, context: ReplyContext): Promise<Re
   const raw = text.trim().slice(0, 5000);
   if (!readerConfigured()) return readWithRules(raw);
   try {
+    // Loaded only when the AI reader is really used (memory plan, 8 Dec 2026).
+    const { default: Anthropic } = await import("@anthropic-ai/sdk");
     const client = new Anthropic({ maxRetries: 2, timeout: 20_000 });
     const response = await client.beta.messages.create({
       model: readerModel(),
