@@ -26,6 +26,7 @@ Errors: nothing here writes or fails loudly. When the snapshot cannot be read, t
 every Shipping read does. An order without a placed date is left out and counted in `undated`, never shown as day 0.
 When the ERP view cannot be read, the route passes no steps: the page shows the orders without them and says so.
 """
+
 from __future__ import annotations
 
 import re
@@ -35,22 +36,38 @@ from typing import Any
 from . import amazon_mcf
 from .board import IST, STORE_BRAND, Snapshot, iso, link_aftn, order_facts, shopify_url, ts
 
-UNSENT_WINDOW_DAYS = 60     # flow_board lists orders with nothing sent for 60 days after they were placed
+UNSENT_WINDOW_DAYS = (
+    60  # flow_board lists orders with nothing sent for 60 days after they were placed
+)
 # (key, label, first day, last day); None: no upper end
 GROUPS: tuple[tuple[str, str, int, int | None], ...] = (
-    ("0_4", "0-4 days", 0, 4), ("5_8", "5-8 days", 5, 8), ("9_12", "9-12 days", 9, 12), ("13_plus", "13+ days", 13, None))
+    ("0_4", "0-4 days", 0, 4),
+    ("5_8", "5-8 days", 5, 8),
+    ("9_12", "9-12 days", 9, 12),
+    ("13_plus", "13+ days", 13, None),
+)
 STAGES = {"not_sent": "Not dispatched", "with_amazon": "With Amazon"}
 REFUNDED = ("REFUNDED", "PARTIALLY_REFUNDED")
 SENT_KINDS = ("tracking", "shipment")
 # why the board counts an order as sent from Amazon instead (board._stock_orders): out-of-stock note, Amazon MCF
 # location. "shop" (a part handed over from Shop location) is not here: the rest of the order may still be in making.
 SENT_BY_BOARD = ("note", "amazon")
-AMAZON_SHIPPED = re.compile(r"shipped|complete", re.I)              # the words flow_board reads as shipped
-AMAZON_WAITING = re.compile(r"received|planning|processing|pending|hold", re.I)   # Amazon has the request, not shipped
-AMAZON_CLOSED = re.compile(r"cancel|invalid|unfulfillable", re.I)   # a request Amazon will not ship
+AMAZON_SHIPPED = re.compile(r"shipped|complete", re.I)  # the words flow_board reads as shipped
+AMAZON_WAITING = re.compile(
+    r"received|planning|processing|pending|hold", re.I
+)  # Amazon has the request, not shipped
+AMAZON_CLOSED = re.compile(r"cancel|invalid|unfulfillable", re.I)  # a request Amazon will not ship
 # the ERP's production steps, in order (flowmerce.order_production_stage.stage)
-STEPS = {"no_step": "Nothing recorded yet", "planned": "Planned", "fabric_ready": "Fabric ready", "cutting": "Cutting",
-         "stitching": "Stitching", "qc": "QC", "press": "Press", "ready": "Ready, handed to shop"}
+STEPS = {
+    "no_step": "Nothing recorded yet",
+    "planned": "Planned",
+    "fabric_ready": "Fabric ready",
+    "cutting": "Cutting",
+    "stitching": "Stitching",
+    "qc": "QC",
+    "press": "Press",
+    "ready": "Ready, handed to shop",
+}
 STEP_COLUMNS = "store,order_id,erp_order_no,stage,stage_rank,stage_at,lines,lines_ready,waiting_for_printer,out_of_stock"
 
 
@@ -63,7 +80,11 @@ def board_rows(snap: Snapshot, stores: tuple[str, ...]) -> list[dict[str, Any]]:
 
 def sent_by_board(stock_orders: dict[int, str] | None) -> set[int]:
     """Order ids the board counts as sent from Amazon instead (owner, 2 Dec 2026)."""
-    return {oid for oid, why in (stock_orders or {}).items() if (why or "").split("|")[0] in SENT_BY_BOARD}
+    return {
+        oid
+        for oid, why in (stock_orders or {}).items()
+        if (why or "").split("|")[0] in SENT_BY_BOARD
+    }
 
 
 def steps_by_order(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
@@ -83,14 +104,21 @@ def _merged(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     """Two ERP rows of one order as one: the slowest step (at the same step, the one there longest), all items,
     either flag."""
     slow = min(a, b, key=lambda r: (int(r.get("stage_rank") or 0), r.get("stage_at") or "~"))
-    return {**slow, "lines": int(a.get("lines") or 0) + int(b.get("lines") or 0),
-            "lines_ready": int(a.get("lines_ready") or 0) + int(b.get("lines_ready") or 0),
-            "waiting_for_printer": bool(a.get("waiting_for_printer") or b.get("waiting_for_printer")),
-            "out_of_stock": bool(a.get("out_of_stock") or b.get("out_of_stock"))}
+    return {
+        **slow,
+        "lines": int(a.get("lines") or 0) + int(b.get("lines") or 0),
+        "lines_ready": int(a.get("lines_ready") or 0) + int(b.get("lines_ready") or 0),
+        "waiting_for_printer": bool(a.get("waiting_for_printer") or b.get("waiting_for_printer")),
+        "out_of_stock": bool(a.get("out_of_stock") or b.get("out_of_stock")),
+    }
 
 
-def production_board(rows: list[dict[str, Any]], now: datetime, sent: set[int] | None = None,
-                     steps: dict[tuple[str, str], dict[str, Any]] | None = None) -> dict[str, Any]:
+def production_board(
+    rows: list[dict[str, Any]],
+    now: datetime,
+    sent: set[int] | None = None,
+    steps: dict[tuple[str, str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Every order waiting to be dispatched, longest waiting first, with the number of orders in each group.
     `rows` are board_rows(); `sent` the order ids the board counts as sent (sent_by_board); `steps` the ERP's
     production steps (steps_by_order), None when they could not be read."""
@@ -107,10 +135,17 @@ def production_board(rows: list[dict[str, Any]], now: datetime, sent: set[int] |
         row = _order_row(parts, placed, days_waiting(placed, now), stage)
         listed.append(with_step(row, (steps or {}).get(_key(parts[0]))))
     listed.sort(key=lambda r: (-r["days"], r["brand"], r["order"]))
-    return {"groups": [{"key": key, "label": label, "count": sum(r["group"] == key for r in listed)}
-                       for key, label, _, _ in GROUPS],
-            "orders": listed, "total": len(listed), "undated": undated, "windowDays": UNSENT_WINDOW_DAYS,
-            "stepsShown": steps is not None}
+    return {
+        "groups": [
+            {"key": key, "label": label, "count": sum(r["group"] == key for r in listed)}
+            for key, label, _, _ in GROUPS
+        ],
+        "orders": listed,
+        "total": len(listed),
+        "undated": undated,
+        "windowDays": UNSENT_WINDOW_DAYS,
+        "stepsShown": steps is not None,
+    }
 
 
 def days_waiting(placed: datetime, now: datetime) -> int:
@@ -137,7 +172,7 @@ def _orders(rows: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, 
 
 
 def _stage(parts: list[dict[str, Any]], sent: set[int]) -> str | None:
-    """"not_sent" or "with_amazon" for an order still waiting to be dispatched; None when it is not waiting."""
+    """ "not_sent" or "with_amazon" for an order still waiting to be dispatched; None when it is not waiting."""
     first = parts[0]
     if first.get("cancelled_at") or (first.get("financial_status") or "").upper() in REFUNDED:
         return None
@@ -147,7 +182,7 @@ def _stage(parts: list[dict[str, Any]], sent: set[int]) -> str | None:
         return "not_sent"
     parcel_sent = any(r.get("row_kind") in SENT_KINDS for r in parts)
     if parcel_sent and not _partly_sent(parts):
-        return None                     # Shopify shows the whole order fulfilled
+        return None  # Shopify shows the whole order fulfilled
     amazon = _amazon_state(parts)
     if amazon == "waiting":
         return "with_amazon"
@@ -171,35 +206,55 @@ def _requests(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The rows that speak of a request at Amazon. A sent parcel that carries Amazon's own tracking number is Amazon's
     parcel itself (its words, like "Package delivered", are about that parcel), not a request still at Amazon
     (7 Dec 2026, live: 88 partly sent orders were wrongly "With Amazon")."""
-    return [r for r in parts if r.get("amazon_status")
-            and (r.get("row_kind") in ("amazon", "order") or not r.get("amazon_tracking"))]
+    return [
+        r
+        for r in parts
+        if r.get("amazon_status")
+        and (r.get("row_kind") in ("amazon", "order") or not r.get("amazon_tracking"))
+    ]
 
 
 def _amazon_sent(r: dict[str, Any]) -> bool:
     """An Amazon parcel that left Amazon: a ship date, a tracking number, any carrier status, or Amazon's word that it
     shipped. Amazon's data often has a tracking number and "Package delivered" but no ship date (7 Dec 2026, live)."""
-    return bool(r.get("shipped_at") or r.get("tracking_number") or (r.get("status") or "pending") != "pending"
-                or AMAZON_SHIPPED.search(r.get("amazon_status") or ""))
+    return bool(
+        r.get("shipped_at")
+        or r.get("tracking_number")
+        or (r.get("status") or "pending") != "pending"
+        or AMAZON_SHIPPED.search(r.get("amazon_status") or "")
+    )
 
 
 def _partly_sent(parts: list[dict[str, Any]]) -> bool:
     """A parcel went, and Shopify says the order is only partly fulfilled (PARTIALLY_FULFILLED, or "partial")."""
-    return any(r.get("row_kind") in SENT_KINDS and "PARTIAL" in (r.get("fulfillment_status") or "").upper()
-               for r in parts)
+    return any(
+        r.get("row_kind") in SENT_KINDS and "PARTIAL" in (r.get("fulfillment_status") or "").upper()
+        for r in parts
+    )
 
 
-def _order_row(parts: list[dict[str, Any]], placed: datetime, days: int, stage: str) -> dict[str, Any]:
+def _order_row(
+    parts: list[dict[str, Any]], placed: datetime, days: int, stage: str
+) -> dict[str, Any]:
     first = next((r for r in parts if r.get("row_kind") == "order"), parts[0])
     return {
         "order": first.get("order_name") or str(first.get("order_id")),
         "brand": STORE_BRAND.get(first.get("store") or "", first.get("store")),
-        "placedAt": iso(placed), "days": days, "group": group_of(days),
-        "stage": stage, "stageLabel": STAGES[stage], "partial": _partly_sent(parts),
+        "placedAt": iso(placed),
+        "days": days,
+        "group": group_of(days),
+        "stage": stage,
+        "stageLabel": STAGES[stage],
+        "partial": _partly_sent(parts),
         # the word of a request still waiting at Amazon first: an order can have a delivered and a pending package
-        "amazonStatus": next((r["amazon_status"] for r in sorted(_requests(parts), key=_amazon_sent)), ""),
+        "amazonStatus": next(
+            (r["amazon_status"] for r in sorted(_requests(parts), key=_amazon_sent)), ""
+        ),
         "noteDone": bool(first.get("note_done")),
-        "total": first.get("total"), "currency": first.get("currency") or "",
-        "shopifyUrl": shopify_url(first), "journey": journey(parts, placed, stage),
+        "total": first.get("total"),
+        "currency": first.get("currency") or "",
+        "shopifyUrl": shopify_url(first),
+        "journey": journey(parts, placed, stage),
     }
 
 
@@ -211,15 +266,32 @@ def with_step(row: dict[str, Any], step: dict[str, Any] | None) -> dict[str, Any
     """The order row with its ERP production step and flags, and the step in its journey when the ERP gives its
     time ("nothing recorded yet" has none); a new row."""
     if not step or step.get("stage") not in STEPS:
-        return {**row, "step": None, "stepLabel": "", "stepAt": None, "printer": False, "outOfStock": False}
+        return {
+            **row,
+            "step": None,
+            "stepLabel": "",
+            "stepAt": None,
+            "printer": False,
+            "outOfStock": False,
+        }
     label, at = STEPS[step["stage"]], iso(ts(step.get("stage_at")))
-    out = {**row, "step": step["stage"], "stepLabel": label, "stepAt": at,
-           "printer": bool(step.get("waiting_for_printer")), "outOfStock": bool(step.get("out_of_stock"))}
+    out = {
+        **row,
+        "step": step["stage"],
+        "stepLabel": label,
+        "stepAt": at,
+        "printer": bool(step.get("waiting_for_printer")),
+        "outOfStock": bool(step.get("out_of_stock")),
+    }
     if not at:
         return out
     lines, ready = int(step.get("lines") or 0), int(step.get("lines_ready") or 0)
-    event = {"key": "step", "label": f"In production: {label}", "at": at,
-             "detail": f"{ready} of {lines} item{'' if lines == 1 else 's'} ready"}
+    event = {
+        "key": "step",
+        "label": f"In production: {label}",
+        "at": at,
+        "detail": f"{ready} of {lines} item{'' if lines == 1 else 's'} ready",
+    }
     done, waiting = row["journey"][:-1], row["journey"][-1]
     return {**out, "journey": [*sorted([*done, event], key=lambda s: s["at"] or ""), waiting]}
 
@@ -227,14 +299,18 @@ def with_step(row: dict[str, Any], step: dict[str, Any] | None) -> dict[str, Any
 def journey(parts: list[dict[str, Any]], placed: datetime, stage: str) -> list[dict[str, Any]]:
     """The order's steps so far, oldest first, ending with what it is waiting for: placed, sent to Amazon (once per
     order), and for each parcel already sent its dispatch, latest carrier scan and delivery."""
-    steps: list[dict[str, Any]] = [{"key": "placed", "label": "Order placed", "at": iso(placed), "detail": ""}]
+    steps: list[dict[str, Any]] = [
+        {"key": "placed", "label": "Order placed", "at": iso(placed), "detail": ""}
+    ]
     if amazon := _sent_to_amazon(parts):
         steps.append(amazon)
     for r in parts:
         if r.get("row_kind") in SENT_KINDS or r.get("row_kind") == "amazon":
             steps += _parcel_steps(r)
     steps.sort(key=lambda s: s["at"] or "")
-    waiting = "Waiting for Amazon to ship it" if stage == "with_amazon" else "Waiting to be dispatched"
+    waiting = (
+        "Waiting for Amazon to ship it" if stage == "with_amazon" else "Waiting to be dispatched"
+    )
     return [*steps, {"key": "waiting", "label": waiting, "at": None, "detail": ""}]
 
 
@@ -244,19 +320,46 @@ def _sent_to_amazon(parts: list[dict[str, Any]]) -> dict[str, Any] | None:
     asked = [t for r in requests if (t := ts(r.get("amazon_requested_at") or r.get("amazon_at")))]
     if not asked:
         return None
-    word = next((r["amazon_status"] for r in requests if r.get("amazon_status")), "") or "No answer from Amazon yet"
+    word = (
+        next((r["amazon_status"] for r in requests if r.get("amazon_status")), "")
+        or "No answer from Amazon yet"
+    )
     return {"key": "amazon", "label": "Sent to Amazon", "at": iso(min(asked)), "detail": word}
 
 
 def _parcel_steps(r: dict[str, Any]) -> list[dict[str, Any]]:
     """One sent parcel's steps: dispatched, its latest carrier scan, delivered."""
-    parcel = " ".join(x for x in (r.get("carrier_name"), r.get("tracking_number")) if x) or "No tracking number"
+    parcel = (
+        " ".join(x for x in (r.get("carrier_name"), r.get("tracking_number")) if x)
+        or "No tracking number"
+    )
     out: list[dict[str, Any]] = []
     if shipped := ts(r.get("shipped_at")):
-        out.append({"key": "dispatched", "label": "Parcel dispatched", "at": iso(shipped), "detail": parcel})
+        out.append(
+            {
+                "key": "dispatched",
+                "label": "Parcel dispatched",
+                "at": iso(shipped),
+                "detail": parcel,
+            }
+        )
     if scan := ts(r.get("last_scan_at")):
         where = ", ".join(x for x in (r.get("last_scan_text"), r.get("last_scan_place")) if x)
-        out.append({"key": "scan", "label": "Latest carrier scan", "at": iso(scan), "detail": where or parcel})
+        out.append(
+            {
+                "key": "scan",
+                "label": "Latest carrier scan",
+                "at": iso(scan),
+                "detail": where or parcel,
+            }
+        )
     if delivered := ts(r.get("delivered_at")):
-        out.append({"key": "delivered", "label": "Parcel delivered", "at": iso(delivered), "detail": parcel})
+        out.append(
+            {
+                "key": "delivered",
+                "label": "Parcel delivered",
+                "at": iso(delivered),
+                "detail": parcel,
+            }
+        )
     return out
