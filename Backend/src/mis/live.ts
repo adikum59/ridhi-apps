@@ -216,9 +216,11 @@ export async function metaAds(db: Db, cfg: BrandConfig, now: number): Promise<St
 }
 
 /* ---------------- the run ---------------- */
-export async function runTick(db: Db, env: Env, now = Date.now()): Promise<StepResult[]> {
-  const out: StepResult[] = [];
-  const step = async (job: string, brand: Brand | null, fn: () => Promise<StepOut>) => {
+
+/** Runs one step, keeps its result, and leaves a row in sellora.fetch_runs. One step failing never stops the rest.
+ *  Shared by both ticks below, so a step is recorded the same way whichever run it came from. */
+function stepper(db: Db, out: StepResult[]) {
+  return async (job: string, brand: Brand | null, fn: () => Promise<StepOut>): Promise<void> => {
     const t0 = Date.now();
     let r: StepResult;
     try { const x = await fn(); r = { job, brand, ok: true, rows: x.rows, ms: Date.now() - t0, details: x.details }; }
@@ -228,6 +230,11 @@ export async function runTick(db: Db, env: Env, now = Date.now()): Promise<StepR
       await db.logRun({ job, brand, started_at: nowIso(t0), finished_at: nowIso(Date.now()), ok: r.ok, rows_written: r.rows, error: r.error || null, details: r.details ?? null });
     } catch { /* the figures are in; only the log line is lost */ }
   };
+}
+
+export async function runTick(db: Db, env: Env, now = Date.now()): Promise<StepResult[]> {
+  const out: StepResult[] = [];
+  const step = stepper(db, out);
 
   await step('backfill', null, () => backfillOnce(db, ptDay(now), now));
   const metaSeen = new Set<string>();
@@ -243,5 +250,31 @@ export async function runTick(db: Db, env: Env, now = Date.now()): Promise<StepR
   // Once a day (the first run after 03:00 UTC): drop run log rows older than 30 days.
   const d = new Date(now);
   if (d.getUTCHours() === 3 && d.getUTCMinutes() < 10) await step('prune_runs', null, async () => { await db.pruneRuns(30); return { rows: 0 }; });
+  return out;
+}
+
+/* THE 5-MINUTE SALES TICK (Umesh, 9 Dec 2026: "data doesn't show incorrect for that" — sales looked stale at 30 min).
+ *
+ * ONLY the two cheap, time-sensitive steps: today's Amazon orders and today's Shopify orders. Everything else stays on
+ * the 30-minute tick ON PURPOSE:
+ *   amazon_ads         asks Amazon for a BRAND-NEW report every run (one per ad type, per brand). At 5 minutes that is
+ *                      ~1,700 report requests a day and Amazon starts throttling — and it buys nothing, because the
+ *                      Ads reports themselves lag hours behind on Amazon's side.
+ *   shopify_breakdown  re-reads 7 days of orders each run (late refunds change past days).
+ *   meta_ads           reads 8 days hour by hour on the ad account's clock.
+ *
+ * The steps log under the SAME job names as the 30-minute tick ('amazon_sales', 'shopify') on purpose: sellora.
+ * page_data() shows "data to …" from the LATEST fetch_runs row per job+brand, so the page follows this tick without
+ * any change to the SQL or the page. Both ticks upsert the same keys, so running both writes no duplicate rows.
+ *
+ * Off unless MIS_SALES is "on"; the 30-minute tick still does these two steps, so turning this off loses nothing. */
+export async function runSalesTick(db: Db, env: Env, now = Date.now()): Promise<StepResult[]> {
+  const out: StepResult[] = [];
+  const step = stepper(db, out);
+  for (const brand of BRANDS) {
+    const cfg = brandConfig(env, brand);
+    if (cfg.sales) await step('amazon_sales', brand, () => amazonSales(db, cfg, now));
+    if (cfg.shop) await step('shopify', brand, () => shopify(db, cfg, now));
+  }
   return out;
 }
