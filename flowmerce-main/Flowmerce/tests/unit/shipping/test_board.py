@@ -773,16 +773,17 @@ class BoardTest(unittest.TestCase):
         self.assertEqual((old["USPS1"]["reshipped"]["how"], old["USPS1"]["reshipped"]["newCarrier"],
                           old["USPS1"]["reshipped"]["newTracking"]), ("delivered_by_other_carrier", "UPS", "UPS1"))
         self.assertEqual((old["USPS1"]["cat"], old["USPS1"]["deliveredBy"]["by"]), ("delivered", "order"))   # UPS delivered it
-        # a parcel the carrier never scanned closes with the delivered order; a parcel with its own carrier scans is a
-        # split still on its way: the order is only partly delivered, so it stays open (owner, 4 Dec 2026)
-        self.assertEqual((old["LATER1"]["cat"], old["LATER1"]["deliveredBy"]["by"]), ("delivered", "order"))
-        for t in ("SPL1", "MOVING1"):
+        # a parcel with its own carrier scans is a split still on its way: the order is only partly delivered, so it
+        # stays open (owner, 4 Dec 2026). So does a tracked parcel sent after the order was delivered, even one the
+        # carrier never scanned: a later shipment, not a leftover (owner, 9 Dec 2026; before, LATER1 closed)
+        self.assertEqual(old["LATER1"]["cat"], "invalid")
+        for t in ("SPL1", "MOVING1", "LATER1"):
             self.assertNotEqual(old[t]["cat"], "delivered", t)
             self.assertEqual(old[t]["partial"], {"delivered": 1, "of": 2}, t)
-        self.assertEqual({r["tracking_number"] for r in d.active}, {"SPL1", "MOVING1"})
+        self.assertEqual({r["tracking_number"] for r in d.active}, {"SPL1", "MOVING1", "LATER1"})
         pub = {r["tracking"]: r for r in board.list_rows(d)["rows"]}
         self.assertEqual(pub["MOVING1"]["partial"], {"delivered": 1, "of": 2})
-        self.assertEqual({x["key"]: x["orders"] for x in board.health(d)["items"]}["partly_delivered"], 2)
+        self.assertEqual({x["key"]: x["orders"] for x in board.health(d)["items"]}["partly_delivered"], 3)
         self.assertEqual(board.list_rows(d, cat="reshipped")["total"], 0)
         self.assertEqual(board.list_rows(d, cat="resolved")["total"], 0)          # delivered is never "resolved"
 
@@ -1286,6 +1287,153 @@ class BoardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HealthListCheckedTest(unittest.TestCase):
+    """The owner's check of the health list, 9 Dec 2026 (285 Ridhi rows): four rules that listed parcels wrongly."""
+
+    @classmethod
+    def setUpClass(cls):
+        open_db(":memory:")
+
+    @staticmethod
+    def with_shopify_scan(rows, scans):
+        """A board whose Shopify orders carry one newest scan per order id: {order_id: (number, days ago, words)}."""
+        sn = snap(rows)
+        sn.stock_orders = {
+            oid: "|".join(board.scan_tags([{"trackingInfo": [{"number": number}],
+                                            "events": {"nodes": [{"happenedAt": ago(days), "message": words}]}}]))
+            for oid, (number, days, words) in scans.items()}
+        return board.build("all", now=NOW, snap=sn)
+
+    @staticmethod
+    def listed(d, key):
+        return sorted(r["tracking_number"] for k, r in board.health_rows(d) if k == key)
+
+    def test_fedex_paperwork_hold_named_only_in_shopify_is_customs(self):
+        # FedEx's own word is "Shipment exception"; Shopify keeps why (72 parcels in New Delhi, 5-8 Dec 2026)
+        held = row(row_id="a", tracking_number="386176477621", order_id=31, order_name="#31", carrier_name="FedEx",
+                   status="exception", raw_status="EXCEPTION", last_scan_at=ago(1), last_scan_text="Shipment exception")
+        moved_on = row(row_id="b", tracking_number="386176477622", order_id=32, order_name="#32", carrier_name="FedEx",
+                       last_scan_at=ago(1), last_scan_text="Departed FedEx location")
+        paperwork = "Improper or missing paperwork, contact Customer Service."
+        d = self.with_shopify_scan([held, moved_on], {31: ("386176477621", 2, paperwork),
+                                                      32: ("386176477622", 2, paperwork)})
+        p = next(r for r in d.rows if r["order_number"] == "#31")
+        self.assertEqual([k for k, _ in p["issues"]], ["customs_hold"])
+        self.assertIn("missing paperwork", p["issues"][0][1])
+        self.assertEqual(self.listed(d, "customs"), ["386176477621"])
+        self.assertEqual(self.listed(d, "carrier_problem"), [])
+        # the carrier moved it on since: Shopify's old paperwork word no longer holds it
+        self.assertEqual(next(r for r in d.rows if r["order_number"] == "#32")["issues"], [])
+
+    def test_archived_lists_only_the_parcel_with_the_problem(self):
+        # # RBP9855: one parcel of the archived order in a hand check, the other moving normally
+        rows = [row(row_id="a", tracking_number="PROB", order_id=41, order_name="#41", carrier_name="FedEx",
+                    status="exception", raw_status="EXCEPTION", last_scan_at=ago(1), last_scan_text="Delivery exception"),
+                row(row_id="b", tracking_number="FINE", order_id=41, order_name="#41", carrier_name="FedEx",
+                    last_scan_at=ago(1), last_scan_text="On FedEx vehicle for delivery"),
+                row(row_id="c", tracking_number="LATE", order_id=42, order_name="#42", last_scan_at=ago(7))]
+        sn = snap(rows)
+        sn.stock_orders = {41: "archived", 42: "archived"}
+        d = board.build("all", now=NOW, snap=sn)
+        self.assertEqual({r["tracking_number"]: r["cat"] for r in d.rows if r["order_number"] == "#41"},
+                         {"PROB": "checks", "FINE": "checks"})       # the order still shows its worst parcel
+        self.assertEqual(self.listed(d, "archived_problem"), ["LATE", "PROB"])   # an orange parcel counts on its own
+
+    def test_lost_or_returned_parcel_already_sent_again_has_its_next_step(self):
+        rows = [
+            # # RBP9008: Amazon returned it; FedEx delivered the order later
+            row(row_id="a", tracking_number="TBA1", order_id=51, order_name="#51", carrier_name="Amazon Logistics",
+                shipped_at=ago(16), status="exception", raw_status="UNDELIVERABLE", last_scan_at=ago(10),
+                last_scan_text="Package is returning to seller."),
+            row(row_id="b", tracking_number="385854385110", order_id=51, order_name="#51", carrier_name="FedEx",
+                shipped_at=ago(9), status="delivered", delivered_at=ago(5), last_scan_at=ago(5)),
+            # # RBP10178: two Amazon parcels sent the same day, one delivered, one returning: a split, still open
+            row(row_id="c", tracking_number="TBA2", order_id=52, order_name="#52", carrier_name="Amazon Logistics",
+                shipped_at=ago(3), status="exception", raw_status="UNDELIVERABLE", last_scan_at=ago(1),
+                last_scan_text="Package is undeliverable and returning to sender"),
+            row(row_id="e", tracking_number="TBA3", order_id=52, order_name="#52", carrier_name="Amazon Logistics",
+                shipped_at=ago(3), status="delivered", delivered_at=ago(2), last_scan_at=ago(2)),
+            # nothing else sent
+            row(row_id="f", tracking_number="TBA4", order_id=53, order_name="#53", carrier_name="Amazon Logistics",
+                shipped_at=ago(16), status="exception", raw_status="UNDELIVERABLE", last_scan_at=ago(10),
+                last_scan_text="Delivery date is currently unavailable"),
+        ]
+        d = board.build("all", now=NOW, snap=snap(rows))
+        self.assertEqual(self.listed(d, "lost_no_step"), ["TBA2", "TBA4"])
+
+    def test_a_label_only_shopify_scan_leaves_the_parcel_never_received(self):
+        # # RBP6838: FedEx has only the label; Shopify's one "scan" says the same
+        rows = [row(row_id="a", tracking_number="386025804119", order_id=61, order_name="#61", carrier_name="FedEx",
+                    status="pending", raw_status="", shipped_at=ago(6), last_scan_at=None, last_scan_text=None),
+                # a real scan Shopify has and the database lost: still "scans missing"
+                row(row_id="b", tracking_number="386025804120", order_id=62, order_name="#62", carrier_name="FedEx",
+                    status="pending", raw_status="", shipped_at=ago(6), last_scan_at=None, last_scan_text=None)]
+        d = self.with_shopify_scan(rows, {61: ("386025804119", 6, "Shipment information sent to FedEx"),
+                                          62: ("386025804120", 5, "Picked up")})
+        label = next(r for r in d.everything if r["tracking_number"] == "386025804119")
+        self.assertIsNone(label["lastScan"])
+        self.assertEqual(label["cat"], "invalid")
+        self.assertEqual(self.listed(d, "never_received"), ["386025804119"])
+        self.assertEqual(self.listed(d, "scans_missing"), ["386025804120"])
+
+    def test_a_tracked_parcel_sent_after_the_order_was_delivered_stays_open(self):
+        # # RBP9689: USPS delivered part of the order, then the India-made part went to FedEx, which has only the label
+        rows = [row(row_id="a", tracking_number="9361289720171080277723", order_id=71, order_name="#71",
+                    carrier_name="USPS", shipped_at=ago(9), status="delivered", delivered_at=ago(7), last_scan_at=ago(7)),
+                row(row_id="b", tracking_number="386176489956", order_id=71, order_name="#71", carrier_name="FedEx",
+                    status="pending", raw_status="", shipped_at=ago(4), last_scan_at=None, last_scan_text=None),
+                # sent BEFORE the delivery and never scanned: the leftover the delivered order closes, as before
+                row(row_id="c", tracking_number="DLV", order_id=72, order_name="#72", carrier_name="USPS",
+                    shipped_at=ago(9), status="delivered", delivered_at=ago(7), last_scan_at=ago(7)),
+                row(row_id="e", tracking_number="386176489957", order_id=72, order_name="#72", carrier_name="FedEx",
+                    status="pending", raw_status="", shipped_at=ago(10), last_scan_at=None, last_scan_text=None),
+                # sent after the delivery with no tracking number: closes with the order (# RBP6462)
+                row(row_id="f", tracking_number="DLV2", order_id=73, order_name="#73", carrier_name="USPS",
+                    shipped_at=ago(9), status="delivered", delivered_at=ago(7), last_scan_at=ago(7)),
+                row(row_id="g", row_kind="shipment", tracking_number=None, order_id=73, order_name="#73",
+                    status="pending", shipped_at=ago(4), last_scan_at=None, last_scan_text=None)]
+        d = self.with_shopify_scan(rows, {71: ("386176489956", 4, "Shipment information sent to FedEx")})
+        by = {r["row_id"]: r for r in d.everything}
+        self.assertEqual((by["b"]["cat"], by["b"]["partial"]), ("invalid", {"delivered": 1, "of": 2}))
+        self.assertEqual(self.listed(d, "never_received"), ["386176489956"])
+        self.assertEqual(self.listed(d, "partly_delivered"), ["386176489956"])
+        self.assertEqual((by["e"]["cat"], by["g"]["cat"]), ("delivered", "delivered"))
+
+    def test_a_carrier_reason_of_its_own_wins_over_older_shopify_customs_words(self):
+        r = row(row_id="a", tracking_number="386108606436", order_id=81, order_name="#81", carrier_name="FedEx",
+                status="exception", raw_status="EXCEPTION", last_scan_at=ago(1),
+                last_scan_text="Recipient not available")
+        d = self.with_shopify_scan([r], {81: ("386108606436", 3, "Clearance delay - Import, MID required")})
+        p = next(x for x in d.rows if x["order_number"] == "#81")
+        kinds = [k for k, _ in p["issues"]]
+        self.assertIn("carrier_hold", kinds)
+        self.assertNotIn("customs_hold", kinds)
+        self.assertEqual(self.listed(d, "customs"), [])
+
+    def test_sent_after_delivery_edges(self):
+        t = NOW - timedelta(days=5)
+        later = {"tracking_number": "L1", "shipped": t + timedelta(hours=1)}
+        same_day_before = {"tracking_number": "L2", "shipped": t - timedelta(hours=1)}
+        cases = [
+            ("delivery time", [{"deliveredAt": t, "lastScan": t - timedelta(days=2)}], later, True),
+            ("only a last scan", [{"deliveredAt": None, "lastScan": t}], later, True),
+            ("no time at all: closes as before", [{"deliveredAt": None, "lastScan": None}], later, False),
+            ("no dispatch time", [{"deliveredAt": t}], {"tracking_number": "L3", "shipped": None}, False),
+            ("same day, before the delivery", [{"deliveredAt": t}], same_day_before, False),
+            ("no tracking number", [{"deliveredAt": t}], {**later, "tracking_number": None}, False),
+            ("the latest delivery counts", [{"deliveredAt": t}, {"deliveredAt": t + timedelta(hours=2)}], later, False),
+        ]
+        for name, done, parcel, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(board._sent_after_delivery(parcel, done), expected)
+
+    def test_label_only_words(self):
+        self.assertTrue(board.is_label_only("Shipment information sent to FedEx"))
+        self.assertTrue(board.is_label_only("Departed Shipping Partner Facility, USPS Awaiting Item"))
+        self.assertFalse(board.is_label_only("Picked up"))
+        self.assertFalse(board.is_label_only(None))
 
 
 class BuiltBoardCacheTest(unittest.TestCase):

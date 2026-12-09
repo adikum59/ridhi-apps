@@ -92,7 +92,7 @@ function OverviewTab({ brand, update, onOpen, onChanged }) {
     const toast = useToast();
     return (<SourceGate query={q}>
       {(d) => (<>
-          <div className="ov-hero">
+          <div className="ov-hero layout-grid ship-hero">
             <AgeCard kpis={d.kpis} go={(cat) => update({ tab: 'shipments', cat: cat || null, page: null })}/>
             <HeadlineNumbers d={d} an={an.data} update={update}/>
           </div>
@@ -535,9 +535,10 @@ function AnalyticsTab({ brand, update }) {
             const go = (patch) => update({ tab: 'shipments', page: null, ...patch });
             const v = k.valueAtRisk;
             return (<div className="col ship-page" style={{ gap: 12 }}>
-          <div className="card ship-band">
-            <BandCell label="Active shipments" value={fmtInt(k.active)} onClick={() => go({ cat: null })}><Meter pct={k.onTrackPct} tone="ok"/><small>{k.onTrackPct}% on track</small></BandCell>
-            <BandCell label="Critical (9+ days)" value={fmtInt(k.critical)} tone="crit" onClick={() => go({ cat: 'red' })}><Meter pct={k.criticalPct} tone="crit"/><small>{k.criticalPct}% of active</small></BandCell>
+          {/* Shared layout grid (owner, 9 Dec 2026): the two answers are the large boxes, the four supporting figures the small ones. */}
+          <div className="layout-grid ship-grid">
+            <BandCell large label="Active shipments" value={fmtInt(k.active)} onClick={() => go({ cat: null })}><Meter pct={k.onTrackPct} tone="ok"/><small>{k.onTrackPct}% on track</small></BandCell>
+            <BandCell large label="Critical (9+ days)" value={fmtInt(k.critical)} tone="crit" onClick={() => go({ cat: 'red' })}><Meter pct={k.criticalPct} tone="crit"/><small>{k.criticalPct}% of active</small></BandCell>
             <BandCell label="Days since last scan" value={k.avgDays === null ? '—' : `${k.avgDays} d`}><small>average, active parcels</small></BandCell>
             <BandCell label="Hand checks" value={fmtInt(k.handChecks)} tone={k.handChecks ? 'warn' : undefined} onClick={() => update({ tab: 'checks' })}><small>need a person</small></BandCell>
             <BandCell label="Value at risk" value={!v.available || v.total === null ? '—' : fmtMoney(v.total, v.currency)} tone={v.total ? 'crit' : undefined}><small>{v.available ? 'critical orders, once each' : v.reason}</small></BandCell>
@@ -565,9 +566,9 @@ function AnalyticsTab({ brand, update }) {
     </SourceGate>);
 }
 
-function BandCell({ label, value, tone, onClick, children }) {
+function BandCell({ label, value, tone, onClick, large = false, children }) {
     const props = onClick ? { role: 'button', tabIndex: 0, onClick, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } } : {};
-    return (<div className={`ship-cell${onClick ? ' click' : ''}`} {...props}>
+    return (<div className={`card ship-box ${large ? 'is-large span-6' : 'span-3'}${onClick ? ' click' : ''}`} {...props}>
       <span className="ship-cell-label">{label}</span>
       <span className="ship-cell-value" style={tone ? { color: `var(--${tone})` } : undefined}>{value}</span>
       <span className="ship-cell-foot">{children}</span>
@@ -680,7 +681,7 @@ function ChecksTab({ brand, onOpen }) {
           <Card title="Hand checks" sub={`${fmtInt(ex.total)} orders: tracking missing, invalid tracking, a carrier problem or delay, an Amazon request not shipped, or a fix needed in Shopify. Each order is listed once, and is not in the Critical / Orange / Yellow lists. Click an order to see its tracking.`}
             actions={<select className="select sm" style={{ width: 'auto' }} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type of check">
               <option value="">All types ({ex.total})</option>{ex.types.map((t) => <option key={t.key} value={t.key}>{t.label} ({ex.counts[t.key]})</option>)}</select>} flush>
-            {!shown.length ? <Empty icon="checkCircle" title="Nothing to check">No orders of this type.</Empty> : (<Paged rows={shown} resetKey={kind}>{(page) => (<div className="table-wrap"><table className="t compact">
+            {!shown.length ? <Empty icon="checkCircle" title="Nothing to check">No orders of this type.</Empty> : (<Paged rows={shown} resetKey={kind}>{(page) => (<div className="table-wrap"><table className="t compact check-list">
                 <thead><tr><th>Order</th><th>Type</th><th className="hide-sm">Carrier</th><th>What is wrong</th></tr></thead>
                 <tbody>{page.map((r) => {
                     const issues = r.issues || [r];

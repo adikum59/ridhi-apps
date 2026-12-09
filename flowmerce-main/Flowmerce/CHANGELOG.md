@@ -2,6 +2,100 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-09 (Ads: a reached Meta request limit waits for the hourly round)
+
+### Fixed
+- **The Meta copy kept Ridhi's request limit full** (owner, 9 Dec 2026). When Meta answered that an ad account had used
+  90% of its limit, the Ads job tried every account again 5 minutes later, as for a network blip. Each retry spent
+  more of Meta's processing-time allowance (91% for Ridhi, 62% for CPC; requests were only 1%), and this computer and
+  Render both ran the job, so from 08:00 UTC Ridhi failed every run (16-22 runs an hour instead of 2). A reached
+  limit now waits for the normal hourly round (`ads/scheduler.py`, `LASTING`); other passing failures still retry
+  in 5 minutes. Test: `tests/unit/ads/test_google.py`. This computer's `.env` now has `ADS_SYNC_MINUTES=0`, so only
+  Render copies the ad accounts (the local app still reads the shared database).
+
+### Changed
+- **The Meta copy reads ad creatives only when needed** (owner, 9 Dec 2026: "Yes, build it"). Measured the same day:
+  reading every ad with its creative and 600 px picture used 86% of Meta's hourly processing time for CPC's 1,050
+  ads, while every other request together used under 2%. Behind `ADS_LIGHT_CREATIVES` (off by default; on locally,
+  off on Render), an hourly round asks Meta for the cheap ad list (about 1%) and reads the full creative only for ads
+  that are new or on a changed creative (a dry run on 9 Dec: 0 of 1,050 CPC ads and 4 of 758 Ridhi ads). Every other
+  ad keeps its saved picture and copy; its status, name and ad set still update every round. The full round (about
+  once a day) still reads every creative: Meta's picture links expire 1.3-4.5 days after reading, and paused ads are
+  shown too. So the heavy read runs about once a day instead of every hour. Files: `ads/light_ads.py` (new), `ads/sync.py` (`save_ads`),
+  `ads/meta.py` (`ad_list`, `ads(ids)`), `ads/data.py` (saved creative id), `ads/config.py`
+  (`light_creatives_on`). Tests: `tests/unit/ads/test_light_ads.py`, `tests/unit/ads/test_meta.py`. Undo: remove the
+  setting.
+
+## 2026-12-09 (Shipping: the health list checked against real orders)
+
+The owner's health export (285 Ridhi rows, 165 orders) was checked parcel by parcel against the board. Five rules
+listed parcels wrongly or hid them; each is fixed in `shipping/board.py` with tests in `tests/unit/shipping/test_board.py`
+(`HealthListCheckedTest` and the updated `test_parcel_delivered_by_another_carrier_leaves_the_delay_figures`).
+
+### Fixed
+- **FedEx India's paperwork hold is Customs.** 72 Ridhi parcels have sat in New Delhi since 5-7 Dec with "Improper or
+  missing paperwork, contact Customer Service". FedEx's own answer only says "Shipment exception"; Shopify's scan has
+  the reason. While the carrier's own last word is only a bare "Shipment exception", Shopify's newest scan now
+  counts for the customs check, and "paperwork" is a customs word. A carrier reason of its own ("Recipient not
+  available") still wins over Shopify's older words, so an address problem is never filed as customs. Live: Customs paperwork needed 4 -> 76, carrier problem 78 -> 6.
+- **"Archived in Shopify, but the parcel has a problem" judges the parcel itself**, not the worst parcel of its order:
+  6 parcels moving normally left the list.
+- **"Lost or returned, no next step" skips parcels already sent again** (the board's own reshipped signals: same
+  items sent again, another carrier delivered the order, a replacement order). Ridhi 12 -> 9 (# RBP8259, # RBP9008,
+  # RBP9203), CPC 7 -> 4.
+- **A Shopify scan that only says a label exists is not a carrier scan.** It no longer becomes the parcel's last scan,
+  so a parcel FedEx never received is listed as "Carrier never received it" (# RBP6838, # RBP8727) instead of
+  "Carrier scans missing" (2 -> 0). `is_label_only` is the one test for label-only words.
+
+### Changed
+- **A tracked parcel sent after the order was delivered stays open** (owner, 9 Dec 2026), as partly delivered, and as
+  never received once the carrier has said nothing for 3 days. Before, any parcel the carrier never scanned, and any
+  extra Amazon parcel (#7254), closed with the delivered order. A later fulfilment with no tracking number still
+  closes (# RBP6462). Live: 6 more parcels open (# RBP8701, # RBP8727, # RBP8970, # RBP9332, # RBP9504, CPC #9167),
+  5 of them Amazon parcels moving now.
+- Live result (local, 9 Dec): Ridhi 285 rows / 165 orders -> 281 / 167; CPC 52 / 44 -> 50 / 42.
+- Undo: revert the edits to `shipping/board.py` (`CUSTOMS_RE`, `customs_text`, `is_label_only`, `with_shopify_scans`,
+  `scans_missing`, `health_rows`, `_sent_after_delivery`, `_mark_order_delivered`) and their tests.
+
+## 2026-12-09 (Shipping Overview and Analytics on the shared layout grid)
+
+Owner approved 9 Dec 2026 ("Yes, build it"), after the Creative Insights and Ads pages.
+
+### Changed
+- **Shipping > Overview:** the Active shipments ring and the four figures beside it are now two exact halves (one class,
+  `ship-hero`, because Home shares `.ov-hero` and is untouched). Same content; the halves stack below 1000 px.
+- **Shipping > Analytics:** the six-figure band is now separate boxes on the shared grid: Active shipments and
+  Critical (9+ days) as the two large boxes, then Days since last scan, Hand checks, Value at risk and Carriers in use
+  as four small ones. On a phone the large boxes are full width and the small ones two across. Click-throughs and colours kept.
+- **Overview hero made shorter (owner, 9 Dec 2026):** smaller ring, tighter legend rows and figure boxes, shorter bar pictures, all scoped to Shipping (`.ship-page .ship-hero`). Demo height 366 px to 283 px; 8 legend rows still fit. Backup: `data/undo/globals.before-ship-compact-2026-12-09.css`.
+- **Journey boxes and section headings shortened too:** under `.ship-page` only (padding, 20 px figures, 18 px headings). Demo: boxes about 83 px, triage heading starts about 40 px higher. Backup: `data/undo/globals.before-ship-compact2-2026-12-09.css`.
+- **Triage chips and rows tightened:** chips 24 px, rows 44-48 px (about 8 px less each), smaller age badges and tags, under `.ship-page` only. Backup: `data/undo/globals.before-ship-compact3-2026-12-09.css`.
+- **Medium widths (1001-1280 px, sidebar open):** found at 1100 px that names like "Tracking missing" and the week dates were cut off after the halves change; the ring now shrinks to 96 px and the day ranges hide there. 390 px re-checked: stacked, no sideways scroll (the filter chips scroll inside their own strip, as before). At 1100 px the triage rows stack to about 77 px (existing narrow-screen layout, not changed). Backup: `data/undo/globals.before-ship-compact4-2026-12-09.css`.
+- **Narrow triage rows (701-1100 px):** the reason now sits beside the order instead of under it, so rows are 45-48 px instead of 77 px; on a phone it stays under with less padding (rows about 96 px, no clipping). Backup: `data/undo/globals.before-ship-compact5-2026-12-09.css`.
+- No list, count or section was added, removed or overlapped (one order, one section stays true). In production,
+  Shipments and Hand checks are lists and were left alone.
+- Files: `frontend/src/views/Shipping.jsx`, `frontend/src/app/globals.css` (old `.ship-band`/`.ship-cell` rules replaced
+  by `.ship-box`; new Shipping grid rules at the end), new `frontend/tests/shipping-layout.test.mjs` (9 tests).
+
+### Not checked
+- Demo data only (no live Shipping data); Safari and Firefox; the other Shipping tabs were not changed or re-checked.
+- Browser checks at 1440, 1100 and 390 px passed (no sideways scroll). Not committed; goes in with the Shipping commit.
+
+### To undo
+- Undo by hand, because both files also hold other uncommitted work: put back the old hero class and the old band and
+  `BandCell` in `Shipping.jsx`, the old `.ship-band`/`.ship-cell` rules in `globals.css`, remove the "Shipping on the
+  layout grid" section at its end, and delete `frontend/tests/shipping-layout.test.mjs`. The copies in
+  `data/undo/*ship*2026-12-09*` show the old text.
+
+## 2026-12-08 (Shipping on a phone)
+
+From the phone work (owner, 8 Dec 2026: the CEO reads Flowmerce mostly on a phone); only Shipping's part goes live here.
+
+### Changed
+- **Shipments:** below 640px the five filters fold behind one Filters button that counts the filters set
+  (`activeFilterCount` in `lib/shipping.js`), and each order is a card (order and days on top, status below).
+- **Hand checks:** each order is a card: order and its type on top, what is wrong across the whole card below.
+
 ## 2026-12-08 (Flowmerce on a phone)
 
 ### Changed
