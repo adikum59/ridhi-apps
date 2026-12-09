@@ -22,7 +22,8 @@ test('every MIS job is registered under the name its timer queues', () => {
 });
 
 test('with the switch off a MIS job does nothing, and says so instead of writing a silent zero', async () => {
-  for (const [job, sw] of [['mis-live', 'MIS_LIVE'], ['mis-feeds', 'MIS_FEEDS'], ['mis-sales', 'MIS_SALES']]) {
+  // mis-sales has no switch of its own: with MIS_LIVE blank it stops too (see mis-sales.test.ts).
+  for (const [job, sw] of [['mis-live', 'MIS_LIVE'], ['mis-feeds', 'MIS_FEEDS'], ['mis-sales', 'MIS_LIVE']]) {
     const db = new FakeDb();
     const r = await runTask({ job }, deps({ MIS_LIVE: '', MIS_FEEDS: '', MIS_SALES: '' }, db));
     assert.equal(r.outcome, 'done', `${job} should not fail when it is simply off`);

@@ -17,6 +17,11 @@ export function SKIPPED(envName: string): { rows: number; details: unknown } {
   return { rows: 0, details: { skipped: `${envName} is not "on"` } };
 }
 
+/** The same, for a job that is ON by default and was turned OFF by name (mis-sales: MIS_SALES=off). */
+export function SKIPPED_OFF(envName: string): { rows: number; details: unknown } {
+  return { rows: 0, details: { skipped: `${envName} is "off"` } };
+}
+
 /** Fold a run's steps into runJob's answer. Throws only when every step failed. */
 export function summarise(what: string, steps: StepResult[]): { rows: number; details: unknown } {
   const rows = steps.reduce((t, s) => t + (s.rows || 0), 0);

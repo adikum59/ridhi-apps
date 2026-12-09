@@ -89,9 +89,14 @@ old, so **TACoS and ACoS move about more than they used to** — the two halves 
 
 ### The switches
 
-Each job is off until its own switch — `MIS_LIVE`, `MIS_FEEDS`, `MIS_SALES` — is set to `on`, and none is ever
+`mis-live` and `mis-feeds` are off until `MIS_LIVE` and `MIS_FEEDS` are set to `on`, and nothing here is ever
 scheduled on the test server (`TIMERS=off`). **Only one copy may ever run them**, or Amazon is asked for everything
-twice. `MIS_SALES` is the one you can leave off without losing anything: `mis-live` does those two steps regardless.
+twice.
+
+`mis-sales` has **no switch to turn on**: it runs whenever `MIS_LIVE` is `on`. That is on purpose. The rollback for
+the whole MIS move is "blank `MIS_LIVE` and resume the Firebase schedulers", and a switch of its own would have
+survived that rollback and gone on calling Amazon beside Firebase. To stop just that job, set `MIS_SALES=off`;
+nothing is lost, because `mis-live` still does those two steps every 30 minutes.
 
 Live on the Droplet since 9 Dec 2026. The Firebase functions `selloraLiveTick` and `selloraMisTick` are **still
 deployed but their Cloud Scheduler jobs are paused** — that is the rollback: resume the two scheduler jobs, blank the
