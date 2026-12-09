@@ -50,6 +50,8 @@ Replenish-App/dist/
 !/Report-Mail/
 # The ERP database (Supabase): every function, rule and table as SQL. Copied from migration/sql on 27 Nov 2026.
 !/ERP-DB/
+# Creator Setu, the creator marketing portal (Next.js; moving here from Netlify), Khushi 7 Dec 2026
+!/Creator-Setu/
 # The ERP pages on the DigitalOcean Droplet beside Firebase: container, deploy script, front-door file (2 Dec 2026)
 !/ERP-Hosting/
 # Lighter local builds (node Replenish-App/tests/build-dist-opt.js [app folder]); for trying out, never deployed

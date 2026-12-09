@@ -1,0 +1,221 @@
+# Creator Setu on the shared Droplet (`/setu`): the files and the order of work
+
+Written 7 Dec 2026, memory plan added 8 Dec 2026. **Nothing here is installed yet.** It copies how Flowmerce runs on the same Droplet
+(`flowmerce-main/droplet/` in the ridhi-apps repository).
+
+Creator Setu runs as ONE app container, `setu`, next to R-one, the ERP pages, Flowmerce and RidhiHR360, and is reached at
+`https://erp.ridhiblockprint.info/setu`. Its scheduler (it replaces Netlify's three scheduled functions) is a timer inside that
+same container since 8 Dec 2026 ("Memory", below); there is no second container. The database stays where it is (Supabase): nothing about the data moves.
+
+Until "Switch day" (below) the live site stays on Netlify (`https://creator-growth-engine.netlify.app`) and the team keeps using it.
+
+## The files
+
+| File | What it is | Where on the Droplet |
+|---|---|---|
+| `docker-compose.yml` | the one app container (capped at 420 MB, no published port, bash health check, the scheduler timer allowed) | `/opt/setu/` |
+| `setu-ticks.mjs` | **fallback only, not used**: the old separate scheduler container ("Way back", below) | not copied |
+| `deploy-setu.sh` | switches to a new image, waits for healthy, goes back by itself if it isn't (root-owned) | `/opt/setu/` |
+| `setup-deploy-setu-user.sh` | makes the `deploy-setu` login whose key can run only the deploy script | `/opt/setu/` |
+| `front-door-setu.location` | the nginx rule for `/setu` | `/opt/setu/` |
+| `install-front-door.sh` | adds that rule to the live front-door file, tests nginx, puts the old file back if nginx says no | `/opt/setu/` |
+| `.env.example` | the list of settings Setu needs (names only, no values) | becomes `/opt/setu/.env` |
+| `../Dockerfile`, `../.dockerignore` | how the image is built (no secrets, no build cache inside) | GitHub builds it |
+| `.github/workflows/setu-droplet.yml` | test, build the image, wait for approval, deploy | GitHub |
+| `.github/workflows/setu-checks.yml` | lint, type check, tests and the `/setu` build on every pull request that touches `Creator-Setu/` | GitHub |
+
+## Memory
+
+The Droplet has 2 GB in total. Setu must fit in what is left: **one container, `mem_limit` = `memswap_limit` = 420m,
+`--max-old-space-size=256`**, aiming at a whole peak of about 360 MB.
+
+What was done to get there (memory plan of 8 Dec 2026):
+
+- pages' code loads on first visit instead of all at start; only the Radix parts in use; no image optimizer (`next.config.ts`);
+- one database client per server instead of two (`src/lib/db.ts`);
+- the AWS S3, Anthropic and email libraries load only when first used (none is used today);
+- the health check asks with bash over `/dev/tcp`, not by starting a second Node process every 30 s;
+- the scheduler is a timer inside the app (`src/lib/in-app-scheduler.ts`), so the `setu-ticks` container (about 45-50 MB)
+  is gone. It runs only when `SETU_IN_APP_SCHEDULER=1` (set in `docker-compose.yml`, never on Netlify) **and**
+  `SCHEDULER=on` (in `.env`, only from Switch day);
+- `MALLOC_ARENA_MAX=2` (fewer glibc memory pools for Prisma's engine over days).
+
+Measured **before** the Droplet, on the office PC (Windows, Node 24, a local test database with about 2,000 creators, local
+stand-ins for every outside service), with the same `/setu` standalone server the image runs:
+
+| | Before | After |
+|---|---|---|
+| Idle | 176 MB | 85 MB |
+| 3 people opening all pages at once | 352 MB | 314 MB |
+| CSV import, 1,999 rows / 2.9 MB (the largest allowed) | 394 MB | 357 MB |
+| Daily, 10-minute and Monday jobs | 382-383 MB | 325-326 MB |
+| Highest heap | 154 MB | 121 MB |
+
+Windows and Node 24 are not Linux and Node 22, and a local database is not Supabase over the network: **the real numbers are
+only known from the memory trial on the Droplet** (below).
+
+**Watch the whole Droplet, not only Setu.** The Droplet's caps already add up to more than 2 GB (Flowmerce 1g, HR360 600m,
+rone-backend 384m, plus small ones), before Setu's 420m. That is safe only while every container stays well under its cap,
+so check the whole Droplet's memory too (DigitalOcean > the Droplet > Insights > Memory, and `free -m`). Run `free -m`
+before the first deploy: if "available" is under about 500 MB, resize the Droplet first (2 GB to 4 GB, about $6 a month
+more, the owner's yes first), as Flowmerce's README describes.
+
+## Order of work (nothing is public until step 10, nothing runs on a timer until Switch day)
+
+1. **Umesh, sudo:** `sudo install -d -o ridhi -g ridhi /opt/setu`.
+2. **Copy the five server files** (`docker-compose.yml`, `deploy-setu.sh`, `setup-deploy-setu-user.sh`,
+   `front-door-setu.location`, `install-front-door.sh`) into `/opt/setu/` (`setu-ticks.mjs` only if going back to it).
+   They must keep Unix line endings (`droplet/.gitattributes` makes git do that; if copied by hand from Windows, run `sed -i 's/\r$//' /opt/setu/*`).
+3. **On the office PC:** a new key, `ssh-keygen -t ed25519 -C setu-ci -f $HOME\.ssh\setu_deploy` (empty passphrase; do not
+   overwrite `rone_deploy`, `erp_deploy` or `flowmerce_deploy`). Copy `setu_deploy.pub` to `/opt/setu/deploy-key.pub`.
+4. **Umesh, sudo:** `sudo bash /opt/setu/setup-deploy-setu-user.sh`. It ends with "DONE: deploy-setu can only run ...".
+   If it prints an ssh allow-list (`allowusers ...`), add `deploy-setu` to it, as was done for `deploy-flowmerce`.
+5. **The owner, on the server:** `/opt/setu/.env`, file mode 600 (`chmod 600 /opt/setu/.env`), typed or pasted by the owner
+   (never in chat, the repository or GitHub). Start from `.env.example` and the values on Netlify, with these differences:
+   - `APP_URL=https://erp.ridhiblockprint.info/setu` (WITH `/setu`, no slash at the end);
+   - `AUTH_URL=https://erp.ridhiblockprint.info` (WITHOUT `/setu`, no slash at the end). It must be set: without it
+     sign-in sends people to a wrong address;
+   - `AUTH_TRUST_HOST=true`;
+   - `SCHEDULER=off` (the rehearsal: nothing runs on a timer, Netlify keeps doing that);
+   - every other value the same as Netlify, especially `AUTH_SECRET`, `ADDRESS_ENCRYPTION_KEY` and the Supabase addresses;
+   - one setting per line, no spaces around `=`; a value with a `$` in it goes inside single quotes.
+6. **Image access (Umesh):** the Droplet already signs in to GitHub's image store (ghcr.io) to pull R-one and Flowmerce. The
+   same sign-in must be able to read the new private image `ghcr.io/ravikumar7357/creator-setu`. A classic token with
+   `read:packages` covers it; a fine-grained token needs this package added. Checked in step 8 (the pull fails if not).
+7. **GitHub (Ravi or Umesh, admin):** Settings > Environments > New environment `setu-production` (required reviewer = the
+   owner, branch `main` only) and three environment secrets: `DEPLOY_HOST`, `DEPLOY_KNOWN_HOSTS` (same lines as in
+   `flowmerce-production`), `DEPLOY_SSH_KEY` (the whole `setu_deploy` file from step 3).
+8. **First image:** Actions > "Creator Setu on the Droplet — build, deploy" > Run workflow on `main`. The checks and the build
+   take about 10 minutes and send nothing to the Droplet. Then approve in `setu-production`. The deploy waits up to
+   5 minutes for "healthy"; if the app never comes up on the first try it is stopped, so it can't eat the Droplet's memory.
+9. **Look at the logs (Umesh, sudo):** `sudo docker logs setu` should show "Ready" and the line
+   "scheduler: SCHEDULER is off". `sudo docker ps` shows `setu` as `(healthy)`.
+10. **Go live on the address (Umesh, sudo):** `sudo bash /opt/setu/install-front-door.sh`, then open
+    `https://erp.ridhiblockprint.info/setu/health` (it shows `"status":"ok"`) and `https://erp.ridhiblockprint.info/setu`.
+
+## The rehearsal (after step 10, while Netlify is still the live site)
+
+This copy uses the **live database**. Everything done here is real. So in the rehearsal only look, sign in and sign out:
+do not send messages, create orders or import files.
+
+- Sign in, open Today, Creators, one creator, Orders and Reports. Sign out, and check you are really signed out.
+- The address bar must always keep `/setu` (no jump to `https://erp.ridhiblockprint.info/login`).
+- A creator's selection or upload link shown on the page must start with `https://erp.ridhiblockprint.info/setu/`.
+- The internal check, with no secret on the screen (Umesh, sudo):
+  `sudo docker exec setu node -e "fetch('http://127.0.0.1:3000/setu/api/cron/check',{headers:{authorization:'Bearer '+process.env.CRON_SECRET}}).then(r=>r.text()).then(console.log)"`
+  Every line in `results` must say `ok`, and `addressKeyFingerprint` must be the same as on Netlify's check.
+
+## Switch day (the droplet becomes the live site)
+
+Pick a quiet hour that is not Monday morning, and not 07:45 to 08:15 IST (the daily job).
+
+1. **Stop Netlify's timers.** Netlify > the site > Site configuration > Environment variables > delete `CRON_SECRET`, then
+   Deploys > Trigger deploy > Deploy site (a setting only reaches the functions with a new deploy; this uses build credits).
+   After it, Netlify's functions log "APP_URL (or URL) and CRON_SECRET must be set" and call nothing.
+   Check it at the next 10-minute mark: Netlify > Logs > Functions > job-tick.
+2. **Start the droplet's timers.** `SCHEDULER` is now read by the app itself (the timer inside the `setu` container; the
+   compose file already sets `SETU_IN_APP_SCHEDULER=1`). In `/opt/setu/.env` set `SCHEDULER=on`, then make it take effect:
+   `sudo /opt/setu/deploy-setu.sh "$(cat /opt/setu/.last_good)"`.
+   `sudo docker logs setu` now says "scheduler: SCHEDULER is on", and at the next 10-minute mark (08:30 to 20:20 IST) a line
+   `scheduler: job-tick: 200 ...`.
+   **Never have both on.** Two schedulers send the Monday email twice and run the daily jobs twice.
+3. **Change the outside addresses that point at the app** (every one that holds the old address):
+   - **Meta app** (developers.facebook.com > the app):
+     - Facebook Login for Business > Settings > Valid OAuth Redirect URIs: add
+       `https://erp.ridhiblockprint.info/setu/api/meta/callback` (keep the Netlify one until Netlify is switched off).
+     - App settings > Basic: App domains add `erp.ridhiblockprint.info`; Privacy Policy URL
+       `https://erp.ridhiblockprint.info/setu/privacy`; Terms of Service URL `.../setu/terms`; User data deletion URL
+       `.../setu/data-deletion`. App Review was submitted with the Netlify addresses: ask before changing these while the
+       review is open.
+   - **Cloudflare R2** (creators' file uploads): the bucket's CORS rule, `AllowedOrigins`, add
+     `https://erp.ridhiblockprint.info` (the address only, no `/setu`). Without it uploads from the new address fail.
+   - **Umesh's ERP:** the address his ERP posts order updates to becomes
+     `https://erp.ridhiblockprint.info/setu/api/erp/orders/<reference>` (same `ERP_SECRET`).
+   - **The team:** new bookmark `https://erp.ridhiblockprint.info/setu`; drag the "Check in Creator Setu" button again from
+     Add creator (the old one opens Netlify); add the phone home-screen app again.
+   - Nothing to change for Amazon (SP-API), Dropbox, YouTube or the AI scoring: they never call Setu back.
+4. **Links already sent to creators** (selection and upload links, the weekly email) point at
+   `creator-growth-engine.netlify.app`. Keep the Netlify site up until those have been used; later it can be turned into a
+   redirect to `https://erp.ridhiblockprint.info/setu`.
+
+## Going back to Netlify (if the droplet copy misbehaves)
+
+The data is in Supabase for both, so nothing has to be copied back.
+
+1. Droplet: `SCHEDULER=off` in `/opt/setu/.env`, then `sudo /opt/setu/deploy-setu.sh "$(cat /opt/setu/.last_good)"`.
+2. Netlify: put `CRON_SECRET` back (the old value from the office PC copy), Trigger deploy.
+3. Tell the team to use `https://creator-growth-engine.netlify.app` again. The Netlify Meta return address was kept in step 3.
+
+## Database changes (migrations)
+
+The app **never** changes the database structure when it starts. When a release brings a new folder in `prisma/migrations/`,
+run it once, **before** approving that release's deploy:
+
+- **As today, from the office PC** (in the Setu folder, with `DIRECT_URL` in `.env`): `pnpm db:migrate`.
+- **Or from the new image on the Droplet** (the image carries the schema and the migrations; `<tag>` is the commit of the
+  build waiting for approval):
+  `cd /opt/setu && sudo env IMAGE_TAG=<tag> docker compose run --rm --no-deps web npx -y prisma@6.19.3 migrate deploy --schema prisma/schema.prisma`
+  (it downloads the Prisma tool for that run only; 6.19.3 is the version in pnpm-lock.yaml).
+
+## The memory trial (after Switch day, normal use for a day)
+
+Umesh runs, with sudo, a few times in the day (the last one at the end):
+
+```
+sudo docker stats --no-stream setu
+sudo docker inspect -f '{{.State.OOMKilled}} restarts={{.RestartCount}}' setu
+free -m
+```
+
+and looks at DigitalOcean > the Droplet > Insights > Memory for the whole day.
+
+| After a day of normal use | Do this |
+|---|---|
+| Setu peak under ~380 MB, `OOMKilled=false`, `restarts=0` | Keep 420m |
+| Setu peak 380-420 MB, or a restart | Raise `mem_limit`/`memswap_limit` to 450m (the ceiling) |
+| `OOMKilled=true`, "heap out of memory" in `docker logs setu`, or a peak at 450m | Go back (below) and resize the Droplet |
+| Whole Droplet above ~85% memory for a day (DigitalOcean Insights > Memory) | Resize the Droplet or lower a container's cap, even if Setu is under 420m |
+
+A changed cap takes effect with `sudo /opt/setu/deploy-setu.sh "$(cat /opt/setu/.last_good)"` after editing
+`/opt/setu/docker-compose.yml`.
+
+**Way back** (the earlier settings): in `/opt/setu/docker-compose.yml` set `mem_limit`/`memswap_limit` to 640m and
+`--max-old-space-size=448`, put the ticks service back (it is in this file's git history before 8 Dec 2026; copy
+`setu-ticks.mjs` to `/opt/setu/` too) and remove `SETU_IN_APP_SCHEDULER` (so only one scheduler can run), then
+`sudo /opt/setu/deploy-setu.sh "$(cat /opt/setu/.last_good)"`.
+
+## How a change reaches the Droplet
+
+1. A pull request that touches `Creator-Setu/` runs "Creator Setu — checks": lint, type check, tests and the `/setu` build.
+   Merge only when green.
+2. A merge into `main` that changes `Creator-Setu/` (not its `docs/`, `droplet/`, README or the Netlify files) starts
+   "Creator Setu on the Droplet — build, deploy" by itself: the same checks again, then the image.
+3. The deploy waits for an approver in `setu-production` (Actions > the run > Review deployments). Approve when nobody is
+   in the middle of an import, because Setu is down for about a minute while it switches. Rejecting it leaves the old image.
+4. Changes to the files in this folder are NOT deployed by GitHub: copy them to `/opt/setu/` by hand (step 2), then
+   `sudo /opt/setu/deploy-setu.sh "$(cat /opt/setu/.last_good)"`.
+
+## Going back (a bad release)
+
+- A deploy that never turns healthy goes back by itself within 5 minutes. By hand:
+  `ssh -i setu_deploy deploy-setu@<host> "<older-commit-sha>"`.
+- The front door: `sudo cp -p /opt/edge/rone.conf.<time>.bak /opt/edge/conf.d/rone.conf`, then
+  `sudo docker exec edge-nginx nginx -t && sudo docker exec edge-nginx nginx -s reload`.
+- Stop Setu only: `cd /opt/setu && sudo docker compose down` (everything else keeps running; `/setu` gives a 502).
+
+## Safety rules
+
+- **One scheduler.** Only Netlify's or Setu's own (the timer inside `setu`, or `setu-ticks` if going back to it) may ever be
+  on. `SCHEDULER` stays `off` until Switch day.
+- Never add `ports:` to the containers. Never edit `/opt/edge/docker-compose.yml`. Never reuse another project's `.env`,
+  deploy user or key.
+- Never run `docker compose up` here without a tag: there is no `latest` image. Use `deploy-setu.sh` with a tag.
+- Secrets live only in `/opt/setu/.env` (mode 600). The image and GitHub hold none.
+
+## Not tested yet
+
+The three shell scripts were checked for syntax only (`bash -n`). The in-app scheduler's timetable is checked by a test
+against `setu-ticks.mjs` for every minute of a week. The bash health check was tried with Git Bash against a stand-in server,
+not in Docker. The memory numbers are from Windows and Node 24, not the Droplet. The image was NOT built here (no Docker on the office PC): the first real build is step 8.
+The compose file, the nginx rule and the workflows have not been run. A `/setu` standalone build was made on the office PC
+(it compiles with no database settings, and the Prisma engine for the Droplet's Linux is included).

@@ -1,0 +1,23 @@
+node_modules
+.next
+out
+build
+coverage
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# env files (keep the example)
+.env
+.env.*
+!.env.example
+
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+
+# Creator exports and import files: personal data, never commit
+/data/
+
+# Creators' files on a local test copy (src/lib/content-storage.ts); live files go to object storage.
+/.content-store/
