@@ -65,6 +65,7 @@ is one service, one set of settings and one place the Droplet deploys.
 |---|---|---|---|
 | `mis-live` | every 30 minutes | Amazon Sales API and Ads API, Shopify, Meta | `sellora.sales_hourly`, `sales_daily`, `ads_daily`, `shop_breakdown` |
 | `mis-feeds` | every 60 minutes | FBA stock, traffic, returns, account health, aged and stranded stock, inbound, sales rank, fees and refunds, Shopify extras | `sellora.mis_snapshot` |
+| `mis-sales` | every 5 minutes | today's Amazon orders and today's Shopify orders, nothing else | `sellora.sales_hourly`, `sales_daily` |
 
 The pages read it back through two read-only functions, `sellora.page_data()` and `sellora.mis_data()`:
 Management → Dashboard (`Pricing-App/public/mis.html`) and Live vs Last Year. **The schema keeps the name `sellora`** —
@@ -77,28 +78,39 @@ stops the others; the job itself counts as failed only when *every* step failed 
 hours — but that pacing only gets a chance to fire when the job runs at least as often as its fastest step. Slowing the
 timer would quietly slow stock, traffic and the Shopify extras to match.
 
-### Switching it on
+`mis-sales` exists because at 30 minutes the sales figures looked out of date (Umesh, 9 Dec 2026). It runs only the two
+*cheap* steps. **Do not add Ads, the Shopify breakdown or Meta to it.** `amazonAds` asks Amazon for a brand-new report
+on every run, one per ad type per brand, so at 5 minutes that is ~1,700 report requests a day — and it would buy
+nothing, because Amazon's own Ads figures lag hours behind. The breakdown re-reads 7 days of orders each run and Meta
+reads 8 days hour by hour. Its steps log under the *same* job names as `mis-live`, on purpose: `sellora.page_data()`
+shows "data to …" from the latest `fetch_runs` row per job and brand, so the page follows the fast tick with no change
+to the SQL or the page. One consequence worth knowing: sales are then ~5 minutes old while ad spend is up to 30 minutes
+old, so **TACoS and ACoS move about more than they used to** — the two halves of the ratio are different ages.
 
-Both jobs are off until `MIS_LIVE` and `MIS_FEEDS` are set to `on`, and they are never scheduled on the test server
-(`TIMERS=off`). **Only one copy may ever run them.** While the Firebase functions `selloraLiveTick` and
-`selloraMisTick` still exist, turning these on would ask Amazon for everything twice and have two writers on the same
-rows.
+### The switches
 
-1. Put the MIS settings in `/opt/rone/.env` (the names are in `.env.example`, and the values are the ones already in
-   Firebase's Secret Manager for `sellora-live` — copy them across one for one).
-2. Leave `MIS_LIVE` and `MIS_FEEDS` empty, deploy, and check `/health` still shows the timers it had before.
-3. Delete the two Firebase functions and their Cloud Scheduler jobs. From that moment the dashboard's figures stop
-   being refreshed, so do steps 3 and 4 in the same sitting.
-4. Set both to `on`, restart, and watch:
+Each job is off until its own switch — `MIS_LIVE`, `MIS_FEEDS`, `MIS_SALES` — is set to `on`, and none is ever
+scheduled on the test server (`TIMERS=off`). **Only one copy may ever run them**, or Amazon is asked for everything
+twice. `MIS_SALES` is the one you can leave off without losing anything: `mis-live` does those two steps regardless.
+
+Live on the Droplet since 9 Dec 2026. The Firebase functions `selloraLiveTick` and `selloraMisTick` are **still
+deployed but their Cloud Scheduler jobs are paused** — that is the rollback: resume the two scheduler jobs, blank the
+switches here, redeploy. Deleting the functions is the last step, and only after `mis_bsr` (once a day) has run clean.
+
+To check which sources are current:
 
 ```sql
 select distinct on (job, brand) job, brand, finished_at, ok, rows_written, error
 from sellora.fetch_runs order by job, brand, started_at desc;
 ```
 
-   A `mis-live` row in `backend.job_runs` within half an hour, and `sellora.fetch_runs` rows for each brand and source,
-   mean it is running. To go back, set both to empty and redeploy the Firebase functions from the commit before this
-   change.
+Proof that only one copy is running: `sellora.fetch_runs` should hold **48 rows per 12 hours** for each live job
+(24 ticks × 2 brands), not 96.
+
+**Never set `SHOP_BREAKDOWN_TZ`** unless you truly mean to count the breakdown in some other timezone. Left empty, the
+code asks Shopify for the store's own timezone and caches it. A truncated value (`Asia` instead of `Asia/Kolkata`)
+broke every `shopify_breakdown` step for 17 hours on 8–9 Dec 2026. Check any `.env` value holding a `/` with
+`grep … | cat -A`.
 
 ## Setup, once
 

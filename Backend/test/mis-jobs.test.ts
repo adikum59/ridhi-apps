@@ -14,17 +14,17 @@ const noGateway = async () => { throw new Error('this test does not call Amazon'
 const deps = (over: Record<string, string>, db = new FakeDb()) =>
   ({ jobs: JOBS, env: envFrom({ ...ENV, ...over }), db, gateway: noGateway as any, now: () => NOW });
 
-test('both MIS jobs are registered under the names their timers queue', () => {
-  for (const job of ['mis-live', 'mis-feeds']) {
+test('every MIS job is registered under the name its timer queues', () => {
+  for (const job of ['mis-live', 'mis-feeds', 'mis-sales']) {
     assert.ok(Object.hasOwn(JOBS, job), `${job} is not in JOBS`);
     assert.equal(JOBS[job].name, job);
   }
 });
 
 test('with the switch off a MIS job does nothing, and says so instead of writing a silent zero', async () => {
-  for (const [job, sw] of [['mis-live', 'MIS_LIVE'], ['mis-feeds', 'MIS_FEEDS']]) {
+  for (const [job, sw] of [['mis-live', 'MIS_LIVE'], ['mis-feeds', 'MIS_FEEDS'], ['mis-sales', 'MIS_SALES']]) {
     const db = new FakeDb();
-    const r = await runTask({ job }, deps({ MIS_LIVE: '', MIS_FEEDS: '' }, db));
+    const r = await runTask({ job }, deps({ MIS_LIVE: '', MIS_FEEDS: '', MIS_SALES: '' }, db));
     assert.equal(r.outcome, 'done', `${job} should not fail when it is simply off`);
     assert.equal(r.rows, 0);
     assert.deepEqual(db.runs[0].details, { skipped: `${sw} is not "on"` });
