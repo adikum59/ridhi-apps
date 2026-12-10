@@ -57,7 +57,7 @@ let CUSTOM=null,STRIP_FROM='month';
  * Each tile: sales, orders, and an underline against its goal (same days last year × 2): green on goal, amber
  * close (85–100%), red below; grey when last year had no sales. Click a tile to see it on its own.
  *
- * EVERY STRIP IS A ROLLING WINDOW ENDING TODAY — the last 14 days, 7 days, 6 weeks, 6 months, 12 months. It is
+ * EVERY STRIP IS A ROLLING WINDOW ENDING TODAY — the last 14 days, 7 days, 6 weeks, 6 quarters, 12 months. It is
  * NOT a slice of the chosen period any more (Umesh, 10 Dec 2026: "show previous things, not just this — fill
  * the page"). Until then each strip broke the chosen period into its own buckets, and on 10 Dec "This month"
  * therefore had two week tiles and two-thirds of the row empty, because the weeks that had not started were
@@ -83,9 +83,55 @@ function stripTiles(T){const dow=(new Date(T+'T12:00:00Z').getUTCDay()+6)%7;
    out.push({a,e,top:k==0?'This week':k==1?'Last week':k+' wks ago',
     big:(+a.slice(8))+(mn(a)==mn(e)?'':' '+mn(a))+'–'+(+e.slice(8))+' '+mn(e),label:'week of '+dn(a)})}
   return{title:'Last 6 weeks, week by week',tiles:out}}
- if(from=='quarter'){const out=[];for(let k=5;k>=0;k--)out.push(monthTile(monthBack(k)));return{title:'Last 6 months, month by month',tiles:out}}
+ // Quarters, not months (Umesh, 10 Dec 2026). Every other window is a whole number of its own unit — 7 days is
+ // a week, 12 months is an FY — but six months is two quarters cut into month tiles: neither this quarter broken
+ // down nor the quarters before it to compare against. Six quarters is a year and a half of them, side by side.
+ if(from=='quarter'){const out=[],q0=Math.floor((+T.slice(5,7)-1)/3)*3;
+  for(let k=5;k>=0;k--){const a=new Date(Date.UTC(+T.slice(0,4),q0-3*k,1)).toISOString().slice(0,10),e=endOf(a,3),F=fyOf(a),q='Q'+fyQ(+a.slice(5,7));
+   out.push({a,e,top:F.name.slice(2),big:q,label:q+' FY '+F.name+' · '+mn(a)+'–'+mn(e)+' '+e.slice(0,4)})}
+  return{title:'Last 6 quarters, quarter by quarter',tiles:out}}
  if(from=='year'){const out=[];for(let k=11;k>=0;k--)out.push(monthTile(monthBack(k)));return{title:'Last 12 months, month by month',tiles:out}}
  return null}
+/* ---------- where we stand ----------
+ * One line that answers "are we at goal?" for whichever period is chosen, above the numbers rather than buried
+ * among them (Umesh, 10 Dec 2026). A verdict, the two figures it comes from, and a band showing where we sit
+ * between behind and ahead — the same three zones and the same colours as the strip legend, so the page says
+ * "on goal / close / below" in one language throughout.
+ *
+ * The goal is the pace goal: the same days LAST YEAR × 2, not the whole period's. Comparing a month ten days in
+ * against a full month's target would read as failing every month until the last week of it.
+ *
+ * The band runs 0 – 150% of that goal. Past 150 the pin stops at the end and the verdict carries the real
+ * figure, so one freak period cannot squash the scale that the ordinary ones are read on. */
+function drawStand(){const host=$('stand');if(!host)return;
+ if(PER=='events'){host.style.display='none';return}
+ host.style.display='';
+ // Today takes its last-year figure from lyToday(), which is last year's same day UP TO THIS HOUR, exactly as
+ // the Goals card does. lySum(T,T) would be the whole of that day, so at 7am today would always read as failing.
+ const T=PD.day,R=rangeOf(T),v=sum(R.a,R.e).s,l=PER=='day'?lyToday().s:lySum(R.a,R.e).s,
+  // same thin-history guard as the strip and the months chart: under a tenth of what we did, last year is a gap
+  // in the data, not a target. Say so plainly instead of printing a four-digit percentage.
+  thin=l<v*.1,g=thin?0:l*2,p=g?v/g:NaN,
+  early=PER=='day'&&hourPT()<8,
+  k=!g||early?'none':p>=1?'ok':p>=.85?'mid':'low',
+  // "early" is tested BEFORE "no goal": just after midnight both are true, because neither this year nor last
+  // has sold anything yet, and "no goal to measure against" would blame the data for what is only the hour.
+  say=early?'Too early in the day to judge':!g?'No goal to measure against':
+   p>=1?'On goal — '+Math.round((p-1)*100)+'% ahead of pace':
+   (p>=.85?'Close — ':'Behind — ')+Math.round((1-p)*100)+'% short of pace',
+  // 85% and 100% of the goal, as a share of the 0–150% band
+  z1=85/150*100,z2=100/150*100,pin=Math.max(0,Math.min(100,p/1.5*100));
+ host.innerHTML=`<div class="stand ${k}">
+  <div class="sh"><b>Where we stand</b><span class="s">goal = same days last year × 2</span></div>
+  <div class="vd"><span class="dot"></span>${say}</div>
+  <div class="nums"><div><div class="s">Sales ${R.label}</div><b>${m(v)}</b></div>`+
+  (g?`<div class="ar" aria-hidden="true">→</div><div><div class="s">Goal by now</div><b>${m(g)}</b></div>
+  <div class="pct"><div class="s">of pace</div><b>${pc(p)}</b></div>`:
+  `<div class="note s">last year has almost nothing for these days — nothing to compare against</div>`)+`</div>`+
+  (g&&!early?`<div class="band"><i class="z low" style="width:${z1}%"></i><i class="z mid" style="width:${z2-z1}%"></i><i class="z ok" style="width:${100-z2}%"></i>
+   <b class="tick" style="left:${z2}%"></b><b class="pin" style="left:${pin}%"></b></div>
+  <div class="bl"><span>Behind<span class="bx"> under 85%</span></span><span>Close</span><span>On goal<span class="bx"> from 100%</span></span></div>`:'')+
+ `</div>`}
 function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stripW');if(!S){w.style.display='none';return}w.style.display='';$('stT').textContent=S.title;
  const R=rangeOf(T);
  // Nothing that has not started is ever drawn (Umesh, 10 Dec 2026: show what happened, not what would be).
@@ -93,7 +139,14 @@ function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stri
  // that keeps that promise if a window is ever changed to run forwards again.
  const tiles=S.tiles.filter(t=>t.a<=T);
  $('strip').innerHTML=tiles.map((t,i)=>{const e=t.e>T?T:t.e;
-  const v=sum(t.a,e),l=lySum(t.a,e),g=l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
+  // A goal is last year's same days × 2. When last year holds almost nothing for this window that figure is not
+  // a goal, it is a hole in the history: Oct–Dec 2024 has $13k against that quarter's $2.33M, which drew a green
+  // "on goal · 8,979%" badge once the strip started reaching back into 2025. Under a tenth of what the bucket
+  // itself did there is no comparison to make, so drop the goal and let the tile go grey — the same thing it
+  // already does when last year is empty, and read the same way: no bar to judge, no claim made. Ten per cent is
+  // deliberately far below any real growth (this business runs about 1.4× year on year), so it catches missing
+  // history and not a good quarter. (Umesh, 10 Dec 2026.)
+  const v=sum(t.a,e),l=lySum(t.a,e),g=l.s<v.s*.1?0:l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
   return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c"><span class="cs">${m(v.s)}</span><span class="co"> · ${nn(v.o)} orders</span></div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
  requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
  // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
@@ -229,7 +282,7 @@ function draw(){
   $('goals').innerHTML=G.map(([n,act,gNow,gAll,should,lyNow])=>{
    // no sales on these days last year (Shopify before Jan 2026) → no goal to measure against: say so calmly, no red
    const noGoal=!(gNow>0)||gNow<act*0.05,early=n=='Today'&&hourPT()<8,p=gNow?act/gNow:NaN,c=noGoal||early?'#94a3b8':p>=1?'#3f9a6b':p>=.85?'#d0923a':'#cf5a4e',sc=Math.max(gAll,act)*1.05||1;
-   return`<div class="pb"><div class="t"><span><b>${n}</b> <span class="s">· ${m(act)}${noGoal?'':' of '+m(gAll)}</span></span><b style="color:${c}">${noGoal?'no goal yet · new last year':early?'early in the day':pc(p)+' of pace'}</b></div><div class="trk"><i class="ly" style="width:${Math.min(100,lyNow/sc*100)}%"></i><i style="width:${Math.min(100,act/sc*100)}%;background:${c};opacity:.9"></i>${noGoal?'':`<b style="left:${Math.min(100,gAll*should/sc*100)}%"></b>`}</div></div>`}).join('')})
+   return`<div class="pb"><div class="t"><span><b>${n}</b> <span class="s">· ${m(act)}${noGoal?'':' of '+m(gAll)}</span></span><b style="color:${c}">${early?'early in the day':noGoal?'no goal yet · new last year':pc(p)+' of pace'}</b></div><div class="trk"><i class="ly" style="width:${Math.min(100,lyNow/sc*100)}%"></i><i style="width:${Math.min(100,act/sc*100)}%;background:${c};opacity:.9"></i>${noGoal?'':`<b style="left:${Math.min(100,gAll*should/sc*100)}%"></b>`}</div></div>`}).join('')})
  // ---- ads by type ----
  as('ads',()=>{ const a7=ads(PA,PE),R=[['Sponsored Products',a7.type.sp,'#4867b5'],['Sponsored Brands',a7.type.sb,'#93a9dc'],['Sponsored Display',a7.type.sd,'#c9d4ee']].filter(r=>r[1][2]>0).map(r=>[r[0],r[1][2],r[1][4],r[2]]);if(a7.meta)R.push(['Meta',a7.meta,a7.mv,'#9a83d4']);
   if(!a7.type.sp[2]&&!a7.type.sb[2]&&a7.sp){R.unshift(['Amazon ads (all types)',a7.sp,a7.s,'#4867b5'])}
@@ -304,6 +357,7 @@ function draw(){
  $('fresh').innerHTML=`<span class="dot"></span><b>Live</b> · data to ${new Date(PD.asOf).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} PT <br>· refreshes every 5 minutes`+(bad?`<br><span class="dn">${bad} feed${bad>1?'s':''} failing</span>`:'');
  if(PER=='events')drawEvents();
  drawStrip();
+ drawStand();
  drawMis();
  syncCB();
  applyTab();
@@ -313,9 +367,10 @@ function applyTab(){const ev=PER=='events';document.querySelectorAll('#mainG [da
  $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('kpiH').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
  $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year';
  }
-$('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();drawStrip();applyTab()}else draw()}});
-// drawStrip() on the Events branch too: it is what hides the strip (stripTiles returns null for events). Without
-// it the Events view kept whichever strip was on screen before — last week's days under a list of events.
+$('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();drawStrip();drawStand();applyTab()}else draw()}});
+// drawStrip() and drawStand() on the Events branch too: they are what hide the strip and the standing line on
+// Events (neither means anything against a list of events). Without the drawStrip() call the Events view kept
+// whichever strip was on screen before — last week's days under a list of events.
 try{const p=localStorage.getItem('mis.per');if(p){PER=p;$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p==p))}}catch(e){}
 $('mainG').insertAdjacentHTML('afterbegin',introCards());   // tab intros first
 $('mainG').insertAdjacentHTML('beforeend',comingCards());   // coming cards last

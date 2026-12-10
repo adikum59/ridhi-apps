@@ -1949,6 +1949,42 @@
 /* 7 across on a phone (a week, or 14 days): small but complete — weekday, date, sales */
 @container mis (max-width:640px){#mis .strip[data-cols="7"]{gap:4px}#mis .strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
  #mis .strip[data-cols="7"] .st .a{font-size:8.5px}#mis .strip[data-cols="7"] .st .b{font-size:14px!important}#mis .strip[data-cols="7"] .st .c{font-size:9.5px;letter-spacing:-.01em}#mis .strip[data-cols="7"] .st .u{margin-top:4px}}
+/* ---- WHERE WE STAND ------------------------------------------------------------------------------------
+   The verdict line above the numbers. Colour comes from one class on the card (.ok / .mid / .low / .none) via
+   --k, so the dot, the pin and the left edge can never drift apart or disagree with the strip legend.
+   Responsive by container, like everything else here: the figures sit in a row while there is room and stack
+   when there is not, and the band keeps its full width at every size because it is the part being read. */
+#mis .stand{--k:var(--mut);background:var(--card);border-radius:18px;padding:14px 16px;margin:0 0 14px;
+  box-shadow:0 1px 2px rgba(28,36,52,.04);border-left:3px solid var(--k);animation:in .5s ease both}
+#mis .stand.ok{--k:var(--ok)}#mis .stand.mid{--k:var(--warn)}#mis .stand.low{--k:var(--bad)}
+#mis .stand .sh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+#mis .stand .sh b{font-size:13px}#mis .stand .sh .s{font-size:11.5px;color:var(--soft)}
+#mis .stand .vd{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:700;line-height:1.25;color:var(--ink)}
+#mis .stand .vd .dot{width:9px;height:9px;border-radius:50%;background:var(--k);flex:none}
+#mis .stand .nums{display:flex;align-items:flex-end;flex-wrap:wrap;gap:6px 22px;margin:10px 0 12px}
+#mis .stand .nums b{font-size:20px;font-weight:700;letter-spacing:-.01em}
+#mis .stand .nums .s{font-size:11.5px;color:var(--mut)}
+#mis .stand .nums .ar{color:var(--soft);font-size:17px;padding-bottom:3px}
+#mis .stand .nums .pct b{color:var(--k)}
+#mis .stand .nums .note{max-width:46ch;padding-bottom:3px}
+/* the band: three zones, a tick at goal, a pin at where we actually are */
+#mis .stand .band{position:relative;display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--line)}
+#mis .stand .band .z{height:100%}
+#mis .stand .band .z.low{background:#f0b3ab}#mis .stand .band .z.mid{background:#f0d49a}#mis .stand .band .z.ok{background:#a7d7bd}
+/* tick and pin sit ON the band, so it cannot clip them: overflow is hidden for the zones' rounded ends only */
+#mis .stand .band{overflow:visible}
+#mis .stand .band .z:first-child{border-radius:999px 0 0 999px}#mis .stand .band .z:last-child{border-radius:0 999px 999px 0}
+#mis .stand .band .tick{position:absolute;top:-3px;width:2px;height:16px;background:var(--ink);opacity:.55;border-radius:1px;transform:translateX(-1px)}
+#mis .stand .band .pin{position:absolute;top:-4px;width:18px;height:18px;border-radius:50%;background:var(--card);
+  border:3px solid var(--k);box-shadow:0 1px 3px rgba(28,36,52,.2);transform:translateX(-9px)}
+#mis .stand .bl{display:flex;justify-content:space-between;margin-top:7px;font-size:11px;color:var(--mut)}
+#mis .stand .bl span span.bx{color:var(--soft)}
+/* narrow: the caption leaves the header, the long halves of the band labels go, the figures keep their row */
+@container mis (max-width:640px){#mis .stand{padding:12px 13px;border-radius:14px}
+ #mis .stand .sh .s{display:none}#mis .stand .vd{font-size:16px}#mis .stand .nums{gap:6px 16px;margin:8px 0 11px}
+ #mis .stand .nums b{font-size:17px}#mis .stand .bl span span.bx{display:none}}
+@container mis (max-width:380px){#mis .stand .vd{font-size:15px}#mis .stand .nums b{font-size:16px}}
+
 /* Six across is right for day numbers but not for the week and month strips, whose tiles carry a real label —
    "30 Nov–6 Dec" in a 58px column wraps to three lines. On a phone those go 3 + 3 instead: still even rows,
    twice the width. Written as a column list, NOT as --cols: drawStrip sets --cols inline, and an inline custom
