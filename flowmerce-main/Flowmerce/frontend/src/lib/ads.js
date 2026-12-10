@@ -82,9 +82,7 @@ export const GAP_VERDICTS = {
 };
 
 export const ACTION_GROUPS = {
-    offer: { label: 'Old sale text', tone: 'crit' },
     stop: { label: 'Stop', tone: 'crit' },
-    test: { label: 'Needs a fair test', tone: 'info' },
     refresh: { label: 'Refresh', tone: 'info' },
     budget: { label: 'Budget', tone: 'warn' },
     iterate: { label: 'Iterate', tone: 'accent' },
@@ -98,14 +96,6 @@ export const ACTION_STATUS = [
 
 /** The scaling gate and the day colours: a label, the theme colour to draw it with, the ink for text in it, and its
  *  pale background. */
-/** The team's status of a row on the Tests page. */
-export const WORK_STATUS = [
-    { key: 'todo', label: 'To do', tone: 'neutral' },
-    { key: 'in_progress', label: 'In progress', tone: 'info' },
-    { key: 'done', label: 'Done', tone: 'ok' },
-    { key: 'skipped', label: 'Skipped', tone: 'neutral' },
-];
-
 export const GATE = {
     green: { label: 'Green', word: 'Room to scale', color: 'var(--theme-good-strong)', ink: 'var(--ok)', soft: 'var(--ok-soft)' },
     amber: { label: 'Amber', word: 'Hold', color: 'var(--theme-usual-strong)', ink: 'var(--warn)', soft: 'var(--warn-soft)' },
@@ -147,9 +137,6 @@ export const RULE_GROUPS = [
         { key: 'scale_3d_roas', label: 'Scale: 3-day ROAS at least' },
         { key: 'scale_min_purchases', label: 'Scale: 7-day purchases at least' },
         { key: 'graduate_min_purchases', label: 'Graduate: lifetime purchases at least' },
-    ] },
-    { title: 'Live offer', fields: [
-        { key: 'max_offer_pct', label: 'Highest live discount', unit: '%', hint: 'Ads offering more are flagged on Actions while the Actions checks are switched on. 0 turns this off.' },
     ] },
 ];
 

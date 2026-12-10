@@ -154,19 +154,18 @@ function totals(formats) {
 function KpiRow({ d, money }) {
     const tot = totals(d.formats);
     const cmp = d.comparisons.formatHookRate;
-    // Order: the two answers first (large), then what explains them (small). Sizes come from the shared layout grid.
     const tiles = [
-        { label: 'Revenue', value: money(tot.value), foot: `${fmtInt(Math.round(tot.purchases))} purchases`, tone: 'ok', size: 'large' },
-        { label: 'ROAS', value: tot.roas === null ? '—' : `${tot.roas}x`, foot: 'revenue ÷ spend', tone: tot.roas !== null && tot.roas < 1 ? 'crit' : 'ok', size: 'large' },
         { label: 'Spend', value: money(tot.spend), foot: `${fmtInt(d.adsSeen)} ads`, tone: 'ink' },
+        { label: 'Revenue', value: money(tot.value), foot: `${fmtInt(Math.round(tot.purchases))} purchases`, tone: 'ok' },
+        { label: 'ROAS', value: tot.roas === null ? '—' : `${tot.roas}x`, foot: 'revenue ÷ spend', tone: tot.roas !== null && tot.roas < 1 ? 'crit' : 'ok' },
         { label: 'CTR', value: pct1(tot.ctr), foot: `${fmtInt(tot.clicks)} clicks`, tone: 'blue' },
         { label: 'Cost per purchase', value: tot.cpa === null ? '—' : money(Math.round(tot.cpa)), foot: `${fmtInt(tot.impressions)} impressions`, tone: 'warn' },
         cmp?.usable
             ? { label: 'Best format · hook rate', value: pct1(cmp.best.hookRate), foot: `${cap(cmp.best.label || cmp.best.key)} · worst ${cap(cmp.worst.label || cmp.worst.key)} ${pct1(cmp.worst.hookRate)}`, tone: 'violet' }
             : { label: 'Best format · hook rate', value: '—', foot: 'not enough video data yet', tone: 'violet' },
     ];
-    return (<div className="layout-grid mb-16">
-      {tiles.map((k) => (<div key={k.label} className={`cc-tile t-${k.tone} ${k.size === 'large' ? 'is-large span-6' : 'span-3'}`}>
+    return (<div className="cc-kpis mb-16">
+      {tiles.map((k) => (<div key={k.label} className={`cc-tile t-${k.tone}`}>
           <div className="cc-tile-label">{k.label}</div>
           <div className="cc-tile-value">{k.value}</div>
           <div className="cc-tile-foot" title={k.foot}>{k.foot}</div>
@@ -280,9 +279,9 @@ function InsightsTab({ brand, range, setRange, today }) {
       <KpiRow d={d} money={money}/>
       <GroupsCard d={d} money={money}/>
       <div className="muted xs mt-8">{d.note} &ldquo;Enough&rdquo; data: at least {fmtInt(d.thresholds.minImpressions)} impressions and {money(d.thresholds.minSpend)} spend.</div>
-      <div className="mt-16"><RecommendationsSection brand={brand}/></div>
       <h2 className="section-title mt-24">Winners, losers and what they have in common</h2>
       <WhatWinsSection brand={brand} range={range} q={wins} rules={rules}/>
+      <div className="mt-16"><RecommendationsSection brand={brand}/></div>
     </>);
 }
 

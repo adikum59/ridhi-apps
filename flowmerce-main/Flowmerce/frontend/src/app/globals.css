@@ -1876,6 +1876,9 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .ov-money-lg i { width: 10px; height: 10px; border-radius: 3px; display: block; }
 .ov-money-lg b { font-weight: 650; }
 .ov-vitals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.creative-page .cc-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 1280px) { .creative-page .cc-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .creative-page .cc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ov-vitals > div { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; min-width: 0; }
 .ov-vitals svg { width: 54px; height: 54px; display: block; }
 .ov-vitals .k { font-size: 11.5px; font-weight: 650; color: var(--ink-2); }
@@ -2177,11 +2180,8 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .ads-plan-todo { display: flex; flex-direction: column; gap: 10px; padding: 20px 22px; background: var(--surface-2); border-left: 1px solid var(--line-2); min-width: 0; }
 .ads-plan-todo > .btn { margin-top: auto; align-self: flex-start; }
 .ads-verdict { display: flex; align-items: flex-start; gap: 14px; }
-.ads-verdict-dot { position: relative; width: 14px; height: 14px; border-radius: 50%; flex: none; margin-top: 9px; }
-/* The pulse is a copy of the dot that grows and fades. Scale and fade are done by the graphics chip alone; the old
-   growing shadow repainted the dot on every frame, forever (8 Dec 2026). */
-.ads-verdict-dot::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: inherit; opacity: 0; animation: ads-pulse 2.2s ease-out infinite; }
-@keyframes ads-pulse { 0% { transform: scale(1); opacity: 0.35; } 70%, 100% { transform: scale(2.4); opacity: 0; } }
+.ads-verdict-dot { width: 14px; height: 14px; border-radius: 50%; flex: none; margin-top: 9px; animation: ads-pulse 2.2s ease-out infinite; }
+@keyframes ads-pulse { 0% { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0.18); } 70% { box-shadow: 0 0 0 10px rgba(0, 0, 0, 0); } 100% { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); } }
 .ads-verdict-title { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
 .ads-verdict-line { font-size: 14.5px; color: var(--ink-2); margin-top: 4px; max-width: 62ch; }
 .ads-budget { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
@@ -2224,6 +2224,8 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 @keyframes ads-grow { from { transform: scaleX(0); } }
 
 /* The daily sales goal: animated ring and bar, edited in place. */
+/* The goal and the platforms side by side; stacked where the goal card would grow taller than its neighbour. */
+.ads-pair { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: stretch; }
 .ads-goal-body { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
 .ads-goal-ring { flex: none; }
 .ads-goal-main { display: flex; flex-direction: column; gap: 10px; flex: 1 1 260px; min-width: 0; }
@@ -2233,6 +2235,7 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .ads-goal-edit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ads-goal-edit .input { width: 130px; }
 .ads-goal-bar { position: relative; height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+  .ads-pair { grid-template-columns: minmax(0, 1fr); }
 .ads-goal-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; transform-origin: left; animation: ads-grow var(--dur-draw) var(--ease-arrive) both; }
 .ads-goal-bar > span::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
   animation: ads-shine 2.6s ease-in-out 1s infinite; }
@@ -2273,10 +2276,10 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
   .ads-minis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ads-mini:nth-child(3) { border-left: 0; }
   .ads-mini:nth-child(n+3) { border-top: 1px solid var(--line-2); }
-  .ads-goal-now { font-size: 28px; }
+  .ads-kpi-value, .ads-goal-now { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ads-verdict-dot::after, .ads-meter-track .z, .ads-meter-dot, .ads-goal-col .b, .ads-goal-bar > span, .ads-goal-bar > span::after { animation: none; }
+  .ads-verdict-dot, .ads-meter-track .z, .ads-meter-dot, .ads-goal-col .b, .ads-goal-bar > span, .ads-goal-bar > span::after { animation: none; }
 }
 
 /* Month navigation shared by the Content calendar and the SEO & Blog overview (components/calendar.jsx): the month name
@@ -2617,6 +2620,9 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .dx-leak-owner { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dx-leak-chev { color: var(--faint); transition: transform .15s; }
 .dx-leak.open .dx-leak-chev { transform: rotate(180deg); }
+.ads-pair > section:last-child { display: flex; flex-direction: column; }
+.ads-pair > section:last-child > .col { flex: 1; }
+.ads-pair .ads-plat { flex: 1; justify-content: space-between; }
 .dx-leak-act { display: inline-flex; gap: 4px; padding-right: 16px; }
 .dx-leak-body { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 24px; padding: 2px 16px 12px 72px; font-size: 12.5px; }
 .dx-leak-body ul, .dx-leak-body ol { margin: 2px 0 0; padding-left: 16px; }
@@ -3065,9 +3071,6 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
 .layout-grid > .span-12 { grid-column: span 12; }
 @media (max-width: 1280px) { .layout-grid > .span-3 { grid-column: span 6; } }
 @media (max-width: 640px) { .layout-grid > .span-6 { grid-column: span 12; } .layout-grid { gap: 12px; } }
-.creative-page .cc-tile.is-large { padding: 20px 22px 16px; }
-.creative-page .cc-tile.is-large .cc-tile-value { font-size: 40px; margin-top: 10px; }
-@media (max-width: 640px) { .creative-page .cc-tile.is-large .cc-tile-value { font-size: 32px; } }
 /* CRO Drop points, phase 4 (9 Dec 2026): vote marks in the page list and the Why card of the picked page. */
 .vote-marks { display: inline-flex; gap: 4px; align-items: center; flex: none; }
 .vote-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); box-sizing: border-box; }
@@ -3093,26 +3096,6 @@ button.lane-chip.off { opacity: 0.45; text-decoration: line-through; }
   .drop-why-votes { grid-template-columns: minmax(0, 1fr); }
   .drop-why { padding: 12px; }
 }
-
-/* Ads Overview on the layout grid (owner approved 9 Dec 2026). Each box is wrapped in a grid cell, so the card inside
-   fills the cell and a row's boxes are equally tall. The large boxes show their figure bigger. The four supporting
-   figures sit in a half-width box (two by two) beside the two small tiles; the goal and the platforms share a row.
-   Up to 1280 px the half-width boxes take the whole row (figures four across again), or they would sit beside an
-   empty half. Scoped to .ads-grid because the CRO page shares the Ads figure styles and is not on the grid yet. */
-.ads-grid > div > .card { height: 100%; }
-.ads-grid > .is-large .ads-kpi { padding: 22px 24px 16px; }
-.ads-grid > .is-large .ads-kpi-value { font-size: 44px; }
-.ads-grid > .ads-plat-box > .card { display: flex; flex-direction: column; }
-.ads-grid > .ads-plat-box .col { flex: 1; }
-.ads-grid > .ads-plat-box .ads-plat { flex: 1; justify-content: space-between; }
-@media (min-width: 1281px) {
-  .ads-grid > .ads-stats-box .ads-minis { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
-  .ads-grid > .ads-stats-box .ads-mini:nth-child(odd) { border-left: 0; }
-  .ads-grid > .ads-stats-box .ads-mini:nth-child(n+3) { border-top: 1px solid var(--line-2); }
-  .ads-grid > .ads-stats-box .ads-mini { justify-content: center; }
-}
-@media (max-width: 1280px) { .ads-grid > .ads-half { grid-column: span 12; } }
-@media (max-width: 640px) { .ads-grid > .is-large .ads-kpi-value { font-size: 34px; } }
 
 /* Shipping on the layout grid (owner approved 9 Dec 2026). The Overview's ring and four figures are two exact halves
    (one class on the hero, because Home shares .ov-hero); the Analytics figures are two large boxes (Active shipments,
