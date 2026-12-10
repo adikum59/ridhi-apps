@@ -1,297 +1,20 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ridhi Home · MIS</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
-<!-- MIS, TailAdmin style: side menu, big pastel tiles, pie, grouped bars, progress bars. ONLY real backend data
-     (Supabase sellora.page_data through the live page's read-only reader live-data.js). Goal = same days last year x 2. -->
-<style>
-:root{--bg:#f3f5f9;--card:#fff;--ink:#1c2434;--mut:#64748b;--soft:#9aa4b5;--line:#eef1f5;--acc:#4867b5;--ok:#3f9a6b;--bad:#cf5a4e;--warn:#d0923a}
-*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:var(--bg);color:var(--ink);font:13.5px 'Plus Jakarta Sans',system-ui,sans-serif}
-.lay{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
-/* side menu */
-.side{background:#fff;border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
-.logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:16px;margin:0 6px 14px}.logo i{width:30px;height:30px;border-radius:9px;background:var(--acc);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-style:normal}
-.brandbox{background:#f6f7fb;border-radius:12px;padding:10px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
-.brandbox select{font:inherit;font-size:12.5px;font-weight:600;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fff;color:var(--ink)}
-.nav button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;font:inherit;font-weight:500;color:#475569;padding:9px 10px;border-radius:9px;cursor:pointer;text-align:left}
-.nav button svg{width:17px;height:17px;flex:none}.nav button.on{background:#eef1fd;color:var(--acc);font-weight:600}
-.fresh{margin-top:auto;font-size:11.5px;color:var(--mut);background:#f6f7fb;border-radius:12px;padding:10px;line-height:1.5}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:5px;animation:pl 1.6s infinite}@keyframes pl{50%{opacity:.3}}
-/* main */
-.main{padding:18px 22px 22px;min-width:0}
-.hi{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}.hi h1{margin:0;font-size:21px;font-weight:700}.hi .s{margin-top:3px}
-.s{font-size:12px;color:var(--mut)}
-.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
-.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
-/* big pastel tiles */
-.tile{border-radius:18px;padding:16px 18px 12px;position:relative;overflow:hidden;min-height:150px;display:flex;flex-direction:column;animation:in .5s ease both}
-@keyframes in{from{opacity:0;transform:translateY(6px)}}
-.tile .ic{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.75)}.tile .ic svg{width:22px;height:22px}
-.tile .ch{position:absolute;top:16px;right:16px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:3px}
-.tile .lb{font-size:13px;font-weight:600;margin-top:12px;opacity:.8}.tile .v{font-size:28px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15}
-.tile .ft{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin-top:auto}.tile .ft .s{color:inherit;opacity:.75}
-.tile svg.sp{width:96px;height:34px;flex:none}
-.t-blue{background:linear-gradient(135deg,#e3edff,#cfe0ff);color:#1e3a8a}.t-purple{background:linear-gradient(135deg,#efe6ff,#e0d2ff);color:#4c1d95}
-.t-yellow{background:linear-gradient(135deg,#fff5dc,#ffe9b5);color:#7c4a03}.t-pink{background:linear-gradient(135deg,#ffe8e6,#ffd3cf);color:#8f1d16}
-.t-green{background:linear-gradient(135deg,#e2f7ec,#c9efda);color:#14532d}.t-teal{background:linear-gradient(135deg,#dff6f6,#c4ecec);color:#134e4a}
-.t-orange{background:linear-gradient(135deg,#ffeedd,#ffdcbc);color:#7c2d12}.t-slate{background:linear-gradient(135deg,#eef1f6,#dfe4ec);color:#1e293b}
-/* cards */
-.card{background:#fff;border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
-.card h2{margin:0;font-size:15.5px;font-weight:700}.card .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
-.seg{display:inline-flex;background:#f3f5f9;border-radius:9px;padding:3px}.seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:600;color:var(--mut);padding:4px 10px;border-radius:7px;cursor:pointer}.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.lg{display:flex;gap:14px;font-size:12px;color:var(--mut);flex-wrap:wrap;justify-content:center}.lg span:before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px;background:var(--c)}
-.pb{margin:9px 0}.pb .t{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px}.pb .t b{font-weight:700}
-.trk{height:9px;border-radius:5px;background:#eef1f6;position:relative;overflow:visible}.trk i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;animation:fill 1.1s cubic-bezier(.2,.7,.2,1) both}.trk i.ly{background:#e6dcc8!important;height:9px}.trk b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
-@keyframes fill{from{width:0}}
-table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}th{font-size:11px;color:var(--soft);font-weight:600;text-align:right;padding:6px;border-bottom:1px solid var(--line)}td{padding:7px 6px;text-align:right;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}tr:last-child td{border:0}
-.up{color:var(--ok);font-weight:700}.dn{color:var(--bad);font-weight:700}
-.tip{position:absolute;pointer-events:none;background:#1c2434;color:#fff;font-size:12px;border-radius:8px;padding:6px 9px;white-space:nowrap;transform:translate(-50%,-115%);display:none;z-index:3}
-.heat{display:grid;grid-template-columns:30px repeat(13,1fr);gap:4px}.heat div{height:20px;border-radius:4px}.heat .wd{font-size:10.5px;color:var(--soft);background:none;line-height:20px}
-.say{background:#fff;border-radius:14px;padding:10px 14px;font-size:13.5px;line-height:1.55;margin-bottom:16px;box-shadow:0 1px 2px rgba(28,36,52,.04)}.say b{font-weight:700}
-.err{background:#fdecea;color:var(--bad);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:none}
-.hide{display:none!important}.nodata{display:none!important}
-/* Power BI-style KPI cards: white, round coloured icon, value, change vs last year */
-.kc{background:#fff;border-radius:16px;padding:16px 18px;display:flex;gap:14px;align-items:center;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
-.kc .ri{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}.kc .ri svg{width:24px;height:24px}
-.kc .lb{font-size:13px;font-weight:600;color:var(--mut)}.kc .v{font-size:27px;font-weight:800;letter-spacing:-.02em;line-height:1.15;font-variant-numeric:tabular-nums}.kc .s{font-size:12px}
-.kc svg.sp{width:80px;height:30px;margin-left:auto;flex:none}
-.ins{display:flex;gap:10px;background:#eef2ff;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:12.5px;line-height:1.5}.ins .ri{width:30px;height:30px;border-radius:50%;background:#4867b5;color:#fff;display:flex;align-items:center;justify-content:center;flex:none}.ins .ri svg{width:16px;height:16px}
-.perbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
-.per{display:inline-flex;background:#fff;border-radius:12px;padding:4px;box-shadow:0 1px 2px rgba(28,36,52,.05);overflow:auto;max-width:100%}
-.per button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:#475569;padding:8px 14px;border-radius:9px;cursor:pointer;white-space:nowrap}
-.per button.on{background:#4867b5;color:#fff}.per button[data-p=events]{color:#cf5a4e}.per button[data-p=events].on{background:#cf5a4e;color:#fff}
-/* "coming" cards: what will appear here and which free report fills it — never made-up numbers */
-.pend{border:1.5px dashed #d8dee9;background:#fbfcfe;box-shadow:none}
-.row2{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}.row2:last-of-type{border:0}
-.pend .sk{width:64px;height:10px;border-radius:5px;background:linear-gradient(90deg,#eef1f6,#e3e8f0,#eef1f6);background-size:200% 100%;animation:sk 1.6s infinite}@keyframes sk{to{background-position:-200% 0}}
-.pend .src{margin-top:auto;padding-top:10px;font-size:11.5px;color:#64748b;display:flex;gap:6px;align-items:center}.pend .src b{color:#4867b5}
-.soon{font-size:11px;font-weight:700;background:#eef2ff;color:#4867b5;padding:3px 9px;border-radius:999px;white-space:nowrap}
-.tabintro{grid-column:span 12;background:#fff;border-radius:14px;padding:11px 16px;font-size:13.5px;line-height:1.5}.tabintro b{font-weight:700}
-/* breakdown strip: the chosen period cut into days / weeks / months, each with an "against goal" underline */
-.stripw{margin:-4px 0 16px}.sth{display:flex;justify-content:space-between;align-items:center;margin:0 2px 8px}.sth b{font-size:14px}
-.stl{display:flex;gap:6px}.stl .k{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:6px}.k.ok{background:#e7f6ee;color:#3a8a61}.k.mid{background:#fdf3e2;color:#a8701f}.k.low{background:#fdecea;color:#b9493e}
-.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(92px,1fr);gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
-.st{background:#fff;border:1px solid #eef1f5;border-radius:12px;padding:9px 11px 8px;cursor:pointer;text-align:left;font:inherit;color:inherit;transition:transform .15s,box-shadow .15s,background .15s;animation:stin .45s ease both;animation-delay:calc(var(--i)*35ms)}
-@keyframes stin{from{opacity:0;transform:translateY(6px)}}
-.st:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(28,36,52,.07)}
-.st .a{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#64748b}.st .b{font-size:17px;font-weight:700;margin:1px 0}.st .c{font-size:11.5px;color:#64748b;white-space:nowrap}
-.st .u{height:3px;border-radius:2px;background:#eef1f5;margin-top:7px;overflow:hidden}.st .u i{display:block;height:100%;width:0;border-radius:2px;transition:width .9s cubic-bezier(.2,.7,.2,1)}
-.st.on{background:#1c2434;border-color:#1c2434;color:#fff}.st.on .a,.st.on .c{color:#cbd2dc}.st.fut{opacity:.55;cursor:default}.st.fut:hover{transform:none;box-shadow:none}
-/* sharp text everywhere: one font, crisp rendering, charts never stretched (see the chart code) */
-body{text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 1,"cv11" 1}
-svg text{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif!important;text-rendering:geometricPrecision}
-/* month rows (Is every month beating last year?) */
-.mrows{display:flex;flex-direction:column;gap:3px;margin-top:4px}
-.mr{display:grid;grid-template-columns:46px 1fr 92px 58px;align-items:center;gap:10px;padding:3px 4px;border-radius:8px;font-size:12.5px;animation:stin .4s ease both;animation-delay:calc(var(--i)*30ms)}
-.mr:hover{background:#f6f7fb}.mr.cur{background:#f3f6fd}
-.mr .mn{color:#475569;font-weight:600;line-height:1.05}.mr .mn small{display:block;font-size:9.5px;font-weight:500;color:#94a3b8}
-.mr .mt{position:relative;height:12px;background:#f1f3f7;border-radius:6px}
-.mr .mt .ty{position:absolute;left:0;top:0;bottom:0;width:0;background:#4867b5;border-radius:6px;transition:width .9s cubic-bezier(.2,.7,.2,1)}
-.mr .mt .hf{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:repeating-linear-gradient(135deg,#c9d4ee 0 4px,#e6e9fb 4px 8px)}
-.mr .mt .lyk{position:absolute;top:-3px;bottom:-3px;width:2.5px;margin-left:-1px;background:#1c2434;border-radius:2px}
-.mr .mv{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05}.mr .mv small{display:block;font-size:10px;font-weight:500;color:#94a3b8}
-.mp{justify-self:end;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap}.mp.ok{background:#e7f6ee;color:#3a8a61}.mp.bad{background:#fdecea;color:#b9493e}.mp.n{background:#f1f3f7;color:#64748b}
-.mleg{display:flex;gap:14px;font-size:11.5px;color:#64748b;margin-top:8px}.mleg i{display:inline-block;width:14px;height:8px;border-radius:4px;margin-right:5px;vertical-align:0}
-.mleg i.ty{background:#4867b5}.mleg i.lyk{width:3px;height:12px;background:#1c2434;vertical-align:-2px}.mleg i.hf{background:repeating-linear-gradient(135deg,#c9d4ee 0 3px,#e6e9fb 3px 6px)}
-.evp{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;white-space:nowrap}
-.take{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;margin-top:16px}.take .card{flex-direction:row;gap:14px;align-items:flex-start}
-.take ul{margin:4px 0 0;padding-left:18px;line-height:1.7;font-size:13px}.take .bigi{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
-/* brand switch (Total · Ridhi · CPC) for the whole page, and a small one on each card that can differ */
-.bseg{display:inline-flex;background:#fff;border-radius:12px;padding:4px;box-shadow:0 1px 2px rgba(28,36,52,.05)}
-.bseg button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:#475569;padding:8px 14px;border-radius:9px;cursor:pointer;white-space:nowrap}
-.bseg button.on{background:#1c2434;color:#fff}
-select.cb{font:inherit;font-size:12px;font-weight:600;color:#1c2434;border:1px solid #e3e8f0;border-radius:8px;padding:4px 24px 4px 9px;background:#f6f7fb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 8px center;-webkit-appearance:none;appearance:none;cursor:pointer;flex:none}
-select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
-[data-br]::before{content:attr(data-br) " · ";color:var(--mut);font-weight:600}[data-br].brx::before{color:var(--acc)}
-#kpiH{margin:0 2px 8px}
-/* responsive: big screen 3 across · laptop 2 across · tablet 2 · phone 1, side menu becomes a top bar */
-@media(max-width:1400px){.c4{grid-column:span 6}}
-@media(max-width:1200px){.c3{grid-column:span 6}.take{grid-template-columns:1fr}.c5,.c6,.c7,.c8{grid-column:span 12}}
-@media(max-width:900px){.lay{grid-template-columns:1fr}
- .side{position:sticky;top:0;z-index:5;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:8px;padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
- .side::-webkit-scrollbar{display:none}.logo{margin:0;font-size:14px;flex:none}.logo i{width:26px;height:26px}
- .brandbox{flex-direction:row;margin:0;padding:0;background:none;flex:none}.brandbox>.s{display:none}
- .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}.nav button{width:auto;padding:7px 10px;white-space:nowrap}
- .fresh{display:none}.c4{grid-column:span 12}.main{padding:14px}.grid{gap:12px}}
-@media(max-width:640px){.c3{grid-column:span 12}.main{padding:12px 10px}.hi h1{font-size:18px}.hi>.s{display:none}
- .perbar{gap:8px}.per,.bseg{width:100%}.per{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;overflow:visible}.per button,.bseg button{flex:1;padding:8px 6px;font-size:12.5px}#perNote{font-size:11.5px}
- .card{padding:14px 13px;border-radius:14px}.card .hd{flex-wrap:wrap}.kc{padding:13px 14px;gap:11px}.kc .ri{width:42px;height:42px}.kc .v{font-size:23px}
- .strip{grid-auto-columns:minmax(84px,1fr)}.stl{display:none}
- [style*="repeat(4,1fr)"]{grid-template-columns:repeat(2,1fr)!important}[style*="repeat(3,1fr)"]{grid-template-columns:repeat(2,1fr)!important}
- [style*="grid-template-columns:110px 1fr 130px"]{grid-template-columns:78px 1fr 88px!important}
- .mr{grid-template-columns:36px 1fr 66px 50px;gap:7px;font-size:12px}.take .card{flex-direction:column}
- .tabintro{font-size:12.5px}.heat{gap:3px}.heat div{height:16px}}
-@media(max-width:380px){.kc svg.sp{display:none}.mr{grid-template-columns:30px 1fr 54px 44px;gap:5px}.mr .mp{font-size:10px;padding:2px 4px}}
-@media(max-width:1400px) and (min-width:641px){.kc svg.sp{width:54px}.kc{gap:11px;padding:14px}.kc .ri{width:42px;height:42px}}
-/* breakdown tiles: sales on one line, orders under it — never cut off */
-.strip{grid-auto-columns:minmax(108px,1fr)}.st .c{white-space:normal;line-height:1.35}
-/* phone: the 4 headline numbers 2 × 2, compact (no icon / sparkline) so all four are seen at once */
-@media(max-width:640px){#tiles .c3{grid-column:span 6}.kc{padding:12px;gap:0}.kc .ri,.kc svg.sp{display:none}.kc .v{font-size:22px}.kc .lb{font-size:11.5px}.kc .s{font-size:11px}
- .strip{grid-auto-columns:minmax(96px,1fr)}}
-@media(max-width:340px){#tiles .c3{grid-column:span 12}}
-/* INSIDE SELLORA (mis.html?embed=1): Sellora's own menu is above, so this page's side menu becomes one slim bar on top
-   and the dashboard gets the full width. The frame grows to the page's height (Sellora measures it), so nothing here
-   may depend on the window height. */
-.embed body{background:transparent}
-.embed .lay{grid-template-columns:1fr;min-height:0}
-.embed .side{position:static;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:10px;padding:8px 12px;border:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:#fff}
-.embed .side::-webkit-scrollbar{display:none}
-.embed .logo{display:none}.embed .brandbox{flex-direction:row;margin:0;padding:0;background:none;border:0;flex:none}.embed .brandbox>.s{display:none}
-.embed .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}.embed .nav button{width:auto;padding:7px 11px;white-space:nowrap}
-.embed .fresh{display:block;margin:0 0 0 auto;padding:5px 10px;white-space:nowrap;flex:none;font-size:11px}.embed .fresh br{display:none}
-.embed .main{padding:16px 18px 18px}.embed .hi h1{font-size:22px}
-@media(max-width:640px){.embed .fresh{display:none}.embed .main{padding:10px 8px}}
-/* ===== responsive v3 (Umesh, 2 Dec: "make the phone and laptop fabulous") =====
-   No sideways scrolling anywhere: the menu is an icon grid on a phone, the breakdown tiles a grid, scrollbars hidden. */
-.strip{scrollbar-width:none;scroll-snap-type:x proximity}.strip::-webkit-scrollbar{display:none}.st{scroll-snap-align:start}
-.side{scrollbar-width:none}
-/* wide screens: keep lines readable, centre the page */
-@media(min-width:1700px){.main{max-width:1640px;margin:0 auto;width:100%}}
-/* laptop: a calmer header row */
-@media(min-width:901px){.perbar{gap:10px}#perNote{flex-basis:100%;margin-top:-4px}}
-/* tablet: every breakdown tile on screen (no hidden days off the side) */
-@media(min-width:641px) and (max-width:1100px){.strip{grid-auto-flow:row;grid-template-columns:repeat(var(--tcols,7),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:7px}
- .st{min-width:0;padding:8px 9px 7px}.st .b{font-size:16px!important}.st .co{display:none}}
-@media(max-width:640px){
- /* menu: channel on its own line, the 7 sections as an icon grid (4 + 3), nothing hidden off-screen */
- .side,.embed .side{position:static;flex-wrap:wrap;overflow:visible;gap:8px;padding:10px}
- .brandbox,.embed .brandbox{width:100%}.brandbox select{width:100%;padding:8px 10px;font-size:13px}
- .nav,.embed .nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;width:100%}
- .nav button,.embed .nav button{flex-direction:column;justify-content:center;gap:3px;padding:8px 2px;font-size:11px;text-align:center;border-radius:10px;width:100%}
- .nav button svg{width:19px;height:19px}
- .logo{display:none}
- /* header */
- .hi{margin-bottom:10px}.hi h1,.embed .hi h1{font-size:19px;line-height:1.25}.hi .s{font-size:11.5px}
- /* breakdown tiles: a grid, every tile visible, sales only (orders on hover / tap of the period) */
- .strip{grid-auto-flow:row;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:6px}
- .st{padding:7px 7px 6px;border-radius:10px;min-width:0}.st .a{font-size:9.5px;letter-spacing:.02em}.st .b{font-size:14px!important;line-height:1.15}
- .st .c{font-size:11px}.st .co{display:none}.st .u{margin-top:5px}.sth{margin-bottom:6px}.sth b{font-size:13px}
- .stripw{margin-bottom:12px}
- /* cards breathe less, titles and dropdowns on one line */
- .card .hd{flex-wrap:nowrap}.card .hd>div{min-width:0}.card h2{font-size:14px}.card .s{font-size:11.5px}
- select.cb{padding:4px 20px 4px 8px;font-size:11.5px;background-position:right 6px center}
- .grid{gap:10px}#tiles{margin-bottom:12px!important}
- .take{gap:10px;margin-top:10px}.take ul{font-size:12.5px;line-height:1.6}
-}
-/* 7 across on a phone (a week, or 14 days): small but complete — weekday, date, sales */
-@media(max-width:640px){.strip[data-cols="7"]{gap:4px}.strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
- .strip[data-cols="7"] .st .a{font-size:8.5px}.strip[data-cols="7"] .st .b{font-size:14px!important}.strip[data-cols="7"] .st .c{font-size:9.5px;letter-spacing:-.01em}.strip[data-cols="7"] .st .u{margin-top:4px}}
-@media(max-width:380px){.st .b{font-size:13px!important}.nav button,.embed .nav button{font-size:10.5px}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important}}
-
-/* ===== soft-colour layer (make-soft.js) ===== */
-:root{--bg:#f7f6f2;--ink:#1f2633;--mut:#6b7280;--soft:#a6abb3;--line:#ece9e2;--acc:#4867b5;--ok:#3f9a6b;--bad:#cf5a4e;--warn:#d0923a}
-body{background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-.side{background:#fbfaf7;border-right:1px solid var(--line)}
-.logo i{background:var(--acc)}
-.brandbox,.fresh{background:#fff;border:1px solid var(--line)}
-.nav button{color:#4b5563}.nav button.on{background:#eef2fb;color:var(--acc);font-weight:600}
-.hi h1{font-family:Newsreader,Georgia,serif;font-weight:400;font-size:29px;letter-spacing:-.01em}
-.per{background:#fff;box-shadow:none;border:1px solid var(--line);border-radius:12px}
-.per button{color:#4b5563;font-weight:500}
-.per button.on{background:#eef2fb!important;color:var(--acc)!important}
-.per button[data-p=events]{color:#b9493e}.per button[data-p=events].on{background:#fbecea!important;color:#b9493e!important}
-.card,.kc,.say,.tabintro{background:#fff;box-shadow:0 1px 2px rgba(31,38,51,.03)!important;border:1px solid var(--line);border-radius:14px}
-/* the four headline cards: a soft tinted icon, a serif number */
-.kc .ri{width:46px;height:46px;background:var(--tint)!important;color:var(--tone)}
-.kc:nth-child(1){--tint:#e8eefb;--tone:#4867b5}.kc:nth-child(2){--tint:#e5f3ec;--tone:#3f9a6b}
-.kc:nth-child(3){--tint:#efeafa;--tone:#7f68c4}.kc:nth-child(4){--tint:#fbf0e0;--tone:#c0802a}
-.kc .lb{color:var(--mut);font-weight:500}
-.kc .v{font-family:Newsreader,Georgia,serif;font-weight:400;font-size:34px;letter-spacing:-.01em}
-/* each card gets a thin coloured top edge by what it is about */
-#mainG>.card{border-top:3px solid var(--edge,#e6e2d9)}
-#mainG>.card[data-tab~="ads"]{--edge:#d9cdf2}
-#mainG>.card[data-tab~="shop"]{--edge:#f1d4c8}
-#mainG>.card[data-tab~="stock"]{--edge:#d2e7dc}
-#mainG>.card[data-tab~="cust"]{--edge:#f3e2bd}
-#mainG>.card[data-tab~="ops"]{--edge:#d6dceb}
-#mainG>.card[data-tab="all"],#mainG>.card[data-tab~="amazon"]{--edge:#cdd8f0}
-.card h2{font-weight:600;font-size:15px}
-.ins{background:#f3f6fd;border-radius:10px}.ins .ri{background:#dfe7f8;color:var(--acc)}
-.trk{background:#f0eee8}.trk i.ly{background:#e6dcc8!important}
-.take .card:first-child .bigi{background:#e8eefb!important;color:#4867b5!important}
-.take .card:last-child .bigi{background:#fbecea!important;color:#cf5a4e!important}
-.pill.ok,.chip.ok{background:#e5f3ec;color:#3a8a61}.pill.bad,.chip.bad{background:#fbecea;color:#b9493e}.chip.warn{background:#fbf0e0;color:#a8701f}
-.soon{background:#eef2fb;color:var(--acc)}
-.pend{background:#fcfbf8;border:1.5px dashed #e3dfd5}
-.tabintro{background:#f3f6fd;border:0}
-/* a little sweetness: cards lift gently, bars have soft ends, numbers fade in */
-.card,.kc{transition:transform .2s ease,box-shadow .2s ease}.card:hover,.kc:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(31,38,51,.06)!important}
-.trk,.trk i{border-radius:6px}.trk{height:8px}
-.kc .v,.big2{animation:rise .6s ease both}@keyframes rise{from{opacity:0;transform:translateY(4px)}}
-.pb .t b{font-variant-numeric:tabular-nums}
-.st{border-color:var(--line)}.st.on{background:#4867b5;border-color:#4867b5}.st .b{font-family:Newsreader,Georgia,serif;font-weight:500;font-size:19px}
-.k.ok{background:#e5f3ec;color:#3a8a61}.k.mid{background:#fbf0e0;color:#a8701f}.k.low{background:#fbecea;color:#b9493e}
-.bseg{background:#fff;box-shadow:none;border:1px solid var(--line)}.bseg button{color:#4b5563;font-weight:500}.bseg button.on{background:#4867b5;color:#fff;font-weight:600}
-select.cb{border-color:var(--line);background-color:#faf9f6}select.cb.own{background-color:#eef2fb;border-color:#c9d4ee;color:#4867b5}
-/* phones and tablets: the soft layer must not undo the responsive sizes */
-@media(max-width:900px){.side{border-right:0;border-bottom:1px solid var(--line)}.brandbox{background:none;border:0}}
-@media(max-width:640px){.hi h1{font-size:21px}.kc .v{font-size:23px}.card,.kc{border-radius:12px}.card:hover,.kc:hover{transform:none}}
-/* inside Sellora (mis.html?embed=1): one slim bar on top instead of the side menu */
-.embed .side{background:#fbfaf7;border-right:0;border-bottom:1px solid var(--line);border-radius:16px 16px 0 0}
-.embed .brandbox,.embed .fresh{background:#fff;border:1px solid var(--line)}.embed .brandbox select{border:0}
-.embed .hi h1{font-size:25px}
-@media(max-width:640px){.hi h1,.embed .hi h1{font-size:21px}.st .b{font-size:14px}.side,.embed .side{border-radius:14px;border:1px solid var(--line)}.brandbox{border:0;background:none}.brandbox select{border:1px solid var(--line);border-radius:10px;background:#fff}}
-</style></head><body>
-<div class="lay">
-<aside class="side">
- <div class="logo"><i>R</i>Ridhi Home</div>
- <div class="brandbox"><span class="s" style="font-weight:600">Channel</span>
-  <select id="chn"><option value="all">Amazon + Shopify</option><option value="amazon">Amazon only</option><option value="shopify">Shopify only</option></select></div>
- <div class="nav" id="nav" data-v2="1">
-  <button data-t="all" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</button>
-  <button data-t="amazon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15c4 3 12 3 16 0"/><path d="M17 13l3 2-1 3"/><path d="M8 4h8v7H8z"/></svg>Amazon</button>
-  <button data-t="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 016 0"/></svg>Shopify</button>
-  <button data-t="ads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l15-6v14L3 13z"/><path d="M7 13v5a2 2 0 004 0v-4"/></svg>Ads</button>
-  <button data-t="stock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/></svg>Stock</button>
-  <button data-t="cust"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4a3.5 3.5 0 010 7M18 14a6 6 0 013.5 6"/></svg>Customers</button>
-  <button data-t="ops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8 15l2 2 4-4"/></svg>Operations</button>
- </div>
- <div class="fresh" id="fresh"><span class="dot"></span>Reading the backend…</div>
-</aside>
-
-<main class="main">
- <div class="hi"><div><h1 id="hello">Hi, welcome back</h1><div class="s" id="sub">Ridhi Home · management information</div></div><div class="s">Goal = same days last year × 2</div></div>
- <div class="perbar"><div class="per" id="per"><button data-p="day">Today</button><button data-p="yday">Yesterday</button><button data-p="week">This week</button><button data-p="month" class="on">This month</button><button data-p="quarter">This quarter</button><button data-p="year">This FY</button><button data-p="events">Events</button></div><div class="bseg" id="bseg"><button data-b="all" class="on">Total</button><button data-b="SP">Ridhi</button><button data-b="CPC">CPC</button></div><span class="s" id="perNote">Every number below is for <b class="pname" style="color:#1c2434">this month</b>, against the same days last year</span></div>
- <div class="stripw" id="stripW"><div class="sth"><b id="stT">Last 14 days</b><span class="stl"><span class="k ok">On goal</span><span class="k mid">Close</span><span class="k low">Below</span></span></div><div class="strip" id="strip"></div></div>
- <div class="err" id="err"></div>
-
- <div class="sth" id="kpiH"><b>Headline numbers</b><select class="cb" data-k="kpi"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div>
- <div class="grid" id="tiles" style="margin-bottom:16px"></div>
-
- <div class="grid hide" id="evs"></div>
- <div class="grid" id="mainG">
-  <div class="card c4" data-tab="all"><div class="hd"><div><h2>Goals</h2><div class="s">Are we on track? Coloured bar = this year · grey = last year · black line = where we should be by now</div></div><select class="cb" data-k="goals"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="goals"></div></div>
-  <div class="card c4" data-tab="all"><div class="hd"><div><h2>Sales mix</h2><div class="s"><span class="pname"></span> · which brand and channel the sales came from</div></div></div><div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:200px"><svg id="pie" viewBox="0 0 42 42" width="210" height="210"></svg></div><div id="pieL"></div></div>
-  <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Daily sales</h2><div class="s" id="dS">last 30 days</div></div><select class="cb" data-k="daily"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div style="position:relative;flex:1;min-height:170px"><svg id="dl" style="width:100%;height:100%;display:block"></svg><div class="tip" id="tip2"></div></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">This year</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#d0923a">Goal</span></div><div class="ins"><div class="ri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div id="dIns"></div></div></div>
-
-  <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Is every month beating last year?</h2><div class="s" id="mbS">each month of the financial year (April – March), with last year behind it</div></div><select class="cb" data-k="months"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="mb" class="mrows"></div><div class="mleg"><span><i class="ty"></i>This year</span><span><i class="lyk"></i>Last year</span><span><i class="hf"></i>Heading for</span></div></div>
-
-  <div class="card c4" data-tab="all ads amazon"><div class="hd"><div><h2>Ads by type</h2><div class="s"><span class="pname"></span> · sales each $1 of ads brought back</div></div><select class="cb" data-k="ads"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="adsB"></div><table id="ads" style="margin-top:auto"></table></div>
-  <div class="card c4" data-tab="all"><div class="hd"><div><h2>Today by the hour</h2><div class="s" id="tdS"></div></div></div><div style="flex:1;min-height:170px"><svg id="hr" style="width:100%;height:100%;display:block"></svg></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">Today</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#8ccbb0">Last week</span><span style="--c:#d0923a">Goal</span></div></div>
-
-  <div class="card c6" data-tab="amazon shop"><div class="hd"><div><h2>Days vs goal</h2><div class="s" id="heatS">last 13 weeks</div></div></div><div class="heat" id="heat"></div><div class="lg" style="justify-content:flex-start;margin-top:10px"><span style="--c:#f6c9c4">under 80%</span><span style="--c:#fbe1bd">80–95%</span><span style="--c:#dcefe4">on goal</span><span style="--c:#5fae88">well above</span></div></div>
-
-  <div class="card c6" data-tab="ads amazon"><div class="hd"><div><h2>Amazon ads funnel</h2><div class="s"><span class="pname"></span> · from seeing an ad to buying</div></div></div><div id="fn" style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px"></div></div>
-
-  <div class="card c6" data-tab="shop" id="shopC"><div class="hd"><div><h2>Shopify sales breakdown</h2><div class="s"><span class="pname"></span> · Shopify’s own numbers, gross down to total</div></div></div><div id="shop"></div></div>
-  <div class="card c6" data-tab="shop ads"><div class="hd"><div><h2>Meta ads and blended return</h2><div class="s"><span class="pname"></span> · what Facebook and Instagram ads brought back</div></div></div><div id="meta"></div></div>
- </div>
- <div class="take" id="takeW">
-  <div class="card"><div class="bigi" style="background:#eef2ff;color:#4867b5"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#4867b5">Key takeaways</h2><ul id="take"></ul></div></div>
-  <div class="card"><div class="bigi" style="background:#fdecea;color:#cf5a4e"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#cf5a4e">Watch out</h2><ul id="watch"></ul></div></div>
- </div>
-</main>
-</div>
-
-<script src="/live-data.js"></script>
-<script>
+/* ============================ Management · Dashboard (MIS) ============================
+ * The MIS dashboard: goals, headline numbers, sales mix, daily sales, ads, stock, customers, operations.
+ * Until 10 Dec 2026 this was a page of its own, public/mis.html, shown here inside an <iframe>. Umesh asked for
+ * the frame gone and the file deleted, so the page now lives in Sellora: markup in src/index.html (#mis), look in
+ * src/styles.css (every rule scoped under #mis), and the code here.
+ *
+ * WHY THE WRAPPER: the files of src/app are joined into ONE module with ONE scope, and this code has 119 top-level
+ * names of its own — $, m, sum, days, draw among them — which Sellora also uses. The iframe used to keep them apart;
+ * this function does it now. Nothing escapes except window.MIS_BOOT. Keep it that way: a name let out here would
+ * quietly take over Sellora's.
+ *
+ * WHY IT DOES NOT START ITSELF: ensureMis() (core/nav.js) calls MIS_BOOT the first time the Dashboard tab is opened,
+ * so a visit that never goes there costs nothing but the parsing. After that it re-reads every 5 minutes on its own.
+ * The handlers below are attached as this file is read — the markup is already in the page, the script is the last
+ * thing before </body>. */
+window.MIS_BOOT = (function () {
 const $=id=>document.getElementById(id);
-// opened inside Sellora (Management → Dashboard) as mis.html?embed=1
-if(/[?&]embed=1/.test(location.search))document.documentElement.classList.add('embed');
-// inside Sellora: tell the page holding this frame how tall the dashboard is, every time it changes (tab, period, brand,
-// data), so the frame is exactly as tall as the dashboard — no empty space under it, no second scrollbar
-if(window.parent!==window){let last=0;const tell=()=>{const l=document.querySelector('.lay');if(!l)return;const h=Math.ceil(l.getBoundingClientRect().height);if(h>200&&h!==last){last=h;parent.postMessage({misHeight:h},location.origin)}};
- window.misTell=tell;   // also called after every redraw / tab change (applyTab), so it never depends on the observer alone
- addEventListener('DOMContentLoaded',()=>{const l=document.querySelector('.lay');if(l&&window.ResizeObserver)new ResizeObserver(tell).observe(l);tell()});addEventListener('load',tell)}
 const sh=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
 const days=(a,b)=>{const o=[];for(let d=a;d<=b;d=sh(d,1))o.push(d);return o};
 const m=n=>{const a=Math.abs(n),s=n<0?'−':'';return s+'$'+(a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e4?Math.round(a/1e3)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':Math.round(a))};
@@ -346,14 +69,22 @@ function stripTiles(T){const Y=sh(T,-1),dow=(new Date(T+'T12:00:00Z').getUTCDay(
  return null}
 function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stripW');if(!S){w.style.display='none';return}w.style.display='';$('stT').textContent=S.title;
  const R=rangeOf(T);
- $('strip').innerHTML=S.tiles.map((t,i)=>{const fut=t.a>T,e=t.e>T?T:t.e;if(fut)return`<button class="st fut" style="--i:${i}" disabled><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c">not yet</div><div class="u"></div></button>`;
+ // Days/weeks/months that have not started yet are LEFT OUT, not greyed (Umesh, 10 Dec 2026: show what happened,
+ // not what would be). The strip ends at the one in progress. stripTiles still builds the whole period, so the
+ // tile the day sits in is always the last one here; clicking any of them still works unchanged.
+ const tiles=S.tiles.filter(t=>t.a<=T);
+ $('strip').innerHTML=tiles.map((t,i)=>{const e=t.e>T?T:t.e;
   const v=sum(t.a,e),l=lySum(t.a,e),g=l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
   return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c"><span class="cs">${m(v.s)}</span><span class="co"> · ${nn(v.o)} orders</span></div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
  requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
  // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
  // (tablet: --tcols — 14 days in 7 across, 12 months in 6)
  // rows always even: 14 days = 2 rows of 7 (each column is one weekday), a week = 7, 12 months = 3 rows of 4, 5 weeks = 5
- { const n=S.tiles.length,c=n<=7?n:n==14?7:n==12?4:Math.ceil(n/2),st=$('strip');st.style.setProperty('--cols',c);st.style.setProperty('--tcols',n==12?6:c);st.dataset.cols=c }
+ // Desktop lays the tiles out as 1fr columns, so dropping the future ones would blow the few that are left up to
+ // the full width (a Monday would show ONE card 1,400px wide). Past about five, cap the track instead and let them
+ // sit from the left at the width five weeks already use; above that 1fr still fills the row as before.
+ { const n=tiles.length,c=n<=7?n:n==14?7:n==12?4:Math.ceil(n/2),st=$('strip');st.style.setProperty('--cols',c);st.style.setProperty('--tcols',n==12?6:c);st.dataset.cols=c;
+   if(n<=5)st.style.setProperty('--cap','260px');else st.style.removeProperty('--cap') }
  const on=$('strip').querySelector('.st.on');if(on&&getComputedStyle($('strip')).gridAutoFlow.startsWith('column'))on.scrollIntoView({block:'nearest',inline:'nearest'});
  $('strip').querySelectorAll('.st[data-a]').forEach(b=>b.onclick=()=>{if(PER!='custom')STRIP_FROM=PER;PER='custom';CUSTOM={a:b.dataset.a,e:b.dataset.e,label:b.dataset.l};
   $('per').querySelectorAll('button').forEach(x=>x.classList.remove('on'));draw()})}
@@ -561,7 +292,7 @@ function draw(){
 function applyTab(){const ev=PER=='events';document.querySelectorAll('#mainG [data-tab]').forEach(c=>c.classList.toggle('hide',!c.dataset.tab.split(' ').includes(TAB)));
  $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('kpiH').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
  $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year';
- setTimeout(()=>window.misTell&&misTell(),0)}
+ }
 $('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();applyTab()}else draw()}});
 try{const p=localStorage.getItem('mis.per');if(p){PER=p;$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p==p))}}catch(e){}
 $('mainG').insertAdjacentHTML('afterbegin',introCards());   // tab intros first
@@ -577,8 +308,6 @@ document.querySelectorAll('select.cb').forEach(s=>s.onchange=()=>{const v=s.valu
 function chartBox(id,minH){const sv=$(id),p=sv.parentElement;sv.style.height='0px';const r=p.getBoundingClientRect();return{W:Math.max(320,Math.round(r.width)||600),H:Math.max(minH,Math.min(420,Math.round(r.height)-30))}}
 // charts are drawn at their real width: redraw when the window changes size (debounced)
 {let rt=0,lw=innerWidth;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(PD&&Math.abs(innerWidth-lw)>20){lw=innerWidth;draw()}},250)})}
-// mis.html#stock opens the Stock tab (the calm page links here)
-{const h=location.hash.slice(1),b=h&&document.querySelector('#nav [data-t="'+h+'"]');if(b)b.click()}
 /* ---------- MIS feeds (sellora.mis_data, filled hourly by selloraMisTick) ----------
  * Each "Coming" card turns into a real one as soon as its feed has data; until then it stays as it is. The publishable key
  * is the same public one live-data.js uses: it can only call the read-only page functions. */
@@ -638,6 +367,16 @@ const MISR={
 function drawMis(){if(!MIS||!PD)return;const R=rangeOf(PD.day);PEND.forEach(([tabs,t],i)=>{const el=$('pend'+i),fn=MISR[t];if(!el||!fn)return;let body='';try{body=fn(R.a,R.e)}catch(e){body=''}
  el.classList.toggle('nodata',!body);
  if(body){el.classList.remove('pend');el.innerHTML=`<div class="hd"><div><h2>${t}</h2><div class="s">${R.label}</div></div><span class="soon" style="background:#e6f6ee;color:#3f9a6b">Live</span></div>${body}`}})}
-async function load(){try{PD=await LiveData.load();HI=LiveData.hist(PD);$('err').style.display='none';await loadMis();draw();drawMis();setTimeout(()=>window.misTell&&misTell(),0)}catch(e){$('err').style.display='block';$('err').textContent='Could not read the backend: '+(e.message||e)}}
-if(!window.LiveData){$('err').style.display='block';$('err').textContent='The data reader (live-data.js) did not load — check the internet connection.'}else{load();setInterval(load,5*60*1000)}
-</script></body></html>
+async function load(){try{PD=await LiveData.load();HI=LiveData.hist(PD);$('err').style.display='none';await loadMis();draw();drawMis();}catch(e){$('err').style.display='block';$('err').textContent='Could not read the backend: '+(e.message||e)}}
+
+/* Opened for the first time: read the backend, then keep it fresh. Called by ensureMis() in core/nav.js. */
+let started = false;
+return function boot() {
+  if (started) return;
+  started = true;
+  // #stock (or #ads, #shop…) opens that section — it used to run at page load, which meant nothing until now
+  { const h = location.hash.slice(1), b = h && document.querySelector('#mis #nav [data-t="' + h + '"]'); if (b) b.click(); }
+  if (!window.LiveData) { $('err').style.display = 'block'; $('err').textContent = 'The data reader (live-data.js) did not load — check the internet connection.'; }
+  else { load(); setInterval(load, 5 * 60 * 1000); }
+};
+})();
