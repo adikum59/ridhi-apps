@@ -128,7 +128,7 @@
       <button id="tabCarousel" class="nav">Carousel Builder</button>
     </div></div>
 
-    <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (public/mis.html) — goals, months, ads, stock, customers, operations
+    <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (app/mis/dashboard.js) — goals, months, ads, stock, customers, operations
          for both brands. Granted on its own from the Access page (key "mis", on the Sales card). -->
     <div class="navwrap"><button class="navgrp" id="grpMgmt" type="button" aria-controls="secMgmt" data-grp="mgmt" data-tabs="mis">
       <span class="caret">&#9656;</span> Management</button>
@@ -1047,10 +1047,68 @@
   </div><!-- /paneTrends -->
 
   <!-- ============ Management · Dashboard (MIS) ============
-       The MIS page (public/mis.html) in a frame, loaded the first time the tab opens (ensureMis, core/nav.js). It reads
-       the same read-only data as Live vs Last Year (sellora.page_data) plus sellora.mis_data. -->
+       The MIS dashboard, drawn by app/mis/dashboard.js. It reads the same read-only data as Live vs Last Year
+       (sellora.page_data) plus sellora.mis_data, and refreshes itself every 5 minutes once opened.
+
+       Until 10 Dec 2026 this was public/mis.html in an <iframe>; Umesh asked for the frame gone and the file deleted.
+       EVERYTHING BELOW LIVES UNDER #mis ON PURPOSE. Its look (src/styles.css, "Management · Dashboard" section) is
+       scoped to that id, because this markup uses .card, .grid, .side, .main, .nav, .err and .hide, which Sellora
+       uses too and styles differently. Keep new markup inside #mis, and do not take the id off this div.
+       The "embed" class is what used to be mis.html?embed=1: the dashboard's own side menu becomes one slim bar on
+       top, since Sellora's menu is already there. -->
   <div id="paneMis" class="hide">
-    <iframe id="misFrame" title="Management dashboard" referrerpolicy="same-origin"></iframe>
+    <div id="mis" class="embed">
+    <div class="lay">
+    <aside class="side">
+     <div class="logo"><i>R</i>Ridhi Home</div>
+     <div class="brandbox"><span class="s" style="font-weight:600">Channel</span>
+      <select id="chn"><option value="all">Amazon + Shopify</option><option value="amazon">Amazon only</option><option value="shopify">Shopify only</option></select></div>
+     <div class="nav" id="nav" data-v2="1">
+      <button data-t="all" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</button>
+      <button data-t="amazon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15c4 3 12 3 16 0"/><path d="M17 13l3 2-1 3"/><path d="M8 4h8v7H8z"/></svg>Amazon</button>
+      <button data-t="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 016 0"/></svg>Shopify</button>
+      <button data-t="ads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l15-6v14L3 13z"/><path d="M7 13v5a2 2 0 004 0v-4"/></svg>Ads</button>
+      <button data-t="stock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/></svg>Stock</button>
+      <button data-t="cust"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4a3.5 3.5 0 010 7M18 14a6 6 0 013.5 6"/></svg>Customers</button>
+      <button data-t="ops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8 15l2 2 4-4"/></svg>Operations</button>
+     </div>
+     <div class="fresh" id="fresh"><span class="dot"></span>Reading the backend…</div>
+    </aside>
+
+    <main class="main">
+     <div class="hi"><div><h1 id="hello">Hi, welcome back</h1><div class="s" id="sub">Ridhi Home · management information</div></div><div class="s">Goal = same days last year × 2</div></div>
+     <div class="perbar"><div class="per" id="per"><button data-p="day">Today</button><button data-p="yday">Yesterday</button><button data-p="week">This week</button><button data-p="month" class="on">This month</button><button data-p="quarter">This quarter</button><button data-p="year">This FY</button><button data-p="events">Events</button></div><div class="bseg" id="bseg"><button data-b="all" class="on">Total</button><button data-b="SP">Ridhi</button><button data-b="CPC">CPC</button></div><span class="s" id="perNote">Every number below is for <b class="pname" style="color:#1c2434">this month</b>, against the same days last year</span></div>
+     <div class="stripw" id="stripW"><div class="sth"><b id="stT">Last 14 days</b><span class="stl"><span class="k ok">On goal</span><span class="k mid">Close</span><span class="k low">Below</span></span></div><div class="strip" id="strip"></div></div>
+     <div class="err" id="err"></div>
+
+     <div class="sth" id="kpiH"><b>Headline numbers</b><select class="cb" data-k="kpi"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div>
+     <div class="grid" id="tiles" style="margin-bottom:16px"></div>
+
+     <div class="grid hide" id="evs"></div>
+     <div class="grid" id="mainG">
+      <div class="card c4" data-tab="all"><div class="hd"><div><h2>Goals</h2><div class="s">Are we on track? Coloured bar = this year · grey = last year · black line = where we should be by now</div></div><select class="cb" data-k="goals"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="goals"></div></div>
+      <div class="card c4" data-tab="all"><div class="hd"><div><h2>Sales mix</h2><div class="s"><span class="pname"></span> · which brand and channel the sales came from</div></div></div><div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:200px"><svg id="pie" viewBox="0 0 42 42" width="210" height="210"></svg></div><div id="pieL"></div></div>
+      <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Daily sales</h2><div class="s" id="dS">last 30 days</div></div><select class="cb" data-k="daily"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div style="position:relative;flex:1;min-height:170px"><svg id="dl" style="width:100%;height:100%;display:block"></svg><div class="tip" id="tip2"></div></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">This year</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#d0923a">Goal</span></div><div class="ins"><div class="ri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div id="dIns"></div></div></div>
+
+      <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Is every month beating last year?</h2><div class="s" id="mbS">each month of the financial year (April – March), with last year behind it</div></div><select class="cb" data-k="months"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="mb" class="mrows"></div><div class="mleg"><span><i class="ty"></i>This year</span><span><i class="lyk"></i>Last year</span><span><i class="hf"></i>Heading for</span></div></div>
+
+      <div class="card c4" data-tab="all ads amazon"><div class="hd"><div><h2>Ads by type</h2><div class="s"><span class="pname"></span> · sales each $1 of ads brought back</div></div><select class="cb" data-k="ads"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="adsB"></div><table id="ads" style="margin-top:auto"></table></div>
+      <div class="card c4" data-tab="all"><div class="hd"><div><h2>Today by the hour</h2><div class="s" id="tdS"></div></div></div><div style="flex:1;min-height:170px"><svg id="hr" style="width:100%;height:100%;display:block"></svg></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">Today</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#8ccbb0">Last week</span><span style="--c:#d0923a">Goal</span></div></div>
+
+      <div class="card c6" data-tab="amazon shop"><div class="hd"><div><h2>Days vs goal</h2><div class="s" id="heatS">last 13 weeks</div></div></div><div class="heat" id="heat"></div><div class="lg" style="justify-content:flex-start;margin-top:10px"><span style="--c:#f6c9c4">under 80%</span><span style="--c:#fbe1bd">80–95%</span><span style="--c:#dcefe4">on goal</span><span style="--c:#5fae88">well above</span></div></div>
+
+      <div class="card c6" data-tab="ads amazon"><div class="hd"><div><h2>Amazon ads funnel</h2><div class="s"><span class="pname"></span> · from seeing an ad to buying</div></div></div><div id="fn" style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px"></div></div>
+
+      <div class="card c6" data-tab="shop" id="shopC"><div class="hd"><div><h2>Shopify sales breakdown</h2><div class="s"><span class="pname"></span> · Shopify’s own numbers, gross down to total</div></div></div><div id="shop"></div></div>
+      <div class="card c6" data-tab="shop ads"><div class="hd"><div><h2>Meta ads and blended return</h2><div class="s"><span class="pname"></span> · what Facebook and Instagram ads brought back</div></div></div><div id="meta"></div></div>
+     </div>
+     <div class="take" id="takeW">
+      <div class="card"><div class="bigi" style="background:#eef2ff;color:#4867b5"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#4867b5">Key takeaways</h2><ul id="take"></ul></div></div>
+      <div class="card"><div class="bigi" style="background:#fdecea;color:#cf5a4e"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#cf5a4e">Watch out</h2><ul id="watch"></ul></div></div>
+     </div>
+    </main>
+    </div>
+    </div>
   </div>
 
   <!-- ============ Live vs Last Year (sales/live-yoy.js) ============

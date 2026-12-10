@@ -177,21 +177,15 @@ function showTab(which) {
   if (which === 'carousel') ensureCarousel();
   if (which === 'mis') ensureMis();
 }
-// Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
-// The frame grows to the dashboard's full height (same site, so it can be measured), so the page has ONE scrollbar —
-// Sellora's — on a phone as on a laptop. If measuring fails, the frame keeps its fixed height and scrolls inside.
+// Management · Dashboard: start the MIS dashboard on the first visit only — it then refreshes itself every 5 minutes.
+// The markup is already in the page (#mis in index.html) and app/mis/dashboard.js has attached its handlers; this is
+// only what used to be the frame's src. MIS_BOOT ignores a second call, so the guard here is for clarity, not safety.
+//
+// Until 10 Dec 2026 this was an <iframe src="/mis.html?embed=1">, and the dashboard posted its height out so the frame
+// could grow and shrink with it. With the dashboard in the page there is no height to pass and no second scrollbar to
+// avoid, so all of that is gone. Umesh asked for the frame dropped and public/mis.html deleted.
 function ensureMis() {
-  const f = $('misFrame');
-  if (!f || f.getAttribute('src')) return;
-  // The dashboard posts its own height ({misHeight}) whenever it changes — tab, period, brand, new data — and the frame
-  // takes exactly that height, growing AND shrinking (2 Dec: measuring from out here let it grow but never shrink, which
-  // left empty space under the dashboard). Only messages from this frame, on this site, are read.
-  window.addEventListener('message', e => {
-    if (e.source !== f.contentWindow || e.origin !== location.origin) return;
-    const h = Number(e.data && e.data.misHeight);
-    if (h > 200 && h < 20000) { f.classList.add('fit'); f.style.height = h + 'px'; }
-  });
-  f.src = '/mis.html?embed=1';
+  if (typeof window.MIS_BOOT === 'function') window.MIS_BOOT();
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *
