@@ -505,3 +505,16 @@ export function tileDays(rows, h, latest) {
     if (h.period === 'custom' && h.from < h.to) return rows.filter((d) => d.date >= h.from && d.date <= h.to);
     return rows.slice(-latest);
 }
+
+/**
+ * Where a date picker's panel goes so it stays inside the page area (8 Dec 2026: on tablets it ran under the sidebar
+ * strip and past the scrollbar). `panel` is { left, width } as drawn at its button; `area` is { left, right }, the page
+ * area between the sidebar and the scrollbar. Returns how far to move it (`shift`, negative = left) and, when the
+ * area is narrower than the panel, the width to narrow it to (`maxWidth`, otherwise null).
+ */
+export function fitInside(panel, area, gap = 16) {
+    const room = Math.max(0, area.right - area.left - 2 * gap);
+    const width = Math.min(panel.width, room);
+    const left = Math.max(area.left + gap, Math.min(panel.left, area.right - gap - width));
+    return { shift: left - panel.left, maxWidth: width < panel.width ? width : null };
+}
