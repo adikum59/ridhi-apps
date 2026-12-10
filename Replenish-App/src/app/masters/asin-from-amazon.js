@@ -217,7 +217,7 @@ function mdbFromCsv(row, ix) {
     inventoryValuationPrice: g('valprice'), imageUrl: g('image'),
     asin: g('asin'), parentAsin: g('parent'),
     manufacturer: g('maker'), pipingFabric: g('pipingfab'), packType: g('packtype'), packMaterial: g('packmat'),
-    listingStatus: g('listing'),
+    listingStatus: g('listing'), printMode: g('printmode'), embThreadNo: g('embthread'),
   };
 }
 
@@ -255,7 +255,7 @@ function mdbFormOf(r) {
     inventoryValuationPrice: s(r.inventoryValuationPrice), imageUrl: s(r.imageUrl),
     asin: s(r.asin), parentAsin: s(r.parentAsin),
     manufacturer: s(r.manufacturer), pipingFabric: s(r.pipingFabric), packType: s(r.packType), packMaterial: s(r.packMaterial),
-    listingStatus: s(r.listingStatus) };
+    listingStatus: s(r.listingStatus), printMode: s(r.printMode), embThreadNo: s(r.embThreadNo) };
 }
 /** What the file says, over what the SKU already says. */
 function mdbMerge(v, existing) {
@@ -303,6 +303,8 @@ $('ptmFile').onchange = async e => {
       packtype: colIdx(head, ['packing type', 'packing', 'pack type']),
       packmat: colIdx(head, ['packing material', 'polythene / box used', 'polythene', 'box', 'packing item']),
       listing: colIdx(head, ['listing status', 'india status', 'status']),
+      printmode: colIdx(head, ['printing', 'printing: running / cut piece']),
+      embthread: colIdx(head, ['embroidery thread number', 'embroidery thread', 'thread number']),
     };
     if (ix.sku < 0) {
       $('ptmMsg').className = 'err';
