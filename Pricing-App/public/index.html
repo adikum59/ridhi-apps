@@ -1762,26 +1762,40 @@
    The markup it belongs to is #paneMis in src/index.html; the code is src/app/mis/dashboard.js.
    ========================================================================================================== */
 
-/* FIRST, UNDO SELLORA'S GLOBAL ELEMENT RULES — the same thing #panePpcn does a few hundred lines up, and for the
-   same reason. Sellora styles bare button, input/select/textarea, table, td, h1, label and summary for the whole
-   app. The iframe used to stop those at its edge, so the dashboard's CSS was written against nothing but the
-   browser's own defaults and never had to fight them. Dropping the frame let them in, and it showed: Sellora's
-   `input,select,textarea{width:100%}` stretched the brand chooser across the whole row (1,600px instead of 64px)
-   and squashed "Headline numbers" into a two-line sliver beside it.
+/* ---- FIRST, THE WALL. This one line is what the <iframe> used to be. ----------------------------------------
+   Sellora's own CSS is written for the whole app, and 32 of its selectors reach elements in here: bare button,
+   input/select/textarea, table, td and h1, but also every class the two happen to share — .card, .grid, .side,
+   .main, .nav, .st, .err, .ok and .hide. The dashboard's CSS was written against nothing but the browser's own
+   defaults, because the frame guaranteed that, so it does not defend itself against any of them.
 
-   `all:revert` rolls each property back to the browser's own value, which is exactly the environment the page had
-   inside the frame — so the dashboard's rules below, which come after and are more specific, land on the ground
-   they were written for. box-sizing is put back because `#mis *` (less specific than these) can no longer reach.
-   The states are listed too: button:hover and friends are Sellora's rules as well, and would otherwise paint the
-   dashboard's menu brand-blue on hover.
+   Two that bit before this line existed:
+     · `input,select,textarea{width:100%}` stretched the brand chooser from 64px across the whole 1,600px row and
+       squashed "Headline numbers" into a two-line sliver beside it.
+     · `@container mis (max-width:860px){.shell.navshut .side{transform;visibility:hidden}}` — Sellora's phone drawer —
+       threw the dashboard's OWN top bar off-canvas and left a 192px hole above the page on every phone.
 
-   If a Sellora rule ever starts showing through here again, add the element to this list rather than patching the
-   dashboard's own CSS to work around it — that is what keeps the two sets of styles independent. */
-#mis button,#mis input,#mis select,#mis textarea,#mis table,#mis td,#mis th,#mis h1,#mis label,#mis summary,
-#mis button:hover,#mis button:active,#mis button:disabled,#mis button:disabled:hover,#mis button:focus-visible,
-#mis input:focus,#mis input:focus-visible,#mis select:focus,#mis select:focus-visible,
-#mis textarea:focus,#mis textarea:focus-visible{all:revert;box-sizing:border-box}
+   `all:revert` rolls every property back to the browser's value, which is precisely the ground the page had
+   inside the frame. An id makes this (1,0,0), so it outranks any Sellora selector built from classes, attributes
+   and elements, no matter how long — `.shell.navshut .side` and `body[data-tab="mis"] .main` included. The
+   dashboard's own rules all start with #mis too, and come after, so they win and land on clean ground.
 
+   Deliberately NOT a list of elements: a list only holds until someone adds a rule naming something not on it,
+   and the failure is silent and remote — a phone layout quietly breaking from an edit on the other side of this
+   file. Leave this as the blanket. `all` skips custom properties, so --bg and the rest below are untouched, and
+   inline styles still win, so the strip's --cols from drawStrip is safe.
+
+   SVG IS EXCLUDED, and must stay excluded. The icons carry their look as presentation attributes on the tag
+   itself — fill="none" stroke="currentColor" — and those rank BELOW any stylesheet rule, so the blanket beat
+   them and flipped every icon to the initial fill:black/stroke:none. The result was a page of empty circles.
+   Nothing of Sellora's selects svg (checked against all 1,516 rules), so there is nothing to wall off here. */
+#mis,#mis *:not(svg,svg *){all:revert}
+
+/* The dashboard sizes itself by ITS OWN width, not the window's. Inside Sellora it never gets the whole
+   window — Sellora's gutters take ~36px on a desktop and ~12px on a phone — and if a sidebar is ever put
+   beside it that gap grows. Every width rule below is therefore an @container query against this box, so the
+   layout is decided by the room the dashboard actually has. The numbers read as "the dashboard is narrower
+   than N", which is what they always meant. */
+#mis{container:mis / inline-size}
 #mis{--bg:#f3f5f9;--card:#fff;--ink:#1c2434;--mut:#64748b;--soft:#9aa4b5;--line:#eef1f5;--acc:#4867b5;--ok:#3f9a6b;--bad:#cf5a4e;--warn:#d0923a}
 #mis *{box-sizing:border-box}#mis{color-scheme:light}#mis{margin:0;background:var(--bg);color:var(--ink);font:13.5px 'Plus Jakarta Sans',system-ui,sans-serif}
 #mis .lay{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
@@ -1797,7 +1811,9 @@
 #mis .main{padding:18px 22px 22px;min-width:0}
 #mis .hi{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}#mis .hi h1{margin:0;font-size:21px;font-weight:700}#mis .hi .s{margin-top:3px}
 #mis .s{font-size:12px;color:var(--mut)}
-#mis .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+/* 14px, not 16: with the double gutter gone the cards can sit a touch closer and one more row of numbers lands
+   above the fold. Anything under about 12 and the cards stop reading as separate things. */
+#mis .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
 #mis .c3{grid-column:span 3}#mis .c4{grid-column:span 4}#mis .c5{grid-column:span 5}#mis .c6{grid-column:span 6}#mis .c7{grid-column:span 7}#mis .c8{grid-column:span 8}#mis .c12{grid-column:span 12}
 /* big pastel tiles */
 #mis .tile{border-radius:18px;padding:16px 18px 12px;position:relative;overflow:hidden;min-height:150px;display:flex;flex-direction:column;animation:in .5s ease both}
@@ -1812,7 +1828,7 @@
 #mis .t-green{background:linear-gradient(135deg,#e2f7ec,#c9efda);color:#14532d}#mis .t-teal{background:linear-gradient(135deg,#dff6f6,#c4ecec);color:#134e4a}
 #mis .t-orange{background:linear-gradient(135deg,#ffeedd,#ffdcbc);color:#7c2d12}#mis .t-slate{background:linear-gradient(135deg,#eef1f6,#dfe4ec);color:#1e293b}
 /* cards */
-#mis .card{background:#fff;border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
+#mis .card{background:#fff;border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
 #mis .card h2{margin:0;font-size:15.5px;font-weight:700}#mis .card .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
 #mis .seg{display:inline-flex;background:#f3f5f9;border-radius:9px;padding:3px}#mis .seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:600;color:var(--mut);padding:4px 10px;border-radius:7px;cursor:pointer}#mis .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
 #mis .lg{display:flex;gap:14px;font-size:12px;color:var(--mut);flex-wrap:wrap;justify-content:center}#mis .lg span:before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px;background:var(--c)}
@@ -1884,15 +1900,15 @@
 #mis [data-br]::before{content:attr(data-br) " · ";color:var(--mut);font-weight:600}#mis [data-br].brx::before{color:var(--acc)}
 #mis #kpiH{margin:0 2px 8px}
 /* responsive: big screen 3 across · laptop 2 across · tablet 2 · phone 1, side menu becomes a top bar */
-@media(max-width:1400px){#mis .c4{grid-column:span 6}}
-@media(max-width:1200px){#mis .c3{grid-column:span 6}#mis .take{grid-template-columns:1fr}#mis .c5,#mis .c6,#mis .c7,#mis .c8{grid-column:span 12}}
-@media(max-width:900px){#mis .lay{grid-template-columns:1fr}
+@container mis (max-width:1400px){#mis .c4{grid-column:span 6}}
+@container mis (max-width:1200px){#mis .c3{grid-column:span 6}#mis .take{grid-template-columns:1fr}#mis .c5,#mis .c6,#mis .c7,#mis .c8{grid-column:span 12}}
+@container mis (max-width:900px){#mis .lay{grid-template-columns:1fr}
  #mis .side{position:sticky;top:0;z-index:5;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:8px;padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
  #mis .side::-webkit-scrollbar{display:none}#mis .logo{margin:0;font-size:14px;flex:none}#mis .logo i{width:26px;height:26px}
  #mis .brandbox{flex-direction:row;margin:0;padding:0;background:none;flex:none}#mis .brandbox>.s{display:none}
  #mis .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}#mis .nav button{width:auto;padding:7px 10px;white-space:nowrap}
  #mis .fresh{display:none}#mis .c4{grid-column:span 12}#mis .main{padding:14px}#mis .grid{gap:12px}}
-@media(max-width:640px){#mis .c3{grid-column:span 12}#mis .main{padding:12px 10px}#mis .hi h1{font-size:18px}#mis .hi>.s{display:none}
+@container mis (max-width:640px){#mis .c3{grid-column:span 12}#mis .main{padding:12px 10px}#mis .hi h1{font-size:18px}#mis .hi>.s{display:none}
  #mis .perbar{gap:8px}#mis .per,#mis .bseg{width:100%}#mis .per{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;overflow:visible}#mis .per button,#mis .bseg button{flex:1;padding:8px 6px;font-size:12.5px}#mis #perNote{font-size:11.5px}
  #mis .card{padding:14px 13px;border-radius:14px}#mis .card .hd{flex-wrap:wrap}#mis .kc{padding:13px 14px;gap:11px}#mis .kc .ri{width:42px;height:42px}#mis .kc .v{font-size:23px}
  #mis .strip{grid-auto-columns:minmax(84px,var(--cap,1fr))}#mis .stl{display:none}
@@ -1900,14 +1916,14 @@
  #mis [style*="grid-template-columns:110px 1fr 130px"]{grid-template-columns:78px 1fr 88px!important}
  #mis .mr{grid-template-columns:36px 1fr 66px 50px;gap:7px;font-size:12px}#mis .take .card{flex-direction:column}
  #mis .tabintro{font-size:12.5px}#mis .heat{gap:3px}#mis .heat div{height:16px}}
-@media(max-width:380px){#mis .kc svg.sp{display:none}#mis .mr{grid-template-columns:30px 1fr 54px 44px;gap:5px}#mis .mr .mp{font-size:10px;padding:2px 4px}}
-@media(max-width:1400px) and (min-width:641px){#mis .kc svg.sp{width:54px}#mis .kc{gap:11px;padding:14px}#mis .kc .ri{width:42px;height:42px}}
+@container mis (max-width:380px){#mis .kc svg.sp{display:none}#mis .mr{grid-template-columns:30px 1fr 54px 44px;gap:5px}#mis .mr .mp{font-size:10px;padding:2px 4px}}
+@container mis (max-width:1400px) and (min-width:641px){#mis .kc svg.sp{width:54px}#mis .kc{gap:11px;padding:14px}#mis .kc .ri{width:42px;height:42px}}
 /* breakdown tiles: sales on one line, orders under it — never cut off */
 #mis .strip{grid-auto-columns:minmax(108px,var(--cap,1fr))}#mis .st .c{white-space:normal;line-height:1.35}
 /* phone: the 4 headline numbers 2 × 2, compact (no icon / sparkline) so all four are seen at once */
-@media(max-width:640px){#mis #tiles .c3{grid-column:span 6}#mis .kc{padding:12px;gap:0}#mis .kc .ri,#mis .kc svg.sp{display:none}#mis .kc .v{font-size:22px}#mis .kc .lb{font-size:11.5px}#mis .kc .s{font-size:11px}
+@container mis (max-width:640px){#mis #tiles .c3{grid-column:span 6}#mis .kc{padding:12px;gap:0}#mis .kc .ri,#mis .kc svg.sp{display:none}#mis .kc .v{font-size:22px}#mis .kc .lb{font-size:11.5px}#mis .kc .s{font-size:11px}
  #mis .strip{grid-auto-columns:minmax(96px,var(--cap,1fr))}}
-@media(max-width:340px){#mis #tiles .c3{grid-column:span 12}}
+@container mis (max-width:340px){#mis #tiles .c3{grid-column:span 12}}
 /* THE "embed" CLASS — always on now (10 Dec 2026); it is what the old mis.html?embed=1 used to switch on. Sellora's
    own menu is above, so the dashboard's side menu becomes one slim bar on top and the dashboard gets the full width.
    It is as tall as its content and scrolls with Sellora, so nothing here may depend on the window height. */
@@ -1918,26 +1934,32 @@
 #mis.embed .logo{display:none}#mis.embed .brandbox{flex-direction:row;margin:0;padding:0;background:none;border:0;flex:none}#mis.embed .brandbox>.s{display:none}
 #mis.embed .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}#mis.embed .nav button{width:auto;padding:7px 11px;white-space:nowrap}
 #mis.embed .fresh{display:block;margin:0 0 0 auto;padding:5px 10px;white-space:nowrap;flex:none;font-size:11px}#mis.embed .fresh br{display:none}
-#mis.embed .main{padding:16px 18px 18px}#mis.embed .hi h1{font-size:22px}
-@media(max-width:640px){#mis.embed .fresh{display:none}#mis.embed .main{padding:10px 8px}}
+/* THE GUTTER IS SELLORA'S, NOT OURS. Sellora's own .main already pads this pane (14px 18px, and 8px 6px on a
+   phone), so the dashboard's 16/18 sat inside that and made a 36px double gutter down both sides — space that
+   bought nothing and pushed the first number further down every screen. The dashboard keeps only the small top
+   offset it needs to sit off the bar; left and right are Sellora's to give. */
+#mis.embed .main{padding:12px 4px 14px}#mis.embed .hi h1{font-size:22px}
+@container mis (max-width:640px){#mis.embed .fresh{display:none}#mis.embed .main{padding:8px 2px 10px}}
 /* ===== responsive v3 (Umesh, 2 Dec: "make the phone and laptop fabulous") =====
    No sideways scrolling anywhere: the menu is an icon grid on a phone, the breakdown tiles a grid, scrollbars hidden. */
 #mis .strip{scrollbar-width:none;scroll-snap-type:x proximity}#mis .strip::-webkit-scrollbar{display:none}#mis .st{scroll-snap-align:start}
 #mis .side{scrollbar-width:none}
 /* wide screens: keep lines readable, centre the page */
-@media(min-width:1700px){#mis .main{max-width:1640px;margin:0 auto;width:100%}}
+@container mis (min-width:1700px){#mis .main{max-width:1640px;margin:0 auto;width:100%}}
 /* laptop: a calmer header row */
-@media(min-width:901px){#mis .perbar{gap:10px}#mis #perNote{flex-basis:100%;margin-top:-4px}}
+@container mis (min-width:901px){#mis .perbar{gap:10px}#mis #perNote{flex-basis:100%;margin-top:-4px}}
 /* tablet: every breakdown tile on screen (no hidden days off the side) */
-@media(min-width:641px) and (max-width:1100px){#mis .strip{grid-auto-flow:row;grid-template-columns:repeat(var(--tcols,7),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:7px}
+@container mis (min-width:641px) and (max-width:1100px){#mis .strip{grid-auto-flow:row;grid-template-columns:repeat(var(--tcols,7),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:7px}
  #mis .st{min-width:0;padding:8px 9px 7px}#mis .st .b{font-size:16px!important}#mis .st .co{display:none}}
-@media(max-width:640px){
+@container mis (max-width:640px){
  /* menu: channel on its own line, the 7 sections as an icon grid (4 + 3), nothing hidden off-screen */
- #mis .side,#mis.embed .side{position:static;flex-wrap:wrap;overflow:visible;gap:8px;padding:10px}
- #mis .brandbox,#mis.embed .brandbox{width:100%}#mis .brandbox select{width:100%;padding:8px 10px;font-size:13px}
+ /* The bar is pure navigation — it is not what anyone opened the page to read, so it gets as little height as
+    it can while staying comfortably tappable. Each button is still ~44px tall, the usual floor for a thumb. */
+ #mis .side,#mis.embed .side{position:static;flex-wrap:wrap;overflow:visible;gap:6px;padding:8px}
+ #mis .brandbox,#mis.embed .brandbox{width:100%}#mis .brandbox select{width:100%;padding:7px 10px;font-size:13px}
  #mis .nav,#mis.embed .nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;width:100%}
- #mis .nav button,#mis.embed .nav button{flex-direction:column;justify-content:center;gap:3px;padding:8px 2px;font-size:11px;text-align:center;border-radius:10px;width:100%}
- #mis .nav button svg{width:19px;height:19px}
+ #mis .nav button,#mis.embed .nav button{flex-direction:column;justify-content:center;gap:2px;padding:6px 2px;font-size:11px;text-align:center;border-radius:10px;width:100%}
+ #mis .nav button svg{width:17px;height:17px}
  #mis .logo{display:none}
  /* header */
  #mis .hi{margin-bottom:10px}#mis .hi h1,#mis.embed .hi h1{font-size:19px;line-height:1.25}#mis .hi .s{font-size:11.5px}
@@ -1953,9 +1975,9 @@
  #mis .take{gap:10px;margin-top:10px}#mis .take ul{font-size:12.5px;line-height:1.6}
 }
 /* 7 across on a phone (a week, or 14 days): small but complete — weekday, date, sales */
-@media(max-width:640px){#mis .strip[data-cols="7"]{gap:4px}#mis .strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
+@container mis (max-width:640px){#mis .strip[data-cols="7"]{gap:4px}#mis .strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
  #mis .strip[data-cols="7"] .st .a{font-size:8.5px}#mis .strip[data-cols="7"] .st .b{font-size:14px!important}#mis .strip[data-cols="7"] .st .c{font-size:9.5px;letter-spacing:-.01em}#mis .strip[data-cols="7"] .st .u{margin-top:4px}}
-@media(max-width:380px){#mis .st .b{font-size:13px!important}#mis .nav button,#mis.embed .nav button{font-size:10.5px}}
+@container mis (max-width:380px){#mis .st .b{font-size:13px!important}#mis .nav button,#mis.embed .nav button{font-size:10.5px}}
 @media(prefers-reduced-motion:reduce){#mis *{animation:none!important}}
 
 /* ===== soft-colour layer (make-soft.js) ===== */
@@ -2004,13 +2026,13 @@
 #mis .bseg{background:#fff;box-shadow:none;border:1px solid var(--line)}#mis .bseg button{color:#4b5563;font-weight:500}#mis .bseg button.on{background:#4867b5;color:#fff;font-weight:600}
 #mis select.cb{border-color:var(--line);background-color:#faf9f6}#mis select.cb.own{background-color:#eef2fb;border-color:#c9d4ee;color:#4867b5}
 /* phones and tablets: the soft layer must not undo the responsive sizes */
-@media(max-width:900px){#mis .side{border-right:0;border-bottom:1px solid var(--line)}#mis .brandbox{background:none;border:0}}
-@media(max-width:640px){#mis .hi h1{font-size:21px}#mis .kc .v{font-size:23px}#mis .card,#mis .kc{border-radius:12px}#mis .card:hover,#mis .kc:hover{transform:none}}
+@container mis (max-width:900px){#mis .side{border-right:0;border-bottom:1px solid var(--line)}#mis .brandbox{background:none;border:0}}
+@container mis (max-width:640px){#mis .hi h1{font-size:21px}#mis .kc .v{font-size:23px}#mis .card,#mis .kc{border-radius:12px}#mis .card:hover,#mis .kc:hover{transform:none}}
 /* the "embed" class again: one slim bar on top instead of the side menu */
 #mis.embed .side{background:#fbfaf7;border-right:0;border-bottom:1px solid var(--line);border-radius:16px 16px 0 0}
 #mis.embed .brandbox,#mis.embed .fresh{background:#fff;border:1px solid var(--line)}#mis.embed .brandbox select{border:0}
 #mis.embed .hi h1{font-size:25px}
-@media(max-width:640px){#mis .hi h1,#mis.embed .hi h1{font-size:21px}#mis .st .b{font-size:14px}#mis .side,#mis.embed .side{border-radius:14px;border:1px solid var(--line)}#mis .brandbox{border:0;background:none}#mis .brandbox select{border:1px solid var(--line);border-radius:10px;background:#fff}}
+@container mis (max-width:640px){#mis .hi h1,#mis.embed .hi h1{font-size:21px}#mis .st .b{font-size:14px}#mis .side,#mis.embed .side{border-radius:14px;border:1px solid var(--line)}#mis .brandbox{border:0;background:none}#mis .brandbox select{border:1px solid var(--line);border-radius:10px;background:#fff}}
 </style>
 </head>
 <body>
