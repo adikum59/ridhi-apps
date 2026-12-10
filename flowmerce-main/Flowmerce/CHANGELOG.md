@@ -2,6 +2,23 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-10 (CRO: the product list and the store time zone come from the database)
+
+### Changed
+- **CRO › Products and Ads diagnosis read the product list from the database, not Shopify** (owner, 10 Dec 2026: pages
+  never call Shopify when opened; plan step 1). Titles, types and "from $X" prices come from `flowmerce.product` and
+  `flowmerce.variant`, which the shared sync refreshes every hour; removed products and variants are left out
+  (`modules/cro/data.py` `product_catalog`). Checked on 10 Dec: the same 1,060 Ridhi and 504 Cotton Print Club
+  products and prices as Shopify's own list.
+- **CRO reads each store's time zone from the database, not Shopify.** Nearly every CRO request used to ask Shopify for
+  it. It now comes from `flowmerce.store.timezone`, read once per process (`modules/cro/data.py` `store_zone`); UTC,
+  with a log line, when it is missing or unreadable. Cotton Print Club's value was corrected to America/Phoenix by the
+  database team on 10 Dec at 05:30 UTC (Shopify's own setting).
+
+### Removed
+- The Shopify product-list and shop-information reads in `modules/cro/shopify.py` (`product_catalog`, `warm_catalog`,
+  `shop_info`).
+
 ## 2026-12-09 (Ads: a reached Meta request limit waits for the hourly round)
 
 ### Fixed

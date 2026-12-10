@@ -1,5 +1,6 @@
-"""Shopify access for CRO: orders with money fields and line items, ShopifyQL, the shop's timezone,
-the product list (price and type per product).
+"""Shopify access for CRO: orders with money fields and line items, and ShopifyQL reports. (The
+store's timezone and product list are read from the database: `data.store_zone`,
+`data.product_catalog`.)
 
 Uses the brand's existing Admin API client (`seo.integrations.shopify`), so the keys stay in
 Flowmerce's .env and every module talks to Shopify through one app per store. Nothing about the
@@ -8,7 +9,6 @@ customer is requested.
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from typing import Any
@@ -58,8 +58,6 @@ query CroShopifyQL($q: String!) {
   shopifyqlQuery(query: $q) { tableData { columns { name } rows } parseErrors }
 }
 """
-
-SHOP_QUERY = "{ shop { ianaTimezone currencyCode } }"
 
 
 def _brand(store: str) -> Any:
@@ -199,87 +197,3 @@ def shopifyql(gql: Gql, query: str) -> list[dict[str, Any]]:
             "query_error", f"Shopify rejected the analytics query: {data['parseErrors']}"
         )
     return _rows(data.get("tableData") or {})
-
-
-# ------------------------------------------------------------------------------------------ shop
-_shop_cache: dict[str, tuple[float, dict[str, str]]] = {}
-SHOP_CACHE_SECONDS = 6 * 3600
-
-
-def shop_info(store: str, gql: Gql | None = None) -> dict[str, str]:
-    """The shop's timezone and currency as Shopify reports them (cached for 6 hours)."""
-    cached = _shop_cache.get(store)
-    if cached and cached[0] > time.monotonic():
-        return cached[1]
-    shop = (gql or gql_for(store))(SHOP_QUERY, None)["shop"]
-    info = {
-        "timezone": str(shop.get("ianaTimezone") or "UTC"),
-        "currency": str(shop.get("currencyCode") or "USD"),
-    }
-    _shop_cache[store] = (time.monotonic() + SHOP_CACHE_SECONDS, info)
-    return info
-
-
-# --------------------------------------------------------------------------------------- products
-PRODUCTS_QUERY = """
-query CroProducts($after: String) {
-  products(first: 250, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    nodes {
-      legacyResourceId title handle productType
-      priceRangeV2 { minVariantPrice { amount } }
-    }
-  }
-}
-"""
-_catalog_cache: dict[str, tuple[float, dict[int, dict[str, Any]]]] = {}
-CATALOG_PAGES = 80  # 20,000 products at most
-
-
-def product_catalog(store: str, gql: Gql | None = None) -> dict[int, dict[str, Any]]:
-    """Every product's title, handle, type and lowest variant price ("from $X"), by product id
-    (cached for 6 hours)."""
-    cached = _catalog_cache.get(store)
-    if cached and cached[0] > time.monotonic():
-        return cached[1]
-    call = gql or gql_for(store)
-    out: dict[int, dict[str, Any]] = {}
-    after = None
-    for _ in range(CATALOG_PAGES):
-        page = call(PRODUCTS_QUERY, {"after": after})["products"]
-        for n in page.get("nodes") or []:
-            pid = _int_id(n.get("legacyResourceId"))
-            if pid is None:
-                continue
-            price = ((n.get("priceRangeV2") or {}).get("minVariantPrice") or {}).get("amount")
-            try:
-                value: float | None = round(float(price), 2) if price is not None else None
-            except TypeError, ValueError:
-                value = None
-            out[pid] = {
-                "title": str(n.get("title") or ""),
-                "handle": n.get("handle"),
-                "product_type": str(n.get("productType") or ""),
-                "price": value,
-            }
-        info = page.get("pageInfo") or {}
-        if not info.get("hasNextPage"):
-            break
-        after = info.get("endCursor")
-    _catalog_cache[store] = (time.monotonic() + SHOP_CACHE_SECONDS, out)
-    return out
-
-
-CATALOG_REFRESH_LEFT = 3600  # the background job reads the list again when less than this is left
-
-
-def warm_catalog(store: str, gql: Gql | None = None) -> bool:
-    """Keep the product list cached (called by the background job), so no page waits the ~2 s
-    it takes to read: read again when the cached copy has less than an hour left. True when it
-    was read now."""
-    cached = _catalog_cache.get(store)
-    if cached and cached[0] - time.monotonic() > CATALOG_REFRESH_LEFT:
-        return False
-    _catalog_cache.pop(store, None)
-    product_catalog(store, gql)
-    return True
