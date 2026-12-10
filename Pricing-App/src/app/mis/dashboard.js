@@ -54,24 +54,43 @@ function rangeOf(T){const Y=sh(T,-1),dow=(new Date(T+'T12:00:00Z').getUTCDay()+6
  return R[PER]||R.month}
 let CUSTOM=null,STRIP_FROM='month';
 /* ---------- the breakdown strip ----------
- * Today/Yesterday → the last 14 days · This week → its days · This month → its weeks · This quarter → its months ·
- * This year → its months. Each tile: sales, orders, and an underline against its goal (same days last year × 2):
- * green on goal, amber close (85–100%), red below; grey when last year had no sales. Click a tile to see it on its own. */
-function stripTiles(T){const Y=sh(T,-1),dow=(new Date(T+'T12:00:00Z').getUTCDay()+6)%7,mon=T.slice(0,8)+'01',qm=Math.floor((+T.slice(5,7)-1)/3)*3+1,qtr=T.slice(0,5)+String(qm).padStart(2,'0')+'-01',yr=T.slice(0,5)+'01-01';
+ * Each tile: sales, orders, and an underline against its goal (same days last year × 2): green on goal, amber
+ * close (85–100%), red below; grey when last year had no sales. Click a tile to see it on its own.
+ *
+ * EVERY STRIP IS A ROLLING WINDOW ENDING TODAY — the last 14 days, 7 days, 6 weeks, 6 months, 12 months. It is
+ * NOT a slice of the chosen period any more (Umesh, 10 Dec 2026: "show previous things, not just this — fill
+ * the page"). Until then each strip broke the chosen period into its own buckets, and on 10 Dec "This month"
+ * therefore had two week tiles and two-thirds of the row empty, because the weeks that had not started were
+ * left out and nothing took their place. Running the window backwards instead fills the row every day of the
+ * month AND is the more useful read: the week in progress sits beside the five weeks you would judge it by,
+ * not alone next to white space.
+ *
+ * So the strip answers "how have the last N looked?", while the big numbers above answer "how is the chosen
+ * period doing?". The counts (14, 7, 6, 6, 12) are the ones drawStrip's column maths below is built for, so
+ * the rows always divide evenly — change one and check that too. The bucket in progress is clamped to today
+ * for both its own sales and its goal, so it is never compared against a full week or month. */
+function stripTiles(T){const dow=(new Date(T+'T12:00:00Z').getUTCDay()+6)%7;
  const wd=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short'}),mn=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short'});
  const dayTile=d=>({a:d,e:d,top:wd(d),big:String(+d.slice(8)),label:wd(d)+' '+dn(d)});
+ // first day of the month k months before T; January carries the year so the rollover is readable
+ const monthBack=k=>new Date(Date.UTC(+T.slice(0,4),+T.slice(5,7)-1-k,1)).toISOString().slice(0,10);
+ const monthTile=a=>({a,e:endOf(a,1),top:'Q'+fyQ(+a.slice(5,7)),big:mn(a)+(+a.slice(5,7)==1?' ’'+a.slice(2,4):''),label:new Date(a+'T12:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric'})});
  const from=PER=='custom'?STRIP_FROM:PER;
  if(from=='day'||from=='yday')return{title:'Last 14 days',tiles:days(sh(T,-13),T).map(dayTile)};
- if(from=='week'){const a=sh(T,-dow);return{title:'This week, day by day',tiles:days(a,sh(a,6)).map(dayTile)}}
- if(from=='month'){const out=[],end=endOf(mon,1);let a=mon,i=1;while(a<=end){const d=(new Date(a+'T12:00:00Z').getUTCDay()+6)%7,e=[sh(a,6-d),end].sort()[0];out.push({a,e,top:'Week '+i,big:(a==e?+a.slice(8):+a.slice(8)+'–'+(+e.slice(8)))+' '+mn(a),label:'week of '+dn(a)});a=sh(e,1);i++}return{title:mn(T)+', week by week',tiles:out}}
- if(from=='quarter'){const out=[];for(let k=0;k<3;k++){const a=new Date(Date.UTC(+T.slice(0,4),qm-1+k,1)).toISOString().slice(0,10);out.push({a,e:endOf(a,1),top:'Q'+fyQ(qm)+' · month '+(k+1),big:mn(a),label:new Date(a+'T12:00:00Z').toLocaleDateString('en-US',{month:'long'})})}return{title:'This quarter, month by month',tiles:out}}
- if(from=='year'){const F=fyOf(T),out=[];for(let k=0;k<12;k++){const a=new Date(Date.UTC(+F.a.slice(0,4),3+k,1)).toISOString().slice(0,10);out.push({a,e:endOf(a,1),top:'Q'+(Math.floor(k/3)+1),big:mn(a)+(k==9?' ’'+a.slice(2,4):''),label:new Date(a+'T12:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric'})})}return{title:'FY '+F.name+' (April – March), month by month',tiles:out}}
+ if(from=='week')return{title:'Last 7 days, day by day',tiles:days(sh(T,-6),T).map(dayTile)};
+ if(from=='month'){const w0=sh(T,-dow),out=[];
+  for(let k=5;k>=0;k--){const a=sh(w0,-7*k),e=sh(a,6);
+   out.push({a,e,top:k==0?'This week':k==1?'Last week':k+' wks ago',
+    big:(+a.slice(8))+(mn(a)==mn(e)?'':' '+mn(a))+'–'+(+e.slice(8))+' '+mn(e),label:'week of '+dn(a)})}
+  return{title:'Last 6 weeks, week by week',tiles:out}}
+ if(from=='quarter'){const out=[];for(let k=5;k>=0;k--)out.push(monthTile(monthBack(k)));return{title:'Last 6 months, month by month',tiles:out}}
+ if(from=='year'){const out=[];for(let k=11;k>=0;k--)out.push(monthTile(monthBack(k)));return{title:'Last 12 months, month by month',tiles:out}}
  return null}
 function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stripW');if(!S){w.style.display='none';return}w.style.display='';$('stT').textContent=S.title;
  const R=rangeOf(T);
- // Days/weeks/months that have not started yet are LEFT OUT, not greyed (Umesh, 10 Dec 2026: show what happened,
- // not what would be). The strip ends at the one in progress. stripTiles still builds the whole period, so the
- // tile the day sits in is always the last one here; clicking any of them still works unchanged.
+ // Nothing that has not started is ever drawn (Umesh, 10 Dec 2026: show what happened, not what would be).
+ // stripTiles now runs backwards from today, so this filter has nothing left to drop — it stays as the guard
+ // that keeps that promise if a window is ever changed to run forwards again.
  const tiles=S.tiles.filter(t=>t.a<=T);
  $('strip').innerHTML=tiles.map((t,i)=>{const e=t.e>T?T:t.e;
   const v=sum(t.a,e),l=lySum(t.a,e),g=l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
@@ -80,9 +99,10 @@ function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stri
  // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
  // (tablet: --tcols — 14 days in 7 across, 12 months in 6)
  // rows always even: 14 days = 2 rows of 7 (each column is one weekday), a week = 7, 12 months = 3 rows of 4, 5 weeks = 5
- // Desktop lays the tiles out as 1fr columns, so dropping the future ones would blow the few that are left up to
- // the full width (a Monday would show ONE card 1,400px wide). Past about five, cap the track instead and let them
- // sit from the left at the width five weeks already use; above that 1fr still fills the row as before.
+ // Desktop lays the tiles out as 1fr columns. The rolling windows always deliver 6, 7, 12 or 14 tiles, so the
+ // row divides evenly and fills. --cap is the old safety net from when a strip could come back with one or two
+ // tiles and 1fr would have blown a single card up to 1,400px: under six, cap the track and let them sit from
+ // the left instead. Nothing reaches it today; it stays so a future short window cannot look broken.
  { const n=tiles.length,c=n<=7?n:n==14?7:n==12?4:Math.ceil(n/2),st=$('strip');st.style.setProperty('--cols',c);st.style.setProperty('--tcols',n==12?6:c);st.dataset.cols=c;
    if(n<=5)st.style.setProperty('--cap','260px');else st.style.removeProperty('--cap') }
  const on=$('strip').querySelector('.st.on');if(on&&getComputedStyle($('strip')).gridAutoFlow.startsWith('column'))on.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -293,7 +313,9 @@ function applyTab(){const ev=PER=='events';document.querySelectorAll('#mainG [da
  $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('kpiH').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
  $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year';
  }
-$('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();applyTab()}else draw()}});
+$('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();drawStrip();applyTab()}else draw()}});
+// drawStrip() on the Events branch too: it is what hides the strip (stripTiles returns null for events). Without
+// it the Events view kept whichever strip was on screen before — last week's days under a list of events.
 try{const p=localStorage.getItem('mis.per');if(p){PER=p;$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p==p))}}catch(e){}
 $('mainG').insertAdjacentHTML('afterbegin',introCards());   // tab intros first
 $('mainG').insertAdjacentHTML('beforeend',comingCards());   // coming cards last
