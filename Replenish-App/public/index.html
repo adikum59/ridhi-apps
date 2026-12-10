@@ -17399,7 +17399,7 @@ function pmdbApply(rows, f, skip) {
     if (skip !== 'maker' && f.maker === 'ridhi' && mdbIsReady(r)) return false;
     if (skip !== 'maker' && f.maker === 'ready' && !mdbIsReady(r)) return false;
     if (skip !== 'q' && f.q) {
-      const hay = [r.sku, r.articleType, r.subtype, r.color, r.size, r.fabric, r.brand, r.asin, r.parentAsin, r.manufacturer, r.pipingFabric, r.packMaterial].join(' ').toLowerCase();
+      const hay = [r.sku, r.articleType, r.subtype, r.color, r.size, r.fabric, r.brand, r.asin, r.parentAsin, r.manufacturer, r.pipingFabric, r.packMaterial, r.embThreadNo].join(' ').toLowerCase();
       if (!hay.includes(f.q)) return false;
     }
     return true;
@@ -17628,8 +17628,10 @@ function renderPmdb() {
     </div></div>`;
 
   const yn = v => v ? '<span class="pill pill-ok">Yes</span>' : '<span class="muted">—</span>';
-  const head = '<thead><tr>' + ['SKU', 'Image', 'ASIN', 'Parent ASIN', 'Brand', 'Manufacturer', 'Article', 'Subtype', 'Color', 'Size', 'Fabric', 'Consumption', 'Pack of', 'Packing', 'Cutting', 'Zip', 'Ruffle', 'Piping', 'Filler', 'Edit']
+  const head = '<thead><tr>' + ['SKU', 'Image', 'ASIN', 'Parent ASIN', 'Brand', 'Manufacturer', 'Article', 'Subtype', 'Color', 'Size', 'Fabric', 'Consumption', 'Pack of', 'Packing', 'Cutting', 'Zip', 'Ruffle', 'Piping', 'Filler', 'Printing', 'Emb. thread no.', 'Edit']
     .map((h, i) => `<th${i === 0 ? ' class="frz"' : (i === 11 || i === 12 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
+  /* PRINTING: RUNNING OR CUT PIECE (Ravi, 10 Dec) — kept apart from Cutting required on purpose. */
+  const printCell = r => ({ running: 'Running', cutpiece: 'Cut Piece' }[r.printMode] || '<span class="muted">—</span>');
   /* Ridhi (or blank) is said plainly; anything else carries the Ready product mark. */
   const makerCell = r => mdbIsReady(r) ? `${esc(r.manufacturer)}<div><span class="pill pill-low" title="Bought finished — no cloth, cutting or making details needed">Ready product</span></div>`
     : `${esc(String(r.manufacturer || '').trim() || 'Ridhi')}`;
@@ -17658,6 +17660,7 @@ function renderPmdb() {
     + `<td class="num">${mdbM2Txt(r.consumption) === '' ? '<span class="muted">—</span>' : esc(mdbM2Txt(r.consumption))}</td>`
     + `<td class="num">${esc(r.packOf)}</td><td style="text-align:left">${packCell(r)}</td><td>${yn(r.cuttingRequired)}</td><td>${zipCell(r)}</td>`
     + `<td>${rufCell(r)}</td><td>${pipCell(r)}</td><td>${yn(r.fillerFabricRequired)}</td>`
+    + `<td>${printCell(r)}</td><td style="font-family:ui-monospace,monospace">${esc(r.embThreadNo) || '<span class="muted">—</span>'}</td>`
     + `<td>${custom ? `<button class="ghost" data-mdb-cedit="${esc(r.sku)}" style="padding:3px 10px;font-size:12px">Edit</button>`
       : `<button class="ghost" data-mdb-edit="${esc(r.sku)}" style="padding:3px 10px;font-size:12px">Edit</button>`}</td></tr>`).join('');
   $('ptmTable').innerHTML = head + '<tbody>' + body + '</tbody>';
@@ -26505,6 +26508,11 @@ function mdbRecord(v, isCustom) {
      * here is a field every edit wipes. */
     asin: obUC(v.asin), parentAsin: obUC(v.parentAsin),
     listingStatus: mdbListing(v.listingStatus),
+    /* PRINTING: RUNNING OR CUT PIECE (Ravi, 10 Dec) — a plain reference field, kept apart from
+     * Cutting required on purpose: he asked for it separate, with no screen reading it yet. */
+    printMode: mdbPrintMode(v.printMode),
+    /* EMBROIDERY THREAD NUMBER (Ravi, 10 Dec) — a free code, stored as typed. */
+    embThreadNo: String(v.embThreadNo || '').trim(),
     isCustom: !!isCustom,
   };
 }
@@ -26539,6 +26547,9 @@ function mdbValidate(v, existingSku) {
 }
 
 const YESNO = ['yes', 'no'];
+const MDB_PRINTMODE = [['', '—'], ['running', 'Running'], ['cutpiece', 'Cut Piece']];
+/** Whatever was stored, in one of the two real spellings — or '' for nothing said. */
+const mdbPrintMode = v => { const s = String(v || '').trim().toLowerCase(); return s === 'running' ? 'running' : s === 'cutpiece' ? 'cutpiece' : ''; };
 /** The Fabric Type master, with whatever this row already says kept at the top of it. */
 const fabListOr = cur => [...new Set([String(cur || '').trim()].filter(Boolean).concat(cutFabrics()))];
 /** The dialog's fields, shared by add and edit so the two cannot drift. */
@@ -26597,6 +26608,10 @@ function mdbFields(r) {
     { key: 'fillerFabricRequired', label: 'Filler fabric', type: 'select', value: yn(m('fillerFabricRequired', false)), options: YESNO },
     { key: 'standardFillingQty', label: 'Standard filling qty', type: 'number', step: '0.01', value: m('standardFillingQty', '') },
     { key: 'inventoryValuationPrice', label: 'Valuation price', type: 'number', step: '0.01', value: m('inventoryValuationPrice', '') },
+    /* PRINTING: RUNNING OR CUT PIECE, and the embroidery thread number — both a plain reference on the
+     * SKU, kept apart from Cutting required on purpose (Ravi, 10 Dec). Nothing reads either one yet. */
+    { key: 'printMode', label: 'Printing', type: 'select', value: mdbPrintMode(m('printMode', '')), options: MDB_PRINTMODE },
+    { key: 'embThreadNo', label: 'Embroidery thread number', value: m('embThreadNo', '') },
     { key: 'imageUrl', label: 'Image link', value: m('imageUrl', ''), span: true },
   ];
 }

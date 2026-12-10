@@ -79,6 +79,11 @@ function mdbRecord(v, isCustom) {
      * here is a field every edit wipes. */
     asin: obUC(v.asin), parentAsin: obUC(v.parentAsin),
     listingStatus: mdbListing(v.listingStatus),
+    /* PRINTING: RUNNING OR CUT PIECE (Ravi, 10 Dec) — a plain reference field, kept apart from
+     * Cutting required on purpose: he asked for it separate, with no screen reading it yet. */
+    printMode: mdbPrintMode(v.printMode),
+    /* EMBROIDERY THREAD NUMBER (Ravi, 10 Dec) — a free code, stored as typed. */
+    embThreadNo: String(v.embThreadNo || '').trim(),
     isCustom: !!isCustom,
   };
 }
@@ -113,6 +118,9 @@ function mdbValidate(v, existingSku) {
 }
 
 const YESNO = ['yes', 'no'];
+const MDB_PRINTMODE = [['', '—'], ['running', 'Running'], ['cutpiece', 'Cut Piece']];
+/** Whatever was stored, in one of the two real spellings — or '' for nothing said. */
+const mdbPrintMode = v => { const s = String(v || '').trim().toLowerCase(); return s === 'running' ? 'running' : s === 'cutpiece' ? 'cutpiece' : ''; };
 /** The Fabric Type master, with whatever this row already says kept at the top of it. */
 const fabListOr = cur => [...new Set([String(cur || '').trim()].filter(Boolean).concat(cutFabrics()))];
 /** The dialog's fields, shared by add and edit so the two cannot drift. */
@@ -171,6 +179,10 @@ function mdbFields(r) {
     { key: 'fillerFabricRequired', label: 'Filler fabric', type: 'select', value: yn(m('fillerFabricRequired', false)), options: YESNO },
     { key: 'standardFillingQty', label: 'Standard filling qty', type: 'number', step: '0.01', value: m('standardFillingQty', '') },
     { key: 'inventoryValuationPrice', label: 'Valuation price', type: 'number', step: '0.01', value: m('inventoryValuationPrice', '') },
+    /* PRINTING: RUNNING OR CUT PIECE, and the embroidery thread number — both a plain reference on the
+     * SKU, kept apart from Cutting required on purpose (Ravi, 10 Dec). Nothing reads either one yet. */
+    { key: 'printMode', label: 'Printing', type: 'select', value: mdbPrintMode(m('printMode', '')), options: MDB_PRINTMODE },
+    { key: 'embThreadNo', label: 'Embroidery thread number', value: m('embThreadNo', '') },
     { key: 'imageUrl', label: 'Image link', value: m('imageUrl', ''), span: true },
   ];
 }
