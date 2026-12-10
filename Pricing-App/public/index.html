@@ -26335,6 +26335,21 @@ const BRS=()=>BR=='all'?['SP','CPC']:[BR],CHS=()=>CH=='all'?['amazon','shopify']
 // Financial year: April – March. fyOf('2026-12-01') → 1 Apr 2026 – 31 Mar 2027, "2026–27". FY quarters: Apr–Jun = Q1 … Jan–Mar = Q4.
 const fyOf=T=>{const y=+T.slice(0,4),s=+T.slice(5,7)>=4?y:y-1;return{a:s+'-04-01',e:(s+1)+'-03-31',name:s+'–'+String(s+1).slice(2)}};
 const fyQ=mo=>Math.floor(((mo-4+12)%12)/3)+1;
+
+/* WHEN LAST YEAR IS NOT A GOAL. Every goal on this page is the same days last year × 2. That only means
+ * something if there WAS a last year: when the year-ago figure is a sliver of what we are doing now it is a
+ * hole in the history — a channel that had not started, a feed that began mid-year — and doubling it gives a
+ * target we clear by thousands of per cent. Oct–Dec 2024 holds $13k against that quarter's $2.33M, and the
+ * strip duly showed a green "on goal · 8,979%" for it.
+ *
+ * One rule, one number, for the strip, the standing line, the month rows and the goal bars, so they cannot
+ * drift apart and grey the same period in one place while praising it in another: under a tenth of what we did
+ * ourselves there is no comparison to make, so say so and show no bar. A tenth sits far below any real growth
+ * (this business runs about 1.4× year on year), so it catches missing data and not a good period.
+ *
+ * It takes the RAW year-ago figure, never the doubled goal. The goal bars used to test the doubled one against
+ * 5%, which was 2.5% of the year-ago figure — stricter than everywhere else, and easy to misread as looser. */
+const THIN=.1,noLY=(ly,now)=>!(ly>0)||ly<now*THIN;
 // Each card can show its own brand (Total / Ridhi / CPC); until it is changed it follows the page's switch.
 const CB={};
 function as(k,f){const s=BR;BR=CB[k]||BR;try{f()}finally{BR=s}}
@@ -26421,7 +26436,7 @@ function drawStand(){const host=$('stand');if(!host)return;
  const T=PD.day,R=rangeOf(T),v=sum(R.a,R.e).s,l=PER=='day'?lyToday().s:lySum(R.a,R.e).s,
   // same thin-history guard as the strip and the months chart: under a tenth of what we did, last year is a gap
   // in the data, not a target. Say so plainly instead of printing a four-digit percentage.
-  thin=l<v*.1,g=thin?0:l*2,p=g?v/g:NaN,
+  thin=noLY(l,v),g=thin?0:l*2,p=g?v/g:NaN,
   early=PER=='day'&&hourPT()<8,
   k=!g||early?'none':p>=1?'ok':p>=.85?'mid':'low',
   // "early" is tested BEFORE "no goal": just after midnight both are true, because neither this year nor last
@@ -26456,7 +26471,7 @@ function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stri
   // already does when last year is empty, and read the same way: no bar to judge, no claim made. Ten per cent is
   // deliberately far below any real growth (this business runs about 1.4× year on year), so it catches missing
   // history and not a good quarter. (Umesh, 10 Dec 2026.)
-  const v=sum(t.a,e),l=lySum(t.a,e),g=l.s<v.s*.1?0:l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
+  const v=sum(t.a,e),l=lySum(t.a,e),g=noLY(l.s,v.s)?0:l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
   return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c"><span class="cs">${m(v.s)}</span><span class="co"> · ${nn(v.o)} orders</span></div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
  requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
  // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
@@ -26575,14 +26590,17 @@ function draw(){
   // One ROW per month, newest at the top: month · bar (this year) with a dark tick where last year was · amount · growth pill.
   // A month whose last year was tiny (under 10% of this year: Shopify's first weeks) says "new", not "+4603%".
   const mx=Math.max(...M.map(r=>Math.max(r[1],r[2])),proj)||1;
-  $('mb').innerHTML=M.slice().reverse().map((r,i)=>{const last=i==0,g=gr(r[1],r[2]),tiny=!r[2]||r[2]<r[1]*.1;
+  $('mb').innerHTML=M.slice().reverse().map((r,i)=>{const last=i==0,g=gr(r[1],r[2]),tiny=noLY(r[2],r[1]);
    const pillH=tiny?'<span class="mp n">new</span>':`<span class="mp ${g>=0?'ok':'bad'}">${g>=0?'▲':'▼'} ${Math.abs(Math.round(g*100))}%</span>`;
    return`<div class="mr ${last?'cur':''}" style="--i:${i}" title="${r[0]}: ${m(r[1])}${last?' so far, heading for '+m(proj):''} · last year ${m(r[2])}">
     <span class="mn">${r[0]}${last?'<small>so far</small>':''}</span>
     <span class="mt">${last&&proj>r[1]?`<i class="hf" style="width:${proj/mx*100}%"></i>`:''}<i class="ty" data-w="${r[1]/mx*100}"></i>${r[2]?`<b class="lyk" style="left:${r[2]/mx*100}%"></b>`:''}</span>
     <span class="mv">${m(r[1])}${last&&proj>r[1]?`<small>→ ${m(proj)}</small>`:''}</span>${pillH}</div>`}).join('');
   requestAnimationFrame(()=>requestAnimationFrame(()=>$('mb').querySelectorAll('.mt .ty').forEach(x=>x.style.width=x.dataset.w+'%')));
-  const done=M.slice(0,-1),full=done.filter(r=>r[2]>=r[1]*.1),beat=full.filter(r=>r[1]>=r[2]).length,best=done.length?done.reduce((a,r)=>r[1]>a[1]?r:a):null,tF=M.reduce((a,r)=>a+r[1],0),lF=M.reduce((a,r)=>a+r[2],0),gF=gr(tF,lF);
+  // "months with a real comparison" is now the exact inverse of the tiny test above, so the count under the
+  // chart can never include a month whose rows said "new". A month that sold nothing in EITHER year used to
+  // slip in here (0 >= 0) and count towards "beat last year"; it no longer does.
+  const done=M.slice(0,-1),full=done.filter(r=>!noLY(r[2],r[1])),beat=full.filter(r=>r[1]>=r[2]).length,best=done.length?done.reduce((a,r)=>r[1]>a[1]?r:a):null,tF=M.reduce((a,r)=>a+r[1],0),lF=M.reduce((a,r)=>a+r[2],0),gF=gr(tF,lF);
   const who=BR=='all'?'':(BR=='SP'?'Ridhi':'CPC')+' · ';
   $('mbS').innerHTML=`${who}<b>FY ${FY.name}</b> so far ${m(tF)} <b class="${tF>=lF?'up':'dn'}">${isFinite(gF)?(gF>=0?'+':'')+Math.round(gF*100)+'%':''}</b>`+(full.length?` · <b class="${beat==full.length?'up':''}">${beat} of ${full.length}</b> months beat last year`:'')+(best?` · best <b>${best[0]} ${m(best[1])}</b>`:'')+` · ${cur[0]} heading for <b>${m(proj)}</b>`})
  // ---- goals: progress bars ----
@@ -26591,7 +26609,7 @@ function draw(){
   const G=[['Today',T,T,lt.s,lt.w,lt.h/24],['This week',sh(T,-((new Date(T+'T12:00:00Z').getUTCDay()+6)%7)),sh(T,6-((new Date(T+'T12:00:00Z').getUTCDay()+6)%7))],['This month',mon,endOf(mon,1)],['This quarter · Q'+fyQ(qm),qtr,endOf(qtr,3)],['FY '+FY.name,FY.a,FY.e]].map(g=>{if(g[0]=='Today')return[g[0],tNow,g[3]*2,g[4]*2,g[5],g[3]];const act=sum(g[1],T).s,now=lySum(g[1],T).s,all=sumLY(g[1],g[2]).s;return[g[0],act,now*2,all*2,all?now/all:0,now]});
   $('goals').innerHTML=G.map(([n,act,gNow,gAll,should,lyNow])=>{
    // no sales on these days last year (Shopify before Jan 2026) → no goal to measure against: say so calmly, no red
-   const noGoal=!(gNow>0)||gNow<act*0.05,early=n=='Today'&&hourPT()<8,p=gNow?act/gNow:NaN,c=noGoal||early?'#94a3b8':p>=1?'#3f9a6b':p>=.85?'#d0923a':'#cf5a4e',sc=Math.max(gAll,act)*1.05||1;
+   const noGoal=noLY(lyNow,act),early=n=='Today'&&hourPT()<8,p=gNow?act/gNow:NaN,c=noGoal||early?'#94a3b8':p>=1?'#3f9a6b':p>=.85?'#d0923a':'#cf5a4e',sc=Math.max(gAll,act)*1.05||1;
    return`<div class="pb"><div class="t"><span><b>${n}</b> <span class="s">· ${m(act)}${noGoal?'':' of '+m(gAll)}</span></span><b style="color:${c}">${early?'early in the day':noGoal?'no goal yet · new last year':pc(p)+' of pace'}</b></div><div class="trk"><i class="ly" style="width:${Math.min(100,lyNow/sc*100)}%"></i><i style="width:${Math.min(100,act/sc*100)}%;background:${c};opacity:.9"></i>${noGoal?'':`<b style="left:${Math.min(100,gAll*should/sc*100)}%"></b>`}</div></div>`}).join('')})
  // ---- ads by type ----
  as('ads',()=>{ const a7=ads(PA,PE),R=[['Sponsored Products',a7.type.sp,'#4867b5'],['Sponsored Brands',a7.type.sb,'#93a9dc'],['Sponsored Display',a7.type.sd,'#c9d4ee']].filter(r=>r[1][2]>0).map(r=>[r[0],r[1][2],r[1][4],r[2]]);if(a7.meta)R.push(['Meta',a7.meta,a7.mv,'#9a83d4']);
