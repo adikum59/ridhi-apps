@@ -195,6 +195,15 @@ function frCards() {
     kind('bad', 'fgi', r.length, `receipt${r.length > 1 ? 's' : ''} with more pieces than the order`,
       r.map(x => `${x.sku || ''} · ${x.orderNo || ''} · ${frNum(x.overQty)} over${x.overReason ? ' ' + frQ(x.overReason) : ''}`), () => frFgView('over'));
   }
+  /* Orders PPC cancelled — the person who made the order is told (Ravi, 10 Dec). Seen takes it off their bell; the line stays in
+   * Sent back on Sales Orders until the sales team deals with it. Read from the order book when it is loaded (flowCancelNotices). */
+  if (typeof flowCancelNotices === 'function') frTry(() => flowCancelNotices(ME.email), []).forEach(n => {
+    const tab = frMay('so') ? 'so' : 'ord';
+    item(tab, `Your order ${n.orderNo} · ${n.sku} was cancelled by PPC`, [`${frNum(n.qty)} pcs`, frQ(n.note), n.by && 'by ' + String(n.by).split('@')[0]].filter(Boolean).join(' · '),
+      () => showTab(tab),
+      { label: 'Seen', bulk: true, what: () => `Marks the cancellation of ${n.sku} on order ${n.orderNo} as seen. It leaves your bell; the line stays in Sent back on Sales Orders.`,
+        run: async () => (await flowCancelSeen([n])) || '' });
+  });
   return C;
 }
 
@@ -207,6 +216,8 @@ async function frLoad(force) {
   if (FR.loading) return;
   FR.loading = true; frDraw();
   const jobs = [];
+  /* the order book, for the "your order was cancelled" notice — only when no screen has read it yet */
+  if (!PTG.ob && (frMay('so') || frMay('ord') || frMay('shop')) && typeof ptReadReg === 'function') jobs.push(() => ptReadReg('ob'));
   if ((frMay('ord') || frMay('so')) && (force || !SOX.rows)) jobs.push(() => ptGet('pt_salesOrders').then(v => { SOX.rows = ptList(v); }));
   /* the Finished Goods ledger is the biggest read: when the app has it already (FGI.rows), it is not read a second time */
   if ((frMay('fba') || frMay('fgi')) && !force && !FR.fg && typeof FGI !== 'undefined' && FGI.rows) FR.fg = FGI.rows;
@@ -414,7 +425,7 @@ function frWire(cards, bulk, ticked) {
 /* ROLES (admins) — the ready-made roles (roles.js, made from R-one's own access): each one's screens and permissions,
  * in the menu's words. "View as" shows this page as that role. */
 const FR_TAB_NAMES = { flppc: 'PPC', fldem: 'Demand', flacc: 'Accessories (flow)', flchl: 'Challans', flcut: 'To cut', flraw: 'Raw cutting',
-  flwip: 'WIP', flprn: 'Approve printer change', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
+  flwip: 'WIP', flprn: 'Approve printer change', flppccancel: 'PPC cancel order', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
   qcalt: 'QC — alteration out', qcret: 'QC — alteration back', vend: 'Vendor portal', mst: 'Masters', shopret: 'Shopify returns', shopbkt: 'Shopify production bucket' };
 function frRoles() {
   const menu = Object.fromEntries(frScreens().map(s => [s.tab, s.name]));

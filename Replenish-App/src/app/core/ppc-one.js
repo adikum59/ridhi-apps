@@ -847,6 +847,7 @@ function p1DrawInv() {
   on('[data-p1xlnext]', () => p1XlOpenNext());
   /* the history's own controls */
   on('[data-p1hord]', b => { P1.histOrd = b.value; p1Draw(); }, 'onchange');
+  on('[data-p1cancel]', b => flowCancelOpen(b.dataset.p1cancel, String(b.dataset.keys || '').split(',').filter(Boolean), () => { P1.hist = ''; p1Draw(); }));
   on('[data-p1hdl]', () => { const r = R(P1.hist); if (r) p1HistoryDownload(r); });
   on('[data-p1close]', () => { P1.hist = ''; p1Draw(); });
   on('[data-p1view]', b => { P1.view = b.dataset.p1view; P1.lim = 300; p1Draw(); window.scrollTo(0, 0); });
@@ -916,6 +917,14 @@ function p1HistScrap(wl) {
   const again = [t.redoCut ? p1N(t.redoCut) + ' to cut again' : '', t.redoIss ? p1N(t.redoIss) + ' to issue again' : ''].filter(Boolean).join(' · ');
   return `<div class="hwarn"><b>${p1N(t.rej)}</b> rejected (scrapped) — ${again || 'all replaced'}${t.reprint ? ` · needs <b>${p1N(t.reprint)}</b> more printed` : ''}</div>`;
 }
+/** The Cancel order button of the lot history (right flppccancel): one order at a time, and only while its lines are still To plan.
+ *  Returns '' for those without the right; a greyed button says what is missing, so nobody wonders why it does not work. */
+function p1CancelBtn(r, order) {
+  if (!flowCanCancel()) return '';
+  const all = [...r.orders], o = order || (all.length === 1 ? all[0] : ''), mine = (r.lines || []).filter(x => obUC(x.r.orderNo) === obUC(o));
+  const why = !o ? 'Pick one order in the Order box first' : mine.some(x => x.s.bucket !== 'ppc') ? 'Only an order still To plan can be cancelled here — undo its plan in PPC first' : '';
+  return `<button type="button" class="ghost" data-p1cancel="${esc(o)}" data-keys="${esc(mine.map(x => x.s.key).join(','))}"${why ? ` disabled title="${esc(why)}"` : ' title="Send this order back to where it came from, marked cancelled; whoever made it is told"'}>Cancel order</button>`;
+}
 function p1History(r) {
   const ev = p1HistEvents(r), ords = [...r.orders], o = P1.hist === r.gk ? obUC(P1.histOrd) : '';
   const idx = (r.lines || []).map((x, i) => i).filter(i => !o || obUC(r.lines[i].r.orderNo) === o);
@@ -946,7 +955,7 @@ function p1History(r) {
   const lotTag = r.lot ? esc(p1LotTxt(r.lot)) : r.notPlanned ? 'To plan' : 'No lot', parts = p1LotParts(r.lot, r.lines);
   return `<div class="p1-hist"><div class="hh"><b class="p1-lotno${r.lot ? '' : r.notPlanned ? ' new' : ' none'}" title="${r.lot ? 'Production lot' : r.notPlanned ? 'Waiting for a plan' : 'Made without a PPC plan, or planned before lot numbers began'}">${lotTag}</b>
       <div class="hh-t"><b>${esc(r.sku)}</b><span>${esc(r.what)}</span><span class="muted">${p1N(r.ordered)} pcs ordered · ${ords.length} order${ords.length > 1 ? 's' : ''}${r.lot ? ` · planned ${p1Day(r.lot.day)}${r.lot.by ? ' by ' + esc(r.lot.by) : ''}` : ''}</span></div>
-      <span class="hh-r">${ords.length > 1 ? `<label class="muted">Order <select data-p1hord><option value="">All orders</option>${ords.map(x => `<option${x === P1.histOrd ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}<button type="button" class="ghost" data-p1hdl>Download</button><button type="button" class="ghost hx" data-p1close aria-label="Close">×</button></span></div>
+      <span class="hh-r">${ords.length > 1 ? `<label class="muted">Order <select data-p1hord><option value="">All orders</option>${ords.map(x => `<option${x === P1.histOrd ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}${p1CancelBtn(r, o)}<button type="button" class="ghost" data-p1hdl>Download</button><button type="button" class="ghost hx" data-p1close aria-label="Close">×</button></span></div>
     ${parts.length ? `<div class="p1-parts">${parts.map(x => `<span><i>${esc(x[0])}</i>${esc(x[1])}</span>`).join('')}</div>` : ''}
     <div class="hsec">Where the ${p1N(ordered)} pieces are now</div>
     ${where}

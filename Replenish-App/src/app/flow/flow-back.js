@@ -16,7 +16,9 @@ const FLOW_BACK_WHY = [
   ['detail', 'Order details missing or unclear'],
   ['customer', 'Check with the customer — change or cancel'],
   ['other', 'Other — write why'],
+  ['cancelled', 'Cancelled by PPC'],   // only from the lot history's Cancel order (flowCancelOpen), never in the Back to sales list
 ];
+const FLOW_CANCEL_WHY = 'cancelled';
 const flowBackTxt = w => (FLOW_BACK_WHY.find(x => x[0] === w) || [, w || 'Other'])[1];
 /** Is the line with the sales team now? */
 const flowIsBack = r => !!(r && r.ppcBack && r.ppcBack.at && !r.ppcBack.doneAt);
@@ -25,6 +27,16 @@ const flowCanBack = () => !!(ME.admin || (ME.tabs || []).includes('flppc'));
 const flowCanAgain = () => !!(ME.admin || ['flppc', 'so', 'ord', 'shop'].some(t => (ME.tabs || []).includes(t)));
 /** Who has it, in a few words, for a pill or a cell. */
 const flowBackSays = b => flowBackTxt(b.why) + (b.note ? ' — ' + b.note : '');
+
+/* CANCEL AN ORDER FROM PPC (Ravi, 10 Dec: a button on the lot history so an order that is still To plan goes back to where it came
+ * from, flagged cancelled, and whoever made the order is told). It is Back to sales with the reason "cancelled": the line leaves
+ * PPC, shows in the Sent back card on Sales Orders and as the pill in the Order Console; nothing is deleted, and the sales team can
+ * still put it right and send it again, or Delete it. Who made the order is the line's addedBy; the bell tells that person
+ * (flowCancelNotices) until they press Seen. A line already planned is not cancelled here: its plan is undone first.
+ * Errors: the write is a save, so a failure is shown in the box and nothing changes (flowBackWrite). */
+const flowCanCancel = () => !!(ME.admin || (ME.tabs || []).includes('flppccancel'));
+const flowMakerOf = r => String((r && r.addedBy) || '').trim().toLowerCase();
+const flowIsCancelled = r => flowIsBack(r) && r.ppcBack.why === FLOW_CANCEL_WHY;
 
 /** Write the new ppcBack on every order-book row of each line. items: [{orderNo, sku}]; mk(old) → the new ppcBack. */
 async function flowBackWrite(items, mk) {
@@ -52,7 +64,7 @@ function flowBackOpen(keys) {
     subtitle: 'The line leaves PPC and waits with the sales team (Sales Orders) until they put it right and send it again.',
     html: (rows.length > 1 ? `<div style="max-height:220px;overflow:auto;margin-bottom:10px">${rows.map(x =>
         `<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-flbk="${esc(x.s.key)}" checked style="width:auto"> ${esc(x.r.orderNo)} · <b>${esc(x.r.sku)}</b> · ${nf(x.r.qty)}</label>`).join('')}</div>` : '')
-      + `<label>What is wrong<select id="flbkWhy">${FLOW_BACK_WHY.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>`
+      + `<label>What is wrong<select id="flbkWhy">${FLOW_BACK_WHY.filter(([k]) => k !== FLOW_CANCEL_WHY).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>`
       + '<label>Note for the sales team<textarea id="flbkNote" rows="3" placeholder="What needs fixing — e.g. no consumption on the master for 5x4.5x5"></textarea></label>',
     saveLabel: 'Send back',
     onSave: async () => {
@@ -69,6 +81,45 @@ function flowBackOpen(keys) {
     },
   });
 }
+
+/** "Cancel order" — the lines of ONE order that are still To plan; a reason is required. `after` redraws the screen that asked. */
+function flowCancelOpen(orderNo, keys, after) {
+  if (!flowCanCancel()) return;
+  const rows = flowRows().filter(x => keys.includes(x.s.key) && x.s.bucket === 'ppc' && !x.r.__t && obUC(x.r.orderNo) === obUC(orderNo));
+  if (!rows.length) return;
+  const maker = flowMakerOf(rows[0].r);
+  ptOpenDialog({
+    title: `Cancel order ${obUC(orderNo)}`,
+    subtitle: rows.map(x => `${obUC(x.r.sku)} · ${nf(x.r.qty)} pcs`).join(' · '),
+    note: 'The order goes back to where it came from, marked cancelled. Nothing is deleted: the sales team can still put it right and send it again, or delete it. '
+      + (maker ? `${maker} made this order and is told in their bell.` : 'No one is on record as having made this order, so nobody will be told — tell them yourself.'),
+    html: '<label>Why is it cancelled?<textarea id="flcxNote" rows="3" placeholder="e.g. customer cancelled; duplicate of SHP-1234"></textarea></label>',
+    saveLabel: 'Cancel the order',
+    onSave: async () => {
+      const note = $('flcxNote').value.trim(); if (!note) return 'Write why the order is cancelled.';
+      const at = new Date().toISOString(), by = ME.email || '';
+      const err = await flowBackWrite(rows.map(x => x.r), old => ({ at, by, why: FLOW_CANCEL_WHY, note,
+        log: (old && Array.isArray(old.log) ? old.log.slice(-19) : []).concat([{ act: 'back', why: FLOW_CANCEL_WHY, note, at, by }]) }));
+      if (err) return err;
+      if (after) after();
+      return '';
+    },
+  });
+}
+
+/** Orders PPC cancelled that this person made and has not pressed Seen on: one per order line, newest first. */
+function flowCancelNotices(email) {
+  const me = String(email || '').trim().toLowerCase(), seen = new Set(), out = [];
+  if (!me) return out;
+  (PTG.ob || []).forEach(r => {
+    if (!r || !flowIsCancelled(r) || r.ppcBack.seenAt || flowMakerOf(r) !== me || String(r.ppcBack.by || '').toLowerCase() === me) return;
+    const k = obUC(r.orderNo) + '|' + obUC(r.sku); if (seen.has(k)) return; seen.add(k);
+    out.push({ orderNo: obUC(r.orderNo), sku: obUC(r.sku), qty: r.qty, note: r.ppcBack.note, by: r.ppcBack.by, at: r.ppcBack.at });
+  });
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+/** The bell's Seen: the notice stops showing for the maker; the line stays in Sent back until the sales team deals with it. */
+const flowCancelSeen = items => flowBackWrite(items, old => Object.assign({}, old || {}, { seenAt: new Date().toISOString(), seenBy: ME.email || '' }));
 
 /** "Send to PPC again" — the sales team has put it right (or PPC takes it back). A note says what was done. */
 function flowAgainOpen(items) {

@@ -6451,6 +6451,8 @@ const REPL_TABS = ['repl', 'article', 'target', 'top', 'shopify', 'pack',
   'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip',
   /* Approve a change of printer on an RFD challan (Vishesh, 23 Nov): a right, not a screen. */
   'flprn',
+  /* Cancel an order that is still waiting for a plan, from PPC's lot history (Ravi, 10 Dec): a right, not a screen. */
+  'flppccancel',
   /* Greige Desk (2026-10-13; real since 15 Oct): open it, see the fabric ledger, add to / correct it, approve shrinkage over 5%. */
   'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr',
   /* Printer Ledger (Ravi, 3 Dec): see it, add an entry, return / adjust / void. */
@@ -6740,7 +6742,7 @@ onAuthStateChanged(auth, async user => {
     /* The Printer Ledger's three rights (3 Dec) are factory screens too. */
     'pled', 'pledadd', 'pledfix',
     /* Approving a change of printer on an RFD challan is a factory right too (Vishesh, 23 Nov). */
-    'flprn'];
+    'flprn', 'flppccancel'];
   const FACTORY_ONLY = ME.tabs.every(t => FACTORY_TABS.includes(t));
   /* DATA METER (Step 0): remember what kind of user this is, ask the Firestore flag config/flags.dataMeter in the
    * background and keep its answer for the NEXT page load. Never waits, never blocks sign-in; a missing document or a
@@ -41591,7 +41593,9 @@ const FLOW_BACK_WHY = [
   ['detail', 'Order details missing or unclear'],
   ['customer', 'Check with the customer — change or cancel'],
   ['other', 'Other — write why'],
+  ['cancelled', 'Cancelled by PPC'],   // only from the lot history's Cancel order (flowCancelOpen), never in the Back to sales list
 ];
+const FLOW_CANCEL_WHY = 'cancelled';
 const flowBackTxt = w => (FLOW_BACK_WHY.find(x => x[0] === w) || [, w || 'Other'])[1];
 /** Is the line with the sales team now? */
 const flowIsBack = r => !!(r && r.ppcBack && r.ppcBack.at && !r.ppcBack.doneAt);
@@ -41600,6 +41604,16 @@ const flowCanBack = () => !!(ME.admin || (ME.tabs || []).includes('flppc'));
 const flowCanAgain = () => !!(ME.admin || ['flppc', 'so', 'ord', 'shop'].some(t => (ME.tabs || []).includes(t)));
 /** Who has it, in a few words, for a pill or a cell. */
 const flowBackSays = b => flowBackTxt(b.why) + (b.note ? ' — ' + b.note : '');
+
+/* CANCEL AN ORDER FROM PPC (Ravi, 10 Dec: a button on the lot history so an order that is still To plan goes back to where it came
+ * from, flagged cancelled, and whoever made the order is told). It is Back to sales with the reason "cancelled": the line leaves
+ * PPC, shows in the Sent back card on Sales Orders and as the pill in the Order Console; nothing is deleted, and the sales team can
+ * still put it right and send it again, or Delete it. Who made the order is the line's addedBy; the bell tells that person
+ * (flowCancelNotices) until they press Seen. A line already planned is not cancelled here: its plan is undone first.
+ * Errors: the write is a save, so a failure is shown in the box and nothing changes (flowBackWrite). */
+const flowCanCancel = () => !!(ME.admin || (ME.tabs || []).includes('flppccancel'));
+const flowMakerOf = r => String((r && r.addedBy) || '').trim().toLowerCase();
+const flowIsCancelled = r => flowIsBack(r) && r.ppcBack.why === FLOW_CANCEL_WHY;
 
 /** Write the new ppcBack on every order-book row of each line. items: [{orderNo, sku}]; mk(old) → the new ppcBack. */
 async function flowBackWrite(items, mk) {
@@ -41627,7 +41641,7 @@ function flowBackOpen(keys) {
     subtitle: 'The line leaves PPC and waits with the sales team (Sales Orders) until they put it right and send it again.',
     html: (rows.length > 1 ? `<div style="max-height:220px;overflow:auto;margin-bottom:10px">${rows.map(x =>
         `<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-flbk="${esc(x.s.key)}" checked style="width:auto"> ${esc(x.r.orderNo)} · <b>${esc(x.r.sku)}</b> · ${nf(x.r.qty)}</label>`).join('')}</div>` : '')
-      + `<label>What is wrong<select id="flbkWhy">${FLOW_BACK_WHY.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>`
+      + `<label>What is wrong<select id="flbkWhy">${FLOW_BACK_WHY.filter(([k]) => k !== FLOW_CANCEL_WHY).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>`
       + '<label>Note for the sales team<textarea id="flbkNote" rows="3" placeholder="What needs fixing — e.g. no consumption on the master for 5x4.5x5"></textarea></label>',
     saveLabel: 'Send back',
     onSave: async () => {
@@ -41644,6 +41658,45 @@ function flowBackOpen(keys) {
     },
   });
 }
+
+/** "Cancel order" — the lines of ONE order that are still To plan; a reason is required. `after` redraws the screen that asked. */
+function flowCancelOpen(orderNo, keys, after) {
+  if (!flowCanCancel()) return;
+  const rows = flowRows().filter(x => keys.includes(x.s.key) && x.s.bucket === 'ppc' && !x.r.__t && obUC(x.r.orderNo) === obUC(orderNo));
+  if (!rows.length) return;
+  const maker = flowMakerOf(rows[0].r);
+  ptOpenDialog({
+    title: `Cancel order ${obUC(orderNo)}`,
+    subtitle: rows.map(x => `${obUC(x.r.sku)} · ${nf(x.r.qty)} pcs`).join(' · '),
+    note: 'The order goes back to where it came from, marked cancelled. Nothing is deleted: the sales team can still put it right and send it again, or delete it. '
+      + (maker ? `${maker} made this order and is told in their bell.` : 'No one is on record as having made this order, so nobody will be told — tell them yourself.'),
+    html: '<label>Why is it cancelled?<textarea id="flcxNote" rows="3" placeholder="e.g. customer cancelled; duplicate of SHP-1234"></textarea></label>',
+    saveLabel: 'Cancel the order',
+    onSave: async () => {
+      const note = $('flcxNote').value.trim(); if (!note) return 'Write why the order is cancelled.';
+      const at = new Date().toISOString(), by = ME.email || '';
+      const err = await flowBackWrite(rows.map(x => x.r), old => ({ at, by, why: FLOW_CANCEL_WHY, note,
+        log: (old && Array.isArray(old.log) ? old.log.slice(-19) : []).concat([{ act: 'back', why: FLOW_CANCEL_WHY, note, at, by }]) }));
+      if (err) return err;
+      if (after) after();
+      return '';
+    },
+  });
+}
+
+/** Orders PPC cancelled that this person made and has not pressed Seen on: one per order line, newest first. */
+function flowCancelNotices(email) {
+  const me = String(email || '').trim().toLowerCase(), seen = new Set(), out = [];
+  if (!me) return out;
+  (PTG.ob || []).forEach(r => {
+    if (!r || !flowIsCancelled(r) || r.ppcBack.seenAt || flowMakerOf(r) !== me || String(r.ppcBack.by || '').toLowerCase() === me) return;
+    const k = obUC(r.orderNo) + '|' + obUC(r.sku); if (seen.has(k)) return; seen.add(k);
+    out.push({ orderNo: obUC(r.orderNo), sku: obUC(r.sku), qty: r.qty, note: r.ppcBack.note, by: r.ppcBack.by, at: r.ppcBack.at });
+  });
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+/** The bell's Seen: the notice stops showing for the maker; the line stays in Sent back until the sales team deals with it. */
+const flowCancelSeen = items => flowBackWrite(items, old => Object.assign({}, old || {}, { seenAt: new Date().toISOString(), seenBy: ME.email || '' }));
 
 /** "Send to PPC again" — the sales team has put it right (or PPC takes it back). A note says what was done. */
 function flowAgainOpen(items) {
@@ -103414,7 +103467,7 @@ const ACX_SIDE = 'erp';
  * admin-access.js FACTORY_SECTIONS — change one, change both. */
 const FACTORY_SECTIONS = ['pmdb', 'mst', 'pbase', 'pcut', 'ppress', 'qc', 'qcalt', 'qcret', 'ord', 'so', 'vord', 'vreq', 'rfd', 'att',
   'hr', 'vend', 'vlog', 'cx', 'palloc', 'fgi', 'fgacc', 'fba', 'fab', 'acc', 'rep', 'pa', 'ka', 'shpacc', 'vpview',
-  'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip', 'flprn', 'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr', 'pled', 'pledadd', 'pledfix'];
+  'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip', 'flprn', 'flppccancel', 'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr', 'pled', 'pledadd', 'pledfix'];
 
 /* ---- the production database's own copy of the rights: pt_perms/<email, dots as commas> = { admin, r: {right: true}, t: {tab: true} }.
  * The same shape Sellora's rights-mirror.js writes and Pricing-App/rules/rules-tool.js compares against. */
@@ -104312,7 +104365,7 @@ const ERP_GROUPS = [
   { name: 'Shopify', items: [['shop', 'Shopify Orders'], ['adj', 'Adjustments'], ['shopify', 'Shopify Stock'], ['shopprod', 'Order Console — Shopify only'], ['shopret', 'Shopify returns team']] },
   { name: 'Replenishment & planning', items: [['repl', 'Replenishment'], ['article', 'Article Review'], ['target', 'Revenue Target'], ['top', 'Top ASIN Status'], ['pack', 'Packing List']] },
   { name: 'Orders', items: [['so', 'Sales Orders'], ['ord', 'Order Console — every order'], ['shpacc', 'Order Console — Shipping to accept'], ['cx', 'Customer orders']] },
-  { name: 'Production flow', items: [['flppc', 'PPC and PPC completed'], ['fldem', 'Demand: RFD fabric out'], ['flacc', 'Demand: accessories'], ['flchl', 'Printed fabric in · history'], ['flcut', 'To cut'], ['flraw', 'Raw cutting in store'], ['flwip', 'WIP with karigars'], ['flprn', 'Approve a change of printer on an RFD challan']] },
+  { name: 'Production flow', items: [['flppc', 'PPC and PPC completed'], ['fldem', 'Demand: RFD fabric out'], ['flacc', 'Demand: accessories'], ['flchl', 'Printed fabric in · history'], ['flcut', 'To cut'], ['flraw', 'Raw cutting in store'], ['flwip', 'WIP with karigars'], ['flprn', 'Approve a change of printer on an RFD challan'], ['flppccancel', 'PPC: cancel an order that is still To plan (the person who made it is told)']] },
   { name: 'Making', items: [['pcut', 'Cutting Data'], ['pbase', 'Job Work Register'], ['ppress', 'Press Inventory'], ['qc', 'Quality Control — checks'], ['qcalt', 'QC — issue for alteration'], ['qcret', 'QC — receive back']] },
   { name: 'Finished & dispatch', items: [['fgi', 'Finished Goods'], ['fgacc', 'Finished Goods — From QC, to accept'], ['fba', 'FBA Dispatch']] },
   { name: 'Materials', items: [['fab', 'Store Desk'], ['acc', 'Accessories'], ['gdesk', 'Greige Desk — open'], ['gdled', 'Greige Desk — fabric ledger'], ['gdledit', 'Greige Desk — correct ledger'], ['gdappr', 'Greige Desk — approve shrinkage >5%'], ['gdcut', 'Approve cutting to size (production head, accounts head)'], ['gdpo', 'Greige Desk — close, cancel, reopen POs (accounts)'], ['gdpoappr', 'Greige Desk — approve the store’s close request (accounts head)'], ['pled', 'Printer Ledger — see it, Excel'], ['pledadd', 'Printer Ledger — add an entry'], ['pledfix', 'Printer Ledger — return, correct, void (accounts head)']] },
@@ -110288,6 +110341,15 @@ function frCards() {
     kind('bad', 'fgi', r.length, `receipt${r.length > 1 ? 's' : ''} with more pieces than the order`,
       r.map(x => `${x.sku || ''} · ${x.orderNo || ''} · ${frNum(x.overQty)} over${x.overReason ? ' ' + frQ(x.overReason) : ''}`), () => frFgView('over'));
   }
+  /* Orders PPC cancelled — the person who made the order is told (Ravi, 10 Dec). Seen takes it off their bell; the line stays in
+   * Sent back on Sales Orders until the sales team deals with it. Read from the order book when it is loaded (flowCancelNotices). */
+  if (typeof flowCancelNotices === 'function') frTry(() => flowCancelNotices(ME.email), []).forEach(n => {
+    const tab = frMay('so') ? 'so' : 'ord';
+    item(tab, `Your order ${n.orderNo} · ${n.sku} was cancelled by PPC`, [`${frNum(n.qty)} pcs`, frQ(n.note), n.by && 'by ' + String(n.by).split('@')[0]].filter(Boolean).join(' · '),
+      () => showTab(tab),
+      { label: 'Seen', bulk: true, what: () => `Marks the cancellation of ${n.sku} on order ${n.orderNo} as seen. It leaves your bell; the line stays in Sent back on Sales Orders.`,
+        run: async () => (await flowCancelSeen([n])) || '' });
+  });
   return C;
 }
 
@@ -110300,6 +110362,8 @@ async function frLoad(force) {
   if (FR.loading) return;
   FR.loading = true; frDraw();
   const jobs = [];
+  /* the order book, for the "your order was cancelled" notice — only when no screen has read it yet */
+  if (!PTG.ob && (frMay('so') || frMay('ord') || frMay('shop')) && typeof ptReadReg === 'function') jobs.push(() => ptReadReg('ob'));
   if ((frMay('ord') || frMay('so')) && (force || !SOX.rows)) jobs.push(() => ptGet('pt_salesOrders').then(v => { SOX.rows = ptList(v); }));
   /* the Finished Goods ledger is the biggest read: when the app has it already (FGI.rows), it is not read a second time */
   if ((frMay('fba') || frMay('fgi')) && !force && !FR.fg && typeof FGI !== 'undefined' && FGI.rows) FR.fg = FGI.rows;
@@ -110507,7 +110571,7 @@ function frWire(cards, bulk, ticked) {
 /* ROLES (admins) — the ready-made roles (roles.js, made from R-one's own access): each one's screens and permissions,
  * in the menu's words. "View as" shows this page as that role. */
 const FR_TAB_NAMES = { flppc: 'PPC', fldem: 'Demand', flacc: 'Accessories (flow)', flchl: 'Challans', flcut: 'To cut', flraw: 'Raw cutting',
-  flwip: 'WIP', flprn: 'Approve printer change', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
+  flwip: 'WIP', flprn: 'Approve printer change', flppccancel: 'PPC cancel order', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
   qcalt: 'QC — alteration out', qcret: 'QC — alteration back', vend: 'Vendor portal', mst: 'Masters', shopret: 'Shopify returns', shopbkt: 'Shopify production bucket' };
 function frRoles() {
   const menu = Object.fromEntries(frScreens().map(s => [s.tab, s.name]));
@@ -111840,6 +111904,7 @@ function p1DrawInv() {
   on('[data-p1xlnext]', () => p1XlOpenNext());
   /* the history's own controls */
   on('[data-p1hord]', b => { P1.histOrd = b.value; p1Draw(); }, 'onchange');
+  on('[data-p1cancel]', b => flowCancelOpen(b.dataset.p1cancel, String(b.dataset.keys || '').split(',').filter(Boolean), () => { P1.hist = ''; p1Draw(); }));
   on('[data-p1hdl]', () => { const r = R(P1.hist); if (r) p1HistoryDownload(r); });
   on('[data-p1close]', () => { P1.hist = ''; p1Draw(); });
   on('[data-p1view]', b => { P1.view = b.dataset.p1view; P1.lim = 300; p1Draw(); window.scrollTo(0, 0); });
@@ -111909,6 +111974,14 @@ function p1HistScrap(wl) {
   const again = [t.redoCut ? p1N(t.redoCut) + ' to cut again' : '', t.redoIss ? p1N(t.redoIss) + ' to issue again' : ''].filter(Boolean).join(' · ');
   return `<div class="hwarn"><b>${p1N(t.rej)}</b> rejected (scrapped) — ${again || 'all replaced'}${t.reprint ? ` · needs <b>${p1N(t.reprint)}</b> more printed` : ''}</div>`;
 }
+/** The Cancel order button of the lot history (right flppccancel): one order at a time, and only while its lines are still To plan.
+ *  Returns '' for those without the right; a greyed button says what is missing, so nobody wonders why it does not work. */
+function p1CancelBtn(r, order) {
+  if (!flowCanCancel()) return '';
+  const all = [...r.orders], o = order || (all.length === 1 ? all[0] : ''), mine = (r.lines || []).filter(x => obUC(x.r.orderNo) === obUC(o));
+  const why = !o ? 'Pick one order in the Order box first' : mine.some(x => x.s.bucket !== 'ppc') ? 'Only an order still To plan can be cancelled here — undo its plan in PPC first' : '';
+  return `<button type="button" class="ghost" data-p1cancel="${esc(o)}" data-keys="${esc(mine.map(x => x.s.key).join(','))}"${why ? ` disabled title="${esc(why)}"` : ' title="Send this order back to where it came from, marked cancelled; whoever made it is told"'}>Cancel order</button>`;
+}
 function p1History(r) {
   const ev = p1HistEvents(r), ords = [...r.orders], o = P1.hist === r.gk ? obUC(P1.histOrd) : '';
   const idx = (r.lines || []).map((x, i) => i).filter(i => !o || obUC(r.lines[i].r.orderNo) === o);
@@ -111939,7 +112012,7 @@ function p1History(r) {
   const lotTag = r.lot ? esc(p1LotTxt(r.lot)) : r.notPlanned ? 'To plan' : 'No lot', parts = p1LotParts(r.lot, r.lines);
   return `<div class="p1-hist"><div class="hh"><b class="p1-lotno${r.lot ? '' : r.notPlanned ? ' new' : ' none'}" title="${r.lot ? 'Production lot' : r.notPlanned ? 'Waiting for a plan' : 'Made without a PPC plan, or planned before lot numbers began'}">${lotTag}</b>
       <div class="hh-t"><b>${esc(r.sku)}</b><span>${esc(r.what)}</span><span class="muted">${p1N(r.ordered)} pcs ordered · ${ords.length} order${ords.length > 1 ? 's' : ''}${r.lot ? ` · planned ${p1Day(r.lot.day)}${r.lot.by ? ' by ' + esc(r.lot.by) : ''}` : ''}</span></div>
-      <span class="hh-r">${ords.length > 1 ? `<label class="muted">Order <select data-p1hord><option value="">All orders</option>${ords.map(x => `<option${x === P1.histOrd ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}<button type="button" class="ghost" data-p1hdl>Download</button><button type="button" class="ghost hx" data-p1close aria-label="Close">×</button></span></div>
+      <span class="hh-r">${ords.length > 1 ? `<label class="muted">Order <select data-p1hord><option value="">All orders</option>${ords.map(x => `<option${x === P1.histOrd ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}${p1CancelBtn(r, o)}<button type="button" class="ghost" data-p1hdl>Download</button><button type="button" class="ghost hx" data-p1close aria-label="Close">×</button></span></div>
     ${parts.length ? `<div class="p1-parts">${parts.map(x => `<span><i>${esc(x[0])}</i>${esc(x[1])}</span>`).join('')}</div>` : ''}
     <div class="hsec">Where the ${p1N(ordered)} pieces are now</div>
     ${where}

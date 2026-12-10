@@ -81,6 +81,8 @@ const REPL_TABS = ['repl', 'article', 'target', 'top', 'shopify', 'pack',
   'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip',
   /* Approve a change of printer on an RFD challan (Vishesh, 23 Nov): a right, not a screen. */
   'flprn',
+  /* Cancel an order that is still waiting for a plan, from PPC's lot history (Ravi, 10 Dec): a right, not a screen. */
+  'flppccancel',
   /* Greige Desk (2026-10-13; real since 15 Oct): open it, see the fabric ledger, add to / correct it, approve shrinkage over 5%. */
   'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr',
   /* Printer Ledger (Ravi, 3 Dec): see it, add an entry, return / adjust / void. */

@@ -13,7 +13,7 @@ function load(events) {
   const ctx = {
     obUC, esc: s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])),
     flowKey: (o, s) => obUC(o) + '__' + obUC(s), ptIsoDate: v => String(v || '').slice(0, 10), ptDtMs: v => Date.parse(v) || 0,
-    FLOW: { ppc: {}, res: {} }, FLOW_ROUTES: [], flowRouteOf: () => 'inhouse', ME: { admin: true }, console, Date, Math, Set, Map, setTimeout: () => 0, document: { querySelector: () => null, addEventListener() {} }, $: () => null,
+    FLOW: { ppc: {}, res: {} }, FLOW_ROUTES: [], flowRouteOf: () => 'inhouse', flowCanCancel: () => true, ME: { admin: true }, console, Date, Math, Set, Map, setTimeout: () => 0, document: { querySelector: () => null, addEventListener() {} }, $: () => null,
   };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1History, p1HistNote, p1HistPlaces, p1HistPassed, p1StageCell, p1PendingOrder, p1Urgent, p1Chan };', ctx);
@@ -101,6 +101,13 @@ ok('a plan entry shows no voucher (its lot number)', A.p1HistNote({ k: 'PLAN', r
   const list = [L('A'), L('B', { stuck: 9 }), L('C', { over: 3 }), L('N', { lot: null }), L('D', { over: 8, stuck: 2 }), L('E', { stuck: 7 })].sort(A.p1PendingOrder).map(r => r.sku).join(' ');
   ok('Pending: late lots first (latest first), then stuck past 7 days, then not planned, then by lot', list === 'D C B N A E', list);
   ok('7 days at one place is not stuck yet; 8 is', !A.p1Urgent(L('x', { stuck: 7 })) && A.p1Urgent(L('x', { stuck: 8 }))); }
+
+/* Ravi, 10 Dec: the lot history's Cancel order button — one order, To plan only. */
+{ const lot = o => R({ orders: new Set(o), lines: o.map(n => line(n, way, { bucket: 'ppc' }).x) }), html = r => A.p1History(r);
+  ok('the card has Cancel order beside Download', /data-p1cancel="AMZ-1"[^>]*>Cancel order<\/button><button type="button" class="ghost" data-p1hdl>Download/.test(html(lot(['AMZ-1']))));
+  ok('a lot of several orders with none picked greys it and says to pick one', /data-p1cancel="" [^>]*disabled title="Pick one order in the Order box first"/.test(html(lot(['AMZ-1', 'AMZ-2']))));
+  ok('an order already planned greys it and says why', /disabled title="Only an order still To plan/.test(html(R({}))));
+}
 
 /* Ravi, 10 Dec: picking B2B in the filter listed SPY-08122026-02 — a Shopify bulk order put on the book from a Sales Order (src SO). */
 { const chan = (orderNo, src) => A.p1Chan({ orderNo, src });
