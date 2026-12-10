@@ -111654,7 +111654,8 @@ const P1_BUCKETS = [['plan', 'To plan']].concat(P1_COLS);
 const P1_COL_OF = { 'RFD store': 'rfd', Printer: 'prn', Embroidery: 'prn', Cutting: 'cut', 'Cut, in store': 'iss', 'With karigar': 'kar', QC: 'qc', 'In alteration': 'alt', 'Finished Goods to accept': 'rdy', 'To hand to shipping': 'ship' };
 const P1_NOW = { plan: 'Not planned', rfd: 'At RFD store', prn: 'At printer', cut: 'To cut', iss: 'Cut, in store', kar: 'With karigar', qc: 'In QC', alt: 'In alteration', rdy: 'Ready for FG', ship: 'To hand to shipping' };
 const P1_STUCK = 7;   // days at one place before a lot is stuck
-const P1_CHAN = { SHP: 'Shopify', SO: 'B2B', B2B: 'B2B', AMZ: 'Amazon', ETSY: 'Etsy', ONL: 'Online' };
+/* SPY is Shopify's bulk orders, put on the book from a Sales Order: without its own entry it fell to src SO and showed as B2B (Ravi, 10 Dec). */
+const P1_CHAN = { SHP: 'Shopify', SPY: 'Shopify', SO: 'B2B', B2B: 'B2B', AMZ: 'Amazon', ETSY: 'Etsy', ONL: 'Online' };
 /* THE ORDER NUMBER SAYS THE CHANNEL (Ravi, 24 Nov: AMZ-24112026-01-AIR showed "B2B"): every line put on the book from a Sales Order
  * carries src 'SO', whatever its channel, so the number's first part (AMZ / SHP / B2B / ETSY / ONL …) is read first; src only after. */
 const p1Chan = r => { const pre = obUC(String(r.orderNo || '').split('-')[0]), src = obUC(r.src);
