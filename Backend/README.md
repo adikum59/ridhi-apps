@@ -68,7 +68,7 @@ is one service, one set of settings and one place the Droplet deploys.
 | `mis-sales` | every 5 minutes | today's Amazon orders and today's Shopify orders, nothing else | `sellora.sales_hourly`, `sales_daily` |
 
 The pages read it back through two read-only functions, `sellora.page_data()` and `sellora.mis_data()`:
-Management → Dashboard (`Pricing-App/public/mis.html`) and Live vs Last Year. **The schema keeps the name `sellora`** —
+Management → Dashboard (`Pricing-App/src/app/mis/dashboard.js`) and Live vs Last Year. **The schema keeps the name `sellora`** —
 those functions are called by name from the pages, so renaming it would mean changing the pages in the same breath.
 
 Each step inside a run catches its own failure and writes a row to `sellora.fetch_runs`, so one source being down never

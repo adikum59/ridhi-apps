@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- ================================================================================================
-     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 48 files of src/ joined into one page.
+     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 49 files of src/ joined into one page.
      The real, grouped source: Pricing-App/src/   (map and workflow: src/README.md)
        src/index.html   page markup        src/styles.css   stylesheet        src/app/ORDER   join order
-       src/app/<group>/ the code, by group: core, research, sales, inventory, listing, ads
+       src/app/<group>/ the code, by group: core, research, sales, inventory, listing, ads, mis
      Rebuild after editing src/:  node Replenish-App/tests/assemble.js --root Pricing-App
      Inside the script below, every source file starts with a "FILE: src/app/..." comment, every group with "GROUP:".
      ================================================================================================ --><title>Sellora</title>
@@ -1741,16 +1741,299 @@
   .ad-key-spend{background:var(--brand)}
   .ad-key-tacos{width:14px;height:2px;border-radius:2px;background:var(--act);vertical-align:middle}
 
-  /* ===== MODULE: MANAGEMENT · DASHBOARD (the MIS page in a frame) ===== */
-  #paneMis iframe{display:block;width:100%;height:calc(100dvh - 96px);min-height:560px;border:0;border-radius:16px;background:#f7f6f2;overflow:hidden}
-  #paneMis iframe.fit{min-height:0}
+  /* ===== MODULE: MANAGEMENT · DASHBOARD ===== */
+  /* The dashboard was an <iframe> until 10 Dec 2026, and these set the frame's size. It is now part of the page
+     (#mis, further down this file), which is as tall as its content, so there is nothing left to size here. */
+  #paneMis>#mis{border-radius:16px;overflow:hidden;background:#f7f6f2;display:block}
   /* the dashboard has its own heading: no "Management Dashboard" title row above it, and less padding around it */
   body[data-tab="mis"] .pagehead{display:none}
   @media (min-width:861px){ body[data-tab="mis"] .topbar{display:none} }
   body[data-tab="mis"] .main{padding:14px 18px}
-  @media (max-width:860px){ body[data-tab="mis"] .main{padding:8px 6px} #paneMis iframe{border-radius:12px} }
+  @media (max-width:860px){ body[data-tab="mis"] .main{padding:8px 6px} #paneMis>#mis{border-radius:12px} }
 
-  /* ===== MODULE: INVENTORY ===== */</style>
+  /* ===== MODULE: INVENTORY ===== */
+
+/* ==========================================================================================================
+   MANAGEMENT · DASHBOARD (MIS)  —  moved in from public/mis.html on 10 Dec 2026, when the <iframe> was dropped.
+
+   EVERY RULE IS SCOPED UNDER #mis AND MUST STAY THAT WAY. The dashboard styles .card, .grid, .side, .main,
+   .seg, .nav, .err, .hide, table and td — all of which Sellora styles differently elsewhere. The iframe used to
+   keep the two apart; #mis is what keeps them apart now. An unscoped rule added here would restyle the whole ERP.
+   The markup it belongs to is #paneMis in src/index.html; the code is src/app/mis/dashboard.js.
+   ========================================================================================================== */
+
+/* ---- FIRST, THE WALL. This one line is what the <iframe> used to be. ----------------------------------------
+   Sellora's own CSS is written for the whole app, and 32 of its selectors reach elements in here: bare button,
+   input/select/textarea, table, td and h1, but also every class the two happen to share — .card, .grid, .side,
+   .main, .nav, .st, .err, .ok and .hide. The dashboard's CSS was written against nothing but the browser's own
+   defaults, because the frame guaranteed that, so it does not defend itself against any of them.
+
+   Two that bit before this line existed:
+     · `input,select,textarea{width:100%}` stretched the brand chooser from 64px across the whole 1,600px row and
+       squashed "Headline numbers" into a two-line sliver beside it.
+     · `@container mis (max-width:860px){.shell.navshut .side{transform;visibility:hidden}}` — Sellora's phone drawer —
+       threw the dashboard's OWN top bar off-canvas and left a 192px hole above the page on every phone.
+
+   `all:revert` rolls every property back to the browser's value, which is precisely the ground the page had
+   inside the frame. An id makes this (1,0,0), so it outranks any Sellora selector built from classes, attributes
+   and elements, no matter how long — `.shell.navshut .side` and `body[data-tab="mis"] .main` included. The
+   dashboard's own rules all start with #mis too, and come after, so they win and land on clean ground.
+
+   Deliberately NOT a list of elements: a list only holds until someone adds a rule naming something not on it,
+   and the failure is silent and remote — a phone layout quietly breaking from an edit on the other side of this
+   file. Leave this as the blanket. `all` skips custom properties, so --bg and the rest below are untouched, and
+   inline styles still win, so the strip's --cols from drawStrip is safe.
+
+   SVG IS EXCLUDED, and must stay excluded. The icons carry their look as presentation attributes on the tag
+   itself — fill="none" stroke="currentColor" — and those rank BELOW any stylesheet rule, so the blanket beat
+   them and flipped every icon to the initial fill:black/stroke:none. The result was a page of empty circles.
+   Nothing of Sellora's selects svg (checked against all 1,516 rules), so there is nothing to wall off here. */
+#mis,#mis *:not(svg,svg *){all:revert}
+
+/* The dashboard sizes itself by ITS OWN width, not the window's. Inside Sellora it never gets the whole
+   window — Sellora's gutters take ~36px on a desktop and ~12px on a phone — and if a sidebar is ever put
+   beside it that gap grows. Every width rule below is therefore an @container query against this box, so the
+   layout is decided by the room the dashboard actually has. The numbers read as "the dashboard is narrower
+   than N", which is what they always meant. */
+#mis{container:mis / inline-size}
+#mis{--bg:#f3f5f9;--card:#fff;--ink:#1c2434;--mut:#64748b;--soft:#9aa4b5;--line:#eef1f5;--acc:#4867b5;--ok:#3f9a6b;--bad:#cf5a4e;--warn:#d0923a}
+#mis *{box-sizing:border-box}#mis{color-scheme:light}#mis{margin:0;background:var(--bg);color:var(--ink);font:13.5px 'Plus Jakarta Sans',system-ui,sans-serif}
+#mis .lay{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+/* side menu */
+#mis .side{background:#fff;border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:6px;position:sticky;top:0;height:100vh}
+#mis .logo{display:flex;align-items:center;gap:9px;font-weight:800;font-size:16px;margin:0 6px 14px}#mis .logo i{width:30px;height:30px;border-radius:9px;background:var(--acc);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-style:normal}
+#mis .brandbox{background:#f6f7fb;border-radius:12px;padding:10px;margin-bottom:10px;display:flex;flex-direction:column;gap:6px}
+#mis .brandbox select{font:inherit;font-size:12.5px;font-weight:600;border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:#fff;color:var(--ink)}
+#mis .nav button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;font:inherit;font-weight:500;color:#475569;padding:9px 10px;border-radius:9px;cursor:pointer;text-align:left}
+#mis .nav button svg{width:17px;height:17px;flex:none}#mis .nav button.on{background:#eef1fd;color:var(--acc);font-weight:600}
+#mis .fresh{margin-top:auto;font-size:11.5px;color:var(--mut);background:#f6f7fb;border-radius:12px;padding:10px;line-height:1.5}#mis .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:5px;animation:pl 1.6s infinite}@keyframes pl{50%{opacity:.3}}
+/* main */
+#mis .main{padding:18px 22px 22px;min-width:0}
+#mis .hi{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}#mis .hi h1{margin:0;font-size:21px;font-weight:700}#mis .hi .s{margin-top:3px}
+#mis .s{font-size:12px;color:var(--mut)}
+/* 14px, not 16: with the double gutter gone the cards can sit a touch closer and one more row of numbers lands
+   above the fold. Anything under about 12 and the cards stop reading as separate things. */
+#mis .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+#mis .c3{grid-column:span 3}#mis .c4{grid-column:span 4}#mis .c5{grid-column:span 5}#mis .c6{grid-column:span 6}#mis .c7{grid-column:span 7}#mis .c8{grid-column:span 8}#mis .c12{grid-column:span 12}
+/* big pastel tiles */
+#mis .tile{border-radius:18px;padding:16px 18px 12px;position:relative;overflow:hidden;min-height:150px;display:flex;flex-direction:column;animation:in .5s ease both}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+#mis .tile .ic{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.75)}#mis .tile .ic svg{width:22px;height:22px}
+#mis .tile .ch{position:absolute;top:16px;right:16px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:3px}
+#mis .tile .lb{font-size:13px;font-weight:600;margin-top:12px;opacity:.8}#mis .tile .v{font-size:28px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.15}
+#mis .tile .ft{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;margin-top:auto}#mis .tile .ft .s{color:inherit;opacity:.75}
+#mis .tile svg.sp{width:96px;height:34px;flex:none}
+#mis .t-blue{background:linear-gradient(135deg,#e3edff,#cfe0ff);color:#1e3a8a}#mis .t-purple{background:linear-gradient(135deg,#efe6ff,#e0d2ff);color:#4c1d95}
+#mis .t-yellow{background:linear-gradient(135deg,#fff5dc,#ffe9b5);color:#7c4a03}#mis .t-pink{background:linear-gradient(135deg,#ffe8e6,#ffd3cf);color:#8f1d16}
+#mis .t-green{background:linear-gradient(135deg,#e2f7ec,#c9efda);color:#14532d}#mis .t-teal{background:linear-gradient(135deg,#dff6f6,#c4ecec);color:#134e4a}
+#mis .t-orange{background:linear-gradient(135deg,#ffeedd,#ffdcbc);color:#7c2d12}#mis .t-slate{background:linear-gradient(135deg,#eef1f6,#dfe4ec);color:#1e293b}
+/* cards */
+#mis .card{background:#fff;border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;min-width:0;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
+#mis .card h2{margin:0;font-size:15.5px;font-weight:700}#mis .card .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px}
+#mis .seg{display:inline-flex;background:#f3f5f9;border-radius:9px;padding:3px}#mis .seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:600;color:var(--mut);padding:4px 10px;border-radius:7px;cursor:pointer}#mis .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+#mis .lg{display:flex;gap:14px;font-size:12px;color:var(--mut);flex-wrap:wrap;justify-content:center}#mis .lg span:before{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px;background:var(--c)}
+#mis .pb{margin:9px 0}#mis .pb .t{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px}#mis .pb .t b{font-weight:700}
+#mis .trk{height:9px;border-radius:5px;background:#eef1f6;position:relative;overflow:visible}#mis .trk i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;animation:fill 1.1s cubic-bezier(.2,.7,.2,1) both}#mis .trk i.ly{background:#e6dcc8!important;height:9px}#mis .trk b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+@keyframes fill{from{width:0}}
+#mis table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}#mis th{font-size:11px;color:var(--soft);font-weight:600;text-align:right;padding:6px;border-bottom:1px solid var(--line)}#mis td{padding:7px 6px;text-align:right;border-bottom:1px solid var(--line)}#mis td:first-child,#mis th:first-child{text-align:left}#mis tr:last-child td{border:0}
+#mis .up{color:var(--ok);font-weight:700}#mis .dn{color:var(--bad);font-weight:700}
+#mis .tip{position:absolute;pointer-events:none;background:#1c2434;color:#fff;font-size:12px;border-radius:8px;padding:6px 9px;white-space:nowrap;transform:translate(-50%,-115%);display:none;z-index:3}
+#mis .heat{display:grid;grid-template-columns:30px repeat(13,1fr);gap:4px}#mis .heat div{height:20px;border-radius:4px}#mis .heat .wd{font-size:10.5px;color:var(--soft);background:none;line-height:20px}
+#mis .say{background:#fff;border-radius:14px;padding:10px 14px;font-size:13.5px;line-height:1.55;margin-bottom:16px;box-shadow:0 1px 2px rgba(28,36,52,.04)}#mis .say b{font-weight:700}
+#mis .err{background:#fdecea;color:var(--bad);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:none}
+#mis .hide{display:none!important}#mis .nodata{display:none!important}
+/* Power BI-style KPI cards: white, round coloured icon, value, change vs last year */
+#mis .kc{background:#fff;border-radius:16px;padding:16px 18px;display:flex;gap:14px;align-items:center;box-shadow:0 1px 2px rgba(28,36,52,.04);animation:in .5s ease both}
+#mis .kc .ri{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;flex:none}#mis .kc .ri svg{width:24px;height:24px}
+#mis .kc .lb{font-size:13px;font-weight:600;color:var(--mut)}#mis .kc .v{font-size:27px;font-weight:800;letter-spacing:-.02em;line-height:1.15;font-variant-numeric:tabular-nums}#mis .kc .s{font-size:12px}
+#mis .kc svg.sp{width:80px;height:30px;margin-left:auto;flex:none}
+#mis .ins{display:flex;gap:10px;background:#eef2ff;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:12.5px;line-height:1.5}#mis .ins .ri{width:30px;height:30px;border-radius:50%;background:#4867b5;color:#fff;display:flex;align-items:center;justify-content:center;flex:none}#mis .ins .ri svg{width:16px;height:16px}
+#mis .perbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+#mis .per{display:inline-flex;background:#fff;border-radius:12px;padding:4px;box-shadow:0 1px 2px rgba(28,36,52,.05);overflow:auto;max-width:100%}
+#mis .per button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:#475569;padding:8px 14px;border-radius:9px;cursor:pointer;white-space:nowrap}
+#mis .per button.on{background:#4867b5;color:#fff}#mis .per button[data-p=events]{color:#cf5a4e}#mis .per button[data-p=events].on{background:#cf5a4e;color:#fff}
+/* "coming" cards: what will appear here and which free report fills it — never made-up numbers */
+#mis .pend{border:1.5px dashed #d8dee9;background:#fbfcfe;box-shadow:none}
+#mis .row2{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}#mis .row2:last-of-type{border:0}
+#mis .pend .sk{width:64px;height:10px;border-radius:5px;background:linear-gradient(90deg,#eef1f6,#e3e8f0,#eef1f6);background-size:200% 100%;animation:sk 1.6s infinite}@keyframes sk{to{background-position:-200% 0}}
+#mis .pend .src{margin-top:auto;padding-top:10px;font-size:11.5px;color:#64748b;display:flex;gap:6px;align-items:center}#mis .pend .src b{color:#4867b5}
+#mis .soon{font-size:11px;font-weight:700;background:#eef2ff;color:#4867b5;padding:3px 9px;border-radius:999px;white-space:nowrap}
+#mis .tabintro{grid-column:span 12;background:#fff;border-radius:14px;padding:11px 16px;font-size:13.5px;line-height:1.5}#mis .tabintro b{font-weight:700}
+/* breakdown strip: the chosen period cut into days / weeks / months, each with an "against goal" underline */
+#mis .stripw{margin:-4px 0 16px}#mis .sth{display:flex;justify-content:space-between;align-items:center;margin:0 2px 8px}#mis .sth b{font-size:14px}
+#mis .stl{display:flex;gap:6px}#mis .stl .k{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:6px}#mis .k.ok{background:#e7f6ee;color:#3a8a61}#mis .k.mid{background:#fdf3e2;color:#a8701f}#mis .k.low{background:#fdecea;color:#b9493e}
+/* --cap: how wide ONE tile may get. Normally 1fr, so the tiles fill the row. drawStrip sets it to a fixed width
+   when a period has only a few tiles left (future ones are not drawn), which would otherwise stretch two cards
+   across the whole page. Only the sideways-scrolling desktop layout uses it; the row layouts below ignore it. */
+#mis .strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(92px,var(--cap,1fr));gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:thin;justify-content:start}
+#mis .st{background:#fff;border:1px solid #eef1f5;border-radius:12px;padding:9px 11px 8px;cursor:pointer;text-align:left;font:inherit;color:inherit;transition:transform .15s,box-shadow .15s,background .15s;animation:stin .45s ease both;animation-delay:calc(var(--i)*35ms)}
+@keyframes stin{from{opacity:0;transform:translateY(6px)}}
+#mis .st:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(28,36,52,.07)}
+#mis .st .a{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#64748b}#mis .st .b{font-size:17px;font-weight:700;margin:1px 0}#mis .st .c{font-size:11.5px;color:#64748b;white-space:nowrap}
+#mis .st .u{height:3px;border-radius:2px;background:#eef1f5;margin-top:7px;overflow:hidden}#mis .st .u i{display:block;height:100%;width:0;border-radius:2px;transition:width .9s cubic-bezier(.2,.7,.2,1)}
+#mis .st.on{background:#1c2434;border-color:#1c2434;color:#fff}#mis .st.on .a,#mis .st.on .c{color:#cbd2dc}
+/* sharp text everywhere: one font, crisp rendering, charts never stretched (see the chart code) */
+#mis{text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"tnum" 1,"cv11" 1}
+#mis svg text{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif!important;text-rendering:geometricPrecision}
+/* month rows (Is every month beating last year?) */
+#mis .mrows{display:flex;flex-direction:column;gap:3px;margin-top:4px}
+#mis .mr{display:grid;grid-template-columns:46px 1fr 92px 58px;align-items:center;gap:10px;padding:3px 4px;border-radius:8px;font-size:12.5px;animation:stin .4s ease both;animation-delay:calc(var(--i)*30ms)}
+#mis .mr:hover{background:#f6f7fb}#mis .mr.cur{background:#f3f6fd}
+#mis .mr .mn{color:#475569;font-weight:600;line-height:1.05}#mis .mr .mn small{display:block;font-size:9.5px;font-weight:500;color:#94a3b8}
+#mis .mr .mt{position:relative;height:12px;background:#f1f3f7;border-radius:6px}
+#mis .mr .mt .ty{position:absolute;left:0;top:0;bottom:0;width:0;background:#4867b5;border-radius:6px;transition:width .9s cubic-bezier(.2,.7,.2,1)}
+#mis .mr .mt .hf{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:repeating-linear-gradient(135deg,#c9d4ee 0 4px,#e6e9fb 4px 8px)}
+#mis .mr .mt .lyk{position:absolute;top:-3px;bottom:-3px;width:2.5px;margin-left:-1px;background:#1c2434;border-radius:2px}
+#mis .mr .mv{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.05}#mis .mr .mv small{display:block;font-size:10px;font-weight:500;color:#94a3b8}
+#mis .mp{justify-self:end;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;white-space:nowrap}#mis .mp.ok{background:#e7f6ee;color:#3a8a61}#mis .mp.bad{background:#fdecea;color:#b9493e}#mis .mp.n{background:#f1f3f7;color:#64748b}
+#mis .mleg{display:flex;gap:14px;font-size:11.5px;color:#64748b;margin-top:8px}#mis .mleg i{display:inline-block;width:14px;height:8px;border-radius:4px;margin-right:5px;vertical-align:0}
+#mis .mleg i.ty{background:#4867b5}#mis .mleg i.lyk{width:3px;height:12px;background:#1c2434;vertical-align:-2px}#mis .mleg i.hf{background:repeating-linear-gradient(135deg,#c9d4ee 0 3px,#e6e9fb 3px 6px)}
+#mis .evp{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;white-space:nowrap}
+#mis .take{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;margin-top:16px}#mis .take .card{flex-direction:row;gap:14px;align-items:flex-start}
+#mis .take ul{margin:4px 0 0;padding-left:18px;line-height:1.7;font-size:13px}#mis .take .bigi{width:42px;height:42px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+/* brand switch (Total · Ridhi · CPC) for the whole page, and a small one on each card that can differ */
+#mis .bseg{display:inline-flex;background:#fff;border-radius:12px;padding:4px;box-shadow:0 1px 2px rgba(28,36,52,.05)}
+#mis .bseg button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:#475569;padding:8px 14px;border-radius:9px;cursor:pointer;white-space:nowrap}
+#mis .bseg button.on{background:#1c2434;color:#fff}
+#mis select.cb{font:inherit;font-size:12px;font-weight:600;color:#1c2434;border:1px solid #e3e8f0;border-radius:8px;padding:4px 24px 4px 9px;background:#f6f7fb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 8px center;-webkit-appearance:none;appearance:none;cursor:pointer;flex:none}
+#mis select.cb.own{background-color:#eef2ff;border-color:#c9d4ee;color:#4867b5}
+#mis [data-br]::before{content:attr(data-br) " · ";color:var(--mut);font-weight:600}#mis [data-br].brx::before{color:var(--acc)}
+#mis #kpiH{margin:0 2px 8px}
+/* responsive: big screen 3 across · laptop 2 across · tablet 2 · phone 1, side menu becomes a top bar */
+@container mis (max-width:1400px){#mis .c4{grid-column:span 6}}
+@container mis (max-width:1200px){#mis .c3{grid-column:span 6}#mis .take{grid-template-columns:1fr}#mis .c5,#mis .c6,#mis .c7,#mis .c8{grid-column:span 12}}
+@container mis (max-width:900px){#mis .lay{grid-template-columns:1fr}
+ #mis .side{position:sticky;top:0;z-index:5;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:8px;padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+ #mis .side::-webkit-scrollbar{display:none}#mis .logo{margin:0;font-size:14px;flex:none}#mis .logo i{width:26px;height:26px}
+ #mis .brandbox{flex-direction:row;margin:0;padding:0;background:none;flex:none}#mis .brandbox>.s{display:none}
+ #mis .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}#mis .nav button{width:auto;padding:7px 10px;white-space:nowrap}
+ #mis .fresh{display:none}#mis .c4{grid-column:span 12}#mis .main{padding:14px}#mis .grid{gap:12px}}
+@container mis (max-width:640px){#mis .c3{grid-column:span 12}#mis .main{padding:12px 10px}#mis .hi h1{font-size:18px}#mis .hi>.s{display:none}
+ #mis .perbar{gap:8px}#mis .per,#mis .bseg{width:100%}#mis .per{display:grid;grid-template-columns:repeat(4,1fr);gap:2px;overflow:visible}#mis .per button,#mis .bseg button{flex:1;padding:8px 6px;font-size:12.5px}#mis #perNote{font-size:11.5px}
+ #mis .card{padding:14px 13px;border-radius:14px}#mis .card .hd{flex-wrap:wrap}#mis .kc{padding:13px 14px;gap:11px}#mis .kc .ri{width:42px;height:42px}#mis .kc .v{font-size:23px}
+ #mis .strip{grid-auto-columns:minmax(84px,var(--cap,1fr))}#mis .stl{display:none}
+ #mis [style*="repeat(4,#mis 1fr)"]{grid-template-columns:repeat(2,1fr)!important}#mis [style*="repeat(3,#mis 1fr)"]{grid-template-columns:repeat(2,1fr)!important}
+ #mis [style*="grid-template-columns:110px 1fr 130px"]{grid-template-columns:78px 1fr 88px!important}
+ #mis .mr{grid-template-columns:36px 1fr 66px 50px;gap:7px;font-size:12px}#mis .take .card{flex-direction:column}
+ #mis .tabintro{font-size:12.5px}#mis .heat{gap:3px}#mis .heat div{height:16px}}
+@container mis (max-width:380px){#mis .kc svg.sp{display:none}#mis .mr{grid-template-columns:30px 1fr 54px 44px;gap:5px}#mis .mr .mp{font-size:10px;padding:2px 4px}}
+@container mis (max-width:1400px) and (min-width:641px){#mis .kc svg.sp{width:54px}#mis .kc{gap:11px;padding:14px}#mis .kc .ri{width:42px;height:42px}}
+/* breakdown tiles: sales on one line, orders under it — never cut off */
+#mis .strip{grid-auto-columns:minmax(108px,var(--cap,1fr))}#mis .st .c{white-space:normal;line-height:1.35}
+/* phone: the 4 headline numbers 2 × 2, compact (no icon / sparkline) so all four are seen at once */
+@container mis (max-width:640px){#mis #tiles .c3{grid-column:span 6}#mis .kc{padding:12px;gap:0}#mis .kc .ri,#mis .kc svg.sp{display:none}#mis .kc .v{font-size:22px}#mis .kc .lb{font-size:11.5px}#mis .kc .s{font-size:11px}
+ #mis .strip{grid-auto-columns:minmax(96px,var(--cap,1fr))}}
+@container mis (max-width:340px){#mis #tiles .c3{grid-column:span 12}}
+/* THE "embed" CLASS — always on now (10 Dec 2026); it is what the old mis.html?embed=1 used to switch on. Sellora's
+   own menu is above, so the dashboard's side menu becomes one slim bar on top and the dashboard gets the full width.
+   It is as tall as its content and scrolls with Sellora, so nothing here may depend on the window height. */
+#mis.embed{background:transparent}
+#mis.embed .lay{grid-template-columns:1fr;min-height:0}
+#mis.embed .side{position:static;height:auto;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:10px;padding:8px 12px;border:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none;background:#fff}
+#mis.embed .side::-webkit-scrollbar{display:none}
+#mis.embed .logo{display:none}#mis.embed .brandbox{flex-direction:row;margin:0;padding:0;background:none;border:0;flex:none}#mis.embed .brandbox>.s{display:none}
+#mis.embed .nav{display:flex;flex-wrap:nowrap;gap:2px;flex:none}#mis.embed .nav button{width:auto;padding:7px 11px;white-space:nowrap}
+#mis.embed .fresh{display:block;margin:0 0 0 auto;padding:5px 10px;white-space:nowrap;flex:none;font-size:11px}#mis.embed .fresh br{display:none}
+/* THE GUTTER IS SELLORA'S, NOT OURS. Sellora's own .main already pads this pane (14px 18px, and 8px 6px on a
+   phone), so the dashboard's 16/18 sat inside that and made a 36px double gutter down both sides — space that
+   bought nothing and pushed the first number further down every screen. The dashboard keeps only the small top
+   offset it needs to sit off the bar; left and right are Sellora's to give. */
+#mis.embed .main{padding:12px 4px 14px}#mis.embed .hi h1{font-size:22px}
+@container mis (max-width:640px){#mis.embed .fresh{display:none}#mis.embed .main{padding:8px 2px 10px}}
+/* ===== responsive v3 (Umesh, 2 Dec: "make the phone and laptop fabulous") =====
+   No sideways scrolling anywhere: the menu is an icon grid on a phone, the breakdown tiles a grid, scrollbars hidden. */
+#mis .strip{scrollbar-width:none;scroll-snap-type:x proximity}#mis .strip::-webkit-scrollbar{display:none}#mis .st{scroll-snap-align:start}
+#mis .side{scrollbar-width:none}
+/* wide screens: keep lines readable, centre the page */
+@container mis (min-width:1700px){#mis .main{max-width:1640px;margin:0 auto;width:100%}}
+/* laptop: a calmer header row */
+@container mis (min-width:901px){#mis .perbar{gap:10px}#mis #perNote{flex-basis:100%;margin-top:-4px}}
+/* tablet: every breakdown tile on screen (no hidden days off the side) */
+@container mis (min-width:641px) and (max-width:1100px){#mis .strip{grid-auto-flow:row;grid-template-columns:repeat(var(--tcols,7),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:7px}
+ #mis .st{min-width:0;padding:8px 9px 7px}#mis .st .b{font-size:16px!important}#mis .st .co{display:none}}
+@container mis (max-width:640px){
+ /* menu: channel on its own line, the 7 sections as an icon grid (4 + 3), nothing hidden off-screen */
+ /* The bar is pure navigation — it is not what anyone opened the page to read, so it gets as little height as
+    it can while staying comfortably tappable. Each button is still ~44px tall, the usual floor for a thumb. */
+ #mis .side,#mis.embed .side{position:static;flex-wrap:wrap;overflow:visible;gap:6px;padding:8px}
+ #mis .brandbox,#mis.embed .brandbox{width:100%}#mis .brandbox select{width:100%;padding:7px 10px;font-size:13px}
+ #mis .nav,#mis.embed .nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;width:100%}
+ #mis .nav button,#mis.embed .nav button{flex-direction:column;justify-content:center;gap:2px;padding:6px 2px;font-size:11px;text-align:center;border-radius:10px;width:100%}
+ #mis .nav button svg{width:17px;height:17px}
+ #mis .logo{display:none}
+ /* header */
+ #mis .hi{margin-bottom:10px}#mis .hi h1,#mis.embed .hi h1{font-size:19px;line-height:1.25}#mis .hi .s{font-size:11.5px}
+ /* breakdown tiles: a grid, every tile visible, sales only (orders on hover / tap of the period) */
+ #mis .strip{grid-auto-flow:row;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));grid-auto-columns:auto;overflow:visible;gap:6px}
+ #mis .st{padding:7px 7px 6px;border-radius:10px;min-width:0}#mis .st .a{font-size:9.5px;letter-spacing:.02em}#mis .st .b{font-size:14px!important;line-height:1.15}
+ #mis .st .c{font-size:11px}#mis .st .co{display:none}#mis .st .u{margin-top:5px}#mis .sth{margin-bottom:6px}#mis .sth b{font-size:13px}
+ #mis .stripw{margin-bottom:12px}
+ /* cards breathe less, titles and dropdowns on one line */
+ #mis .card .hd{flex-wrap:nowrap}#mis .card .hd>div{min-width:0}#mis .card h2{font-size:14px}#mis .card .s{font-size:11.5px}
+ #mis select.cb{padding:4px 20px 4px 8px;font-size:11.5px;background-position:right 6px center}
+ #mis .grid{gap:10px}#mis #tiles{margin-bottom:12px!important}
+ #mis .take{gap:10px;margin-top:10px}#mis .take ul{font-size:12.5px;line-height:1.6}
+}
+/* 7 across on a phone (a week, or 14 days): small but complete — weekday, date, sales */
+@container mis (max-width:640px){#mis .strip[data-cols="7"]{gap:4px}#mis .strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
+ #mis .strip[data-cols="7"] .st .a{font-size:8.5px}#mis .strip[data-cols="7"] .st .b{font-size:14px!important}#mis .strip[data-cols="7"] .st .c{font-size:9.5px;letter-spacing:-.01em}#mis .strip[data-cols="7"] .st .u{margin-top:4px}}
+@container mis (max-width:380px){#mis .st .b{font-size:13px!important}#mis .nav button,#mis.embed .nav button{font-size:10.5px}}
+@media(prefers-reduced-motion:reduce){#mis *{animation:none!important}}
+
+/* ===== soft-colour layer (make-soft.js) ===== */
+#mis{--bg:#f7f6f2;--ink:#1f2633;--mut:#6b7280;--soft:#a6abb3;--line:#ece9e2;--acc:#4867b5;--ok:#3f9a6b;--bad:#cf5a4e;--warn:#d0923a}
+#mis{background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+#mis .side{background:#fbfaf7;border-right:1px solid var(--line)}
+#mis .logo i{background:var(--acc)}
+#mis .brandbox,#mis .fresh{background:#fff;border:1px solid var(--line)}
+#mis .nav button{color:#4b5563}#mis .nav button.on{background:#eef2fb;color:var(--acc);font-weight:600}
+#mis .hi h1{font-family:Newsreader,Georgia,serif;font-weight:400;font-size:29px;letter-spacing:-.01em}
+#mis .per{background:#fff;box-shadow:none;border:1px solid var(--line);border-radius:12px}
+#mis .per button{color:#4b5563;font-weight:500}
+#mis .per button.on{background:#eef2fb!important;color:var(--acc)!important}
+#mis .per button[data-p=events]{color:#b9493e}#mis .per button[data-p=events].on{background:#fbecea!important;color:#b9493e!important}
+#mis .card,#mis .kc,#mis .say,#mis .tabintro{background:#fff;box-shadow:0 1px 2px rgba(31,38,51,.03)!important;border:1px solid var(--line);border-radius:14px}
+/* the four headline cards: a soft tinted icon, a serif number */
+#mis .kc .ri{width:46px;height:46px;background:var(--tint)!important;color:var(--tone)}
+#mis .kc:nth-child(1){--tint:#e8eefb;--tone:#4867b5}#mis .kc:nth-child(2){--tint:#e5f3ec;--tone:#3f9a6b}
+#mis .kc:nth-child(3){--tint:#efeafa;--tone:#7f68c4}#mis .kc:nth-child(4){--tint:#fbf0e0;--tone:#c0802a}
+#mis .kc .lb{color:var(--mut);font-weight:500}
+#mis .kc .v{font-family:Newsreader,Georgia,serif;font-weight:400;font-size:34px;letter-spacing:-.01em}
+/* each card gets a thin coloured top edge by what it is about */
+#mis #mainG>.card{border-top:3px solid var(--edge,#e6e2d9)}
+#mis #mainG>.card[data-tab~="ads"]{--edge:#d9cdf2}
+#mis #mainG>.card[data-tab~="shop"]{--edge:#f1d4c8}
+#mis #mainG>.card[data-tab~="stock"]{--edge:#d2e7dc}
+#mis #mainG>.card[data-tab~="cust"]{--edge:#f3e2bd}
+#mis #mainG>.card[data-tab~="ops"]{--edge:#d6dceb}
+#mis #mainG>.card[data-tab="all"],#mis #mainG>.card[data-tab~="amazon"]{--edge:#cdd8f0}
+#mis .card h2{font-weight:600;font-size:15px}
+#mis .ins{background:#f3f6fd;border-radius:10px}#mis .ins .ri{background:#dfe7f8;color:var(--acc)}
+#mis .trk{background:#f0eee8}#mis .trk i.ly{background:#e6dcc8!important}
+#mis .take .card:first-child .bigi{background:#e8eefb!important;color:#4867b5!important}
+#mis .take .card:last-child .bigi{background:#fbecea!important;color:#cf5a4e!important}
+#mis .pill.ok,#mis .chip.ok{background:#e5f3ec;color:#3a8a61}#mis .pill.bad,#mis .chip.bad{background:#fbecea;color:#b9493e}#mis .chip.warn{background:#fbf0e0;color:#a8701f}
+#mis .soon{background:#eef2fb;color:var(--acc)}
+#mis .pend{background:#fcfbf8;border:1.5px dashed #e3dfd5}
+#mis .tabintro{background:#f3f6fd;border:0}
+/* a little sweetness: cards lift gently, bars have soft ends, numbers fade in */
+#mis .card,#mis .kc{transition:transform .2s ease,box-shadow .2s ease}#mis .card:hover,#mis .kc:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(31,38,51,.06)!important}
+#mis .trk,#mis .trk i{border-radius:6px}#mis .trk{height:8px}
+#mis .kc .v,#mis .big2{animation:rise .6s ease both}@keyframes rise{from{opacity:0;transform:translateY(4px)}}
+#mis .pb .t b{font-variant-numeric:tabular-nums}
+#mis .st{border-color:var(--line)}#mis .st.on{background:#4867b5;border-color:#4867b5}#mis .st .b{font-family:Newsreader,Georgia,serif;font-weight:500;font-size:19px}
+#mis .k.ok{background:#e5f3ec;color:#3a8a61}#mis .k.mid{background:#fbf0e0;color:#a8701f}#mis .k.low{background:#fbecea;color:#b9493e}
+#mis .bseg{background:#fff;box-shadow:none;border:1px solid var(--line)}#mis .bseg button{color:#4b5563;font-weight:500}#mis .bseg button.on{background:#4867b5;color:#fff;font-weight:600}
+#mis select.cb{border-color:var(--line);background-color:#faf9f6}#mis select.cb.own{background-color:#eef2fb;border-color:#c9d4ee;color:#4867b5}
+/* phones and tablets: the soft layer must not undo the responsive sizes */
+@container mis (max-width:900px){#mis .side{border-right:0;border-bottom:1px solid var(--line)}#mis .brandbox{background:none;border:0}}
+@container mis (max-width:640px){#mis .hi h1{font-size:21px}#mis .kc .v{font-size:23px}#mis .card,#mis .kc{border-radius:12px}#mis .card:hover,#mis .kc:hover{transform:none}}
+/* the "embed" class again: one slim bar on top instead of the side menu */
+#mis.embed .side{background:#fbfaf7;border-right:0;border-bottom:1px solid var(--line);border-radius:16px 16px 0 0}
+#mis.embed .brandbox,#mis.embed .fresh{background:#fff;border:1px solid var(--line)}#mis.embed .brandbox select{border:0}
+#mis.embed .hi h1{font-size:25px}
+@container mis (max-width:640px){#mis .hi h1,#mis.embed .hi h1{font-size:21px}#mis .st .b{font-size:14px}#mis .side,#mis.embed .side{border-radius:14px;border:1px solid var(--line)}#mis .brandbox{border:0;background:none}#mis .brandbox select{border:1px solid var(--line);border-radius:10px;background:#fff}}
+</style>
 </head>
 <body>
 
@@ -1858,7 +2141,7 @@
       <button id="tabCarousel" class="nav">Carousel Builder</button>
     </div></div>
 
-    <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (public/mis.html) — goals, months, ads, stock, customers, operations
+    <!-- MANAGEMENT (Umesh, 1 Dec): the MIS dashboard (app/mis/dashboard.js) — goals, months, ads, stock, customers, operations
          for both brands. Granted on its own from the Access page (key "mis", on the Sales card). -->
     <div class="navwrap"><button class="navgrp" id="grpMgmt" type="button" aria-controls="secMgmt" data-grp="mgmt" data-tabs="mis">
       <span class="caret">&#9656;</span> Management</button>
@@ -2777,10 +3060,68 @@
   </div><!-- /paneTrends -->
 
   <!-- ============ Management · Dashboard (MIS) ============
-       The MIS page (public/mis.html) in a frame, loaded the first time the tab opens (ensureMis, core/nav.js). It reads
-       the same read-only data as Live vs Last Year (sellora.page_data) plus sellora.mis_data. -->
+       The MIS dashboard, drawn by app/mis/dashboard.js. It reads the same read-only data as Live vs Last Year
+       (sellora.page_data) plus sellora.mis_data, and refreshes itself every 5 minutes once opened.
+
+       Until 10 Dec 2026 this was public/mis.html in an <iframe>; Umesh asked for the frame gone and the file deleted.
+       EVERYTHING BELOW LIVES UNDER #mis ON PURPOSE. Its look (src/styles.css, "Management · Dashboard" section) is
+       scoped to that id, because this markup uses .card, .grid, .side, .main, .nav, .err and .hide, which Sellora
+       uses too and styles differently. Keep new markup inside #mis, and do not take the id off this div.
+       The "embed" class is what used to be mis.html?embed=1: the dashboard's own side menu becomes one slim bar on
+       top, since Sellora's menu is already there. -->
   <div id="paneMis" class="hide">
-    <iframe id="misFrame" title="Management dashboard" referrerpolicy="same-origin"></iframe>
+    <div id="mis" class="embed">
+    <div class="lay">
+    <aside class="side">
+     <div class="logo"><i>R</i>Ridhi Home</div>
+     <div class="brandbox"><span class="s" style="font-weight:600">Channel</span>
+      <select id="chn"><option value="all">Amazon + Shopify</option><option value="amazon">Amazon only</option><option value="shopify">Shopify only</option></select></div>
+     <div class="nav" id="nav" data-v2="1">
+      <button data-t="all" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</button>
+      <button data-t="amazon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 15c4 3 12 3 16 0"/><path d="M17 13l3 2-1 3"/><path d="M8 4h8v7H8z"/></svg>Amazon</button>
+      <button data-t="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 016 0"/></svg>Shopify</button>
+      <button data-t="ads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l15-6v14L3 13z"/><path d="M7 13v5a2 2 0 004 0v-4"/></svg>Ads</button>
+      <button data-t="stock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/></svg>Stock</button>
+      <button data-t="cust"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0113 0"/><path d="M16 4a3.5 3.5 0 010 7M18 14a6 6 0 013.5 6"/></svg>Customers</button>
+      <button data-t="ops"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8 15l2 2 4-4"/></svg>Operations</button>
+     </div>
+     <div class="fresh" id="fresh"><span class="dot"></span>Reading the backend…</div>
+    </aside>
+
+    <main class="main">
+     <div class="hi"><div><h1 id="hello">Hi, welcome back</h1><div class="s" id="sub">Ridhi Home · management information</div></div><div class="s">Goal = same days last year × 2</div></div>
+     <div class="perbar"><div class="per" id="per"><button data-p="day">Today</button><button data-p="yday">Yesterday</button><button data-p="week">This week</button><button data-p="month" class="on">This month</button><button data-p="quarter">This quarter</button><button data-p="year">This FY</button><button data-p="events">Events</button></div><div class="bseg" id="bseg"><button data-b="all" class="on">Total</button><button data-b="SP">Ridhi</button><button data-b="CPC">CPC</button></div><span class="s" id="perNote">Every number below is for <b class="pname" style="color:#1c2434">this month</b>, against the same days last year</span></div>
+     <div class="stripw" id="stripW"><div class="sth"><b id="stT">Last 14 days</b><span class="stl"><span class="k ok">On goal</span><span class="k mid">Close</span><span class="k low">Below</span></span></div><div class="strip" id="strip"></div></div>
+     <div class="err" id="err"></div>
+
+     <div class="sth" id="kpiH"><b>Headline numbers</b><select class="cb" data-k="kpi"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div>
+     <div class="grid" id="tiles" style="margin-bottom:16px"></div>
+
+     <div class="grid hide" id="evs"></div>
+     <div class="grid" id="mainG">
+      <div class="card c4" data-tab="all"><div class="hd"><div><h2>Goals</h2><div class="s">Are we on track? Coloured bar = this year · grey = last year · black line = where we should be by now</div></div><select class="cb" data-k="goals"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="goals"></div></div>
+      <div class="card c4" data-tab="all"><div class="hd"><div><h2>Sales mix</h2><div class="s"><span class="pname"></span> · which brand and channel the sales came from</div></div></div><div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:200px"><svg id="pie" viewBox="0 0 42 42" width="210" height="210"></svg></div><div id="pieL"></div></div>
+      <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Daily sales</h2><div class="s" id="dS">last 30 days</div></div><select class="cb" data-k="daily"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div style="position:relative;flex:1;min-height:170px"><svg id="dl" style="width:100%;height:100%;display:block"></svg><div class="tip" id="tip2"></div></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">This year</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#d0923a">Goal</span></div><div class="ins"><div class="ri"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div id="dIns"></div></div></div>
+
+      <div class="card c4" data-tab="all amazon shop"><div class="hd"><div><h2>Is every month beating last year?</h2><div class="s" id="mbS">each month of the financial year (April – March), with last year behind it</div></div><select class="cb" data-k="months"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="mb" class="mrows"></div><div class="mleg"><span><i class="ty"></i>This year</span><span><i class="lyk"></i>Last year</span><span><i class="hf"></i>Heading for</span></div></div>
+
+      <div class="card c4" data-tab="all ads amazon"><div class="hd"><div><h2>Ads by type</h2><div class="s"><span class="pname"></span> · sales each $1 of ads brought back</div></div><select class="cb" data-k="ads"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div><div id="adsB"></div><table id="ads" style="margin-top:auto"></table></div>
+      <div class="card c4" data-tab="all"><div class="hd"><div><h2>Today by the hour</h2><div class="s" id="tdS"></div></div></div><div style="flex:1;min-height:170px"><svg id="hr" style="width:100%;height:100%;display:block"></svg></div><div class="lg" style="justify-content:flex-start;margin-top:4px"><span style="--c:#4867b5">Today</span><span style="--c:#e6dcc8">Last year</span><span style="--c:#8ccbb0">Last week</span><span style="--c:#d0923a">Goal</span></div></div>
+
+      <div class="card c6" data-tab="amazon shop"><div class="hd"><div><h2>Days vs goal</h2><div class="s" id="heatS">last 13 weeks</div></div></div><div class="heat" id="heat"></div><div class="lg" style="justify-content:flex-start;margin-top:10px"><span style="--c:#f6c9c4">under 80%</span><span style="--c:#fbe1bd">80–95%</span><span style="--c:#dcefe4">on goal</span><span style="--c:#5fae88">well above</span></div></div>
+
+      <div class="card c6" data-tab="ads amazon"><div class="hd"><div><h2>Amazon ads funnel</h2><div class="s"><span class="pname"></span> · from seeing an ad to buying</div></div></div><div id="fn" style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px"></div></div>
+
+      <div class="card c6" data-tab="shop" id="shopC"><div class="hd"><div><h2>Shopify sales breakdown</h2><div class="s"><span class="pname"></span> · Shopify’s own numbers, gross down to total</div></div></div><div id="shop"></div></div>
+      <div class="card c6" data-tab="shop ads"><div class="hd"><div><h2>Meta ads and blended return</h2><div class="s"><span class="pname"></span> · what Facebook and Instagram ads brought back</div></div></div><div id="meta"></div></div>
+     </div>
+     <div class="take" id="takeW">
+      <div class="card"><div class="bigi" style="background:#eef2ff;color:#4867b5"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#4867b5">Key takeaways</h2><ul id="take"></ul></div></div>
+      <div class="card"><div class="bigi" style="background:#fdecea;color:#cf5a4e"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg></div><div><h2 style="font-size:15px;margin:0;color:#cf5a4e">Watch out</h2><ul id="watch"></ul></div></div>
+     </div>
+    </main>
+    </div>
+    </div>
   </div>
 
   <!-- ============ Live vs Last Year (sales/live-yoy.js) ============
@@ -6784,21 +7125,15 @@ function showTab(which) {
   if (which === 'carousel') ensureCarousel();
   if (which === 'mis') ensureMis();
 }
-// Management · Dashboard: the MIS page in a frame, loaded on the first visit only (it refreshes itself every 5 minutes).
-// The frame grows to the dashboard's full height (same site, so it can be measured), so the page has ONE scrollbar —
-// Sellora's — on a phone as on a laptop. If measuring fails, the frame keeps its fixed height and scrolls inside.
+// Management · Dashboard: start the MIS dashboard on the first visit only — it then refreshes itself every 5 minutes.
+// The markup is already in the page (#mis in index.html) and app/mis/dashboard.js has attached its handlers; this is
+// only what used to be the frame's src. MIS_BOOT ignores a second call, so the guard here is for clarity, not safety.
+//
+// Until 10 Dec 2026 this was an <iframe src="/mis.html?embed=1">, and the dashboard posted its height out so the frame
+// could grow and shrink with it. With the dashboard in the page there is no height to pass and no second scrollbar to
+// avoid, so all of that is gone. Umesh asked for the frame dropped and public/mis.html deleted.
 function ensureMis() {
-  const f = $('misFrame');
-  if (!f || f.getAttribute('src')) return;
-  // The dashboard posts its own height ({misHeight}) whenever it changes — tab, period, brand, new data — and the frame
-  // takes exactly that height, growing AND shrinking (2 Dec: measuring from out here let it grow but never shrink, which
-  // left empty space under the dashboard). Only messages from this frame, on this site, are read.
-  window.addEventListener('message', e => {
-    if (e.source !== f.contentWindow || e.origin !== location.origin) return;
-    const h = Number(e.data && e.data.misHeight);
-    if (h > 200 && h < 20000) { f.classList.add('fit'); f.style.height = h + 'px'; }
-  });
-  f.src = '/mis.html?embed=1';
+  if (typeof window.MIS_BOOT === 'function') window.MIS_BOOT();
 }
 /* BOUND FROM THE TAB LIST, not one line per tab.
  *
@@ -25923,6 +26258,393 @@ async function ensurePpcn() {
     if (TAB_NOW === 'ppcn') pxRender();          // (the old tab's WEEKLY.at is its own; not written here)
   }
 }
+/* ####################################################################################################
+ * GROUP: src/app/mis/
+ * #################################################################################################### */
+/* ============================== FILE: src/app/mis/dashboard.js ============================== */
+/* ============================ Management · Dashboard (MIS) ============================
+ * The MIS dashboard: goals, headline numbers, sales mix, daily sales, ads, stock, customers, operations.
+ * Until 10 Dec 2026 this was a page of its own, public/mis.html, shown here inside an <iframe>. Umesh asked for
+ * the frame gone and the file deleted, so the page now lives in Sellora: markup in src/index.html (#mis), look in
+ * src/styles.css (every rule scoped under #mis), and the code here.
+ *
+ * WHY THE WRAPPER: the files of src/app are joined into ONE module with ONE scope, and this code has 119 top-level
+ * names of its own — $, m, sum, days, draw among them — which Sellora also uses. The iframe used to keep them apart;
+ * this function does it now. Nothing escapes except window.MIS_BOOT. Keep it that way: a name let out here would
+ * quietly take over Sellora's.
+ *
+ * WHY IT DOES NOT START ITSELF: ensureMis() (core/nav.js) calls MIS_BOOT the first time the Dashboard tab is opened,
+ * so a visit that never goes there costs nothing but the parsing. After that it re-reads every 5 minutes on its own.
+ * The handlers below are attached as this file is read — the markup is already in the page, the script is the last
+ * thing before </body>. */
+window.MIS_BOOT = (function () {
+const $=id=>document.getElementById(id);
+const sh=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10);
+const days=(a,b)=>{const o=[];for(let d=a;d<=b;d=sh(d,1))o.push(d);return o};
+const m=n=>{const a=Math.abs(n),s=n<0?'−':'';return s+'$'+(a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e4?Math.round(a/1e3)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':Math.round(a))};
+const nn=n=>Math.round(n).toLocaleString(),pc=x=>isFinite(x)?Math.round(x*100)+'%':'—',gr=(a,b)=>b>0?a/b-1:NaN;
+const chg=(g,good=1)=>isFinite(g)?`<span style="color:${(g>=0)==!!good?'#3a8a61':'#b9493e'}">${g>=0?'↗':'↘'} ${Math.abs(g*100).toFixed(1)}%</span>`:'<span style="opacity:.7">new</span>';
+let PD,HI,BR='all',CH='all',TAB='all';
+const BRS=()=>BR=='all'?['SP','CPC']:[BR],CHS=()=>CH=='all'?['amazon','shopify']:[CH];
+// Financial year: April – March. fyOf('2026-12-01') → 1 Apr 2026 – 31 Mar 2027, "2026–27". FY quarters: Apr–Jun = Q1 … Jan–Mar = Q4.
+const fyOf=T=>{const y=+T.slice(0,4),s=+T.slice(5,7)>=4?y:y-1;return{a:s+'-04-01',e:(s+1)+'-03-31',name:s+'–'+String(s+1).slice(2)}};
+const fyQ=mo=>Math.floor(((mo-4+12)%12)/3)+1;
+// Each card can show its own brand (Total / Ridhi / CPC); until it is changed it follows the page's switch.
+const CB={};
+function as(k,f){const s=BR;BR=CB[k]||BR;try{f()}finally{BR=s}}
+const BNAME={all:'Total',SP:'Ridhi',CPC:'CPC'};
+// each card with a dropdown says whose numbers it shows in front of its title: "Ridhi · Goals", "CPC · Daily sales"
+function syncCB(){document.querySelectorAll('select.cb').forEach(x=>{const v=CB[x.dataset.k]||BR;x.value=v;x.classList.toggle('own',!!CB[x.dataset.k]&&CB[x.dataset.k]!=BR);
+ const h=x.parentElement.querySelector('h2,b');if(h){h.dataset.br=BNAME[v];h.classList.toggle('brx',v!='all')}})}
+const key=(b,ch)=>ch=='amazon'?b:(b=='SP'?'SHOP':'SHOP_CPC'),ly=d=>sh(d,-364);
+function dayVal(b,ch,d){if(d===PD.day){const L=(((PD.hours||{})[b]||{})[ch]||{}).now||[];return L.reduce((t,x)=>({s:t.s+(+x[3]||0),u:t.u+(+x[2]||0),o:t.o+(+x[1]||0)}),{s:0,u:0,o:0})}
+ const a=(HI.d[key(b,ch)]||{})[d];let r=a?{s:+a[0]||0,u:+a[1]||0,o:+a[2]||0}:{s:0,u:0,o:0};if(ch=='shopify'){const bd=((HI.bd||{})[b]||{})[d];if(bd)r.s=+bd[6]||r.s}return r}
+function sum(a,e,brs=BRS(),chs=CHS()){const t={s:0,u:0,o:0};days(a,e).forEach(d=>brs.forEach(b=>chs.forEach(c=>{const v=dayVal(b,c,d);t.s+=v.s;t.u+=v.u;t.o+=v.o})));return t}
+const sumLY=(a,e,brs,chs)=>sum(ly(a),ly(e),brs,chs);
+const hourPT=()=>new Date().toLocaleString('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',hour12:false})|0;
+function lyToday(brs=BRS(),chs=CHS()){const h=hourPT();let s=0,w=0,o=0,u=0;brs.forEach(b=>chs.forEach(c=>((((PD.hours||{})[b]||{})[c]||{}).ly||[]).forEach(x=>{w+=+x[3]||0;if(+x[0]<=h){s+=+x[3]||0;o+=+x[1]||0;u+=+x[2]||0}})));return{s,w,h,o,u}}
+// Last year's same days for a range; when the range ends today, last year's today is cut to the same Pacific hour.
+function lySum(a,e,brs=BRS(),chs=CHS()){const T=PD.day;if(e<T)return sumLY(a,e,brs,chs);const t=a<T?sumLY(a,sh(T,-1),brs,chs):{s:0,u:0,o:0},l=lyToday(brs,chs);return{s:t.s+l.s,u:t.u+l.u,o:t.o+l.o}}
+// The period picked at the top: its days, its name, and the days its chart shows (with the period shaded).
+let PER='month';
+function rangeOf(T){const Y=sh(T,-1),dow=(new Date(T+'T12:00:00Z').getUTCDay()+6)%7,mon=T.slice(0,8)+'01',qm=Math.floor((+T.slice(5,7)-1)/3)*3+1,qtr=T.slice(0,5)+String(qm).padStart(2,'0')+'-01',yr=fyOf(T).a;
+ // charts stop at yesterday (whole days): today's half-day would look like a drop
+ const upto=s=>s<=Y?days(s,Y):days(sh(Y,-13),Y);
+ const R={day:{a:T,e:T,label:'today so far',chart:days(sh(Y,-13),Y),chartLabel:'last 14 whole days'},yday:{a:Y,e:Y,label:'yesterday',chart:days(sh(Y,-13),Y),chartLabel:'last 14 days'},
+  week:{a:sh(T,-dow),e:T,label:dow?'this week (Mon – today)':'this week (Monday, today)',chart:days(sh(T,-dow-21),Y),chartLabel:'last 4 weeks'},month:{a:mon,e:T,label:'this month',chart:upto(mon),chartLabel:'this month'},
+  quarter:{a:qtr,e:T,label:'this quarter (Q'+fyQ(qm)+')',chart:upto(qtr),chartLabel:'this quarter'},year:{a:yr,e:T,label:'this FY '+fyOf(T).name,chart:upto(yr),chartLabel:'this financial year'}};
+ // a tile clicked in the breakdown strip: that day / week / month on its own
+ if(PER=='custom'&&CUSTOM){const e=CUSTOM.e>T?T:CUSTOM.e,ce=e<=Y?e:Y,n=Math.max(13,days(CUSTOM.a,ce).length-1);return{a:CUSTOM.a,e,label:CUSTOM.label,chart:days(sh(ce,-n),ce),chartLabel:days(CUSTOM.a,e).length>1?CUSTOM.label:'the 14 days to '+CUSTOM.label}}
+ return R[PER]||R.month}
+let CUSTOM=null,STRIP_FROM='month';
+/* ---------- the breakdown strip ----------
+ * Today/Yesterday → the last 14 days · This week → its days · This month → its weeks · This quarter → its months ·
+ * This year → its months. Each tile: sales, orders, and an underline against its goal (same days last year × 2):
+ * green on goal, amber close (85–100%), red below; grey when last year had no sales. Click a tile to see it on its own. */
+function stripTiles(T){const Y=sh(T,-1),dow=(new Date(T+'T12:00:00Z').getUTCDay()+6)%7,mon=T.slice(0,8)+'01',qm=Math.floor((+T.slice(5,7)-1)/3)*3+1,qtr=T.slice(0,5)+String(qm).padStart(2,'0')+'-01',yr=T.slice(0,5)+'01-01';
+ const wd=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short'}),mn=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short'});
+ const dayTile=d=>({a:d,e:d,top:wd(d),big:String(+d.slice(8)),label:wd(d)+' '+dn(d)});
+ const from=PER=='custom'?STRIP_FROM:PER;
+ if(from=='day'||from=='yday')return{title:'Last 14 days',tiles:days(sh(T,-13),T).map(dayTile)};
+ if(from=='week'){const a=sh(T,-dow);return{title:'This week, day by day',tiles:days(a,sh(a,6)).map(dayTile)}}
+ if(from=='month'){const out=[],end=endOf(mon,1);let a=mon,i=1;while(a<=end){const d=(new Date(a+'T12:00:00Z').getUTCDay()+6)%7,e=[sh(a,6-d),end].sort()[0];out.push({a,e,top:'Week '+i,big:(a==e?+a.slice(8):+a.slice(8)+'–'+(+e.slice(8)))+' '+mn(a),label:'week of '+dn(a)});a=sh(e,1);i++}return{title:mn(T)+', week by week',tiles:out}}
+ if(from=='quarter'){const out=[];for(let k=0;k<3;k++){const a=new Date(Date.UTC(+T.slice(0,4),qm-1+k,1)).toISOString().slice(0,10);out.push({a,e:endOf(a,1),top:'Q'+fyQ(qm)+' · month '+(k+1),big:mn(a),label:new Date(a+'T12:00:00Z').toLocaleDateString('en-US',{month:'long'})})}return{title:'This quarter, month by month',tiles:out}}
+ if(from=='year'){const F=fyOf(T),out=[];for(let k=0;k<12;k++){const a=new Date(Date.UTC(+F.a.slice(0,4),3+k,1)).toISOString().slice(0,10);out.push({a,e:endOf(a,1),top:'Q'+(Math.floor(k/3)+1),big:mn(a)+(k==9?' ’'+a.slice(2,4):''),label:new Date(a+'T12:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric'})})}return{title:'FY '+F.name+' (April – March), month by month',tiles:out}}
+ return null}
+function drawStrip(){const T=PD.day,S=PER=='events'?null:stripTiles(T),w=$('stripW');if(!S){w.style.display='none';return}w.style.display='';$('stT').textContent=S.title;
+ const R=rangeOf(T);
+ // Days/weeks/months that have not started yet are LEFT OUT, not greyed (Umesh, 10 Dec 2026: show what happened,
+ // not what would be). The strip ends at the one in progress. stripTiles still builds the whole period, so the
+ // tile the day sits in is always the last one here; clicking any of them still works unchanged.
+ const tiles=S.tiles.filter(t=>t.a<=T);
+ $('strip').innerHTML=tiles.map((t,i)=>{const e=t.e>T?T:t.e;
+  const v=sum(t.a,e),l=lySum(t.a,e),g=l.s*2,p=g?v.s/g:NaN,col=!g?'#cbd5e1':p>=1?'#22a160':p>=.85?'#e0a030':'#e06a5f',on=t.a==R.a&&e==R.e;
+  return`<button class="st ${on?'on':''}" style="--i:${i}" data-a="${t.a}" data-e="${t.e}" data-l="${t.label}" title="${t.label}: ${m(v.s)}${g?' · goal '+m(g)+' · '+pc(p):''}"><div class="a">${t.top}</div><div class="b">${t.big}</div><div class="c"><span class="cs">${m(v.s)}</span><span class="co"> · ${nn(v.o)} orders</span></div><div class="u"><i style="background:${col}" data-w="${g?Math.min(100,p*100):100}"></i></div></button>`}).join('');
+ requestAnimationFrame(()=>requestAnimationFrame(()=>$('strip').querySelectorAll('.u i').forEach(i=>i.style.width=i.dataset.w+'%')));
+ // on a phone the tiles sit in a grid (no sideways scrolling): 3 tiles → 3 across, 6 → 3, 7 → 4, 12 → 4, 14 → 5
+ // (tablet: --tcols — 14 days in 7 across, 12 months in 6)
+ // rows always even: 14 days = 2 rows of 7 (each column is one weekday), a week = 7, 12 months = 3 rows of 4, 5 weeks = 5
+ // Desktop lays the tiles out as 1fr columns, so dropping the future ones would blow the few that are left up to
+ // the full width (a Monday would show ONE card 1,400px wide). Past about five, cap the track instead and let them
+ // sit from the left at the width five weeks already use; above that 1fr still fills the row as before.
+ { const n=tiles.length,c=n<=7?n:n==14?7:n==12?4:Math.ceil(n/2),st=$('strip');st.style.setProperty('--cols',c);st.style.setProperty('--tcols',n==12?6:c);st.dataset.cols=c;
+   if(n<=5)st.style.setProperty('--cap','260px');else st.style.removeProperty('--cap') }
+ const on=$('strip').querySelector('.st.on');if(on&&getComputedStyle($('strip')).gridAutoFlow.startsWith('column'))on.scrollIntoView({block:'nearest',inline:'nearest'});
+ $('strip').querySelectorAll('.st[data-a]').forEach(b=>b.onclick=()=>{if(PER!='custom')STRIP_FROM=PER;PER='custom';CUSTOM={a:b.dataset.a,e:b.dataset.e,label:b.dataset.l};
+  $('per').querySelectorAll('button').forEach(x=>x.classList.remove('on'));draw()})}
+// Amazon's US shopping events (the same list as the live page). [first day, last day], Pacific dates.
+const EVENTS=[{name:'Big Spring Sale',what:'7 days · open to all shoppers',d:{2025:['2025-03-25','2025-03-31'],2026:['2026-03-25','2026-03-31']}},
+ {name:'Prime Day',what:'4 days · Prime members only',d:{2025:['2025-07-08','2025-07-11'],2026:['2026-06-23','2026-06-26']}},
+ {name:'Prime Big Deal Days',what:'2 days · Prime members, early holiday deals',d:{2025:['2025-10-07','2025-10-08'],2026:['2026-10-06','2026-10-07']}},
+ {name:'Black Friday Week & Cyber Monday',what:'12 days · Thanksgiving, Black Friday, Cyber Monday',d:{2025:['2025-11-20','2025-12-01'],2026:['2026-11-19','2026-11-30']}}];
+const dn=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+function drawEvents(){const T=PD.day,Y=+T.slice(0,4);
+ const cards=EVENTS.map(ev=>{const[a,b]=ev.d[Y]||[],[la,lb]=ev.d[Y-1]||[];if(!a)return null;const all=days(a,b),n=all.length,done=all.filter(d=>d<=T),k=done.length,state=T<a?'soon':T>b?'done':'live';
+  const lyd=la?days(la,lb):[],cmp=state=='live'?lyd.slice(0,k):lyd,ty=done.reduce((t,d)=>{const v=sum(d,d);t.s+=v.s;t.o+=v.o;return t},{s:0,o:0}),lt=cmp.reduce((t,d)=>t+sum(d,d).s,0),lall=lyd.reduce((t,d)=>t+sum(d,d).s,0);
+  const base=sum(sh(a,-14),sh(a,-1)).s/14,perDay=k?ty.s/k:0,ad=ads(a,state=='done'?b:T),spend=ad.sp+ad.meta,g=gr(ty.s,lt),best=done.map(d=>[d,sum(d,d).s]).sort((p,q)=>q[1]-p[1])[0];
+  const vals=all.map(d=>d<=T?sum(d,d).s:null),lv=lyd.map(d=>sum(d,d).s),mx=Math.max(1,...vals.filter(v=>v!=null),...lv),slots=Math.max(n,lyd.length),W=420,H=90,sl=W/slots,bw=Math.min(16,sl/2.6);
+  let svg=`<svg viewBox="0 0 ${W} ${H+16}" style="width:100%;height:110px">`;for(let i=0;i<slots;i++){const x=sl*i+sl/2;if(lv[i]!=null)svg+=`<rect x=${x-bw-1} y=${H-lv[i]/mx*H} width=${bw} height=${lv[i]/mx*H} rx=3 fill="#e9c98d"><title>Last year day ${i+1}: ${m(lv[i])}</title></rect>`;if(vals[i]!=null)svg+=`<rect x=${x+1} y=${H-vals[i]/mx*H} width=${bw} height=${vals[i]/mx*H} rx=3 fill="#4867b5"><title>${dn(all[i])}: ${m(vals[i])}</title></rect>`;if(i<n&&n<=14)svg+=`<text x=${x} y=${H+13} text-anchor=middle font-size=10 fill="#64748b">${all[i].slice(8)}</text>`}svg+='</svg>';
+  const pill=state=='live'?`<span style="background:#fdecea;color:#cf5a4e" class="evp">Live · day ${k} of ${n}</span>`:state=='done'?'<span style="background:#eef1f6;color:#475569" class="evp">Finished</span>':`<span style="background:#eef2ff;color:#4867b5" class="evp">In ${Math.round((Date.parse(a)-Date.parse(T))/864e5)} days</span>`;
+  const nums=state=='soon'?[['Last year’s event',m(lall),la?dn(la)+' – '+dn(lb):''],['Last year per day',lyd.length?m(lall/lyd.length):'—',''],['Our normal day now',m(base),'average of the last 14 days'],['Starts',dn(a),n+' days']]
+   :[['Sales'+(state=='live'?' so far':''),m(ty.s),nn(ty.o)+' orders'],['vs last year',isFinite(g)?(g>=0?'+':'')+Math.round(g*100)+'%':'new','last year '+m(lt)],['Lift vs a normal day',base&&k?(perDay/base).toFixed(1)+'×':'—',m(perDay)+'/day vs '+m(base)+'/day'],['Ad spend · TACoS',spend?m(spend):'—',spend&&ty.s?'TACoS '+pc(spend/ty.s):'no ad figures']];
+  return{state,a,html:`<div class="card c6"><div class="hd"><div><h2>${ev.name}</h2><div class="s">${dn(a)} – ${dn(b)} · ${ev.what}</div></div>${pill}</div>
+   <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${nums.map((x,i)=>`<div style="background:#f6f7fb;border-radius:12px;padding:9px 10px"><div class="s">${x[0]}</div><div style="font-size:19px;font-weight:800;${i==1&&state!='soon'?'color:'+(g>=0?'#3f9a6b':'#cf5a4e'):''}">${x[1]}</div><div class="s">${x[2]}</div></div>`).join('')}</div>
+   ${state=='soon'?'':svg+`<div class="s">Blue = this year, yellow = last year (${la?dn(la)+' – '+dn(lb):'—'})${best?' · best day '+dn(best[0])+' '+m(best[1]):''}</div>`}</div>`}}).filter(Boolean);
+ const ord={live:0,soon:1,done:2};cards.sort((p,q)=>ord[p.state]-ord[q.state]||(p.state=='done'?q.a.localeCompare(p.a):p.a.localeCompare(q.a)));$('evs').innerHTML=cards.map(c=>c.html).join('')}
+function ads(a,e,brs=BRS()){const t={i:0,c:0,sp:0,o:0,s:0,meta:0,mv:0,type:{sp:[0,0,0,0,0],sb:[0,0,0,0,0],sd:[0,0,0,0,0]}};
+ days(a,e).forEach(d=>brs.forEach(b=>{const x=(HI.ads[b]||{})[d];if(x&&CH!='shopify'){t.i+=x[0];t.c+=x[1];t.sp+=x[2];t.o+=x[3];t.s+=x[4]}const A=(PD.ads||{})[b]||{};
+  if(CH!='shopify')['sp','sb','sd'].forEach(k=>{const y=(A[k]||{})[d];if(y)y.forEach((v,i)=>t.type[k][i]+=+v||0)});const M=(A.meta||{})[d];if(M&&CH!='amazon'){t.mi=(t.mi||0)+(+M[0]||0);t.mc=(t.mc||0)+(+M[1]||0);t.meta+=+M[2]||0;t.mp=(t.mp||0)+(+M[3]||0);t.mv+=+M[4]||0}}));return t}
+// ---- tabs: one line saying what the tab answers, and "coming" cards for what the backend does not collect yet ----
+const INTRO={amazon:'<b>Amazon</b> — sales, ads, goals, returns, stock and account health for Amazon only.',
+ shop:'<b>Shopify</b> — the store’s own sales breakdown, what Meta (Facebook / Instagram) ads brought back, customers and refunds.',
+ ads:'<b>Ads</b> — every ad dollar in one place: Amazon Sponsored Products, Brands, Display, and Meta. Higher return (×) is better; TACoS = all ad spend ÷ all sales.',
+ stock:'<b>Stock</b> — will we run out, or sit on too much? From Amazon’s FBA inventory reports.',
+ cust:'<b>Customers</b> — are people happy and coming back? Returns, refunds and repeat buyers from Amazon and Shopify.',
+ ops:'<b>Operations</b> — what needs doing today: Shopify orders to ship and Amazon account health.'};
+const PEND=[
+ ['amazon','Traffic and conversion',['Sessions (visits)','Conversion rate','Page views','Buy Box %'],'Amazon Sales & Traffic report','free'],
+ ['amazon','Best Seller Rank · top 10 products',['Rank today','Change vs last week','Category'],'Amazon Catalog API','free'],
+ ['amazon cust','Amazon returns and refunds',['Return rate %','Refunds $','Top return reasons','Most returned products'],'Amazon returns report + Finances API','free'],
+ ['amazon ops','Account health',['Order defect rate','Late shipment rate','Cancellation rate','Policy warnings'],'Amazon seller performance report','free'],
+ ['amazon shop','Profit after costs',['Product cost','Amazon / Shopify fees','Shipping','Profit $'],'Amazon Finances API + product cost per SKU from the ERP','free'],
+ ['cust','Reviews and ratings',['Star rating per product','New reviews','New 1–2★ reviews'],'Needs a paid review tool (no official Amazon API)','₹2–8k / month'],
+ ['stock','Days of stock and reorder list',['Days of stock left per SKU','SKUs under 14 days','How much to order'],'Amazon FBA inventory report','free'],
+ ['stock','Stranded and unfulfillable',['Stranded units','Unfulfillable units','Value stuck'],'Amazon FBA inventory report','free'],
+ ['stock','Aged stock and storage fees',['Stock 180+ days old','Storage fees coming','Products to clear'],'Amazon inventory age report','free'],
+ ['stock','Inbound shipments',['Shipments on the way','Units','Expected arrival'],'Amazon FBA inbound API','free'],
+ ['shop cust','Shopify visits and conversion',['Sessions','Conversion rate','Abandoned checkouts','Checkout value lost'],'Shopify analytics','free'],
+ ['cust','New vs returning customers',['New customers','Returning customers','Repeat purchase rate'],'Shopify customers','free'],
+ ['cust','Customer cost and lifetime value',['Cost to win a customer (CAC)','Lifetime value (LTV)','LTV : CAC'],'Shopify customers + Meta spend','free'],
+ ['cust shop','Shopify refunds by product',['Refund rate %','Most refunded products','Refund reasons'],'Shopify refunds','free'],
+ ['ops','Orders to ship',['Waiting to ship','Late orders','Shipped today'],'Shopify fulfilment + ERP orders','free'],
+ ['ops','Customer service',['Open cases','Oldest case','Answered today'],'Amazon messages / Shopify inbox','free']];
+const introCards=()=>Object.entries(INTRO).map(([t,x])=>`<div class="tabintro" data-tab="${t}">${x}</div>`).join('');
+// every MIS card starts hidden ("nodata") and appears only when drawMis has real figures for it — no "Coming" cards
+function comingCards(){return PEND.map(([tabs,t,items,src,cost],i)=>`<div class="card c4 pend nodata" id="pend${i}" data-tab="${tabs}"><div class="hd"><div><h2>${t}</h2></div><span class="soon">Coming</span></div>${items.map(i=>`<div class="row2"><span>${i}</span><span class="sk"></span></div>`).join('')}<div class="src">Fills from: <b>${src}</b> · ${cost}</div></div>`).join('')}
+const endOf=(d,mo)=>new Date(Date.UTC(+d.slice(0,4),+d.slice(5,7)-1+mo,0)).toISOString().slice(0,10);
+const spark=(v,col)=>{const mx=Math.max(...v),mn=Math.min(...v),r=mx-mn||1;return`<svg class="sp" viewBox="0 0 96 34" preserveAspectRatio="none"><polyline fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${v.map((x,i)=>(i*96/(v.length-1)).toFixed(1)+','+(31-(x-mn)/r*28).toFixed(1)).join(' ')}"/></svg>`};
+const IC={cart:'<path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',box:'<path d="M3 7l9-4 9 4-9 4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>',tag:'<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4"/>',cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+ mega:'<path d="M3 11l15-6v14L3 13z"/><path d="M7 13v5a2 2 0 004 0v-4"/>',pct:'<path d="M19 5L5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',leaf:'<path d="M5 19C5 10 11 4 20 4c0 9-6 15-15 15z"/><path d="M5 19l8-8"/>',bag:'<path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 016 0"/>'};
+const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+
+function draw(){
+ const T=PD.day,Y=sh(T,-1),mon=T.slice(0,8)+'01',qm=Math.floor((+T.slice(5,7)-1)/3)*3+1,qtr=T.slice(0,5)+String(qm).padStart(2,'0')+'-01',FY=fyOf(T),yr=FY.a,L30=days(sh(Y,-29),Y);
+ const R=rangeOf(T),PA=R.a,PE=R.e,PL=R.label;
+ document.querySelectorAll('.pname').forEach(e=>e.textContent=R.label);
+ const y=sum(PA,PE),yl=lySum(PA,PE),a=ads(PA,PE),spend=a.sp+a.meta,mtd=sum(mon,T).s,mtdLy=sumLY(mon,T).s,am=sum(PA,PE,BRS(),['amazon']).s;
+ const s30=L30.map(d=>sum(d,d)),a30=L30.map(d=>ads(d,d));
+ const sb=BRS().reduce((t,b)=>{const x=((HI.bd||{})[b]||{})[Y];if(x){t.t+=+x[6];t.g+=+x[0];t.d+=Math.abs(+x[1]||0)}return t},{t:0,g:0,d:0});
+ // ---- 8 big pastel tiles ----
+ const TL=[
+  ['t-blue','cart','Sales yesterday',m(y.s),chg(gr(y.s,yl.s)),'last year '+m(yl.s),s30.map(v=>v.s),'#4867b5'],
+  ['t-purple','box','Orders yesterday',nn(y.o),chg(gr(y.o,yl.o)),nn(y.u)+' units',s30.map(v=>v.o),'#9a83d4'],
+  ['t-yellow','cal','Sales this month',m(mtd),chg(gr(mtd,mtdLy)),'last year '+m(mtdLy),s30.map(v=>v.s),'#d0923a'],
+  ['t-pink','pct','TACoS yesterday',pc(y.s?spend/y.s:NaN),'','ads '+m(spend)+' ÷ sales',s30.map((v,i)=>v.s?(a30[i].sp+a30[i].meta)/v.s:0),'#cf5a4e'],
+  ['t-green','tag','Average order',y.o?'$'+(y.s/y.o).toFixed(2):'—',chg(gr(y.s/y.o,yl.s/yl.o)),'last year $'+(yl.o?(yl.s/yl.o).toFixed(2):'—'),s30.map(v=>v.o?v.s/v.o:0),'#3f9a6b'],
+  ['t-teal','mega','Ad spend yesterday',m(spend),'','Amazon '+m(a.sp)+' · Meta '+m(a.meta),a30.map(v=>v.sp+v.meta),'#4c9f94'],
+  ['t-orange','leaf','Organic share · Amazon',pc(am?(am-a.s)/am:NaN),'','not from ads · ad sales '+m(a.s),L30.map((d,i)=>{const s=sum(d,d,BRS(),['amazon']).s;return s?(s-a30[i].s)/s:0}),'#d98b5f'],
+  ['t-slate','bag','Shopify total sales',m(sb.t),'',sb.g?'discounts '+pc(sb.d/sb.g)+' of gross':'yesterday',L30.map(d=>BRS().reduce((t,b)=>{const x=((HI.bd||{})[b]||{})[d];return t+(x?+x[6]:0)},0)),'#5b6573']];
+ // only 4 headline cards (Power BI style): the rest of these numbers live in the cards below or the tabs
+ // 4 headline cards for the chosen period: the number, its change vs the same days last year, and how far it is to the goal
+ const gS=yl.s*2;   // the page brand's goal, used by the takeaways below
+ // the 4 headline cards have their own brand dropdown too (Total / Ridhi / CPC)
+ as('kpi',()=>{ const y=sum(PA,PE),yl=lySum(PA,PE),a=ads(PA,PE),spend=a.sp+a.meta,s30=L30.map(d=>sum(d,d)),a30=L30.map(d=>ads(d,d));
+ const gS=yl.s*2,gO=yl.o*2,tac=y.s?spend/y.s:NaN,tacL=R.label.replace(/^./,c=>c.toUpperCase());
+ const K=[[['','cart','Sales · '+R.label,m(y.s),chg(gr(y.s,yl.s)),gS?`goal ${m(gS)} · <b style="color:${y.s>=gS?'#3a8a61':'#a8701f'}">${pc(y.s/gS)}</b>`:'no last-year sales, so no goal yet',s30.map(v=>v.s)],'#4867b5'],
+  [['','box','Orders · '+R.label,nn(y.o),chg(gr(y.o,yl.o)),`${nn(y.u)} units · last year ${nn(yl.o)}`,s30.map(v=>v.o)],'#3f9a6b'],
+  [['','tag','Average order · '+R.label,y.o?'$'+(y.s/y.o).toFixed(2):'—',chg(gr(y.s/y.o,yl.s/yl.o)),`last year $${yl.o?(yl.s/yl.o).toFixed(2):'—'}`,s30.map(v=>v.o?v.s/v.o:0)],'#9a83d4'],
+  // Shopify only: Meta's ROAS (what Meta ads brought back per $1) instead of TACoS — the number a Shopify owner runs on
+  CH=='shopify'?[['','pct','ROAS · '+R.label,a.meta?(a.mv/a.meta).toFixed(2)+'×':'—','',a.meta?`Meta sales ${m(a.mv)} ÷ Meta spend ${m(a.meta)}${PER=='day'?' · so far today':''}`:'no Meta spend for these days',
+   s30.map((v,i)=>a30[i].meta?a30[i].mv/a30[i].meta:0)],'#d0923a']:
+  [['','pct','TACoS · '+R.label,PER=='day'?'—':pc(tac),'',PER=='day'?`too early to judge · ads so far ${m(spend)} · see Yesterday`:a.sp+a.meta?`ads ${m(spend)} · Amazon ${m(a.sp)} · Meta ${m(a.meta)}`:'no ad figures for these days yet',s30.map((v,i)=>v.s?(a30[i].sp+a30[i].meta)/v.s:0)],'#d0923a']];
+ $('tiles').innerHTML=K.map(([t,col],i)=>`<div class="kc c3" style="animation-delay:${i*60}ms"><div class="ri" style="background:${col}">${icon(t[1])}</div><div style="min-width:0"><div class="lb">${t[2]}</div><div class="v">${t[3]}</div><div class="s">${t[4]?t[4]+' <span style="color:var(--mut)">vs last year</span>':''}</div><div class="s" style="color:var(--mut)">${t[5]}</div></div>${spark(t[6],col)}</div>`).join('');});
+ // ---- hello + summary ----
+ const h=hourPT();$('hello').textContent=(h<12?'Good morning':h<17?'Good afternoon':'Good evening')+' — here is Ridhi Home';
+ const lt=lyToday(),tNow=sum(T,T).s,mg=sumLY(mon,T).s*2,mpace=mg?mtd/mg:NaN;
+ if($('say'))$('say').innerHTML=`<b>Yesterday</b> ${m(y.s)}, ${isFinite(gr(y.s,yl.s))?(gr(y.s,yl.s)>=0?'up ':'down ')+Math.abs(Math.round(gr(y.s,yl.s)*100))+'%':'new'} on last year · <b>November</b> ${m(mtd)}, <b class="${mpace>=1?'up':'dn'}">${pc(mpace)}</b> of goal pace · <b>Today</b> ${m(tNow)} so far (${pc(lt.s?tNow/(lt.s*2):NaN)} of the goal for this hour) · <b>TACoS</b> ${pc(y.s?spend/y.s:NaN)} yesterday`;
+ // ---- pie ----
+ { const P=[['Ridhi Amazon',['SP'],['amazon'],'#4867b5'],['Ridhi Shopify',['SP'],['shopify'],'#93a9dc'],['CPC Amazon',['CPC'],['amazon'],'#e9c98d'],['CPC Shopify',['CPC'],['shopify'],'#e9998b']].filter(p=>BRS().includes(p[1][0])&&CHS().includes(p[2][0])).map(p=>[p[0],sum(PA,PE,p[1],p[2]).s,p[3]]),t=P.reduce((s,p)=>s+p[1],0)||1;
+  let o=0,s='';P.forEach(p=>{const L=p[1]/t*100;s+=`<circle cx=21 cy=21 r=15.9 fill=none stroke="${p[2]}" stroke-width=7 stroke-dasharray="${Math.max(0,L-.6)} ${100.6-L}" stroke-dashoffset="${25-o}"><title>${p[0]} ${m(p[1])}</title></circle>`;o+=L});
+  $('pie').innerHTML=s+`<text x=21 y=21 text-anchor=middle font-size=5.6 font-weight=800 fill="#1c2434">${m(t)}</text><text x=21 y=25.5 text-anchor=middle font-size=2.8 fill="#64748b">total ${R.label}</text>`;
+  $('pieL').innerHTML=P.map(p=>`<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12.5px"><span style="width:9px;height:9px;border-radius:50%;background:${p[2]}"></span><span style="flex:1">${p[0]}</span><b>${m(p[1])}</b><span class="s" style="width:36px;text-align:right">${pc(p[1]/t)}</span></div>`).join('')}
+ // ---- grouped bars by month (13) ----
+ // the months of this financial year (April → now), each against the same month last year
+ as('months',()=>{ const M=[];for(let d=FY.a;d<=T;d=sh(endOf(d,1),1)){const now=d.slice(0,7)==T.slice(0,7),e=now?T:endOf(d,1);M.push([new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short'})+(d.slice(5,7)<'04'?' ’'+d.slice(2,4):''),sum(d,e).s,sum(sh(d,-364),sh(e,-364)).s,now])}
+  // One bar per month: this year solid, LAST YEAR as a wide pale bar behind it — so the gap is what you see — and the growth
+  // written on top in words a founder reads at a glance. The month still running shows sold-so-far + a dotted "heading for".
+  const cur=M[M.length-1],dIn=+T.slice(8),dAll=+endOf(mon,1).slice(8),proj=cur[1]/Math.max(1,dIn-(hourPT()<12?1:0)+.0001)*dAll;
+  // One ROW per month, newest at the top: month · bar (this year) with a dark tick where last year was · amount · growth pill.
+  // A month whose last year was tiny (under 10% of this year: Shopify's first weeks) says "new", not "+4603%".
+  const mx=Math.max(...M.map(r=>Math.max(r[1],r[2])),proj)||1;
+  $('mb').innerHTML=M.slice().reverse().map((r,i)=>{const last=i==0,g=gr(r[1],r[2]),tiny=!r[2]||r[2]<r[1]*.1;
+   const pillH=tiny?'<span class="mp n">new</span>':`<span class="mp ${g>=0?'ok':'bad'}">${g>=0?'▲':'▼'} ${Math.abs(Math.round(g*100))}%</span>`;
+   return`<div class="mr ${last?'cur':''}" style="--i:${i}" title="${r[0]}: ${m(r[1])}${last?' so far, heading for '+m(proj):''} · last year ${m(r[2])}">
+    <span class="mn">${r[0]}${last?'<small>so far</small>':''}</span>
+    <span class="mt">${last&&proj>r[1]?`<i class="hf" style="width:${proj/mx*100}%"></i>`:''}<i class="ty" data-w="${r[1]/mx*100}"></i>${r[2]?`<b class="lyk" style="left:${r[2]/mx*100}%"></b>`:''}</span>
+    <span class="mv">${m(r[1])}${last&&proj>r[1]?`<small>→ ${m(proj)}</small>`:''}</span>${pillH}</div>`}).join('');
+  requestAnimationFrame(()=>requestAnimationFrame(()=>$('mb').querySelectorAll('.mt .ty').forEach(x=>x.style.width=x.dataset.w+'%')));
+  const done=M.slice(0,-1),full=done.filter(r=>r[2]>=r[1]*.1),beat=full.filter(r=>r[1]>=r[2]).length,best=done.length?done.reduce((a,r)=>r[1]>a[1]?r:a):null,tF=M.reduce((a,r)=>a+r[1],0),lF=M.reduce((a,r)=>a+r[2],0),gF=gr(tF,lF);
+  const who=BR=='all'?'':(BR=='SP'?'Ridhi':'CPC')+' · ';
+  $('mbS').innerHTML=`${who}<b>FY ${FY.name}</b> so far ${m(tF)} <b class="${tF>=lF?'up':'dn'}">${isFinite(gF)?(gF>=0?'+':'')+Math.round(gF*100)+'%':''}</b>`+(full.length?` · <b class="${beat==full.length?'up':''}">${beat} of ${full.length}</b> months beat last year`:'')+(best?` · best <b>${best[0]} ${m(best[1])}</b>`:'')+` · ${cur[0]} heading for <b>${m(proj)}</b>`})
+ // ---- goals: progress bars ----
+ // brand from the card's own dropdown (Total / Ridhi / CPC); year = financial year, April – March
+ as('goals',()=>{ const lt=lyToday(),tNow=sum(T,T).s;
+  const G=[['Today',T,T,lt.s,lt.w,lt.h/24],['This week',sh(T,-((new Date(T+'T12:00:00Z').getUTCDay()+6)%7)),sh(T,6-((new Date(T+'T12:00:00Z').getUTCDay()+6)%7))],['This month',mon,endOf(mon,1)],['This quarter · Q'+fyQ(qm),qtr,endOf(qtr,3)],['FY '+FY.name,FY.a,FY.e]].map(g=>{if(g[0]=='Today')return[g[0],tNow,g[3]*2,g[4]*2,g[5],g[3]];const act=sum(g[1],T).s,now=lySum(g[1],T).s,all=sumLY(g[1],g[2]).s;return[g[0],act,now*2,all*2,all?now/all:0,now]});
+  $('goals').innerHTML=G.map(([n,act,gNow,gAll,should,lyNow])=>{
+   // no sales on these days last year (Shopify before Jan 2026) → no goal to measure against: say so calmly, no red
+   const noGoal=!(gNow>0)||gNow<act*0.05,early=n=='Today'&&hourPT()<8,p=gNow?act/gNow:NaN,c=noGoal||early?'#94a3b8':p>=1?'#3f9a6b':p>=.85?'#d0923a':'#cf5a4e',sc=Math.max(gAll,act)*1.05||1;
+   return`<div class="pb"><div class="t"><span><b>${n}</b> <span class="s">· ${m(act)}${noGoal?'':' of '+m(gAll)}</span></span><b style="color:${c}">${noGoal?'no goal yet · new last year':early?'early in the day':pc(p)+' of pace'}</b></div><div class="trk"><i class="ly" style="width:${Math.min(100,lyNow/sc*100)}%"></i><i style="width:${Math.min(100,act/sc*100)}%;background:${c};opacity:.9"></i>${noGoal?'':`<b style="left:${Math.min(100,gAll*should/sc*100)}%"></b>`}</div></div>`}).join('')})
+ // ---- ads by type ----
+ as('ads',()=>{ const a7=ads(PA,PE),R=[['Sponsored Products',a7.type.sp,'#4867b5'],['Sponsored Brands',a7.type.sb,'#93a9dc'],['Sponsored Display',a7.type.sd,'#c9d4ee']].filter(r=>r[1][2]>0).map(r=>[r[0],r[1][2],r[1][4],r[2]]);if(a7.meta)R.push(['Meta',a7.meta,a7.mv,'#9a83d4']);
+  if(!a7.type.sp[2]&&!a7.type.sb[2]&&a7.sp){R.unshift(['Amazon ads (all types)',a7.sp,a7.s,'#4867b5'])}
+  const mx=Math.max(...R.map(r=>r[2]/r[1]),1),s7=sum(PA,PE).s,ts=R.reduce((a,r)=>a+r[1],0),tv=R.reduce((a,r)=>a+r[2],0);
+  // Today: Amazon books an ad's sale a day or more after the click, so today's return always looks near zero — don't show it
+  if(PER=='day'){
+   // Today: what has been spent so far (that is real), and yesterday's whole-day result to judge by — not a fake 0.0×
+   const yd=ads(Y,Y),ys=sum(Y,Y).s,ysp=yd.sp+yd.meta,amzT=a7.sp,metaT=a7.meta,tt=amzT+metaT||1;
+   const row=(n,v,c)=>`<div class="pb"><div class="t"><span><b>${n}</b></span><b>${m(v)}</b></div><div class="trk"><i style="width:${v/tt*100}%;background:${c}"></i></div></div>`;
+   $('adsB').innerHTML=`<div class="t" style="margin:2px 0 6px"><span class="s">Spent so far today</span><b style="font-size:22px">${m(ts)}</b></div>`+
+    (amzT?row('Amazon ads',amzT,'#4867b5'):'')+(metaT?row('Meta',metaT,'#9a83d4'):'')+
+    `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px">
+      <div style="background:#f6f7fb;border-radius:12px;padding:10px 12px"><div class="s">Yesterday spent</div><div style="font-size:18px;font-weight:800">${m(ysp)}</div></div>
+      <div style="background:#f6f7fb;border-radius:12px;padding:10px 12px"><div class="s">Yesterday back per $1</div><div style="font-size:18px;font-weight:800;color:${ysp&&(yd.s+yd.mv)/ysp>=2.5?'#3f9a6b':'#d0923a'}">${ysp?((yd.s+yd.mv)/ysp).toFixed(2)+'×':'—'}</div></div>
+      <div style="background:#f6f7fb;border-radius:12px;padding:10px 12px"><div class="s">Yesterday TACoS</div><div style="font-size:18px;font-weight:800;color:${ys&&ysp/ys>.15?'#cf5a4e':'#3f9a6b'}">${ys?pc(ysp/ys):'—'}</div></div></div>
+    <div class="s" style="margin-top:10px">Today’s return shows tomorrow: Amazon counts an ad’s sale when the order comes in.</div>`;$('ads').innerHTML='';}else
+  if(!R.length){$('adsB').innerHTML=`<div class="s" style="padding:20px 0">No ad figures for ${PL} yet — Amazon reports ads a day late.</div>`;$('ads').innerHTML='';}else
+  $('adsB').innerHTML=R.map(r=>{const ro=r[2]/r[1];return`<div class="pb"><div class="t"><span><b>${r[0]}</b> <span class="s">· spend ${m(r[1])} · sales ${m(r[2])}</span></span><b class="${ro>=3?'up':ro>=2?'':'dn'}">${ro.toFixed(1)}×</b></div><div class="trk"><i style="width:${ro/mx*100}%;background:${r[3]}"></i></div></div>`}).join('');
+  if(R.length&&PER!='day')$('ads').innerHTML=`<tr><th>${PL}</th><th>Spend</th><th>Ad sales</th><th>ROAS</th><th>TACoS</th></tr><tr><td><b>Total</b></td><td><b>${m(ts)}</b></td><td><b>${m(tv)}</b></td><td><b>${ts?(tv/ts).toFixed(1)+'×':'—'}</b></td><td><b>${pc(s7?ts/s7:NaN)}</b></td></tr>`})
+ // ---- daily line ----
+ as('daily',()=>{ const CW=R.chart,P=CW.map(d=>[d,sum(d,d).s,d===T?lyToday().s:sumLY(d,d).s]),BX=chartBox('dl',150),W=BX.W,H=BX.H,mx=Math.max(...P.map(p=>Math.max(p[1],p[2]*2)))*1.08||1,x=i=>34+i*(W-34)/(P.length-1),yy=v=>H-v/mx*H+8,cv=k=>P.map((p,i)=>(i?'L':'M')+x(i).toFixed(1)+','+yy(k(p)).toFixed(1)).join(' ');
+  let s=[0,.5,1].map(f=>`<line x1=34 x2=${W} y1=${yy(mx*f)} y2=${yy(mx*f)} stroke="#eef1f5"/><text x=0 y=${yy(mx*f)+3} font-size=10 fill="#9aa4b5">${m(mx*f)}</text>`).join('');
+  s+=`<path d="${cv(p=>p[1])} L${W},${H+8} L34,${H+8} Z" fill="rgba(72,103,181,.08)"/><path d="${cv(p=>p[2]*2)}" fill=none stroke="#d0923a" stroke-width=1.5 stroke-dasharray="5 4"/><path d="${cv(p=>p[2])}" fill=none stroke="#e6dcc8" stroke-width=2 /><path d="${cv(p=>p[1])}" fill=none stroke="#4867b5" stroke-width=2.8 stroke-linejoin=round />`;
+  { const i0=P.findIndex(p=>p[0]>=PA),i1=P.length-1-[...P].reverse().findIndex(p=>p[0]<=PE);if(i0>=0&&i1>=i0){const hw=(W-34)/Math.max(1,P.length-1)/2;s=`<rect x=${x(i0)-hw} y=0 width=${x(i1)-x(i0)+2*hw} height=${H+8} fill="#eef2ff" rx=6 /><text x=${x(i0)-hw+6} y=14 font-size=11 font-weight=700 fill="#4867b5">${PL}</text>`+s}}
+  const stp=Math.max(1,Math.ceil(P.length/7));P.forEach((p,i)=>{if(i%stp==0&&P.length-1-i>stp/2||i==P.length-1)s+=`<text x=${x(i)} y=${H+24} text-anchor=middle font-size=10.5 fill="#64748b">${new Date(p[0]+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric'})}</text>`});
+  s+=`<line id="hl" y1=0 y2=${H+8} stroke="#1c2434" stroke-dasharray="3 3" style="display:none"/><circle id="hcc" r=4.5 fill="#4867b5" stroke="#fff" stroke-width=2 style="display:none"/>`;
+  // drawn at the card's real width, never stretched: text stays sharp
+  const sv=$('dl');sv.setAttribute('viewBox',`0 0 ${W} ${H+30}`);sv.removeAttribute('preserveAspectRatio');sv.style.height=(H+30)+'px';sv.innerHTML=s;
+  const hit=P.filter(p=>p[1]>=p[2]*2).length,t=P.reduce((a,p)=>a+p[1],0),l=P.reduce((a,p)=>a+p[2],0);
+  { const best=P.reduce((a,p)=>p[1]>a[1]?p:a),wk=[0,0,0,0,0,0,0],wn=[0,0,0,0,0,0,0];P.forEach(p=>{const d=new Date(p[0]+'T12:00:00Z').getUTCDay();wk[d]+=p[1];wn[d]++});const avg=wk.map((v,i)=>wn[i]?v/wn[i]:0),bd=avg.indexOf(Math.max(...avg));
+   $('dIns').innerHTML=`<b>Best day</b> ${new Date(best[0]+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})} at ${m(best[1])}. <b>${['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'][bd]}</b> sell the most on average (${m(avg[bd])}).`}$('dS').innerHTML=`${R.chartLabel} · ${m(t)} · <b class="${t>=l?'up':'dn'}">${isFinite(gr(t,l))?(gr(t,l)>=0?'+':'')+Math.round(gr(t,l)*100)+'%':''}</b> vs last year · goal hit on ${hit} of ${P.length} days`;
+  sv.onmousemove=e=>{const r=sv.getBoundingClientRect(),fx=(e.clientX-r.left)/r.width*W,i=Math.max(0,Math.min(P.length-1,Math.round((fx-34)/(W-34)*(P.length-1)))),p=P[i],X=x(i);
+   $('hl').setAttribute('x1',X);$('hl').setAttribute('x2',X);$('hl').style.display='';$('hcc').setAttribute('cx',X);$('hcc').setAttribute('cy',yy(p[1]));$('hcc').style.display='';
+   const tp=$('tip2');tp.style.display='block';tp.style.left=(X/W*r.width)+'px';tp.style.top=(yy(p[1])/(H+30)*r.height)+'px';tp.innerHTML=`<b>${new Date(p[0]+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}</b> · ${m(p[1])}<br><span style="opacity:.75">last year ${m(p[2])} · goal ${m(p[2]*2)}</span>`};
+  sv.onmouseleave=()=>{$('tip2').style.display='none';$('hl').style.display='none';$('hcc').style.display='none'}})
+ // ---- heatmap ----
+ { const end=Y,start=sh(end,-90),st0=sh(start,-((new Date(start+'T12:00:00Z').getUTCDay()+6)%7)),wk=[];for(let d=st0;d<=end;d=sh(d,7))wk.push(d);let hit=0,n=0,h='';
+  ['Mon','','Wed','','Fri','','Sun'].forEach((w,r)=>{h+=`<div class="wd">${w}</div>`;wk.slice(-13).forEach(ws=>{const d=sh(ws,r);if(d>end||d<start){h+='<div style="background:#f6f7f9"></div>';return}
+   const v=sum(d,d).s,g=sumLY(d,d).s*2,p=g?v/g:1;if(!g){h+=`<div style="background:#eef1f6" title="${d} · ${m(v)} · no last-year sales to compare"></div>`;return}n++;if(p>=1)hit++;const c=p<.8?'#f6c9c4':p<.95?'#fbe1bd':p<1.15?'#dcefe4':'#5fae88';h+=`<div style="background:${c}" title="${d} · ${m(v)} · goal ${m(g)} · ${pc(p)}"></div>`})});
+  $('heat').innerHTML=h;$('heatS').innerHTML=n?`last 13 weeks · goal hit on <b style="color:#1c2434">${hit} of ${n}</b> days (${pc(hit/n)})`:'last 13 weeks · no last-year sales to set a goal (grey)'}
+ // ---- funnel as stepped bars ----
+ { const a7=ads(sh(Y,-6),Y),st=[['Impressions',a7.i,'people saw an ad','#4867b5'],['Clicks',a7.c,'CTR '+(a7.i?(a7.c/a7.i*100).toFixed(2)+'%':'—'),'#5f7cc4'],['Ad orders',a7.o,'conversion '+(a7.c?(a7.o/a7.c*100).toFixed(1)+'%':'—'),'#93a9dc'],['Ad sales',a7.s,'ROAS '+(a7.sp?(a7.s/a7.sp).toFixed(1)+'×':'—')+' on '+m(a7.sp),'#e9c98d']];
+  const lg=v=>Math.log10(Math.max(1,v)),mx=lg(a7.i)||1;
+  $('fn').innerHTML=CH=='shopify'?'<div class="s">Shopify has no Amazon ads — pick All or Amazon.</div>':st.map((s,i)=>`<div style="display:grid;grid-template-columns:110px 1fr 130px;gap:10px;align-items:center"><div><b>${s[0]}</b></div><div class="trk" style="height:22px;border-radius:7px"><i style="width:${Math.max(6,(i==3?lg(a7.s):lg(s[1]))/mx*100)}%;background:${s[3]};border-radius:7px"></i></div><div style="text-align:right"><b style="font-size:15px">${i==3?m(s[1]):nn(s[1])}</b><div class="s">${s[2]}</div></div></div>`).join('')}
+ // ---- today by hour ----
+ { const cum=k=>{const a=Array(24).fill(0);BRS().forEach(b=>CHS().forEach(c=>((((PD.hours||{})[b]||{})[c]||{})[k]||[]).forEach(x=>a[+x[0]]+= +x[3]||0)));let r=0;return a.map(v=>r+=v)},now=cum('now'),l=cum('ly'),lw=cum('lw'),hh=lt.h,BX=chartBox('hr',150),W=BX.W,H=BX.H,mx=Math.max(...l.map(v=>v*2),...lw,...now)*1.05||1,x=i=>34+i*(W-34)/23,yy=v=>H-v/mx*H+8,P=a=>a.map((v,i)=>x(i)+','+yy(v)).join(' ');
+  let s=[0,.5,1].map(f=>`<line x1=34 x2=${W} y1=${yy(mx*f)} y2=${yy(mx*f)} stroke="#eef1f5"/><text x=0 y=${yy(mx*f)+3} font-size=10 fill="#9aa4b5">${m(mx*f)}</text>`).join('');
+  s+=`<polyline fill=none stroke="#d0923a" stroke-width=1.4 stroke-dasharray="5 4" points="${P(l.map(v=>v*2))}"/><polyline fill=none stroke="#e6dcc8" stroke-width=2 points="${P(l)}"/><polyline fill=none stroke="#8ccbb0" stroke-width=2 points="${P(lw)}"/>`;
+  s+=`<polygon points="${x(0)},${H+8} ${P(now.slice(0,hh+1))} ${x(hh)},${H+8}" fill="rgba(72,103,181,.10)"/><polyline fill=none stroke="#4867b5" stroke-width=2.8 points="${P(now.slice(0,hh+1))}"/><circle cx=${x(hh)} cy=${yy(now[hh])} r=4.5 fill="#4867b5" stroke="#fff" stroke-width=2 />`;
+  [0,6,12,18,23].forEach((i,k)=>s+=`<text x=${x(i)} y=${H+24} text-anchor=${k==0?'start':k==4?'end':'middle'} font-size=11 fill="#64748b">${['12am','6am','12pm','6pm','11pm'][k]}</text>`);
+  const sv=$('hr');sv.setAttribute('viewBox',`0 0 ${W} ${H+30}`);sv.removeAttribute('preserveAspectRatio');sv.style.height=(H+30)+'px';sv.innerHTML=s;
+  $('tdS').innerHTML=`<b style="color:#1c2434">${m(now[hh])}</b> so far · last year same hour ${m(l[hh])} · day goal ${m(l[23]*2)}`}
+ // ---- shopify ----
+ { // Shopify's own breakdown is per whole day, so it runs to yesterday (today's arrives with tonight's read)
+  const sE=PE<T?PE:Y,sA=PA<=sE?PA:sE,t=BRS().reduce((t,b)=>{days(sA,sE).forEach(d=>{const x=((HI.bd||{})[b]||{})[d];if(x){t.g+=+x[0];t.d+=Math.abs(+x[1]||0);t.r+=Math.abs(+x[2]||0);t.n+=+x[3];t.st+=(+x[4])+(+x[5]);t.t+=+x[6];t.o+=+x[7]}});return t},{g:0,d:0,r:0,n:0,st:0,t:0,o:0});
+  const box=(k,v,sub,col)=>`<div style="background:#f6f7fb;border-radius:12px;padding:10px 12px"><div class="s">${k}</div><div style="font-size:19px;font-weight:800;${col?'color:'+col:''}">${v}</div>${sub?`<div class="s">${sub}</div>`:''}</div>`;
+  $('shop').innerHTML=`<div class="s" style="margin:-4px 0 8px">${sA==sE?dn(sA):dn(sA)+' – '+dn(sE)}${PA>Y?' · today’s breakdown arrives tonight, showing yesterday':''}</div><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${box('Orders',nn(t.o),t.o?'avg $'+(t.t/t.o).toFixed(2):'')+box('Gross sales',m(t.g))+box('Discounts','−'+m(t.d),t.g?pc(t.d/t.g)+' of gross':'','#cf5a4e')+box('Returns','−'+m(t.r),t.g?pc(t.r/t.g)+' of gross':'','#cf5a4e')+box('Net sales',m(t.n))+box('Shipping + taxes',m(t.st))+`<div style="grid-column:span 2;background:#eef2ff;border-radius:12px;padding:10px 12px"><div class="s">Total sales</div><div style="font-size:24px;font-weight:800;color:#4867b5">${m(t.t)}</div></div>`}</div>`;
+  // Meta: spend, purchases it reported, return, cost per purchase, and blended return (all Shopify sales ÷ Meta spend)
+  const mt=ads(PA,PE),shopAll=sum(PA,PE,BRS(),['shopify']).s,cpp=mt.mp?mt.meta/mt.mp:NaN;
+  $('meta').innerHTML=mt.meta?`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${box('Meta spend',m(mt.meta),nn(mt.mc||0)+' clicks')+box('Sales Meta reports',m(mt.mv),nn(mt.mp||0)+' purchases')+box('Meta return',(mt.mv/mt.meta).toFixed(1)+'×','sales ÷ spend',mt.mv/mt.meta>=2?'#3f9a6b':'#cf5a4e')+box('Cost per purchase',isFinite(cpp)?'$'+cpp.toFixed(2):'—','Meta spend ÷ purchases')+box('Click rate',mt.mi?(mt.mc/mt.mi*100).toFixed(2)+'%':'—',nn(mt.mi||0)+' views')+`<div style="background:#eef2ff;border-radius:12px;padding:10px 12px"><div class="s">Blended return (MER)</div><div style="font-size:19px;font-weight:800;color:#4867b5">${(shopAll/mt.meta).toFixed(1)}×</div><div class="s">all Shopify sales ÷ Meta spend</div></div>`}</div>`:`<div class="s" style="padding:20px 0">No Meta figures for ${PL} yet.</div>`}
+ // ---- key takeaways / watch out (written from the numbers above) ----
+ { const T7=sum(sh(Y,-6),Y).s,L7=sumLY(sh(Y,-6),Y).s,a7=ads(sh(Y,-6),Y),tac=T7?(a7.sp+a7.meta)/T7:NaN,ro=a7.sp?a7.s/a7.sp:NaN,mr=a7.meta?a7.mv/a7.meta:NaN;
+  const R=[['Ridhi Amazon',['SP'],['amazon']],['Ridhi Shopify',['SP'],['shopify']],['CPC Amazon',['CPC'],['amazon']],['CPC Shopify',['CPC'],['shopify']]].map(r=>[r[0],sum(mon,T,r[1],r[2]).s-sumLY(mon,T,r[1],r[2]).s]).sort((p,q)=>q[1]-p[1]);
+  const shopShare=sum(mon,T,BRS(),['shopify']).s/(sum(mon,T).s||1),proj=mtd/(+T.slice(8,10))*(+endOf(mon,1).slice(8,10)),mgoal=sumLY(mon,endOf(mon,1)).s*2;
+  const take=[`Sales ${PL}: ${m(y.s)}, ${isFinite(gr(y.s,yl.s))?(gr(y.s,yl.s)>=0?'up ':'down ')+Math.abs(Math.round(gr(y.s,yl.s)*100))+'%':'new'} on the same days last year (${pc(gS?y.s/gS:NaN)} of goal).`,`Most of this month’s growth came from <b>${R[0][0]}</b> (+${m(R[0][1])}), then ${R[1][0]} (+${m(R[1][1])}).`,
+   `Shopify is now <b>${pc(shopShare)}</b> of sales this month — it did not exist last year.`,`Amazon ads return <b>${isFinite(ro)?ro.toFixed(1)+'×':'—'}</b> on spend; Meta returns <b>${isFinite(mr)?mr.toFixed(1)+'×':'—'}</b>.`];
+  const watch=[];if(mgoal&&proj<mgoal)watch.push(`Month heading for ${m(proj)} — ${m(mgoal-proj)} short of the ${m(mgoal)} goal.`);if(tac>.15)watch.push(`TACoS ${pc(tac)} over the last 7 days — above 15%.`);if(isFinite(mr)&&mr<2)watch.push(`Meta returns only ${mr.toFixed(1)}× — check those campaigns.`);
+  const cpcT=sum(T,T,['CPC'],['amazon']).s,cpcL=lyToday(['CPC'],['amazon']).s;if(cpcL&&cpcT<cpcL)watch.push(`CPC Amazon is behind last year so far today (${m(cpcT)} vs ${m(cpcL)}).`);if(!watch.length)watch.push('Nothing urgent — all goals on pace.');
+  $('take').innerHTML=take.map(x=>`<li>${x}</li>`).join('');$('watch').innerHTML=watch.slice(0,4).map(x=>`<li>${x}</li>`).join('')}
+ // ---- freshness ----
+ const bad=Object.values(PD.runs||{}).filter(v=>v&&v.ok===false).length;
+ $('fresh').innerHTML=`<span class="dot"></span><b>Live</b> · data to ${new Date(PD.asOf).toLocaleString('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} PT <br>· refreshes every 5 minutes`+(bad?`<br><span class="dn">${bad} feed${bad>1?'s':''} failing</span>`:'');
+ if(PER=='events')drawEvents();
+ drawStrip();
+ drawMis();
+ syncCB();
+ applyTab();
+}
+// Overview = 4 cards + 6 charts + takeaways; the extra charts (funnel, heatmap, Shopify) show only on their own tab.
+function applyTab(){const ev=PER=='events';document.querySelectorAll('#mainG [data-tab]').forEach(c=>c.classList.toggle('hide',!c.dataset.tab.split(' ').includes(TAB)));
+ $('takeW').classList.toggle('hide',TAB!='all'||ev);$('mainG').classList.toggle('hide',ev);$('tiles').classList.toggle('hide',ev);$('kpiH').classList.toggle('hide',ev);$('evs').classList.toggle('hide',!ev);
+ $('perNote').innerHTML=ev?'Amazon’s shopping events this year against last year’s, on <b style="color:#1c2434">'+(BR=='all'?'Ridhi + CPC':BR=='SP'?'Ridhi':'CPC')+'</b>':'Every number below is for <b class="pname" style="color:#1c2434">'+rangeOf(PD.day).label+'</b>, against the same days last year';
+ }
+$('per').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));PER=b.dataset.p;try{localStorage.setItem('mis.per',PER)}catch(e){}if(PD){if(PER=='events'){drawEvents();applyTab()}else draw()}});
+try{const p=localStorage.getItem('mis.per');if(p){PER=p;$('per').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.p==p))}}catch(e){}
+$('mainG').insertAdjacentHTML('afterbegin',introCards());   // tab intros first
+$('mainG').insertAdjacentHTML('beforeend',comingCards());   // coming cards last
+// The Amazon and Shopify tabs show that channel only; going back restores the channel the user picked.
+let CH_USER='all';
+$('nav').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('nav').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));TAB=b.dataset.t;
+ const forced=TAB=='amazon'?'amazon':TAB=='shop'?'shopify':null;CH=forced||CH_USER;$('chn').value=CH;$('chn').disabled=!!forced;if(PD)draw();else applyTab();window.scrollTo({top:0,behavior:'smooth'})});
+// page brand switch: every card follows it (and forgets its own pick); a card's dropdown changes only that card
+$('bseg').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('bseg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x==b));BR=b.dataset.b;for(const k in CB)delete CB[k];syncCB();if(PD)draw()});
+document.querySelectorAll('select.cb').forEach(s=>s.onchange=()=>{const v=s.value;if(v==BR)delete CB[s.dataset.k];else CB[s.dataset.k]=v;syncCB();if(PD)draw()});$('chn').onchange=e=>{CH=CH_USER=e.target.value;if(PD)draw()};
+// The chart's real size: as wide as its card, as tall as the space the card has left (so no empty gap below it)
+function chartBox(id,minH){const sv=$(id),p=sv.parentElement;sv.style.height='0px';const r=p.getBoundingClientRect();return{W:Math.max(320,Math.round(r.width)||600),H:Math.max(minH,Math.min(420,Math.round(r.height)-30))}}
+// charts are drawn at their real width: redraw when the window changes size (debounced)
+{let rt=0,lw=innerWidth;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(PD&&Math.abs(innerWidth-lw)>20){lw=innerWidth;draw()}},250)})}
+/* ---------- MIS feeds (sellora.mis_data, filled hourly by selloraMisTick) ----------
+ * Each "Coming" card turns into a real one as soon as its feed has data; until then it stays as it is. The publishable key
+ * is the same public one live-data.js uses: it can only call the read-only page functions. */
+const MIS_URL='https://xkpktnsdmpkwaingvdbd.supabase.co/rest/v1/rpc/mis_data',MIS_KEY='sb_publishable_niq2DDjeCaqJl3_ccv0vtQ_BS8bqQ2Q';
+let MIS=null;
+async function loadMis(){try{const r=await fetch(MIS_URL,{method:'POST',cache:'no-store',headers:{apikey:MIS_KEY,'Content-Type':'application/json','Content-Profile':'sellora','Accept-Profile':'sellora'},body:JSON.stringify({p_days:120})});const j=await r.json();if(r.ok&&j&&j.ok)MIS=j}catch(e){/* not live yet: the Coming cards stay */}}
+// rows of one kind for the brands on view: [{brand, day, data}]
+const mk=k=>{const o=[];const K=((MIS||{}).kinds||{})[k]||{};BRS().forEach(b=>Object.entries(K[b]||{}).forEach(([d,v])=>o.push({b,d,v})));return o};
+const inRange=(rows,a,e)=>rows.filter(r=>r.d>=a&&r.d<=e);
+const box2=(k,v,sub,col)=>`<div style="background:#f6f7fb;border-radius:12px;padding:9px 11px"><div class="s">${k}</div><div style="font-size:18px;font-weight:800;${col?'color:'+col:''}">${v}</div>${sub?`<div class="s">${sub}</div>`:''}</div>`;
+const grid2=(...b)=>`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${b.join('')}</div>`;
+const list=(rows)=>rows.map(r=>`<div class="row2"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r[0]}</span><b style="white-space:nowrap">${r[1]}</b></div>`).join('');
+const fmtPct=v=>v==null?'—':(v*100).toFixed(2)+'%';
+// renderers by card title: return the card body, or '' to keep "Coming"
+const MISR={
+ // REAL DATA ONLY (Umesh, 1 Dec: "dont show false data"): a card shows only when its feed has complete figures for the
+ // period; otherwise it returns '' and the card is hidden — never zeros, never part of a period passed off as all of it.
+ 'Traffic and conversion':(a,e)=>{const t=inRange(mk('traffic'),a,e<PD.day?e:sh(PD.day,-1)).filter(r=>r.v.sessions>0);if(!t.length)return'';const s=t.reduce((x,r)=>({se:x.se+r.v.sessions,pv:x.pv+r.v.pageViews,u:x.u+r.v.units,bb:x.bb+r.v.buyBox*r.v.pageViews}),{se:0,pv:0,u:0,bb:0});
+  return grid2(box2('Sessions (visits)',nn(s.se),t.length+' day'+(t.length>1?'s':'')),box2('Conversion',(s.se?s.u/s.se*100:0).toFixed(1)+'%','units ÷ sessions'),box2('Page views',nn(s.pv)),box2('Buy Box',(s.pv?s.bb/s.pv:0).toFixed(1)+'%','',s.pv&&s.bb/s.pv<95?'#cf5a4e':'#3f9a6b'))},
+ 'Best Seller Rank · top 10 products':()=>{const r=mk('bsr');if(!r.length)return'';const it=r.flatMap(x=>x.v.items||[]).filter(i=>i.rank).sort((p,q)=>p.rank-q.rank).slice(0,10);return list(it.map(i=>[`${i.name||i.asin} <span class="s">${i.category||''}</span>`,'#'+nn(i.rank)]))},
+ 'Amazon returns and refunds':(a,e)=>{const r=inRange(mk('returns'),a,e),f=inRange(mk('fees'),a,e);if(!r.length&&!f.length)return'';const u=r.reduce((t,x)=>t+x.v.units,0),reasons={};r.forEach(x=>Object.entries(x.v.reasons||{}).forEach(([k,v])=>reasons[k]=(reasons[k]||0)+v));
+  const top=Object.entries(reasons).sort((p,q)=>q[1]-p[1])[0],au=sum(a,e,BRS(),['amazon']).u,ref=f.reduce((t,x)=>t+x.v.refunds,0);
+  // refunds $ only when Amazon's figures cover every day of the period (and every brand on view); otherwise left out
+  const n=days(a,e).length,fullRef=BRS().every(b=>new Set(f.filter(x=>x.b==b).map(x=>x.d)).size>=n);if(!r.length)return'';
+  return grid2(box2('Units returned',nn(u),au?pc(u/au)+' of units sold':''),fullRef?box2('Refunds',m(ref),'posted by Amazon','#cf5a4e'):box2('Top reason',top?top[0].replace(/_/g,' ').toLowerCase():'—',top?nn(top[1])+' units':''),fullRef?`<div style="grid-column:span 2">${box2('Top reason',top?top[0].replace(/_/g,' ').toLowerCase():'—',top?nn(top[1])+' units':'')}</div>`:'')},
+ 'Account health':()=>{const all=mk('health').sort((p,q)=>q.d.localeCompare(p.d)),h=all[0];if(!h)return'';const v=h.v,c=(x,lim)=>x==null?'':x<lim?'#3f9a6b':'#cf5a4e';
+  // one brand's health is never shown as both brands': say whose it is
+  const whose=BRS().length>1||h.b!=BR?`<div class="s" style="margin-bottom:6px">${h.b=='SP'?'Ridhi':'CPC'} account${BRS().filter(b=>!all.some(x=>x.b==b)).length?' · '+BRS().filter(b=>!all.some(x=>x.b==b)).map(b=>b=='SP'?'Ridhi':'CPC').join(', ')+' not available from Amazon':''}</div>`:'';
+  return whose+grid2(box2('Health rating',v.ahrScore??'—',v.ahrStatus||''),box2('Order defect rate',fmtPct(v.orderDefectRate),'must stay under 1%',c(v.orderDefectRate,.01)),box2('Late shipment',fmtPct(v.lateShipmentRate),'under 4%',c(v.lateShipmentRate,.04)),box2('Policy issues',nn(v.policyIssues||0),'cancel rate '+fmtPct(v.cancelRate),v.policyIssues?'#cf5a4e':'#3f9a6b'))},
+ 'Profit after costs':(a,e)=>{const f=inRange(mk('fees'),a,e),n=days(a,e).length;if(!f.length||!BRS().every(b=>new Set(f.filter(x=>x.b==b).map(x=>x.d)).size>=n))return'';const t=f.reduce((x,r)=>({p:x.p+r.v.principal,fe:x.fe+r.v.fees,re:x.re+r.v.refunds}),{p:0,fe:0,re:0});
+  return grid2(box2('Sales posted',m(t.p),'Amazon'),box2('Amazon fees',m(t.fe),t.p?pc(t.fe/t.p)+' of sales':'','#cf5a4e'),box2('Refunds',m(t.re),'','#cf5a4e'),box2('Left after fees',m(t.p-t.fe-t.re),'before product cost'))},
+ 'Days of stock and reorder list':()=>{const inv=mk('inventory').sort((p,q)=>q.d.localeCompare(p.d)),tr=mk('traffic').filter(r=>(r.v.asins||[]).length);if(!inv.length||!tr.length)return'';const sold={};tr.filter(r=>r.d>=sh(PD.day,-30)).forEach(r=>(r.v.asins||[]).forEach(x=>sold[x.asin]=(sold[x.asin]||0)+x.units));const days=Math.max(1,new Set(tr.filter(r=>r.d>=sh(PD.day,-30)).map(r=>r.d)).size);
+  const skus=inv.flatMap(r=>r.v.skus||[]).map(s=>({...s,per:(sold[s.asin]||0)/days})).filter(s=>s.per>0).map(s=>({...s,left:Math.round(s.fulfillable/s.per)})).sort((p,q)=>p.left-q.left);const T=inv.reduce((t,r)=>t+r.v.totals.fulfillable,0);
+  return `<div class="s" style="margin-bottom:4px">${nn(T)} units ready to sell · ${skus.filter(s=>s.left<14).length} SKUs under 14 days</div>`+list(skus.slice(0,7).map(s=>[`${s.sku} <span class="s">${s.per.toFixed(1)}/day</span>`,`<span style="color:${s.left<14?'#cf5a4e':s.left<30?'#d0923a':'#3f9a6b'}">${s.left} days</span>`]))},
+ 'Stranded and unfulfillable':()=>{const s=mk('stranded').sort((p,q)=>q.d.localeCompare(p.d)),inv=mk('inventory').sort((p,q)=>q.d.localeCompare(p.d));if(!s.length&&!inv.length)return'';const st=s.reduce((t,r)=>({u:t.u+r.v.units,v:t.v+r.v.value,k:t.k+r.v.skus}),{u:0,v:0,k:0}),un=inv.reduce((t,r)=>t+r.v.totals.unfulfillable,0);
+  return grid2(box2('Stranded units',nn(st.u),nn(st.k)+' SKUs',st.u?'#cf5a4e':''),box2('Value stuck',m(st.v),'at your price'),box2('Unfulfillable',nn(un),'damaged / customer damaged'),box2('Researching',nn(inv.reduce((t,r)=>t+r.v.totals.researching,0)),'Amazon looking for them'))},
+ 'Aged stock and storage fees':()=>{const a=mk('aged').sort((p,q)=>q.d.localeCompare(p.d));if(!a.length)return'';const t=a.reduce((x,r)=>{Object.entries(r.v.totals).forEach(([k,v])=>x[k]=(x[k]||0)+v);return x},{});const old=(t.a181_270||0)+(t.a271_365||0)+(t.a365||0);
+  return grid2(box2('Stock 180+ days',nn(old),t.available?pc(old/t.available)+' of stock':'',old?'#d0923a':''),box2('Storage next month',m(t.storageNext||0),'estimated'),box2('365+ days',nn(t.a365||0),'highest fees',t.a365?'#cf5a4e':''),box2('Excess units',nn(t.excess||0),'Amazon suggests clearing'))},
+ 'Inbound shipments':()=>{const r=mk('inbound').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const sh2=r.flatMap(x=>x.v.shipments||[]);return `<div class="s" style="margin-bottom:4px">${sh2.length} shipments on their way to Amazon</div>`+list(sh2.slice(0,6).map(s=>[s.name||s.id,s.status.replace(/_/g,' ').toLowerCase()]))},
+ 'Shopify visits and conversion':(a,e)=>{const s=inRange(mk('shop_sessions'),a,e),c=inRange(mk('shop_checkouts'),a,e);if(!s.length&&!c.length)return'';const se=s.reduce((t,r)=>t+r.v.sessions,0),o=sum(a,e,BRS(),['shopify']).o;
+  // visits only when Shopify sent them; abandoned checkouts on their own otherwise
+  return grid2(...(se?[box2('Sessions',nn(se)),box2('Conversion',(o/se*100).toFixed(1)+'%','orders ÷ sessions')]:[]),box2('Abandoned checkouts',nn(c.reduce((t,r)=>t+r.v.count,0))),box2('Value left in them',m(c.reduce((t,r)=>t+r.v.value,0)),'','#cf5a4e'))},
+ 'New vs returning customers':(a,e)=>{const c=inRange(mk('shop_customers'),a,e);if(!c.length)return'';const t=c.reduce((x,r)=>({n:x.n+r.v.newC,re:x.re+r.v.returning,g:x.g+r.v.guest}),{n:0,re:0,g:0}),all=t.n+t.re||1;
+  return grid2(box2('New customers',nn(t.n),pc(t.n/all)),box2('Returning',nn(t.re),pc(t.re/all),'#3f9a6b'),box2('Guest checkouts',nn(t.g)),box2('Repeat share',pc(t.re/all),'of known customers'))},
+ 'Customer cost and lifetime value':(a,e)=>{const c=inRange(mk('shop_customers'),a,e);if(!c.length)return'';const t=c.reduce((x,r)=>({n:x.n+r.v.newC,ns:x.ns+r.v.newSales,rs:x.rs+r.v.returningSales,re:x.re+r.v.returning}),{n:0,ns:0,rs:0,re:0}),meta=ads(a,e).meta,cac=t.n?meta/t.n:NaN;
+  return grid2(box2('Cost to win a customer',isFinite(cac)?'$'+cac.toFixed(2):'—','Meta spend ÷ new customers'),box2('New customer order',t.n?'$'+(t.ns/t.n).toFixed(2):'—','first order value'),box2('Returning order',t.re?'$'+(t.rs/t.re).toFixed(2):'—','','#3f9a6b'),box2('First order ÷ cost',isFinite(cac)&&cac?(t.ns/t.n/cac).toFixed(1)+'×':'—','above 1× = first order pays for itself'))},
+ 'Shopify refunds by product':()=>{const r=mk('shop_refunds').sort((p,q)=>q.d.localeCompare(p.d));if(!r.length)return'';const v=r[0].v,prods={};r.forEach(x=>(x.v.products||[]).forEach(p=>prods[p.name]=(prods[p.name]||0)+p.amount));
+  return `<div class="s" style="margin-bottom:4px">last 30 days · ${nn(r.reduce((t,x)=>t+x.v.refunds,0))} refunds · rate ${v.rate}% · ${m(r.reduce((t,x)=>t+x.v.amount,0))}</div>`+list(Object.entries(prods).sort((p,q)=>q[1]-p[1]).slice(0,6).map(([n2,a2])=>[n2,m(a2)]))},
+ 'Orders to ship':()=>{const r=mk('shop_fulfil').sort((p,q)=>q.d.localeCompare(p.d)).filter(x=>x.v.ages);if(!r.length)return'';   // the first, wrong count (no age split) is never shownconst t=r.reduce((x,y)=>({w:x.w+y.v.waiting,l:x.l+y.v.late,f:x.f+y.v.fulfilledLast24h,o:Math.max(x.o,y.v.oldestHours)}),{w:0,l:0,f:0,o:0});
+  // waiting split by age (orders placed in the last 30 days): 0–2 days is normal, 15+ days needs a look
+  const A=r.reduce((x,y)=>{const g=y.v.ages||{};return{a:x.a+(g.d0_2||0),b:x.b+(g.d3_7||0),c:x.c+(g.d8_14||0),d:x.d+(g.d15||0)}},{a:0,b:0,c:0,d:0}),hasA=r.some(y=>y.v.ages);
+  const od=t.o>=48?Math.round(t.o/24)+' days':t.o+' h';
+  const bars=hasA&&t.w?`<div style="margin-top:10px"><div class="s" style="margin-bottom:5px">How long they have waited</div><div style="display:flex;height:12px;border-radius:6px;overflow:hidden;background:#f1f3f7">${[[A.a,'#3f9a6b'],[A.b,'#d0923a'],[A.c,'#d98b5f'],[A.d,'#cf5a4e']].map(([v,c])=>v?`<i style="width:${v/t.w*100}%;background:${c}"></i>`:'').join('')}</div>
+   <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:6px;font-size:11.5px">${[['0–2 days',A.a,'#3f9a6b'],['3–7 days',A.b,'#d0923a'],['8–14 days',A.c,'#d98b5f'],['15+ days',A.d,'#cf5a4e']].map(([k,v,c])=>`<div><b style="color:${c};font-size:14px">${nn(v)}</b><div class="s">${k}</div></div>`).join('')}</div></div>`:'';
+  return grid2(box2('Waiting to ship',nn(t.w),'Shopify · last 30 days of orders'),box2('Shipped in 24h',nn(t.f),'shipments made'),box2('Late (3+ days)',nn(t.l),'',t.l?'#cf5a4e':'#3f9a6b'),box2('Oldest waiting',od,''))+bars},
+};
+function drawMis(){if(!MIS||!PD)return;const R=rangeOf(PD.day);PEND.forEach(([tabs,t],i)=>{const el=$('pend'+i),fn=MISR[t];if(!el||!fn)return;let body='';try{body=fn(R.a,R.e)}catch(e){body=''}
+ el.classList.toggle('nodata',!body);
+ if(body){el.classList.remove('pend');el.innerHTML=`<div class="hd"><div><h2>${t}</h2><div class="s">${R.label}</div></div><span class="soon" style="background:#e6f6ee;color:#3f9a6b">Live</span></div>${body}`}})}
+async function load(){try{PD=await LiveData.load();HI=LiveData.hist(PD);$('err').style.display='none';await loadMis();draw();drawMis();}catch(e){$('err').style.display='block';$('err').textContent='Could not read the backend: '+(e.message||e)}}
+
+/* Opened for the first time: read the backend, then keep it fresh. Called by ensureMis() in core/nav.js. */
+let started = false;
+return function boot() {
+  if (started) return;
+  started = true;
+  // #stock (or #ads, #shop…) opens that section — it used to run at page load, which meant nothing until now
+  { const h = location.hash.slice(1), b = h && document.querySelector('#mis #nav [data-t="' + h + '"]'); if (b) b.click(); }
+  if (!window.LiveData) { $('err').style.display = 'block'; $('err').textContent = 'The data reader (live-data.js) did not load — check the internet connection.'; }
+  else { load(); setInterval(load, 5 * 60 * 1000); }
+};
+})();
+
 /* ####################################################################################################
  * GROUP: src/app/core/
  * #################################################################################################### */
