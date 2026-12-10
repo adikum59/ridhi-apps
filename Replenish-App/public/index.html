@@ -3665,8 +3665,8 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
         </div>
         <div class="toolbar" id="vpBar1">
           <select id="vpView" style="flex:0 0 210px" title="One table puts every order's lines together, with nothing to scroll inside. By order gives each one its own card.">
-            <option value="sheet" selected>Order sheet &mdash; one row a line</option>
-            <option value="product">By product &mdash; one card per SKU</option>
+            <option value="product" selected>By product &mdash; one card per SKU, grouped by fabric</option>
+            <option value="sheet">Order sheet &mdash; one row a line</option>
             <option value="board">Colour board &mdash; one card per colour</option>
             <option value="lines">Every line &mdash; one table</option>
             <option value="orders">By order &mdash; one card each</option>
@@ -63175,6 +63175,10 @@ function vpBoard(rows, f) {
  * fabric SKU, direction and colour for running cloth — make one card: what it is, Ordered / Raw / Sent / Balance added up,
  * and a dropdown of the vendor orders it stands for (each with its customer order, dates, quantity, raw and sent). Nothing is
  * merged in the data: every vendor order keeps its own lines, deliveries and payout. Sending stays on By order / Every line. */
+/** Done / Not sent / Partial, the same pill classes and wording the rest of this screen already uses for a
+ * line's balance (vpTable's Balance column, the order bar's Placed/Dispatched pill) — no new colour scheme. */
+const vpSentStatus = (ord, sent) => Math.max(0, ord - sent) <= 0 ? '<span class="pill pill-ok">Done</span>'
+  : sent > 0 ? '<span class="pill pill-low">Partial</span>' : '<span class="pill pill-low">Not sent</span>';
 function vpProductBoard(rows, f) {
   const day = d => esc(typeof dShow === 'function' ? dShow(d) : d), q = n => nf(Math.round((+n || 0) * 100) / 100);
   const groups = new Map();
@@ -63208,13 +63212,14 @@ function vpProductBoard(rows, f) {
       return `<div class="vpb-line ${vpDueClass(x.due)}" style="align-items:flex-start"><div class="vpb-what"><b style="font-size:12.5px">${esc(x.o.orderNo || x.o.id)}</b>`
         + `<span class="muted">${esc(forOf(x))}${forOf(x) ? ' · ' : ''}raised ${esc(x.o.orderDate || '—')}</span></div>`
         + (x.want ? `<div class="vpb-n" style="font-size:12px">${voDueHtml(x.due, x.want)}<span class="muted">due date</span></div>` : '')
-        + `<div class="vpb-n"><b>${q(x.ord)}</b><span class="muted">${x.sent > 0 ? 'sent ' + q(x.sent) : 'none sent'}</span>${chip}</div></div>`
+        + `<div class="vpb-n"><b>${q(x.ord)}</b><span class="muted">${x.sent > 0 ? 'sent ' + q(x.sent) : 'none sent'}</span><span class="muted">remaining ${q(Math.max(0, x.ord - x.sent))}</span>${chip}</div>`
+        + `<div class="vpb-n">${vpSentStatus(x.ord, x.sent)}</div></div>`
         + vpVsHtml(x.o, x.l, x.i, x.ord, unit, 'flat');
     }).join('');
     return `<div class="vpb-card"><div class="vpb-line" style="border-top:0;padding-top:0">${pic}<div class="vpb-what"><span class="vpb-sku">${esc(run ? (l.sku || l.fabricType) : l.sku)}</span>`
-      + `<span class="muted">${esc(what)}</span><b style="font-size:13.5px">${esc(vpColour(l) || '')}</b></div>${pri ? `<span class="vpb-pri">${esc(pri)}</span>` : ''}</div>`
+      + `<span class="muted">${esc(what)}</span><b style="font-size:13.5px">${esc(vpColour(l) || '')}</b></div>${pri ? `<span class="vpb-pri">${esc(pri)}</span>` : ''}${vpSentStatus(ord, sent)}</div>`
       + `<div class="vpb-tot"><div><span>Ordered</span><b>${q(ord)}</b></div><div class="r"><span>Raw</span><b>${rawKnown ? q(raw) : '—'}</b></div>`
-      + `<div class="s"><span>Sent</span><b>${q(sent)}</b></div><div class="v"><span>Vendor sent</span><b>${q(vs)}</b></div><div class="b"><span>Balance</span><b>${q(Math.max(0, ord - sent))}</b></div></div>`
+      + `<div class="s"><span>Sent</span><b>${q(sent)}</b></div><div class="v"><span>Vendor sent</span><b>${q(vs)}</b></div><div class="b"><span>Remaining</span><b>${q(Math.max(0, ord - sent))}</b></div></div>`
       + `<details${orders.length === 1 ? '' : ''}><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(orders.length)} order${orders.length === 1 ? '' : 's'} · ${unit}${g.want ? ' · first due ' + day(g.want) : ''}${(n => n ? ` · <span style="color:var(--bad)">${nf(n)} late</span>` : '')(g.items.filter(x => x.due && x.due.st === 'late').length)}</summary>${rowsH}</details></div>`;
   }).join('');
   return `<div class="card vpb-wrap"><div class="vpb-order"><b style="font-size:15px">By product</b><span class="muted" style="font-size:12px">${nf(list.length)} product(s) across ${nf(rows.length)} order(s) — open a card's list to see which orders it is for.${vpViewAll() ? '' : ' Record a send on "By order" or "Every line".'}</span></div><div class="vpb-grid">${cards}</div></div>`;
