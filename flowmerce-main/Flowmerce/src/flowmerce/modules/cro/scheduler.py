@@ -22,7 +22,7 @@ from typing import Any
 
 from ..shipping.config import shipping_config
 from ..shipping.supabase import SupabaseError
-from . import alarms, behaviour, brief_mail, data, service, shopify, sync
+from . import alarms, behaviour, brief_mail, data, service, sync
 from .config import STORE_BRAND, cro_config
 
 log = logging.getLogger(__name__)
@@ -86,9 +86,10 @@ def _behaviour_reads(store: str) -> dict[str, Any]:
 
 
 def _warm_catalog(store: str) -> str:
-    """Refresh the store's cached product list when it is getting old. Never raises."""
+    """Refresh the store's product list (read from the database) when it is getting old. Never
+    raises."""
     try:
-        return "read" if shopify.warm_catalog(store) else "cached"
+        return "read" if data.warm_catalog(store) else "cached"
     except Exception as e:  # noqa: BLE001 - the Products tab reads it itself if this failed
         log.warning("CRO: could not read the product list of %s: %s", store, e)
         return "failed"

@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from ..shipping.supabase import SupabaseError
 from . import (
@@ -111,22 +111,8 @@ class InputError(ValueError):
 
 
 def store_timezone(store: str) -> ZoneInfo:
-    """The store's timezone as Shopify reports it.
-
-    When Shopify cannot be asked: the database's store timezone (ops.stores, or flowmerce.store on
-    the new database), then UTC (both said in the logs, because local days then may not match
-    Shopify's)."""
-    try:
-        return ZoneInfo(shopify.shop_info(store)["timezone"])
-    except Exception:  # noqa: BLE001 - a missing timezone must not break the page
-        log.warning(
-            "CRO: could not read the timezone of %s from Shopify; using the database", store
-        )
-    try:
-        return ZoneInfo(data.db_timezone(store))
-    except SupabaseError, IndexError, KeyError, ZoneInfoNotFoundError:
-        log.warning("CRO: no timezone for %s in the database either; using UTC", store)
-        return ZoneInfo("UTC")
+    """The store's timezone, from the database (`flowmerce.store`); UTC when it cannot be read."""
+    return data.store_zone(store)
 
 
 def today_for(store: str) -> date:
