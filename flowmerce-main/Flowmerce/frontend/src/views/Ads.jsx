@@ -222,33 +222,42 @@ function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
               : null;
           const roas = one ? m.roas : { value: meta?.roas ?? null, baseline_value: meta?.prev_roas ?? null, change_pct: changeOf(meta?.roas, meta?.prev_roas) };
           const vs = d.compare ? `vs ${d.compare.label}` : null;
-          return (<>
+          // Shared layout grid (owner, 9 Dec 2026): the strip and the plan lead, then the two answers (MER, store sales)
+          // as large boxes, ad spend and Meta ROAS as small boxes beside the four supporting figures, then the goal
+          // beside the platforms, then the charts full width.
+          return (<div className="layout-grid ads-grid">
             {/* The Day / Week / Month strip leads the page, as on Home and CRO (owner, 7 Dec 2026); the charts below follow it. */}
-            <section className="card ov-card ads-strip" aria-label="Store sales by day, week or month">
+            <div className="span-12"><section className="card ov-card ads-strip" aria-label="Store sales by day, week or month">
               {unit === 'day' ? <AdsDayStrip days={last14} onPick={onPickDay} onUnit={onUnit}/>
                   : <AdsPeriodStrip q={strip} unit={unit} today={today} from={rq.from} to={rq.to} onPick={onPickDay} onUnit={onUnit}/>}
-            </section>
-            <TodayPlan gate={d.gate} lines={d.gate_lines} targets={d.targets} actions={acts.data} onAllActions={() => onTab('actions')} warning={incomplete}/>
-            <div className="ads-kpi-row">
-              <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ad spend` : 'Ad spend'} block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
-                help={`Total ad spend in these days${one ? '' : ' (Meta + Google)'}, ${vs ?? ''}.`}/>
-              <KpiTile label="Store sales" block={m.sales} format={usd} spark={spark('sales_ex_bulk')}
-                help={`Orders as placed in the store, all channels${d.bulk.orders ? `; includes ${d.bulk.orders} bulk order${d.bulk.orders === 1 ? '' : 's'} (${usd(d.bulk.amount)})` : ''}.`}/>
+            </section></div>
+            <div className="span-12"><TodayPlan gate={d.gate} lines={d.gate_lines} targets={d.targets} actions={acts.data} onAllActions={() => onTab('actions')} warning={incomplete}/></div>
+            <div className="span-6 is-large">
               <KpiTile label="MER" block={m.mer_ex_bulk} format={x2} spark={spark('mer_ex_bulk')} sparkColor={SERIES.mer} tone={ratioTone(m.mer_ex_bulk.value, d.targets.mer_floor)}
                 help={`Store sales for every $1 of all ad spend, bulk orders left out. Target ${x2(d.targets.mer)}.`}/>
+            </div>
+            <div className="span-6 is-large">
+              <KpiTile label="Store sales" block={m.sales} format={usd} spark={spark('sales_ex_bulk')}
+                help={`Orders as placed in the store, all channels${d.bulk.orders ? `; includes ${d.bulk.orders} bulk order${d.bulk.orders === 1 ? '' : 's'} (${usd(d.bulk.amount)})` : ''}.`}/>
+            </div>
+            <div className="span-3">
+              <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ad spend` : 'Ad spend'} block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
+                help={`Total ad spend in these days${one ? '' : ' (Meta + Google)'}, ${vs ?? ''}.`}/>
+            </div>
+            <div className="span-3">
               <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ROAS` : 'Meta ROAS'} block={roas} format={x2} spark={spark(d.platform === 'google' ? 'google_roas' : 'meta_roas')}
                 sparkColor={SERIES.mer} tone={d.platform === 'google' ? undefined : ratioTone(roas.value, d.targets.roas)}
                 help={`Sales the platform claims for every $1 spent on it. Target ${x2(d.targets.roas)}. Platforms can claim the same order, so this is higher than MER.`}/>
             </div>
-            <MiniStats items={[
+            <div className="span-6 ads-half ads-stats-box"><MiniStats items={[
                 { label: 'Store orders', block: m.orders, format: fmtInt, help: 'All store orders in these days.' },
                 { label: 'Average order', block: m.aov, format: (v) => usd(v, 2), help: 'Store sales per order, bulk orders left out.' },
                 { label: 'Ad cost per order', block: m.cost_per_order, format: (v) => usd(v, 2), good: 'down', help: 'All ad spend divided by all store orders: each order counted once.' },
                 one ? { label: `${PLATFORM_LABEL[d.platform]} purchases`, block: m.purchases, format: fmtInt, help: 'Purchases the platform claims.' }
                     : { label: 'Meta purchases', block: { value: meta?.purchases ?? null }, format: fmtInt, help: 'Purchases Meta claims.' },
-            ]}/>
-            <div className="grid ads-pair">
-              <GoalCard goal={d.goal} days={d.trend.filter((r) => r.date <= d.to).slice(-7)} onSave={saveGoal}/>
+            ]}/></div>
+            <div className="span-6 ads-half"><GoalCard goal={d.goal} days={d.trend.filter((r) => r.date <= d.to).slice(-7)} onSave={saveGoal}/></div>
+            <div className="span-6 ads-half ads-plat-box">
               <section className="card ov-card" aria-labelledby="ads-platforms">
                 <div className="ov-card-head"><h2 id="ads-platforms" className="serif ov-serif">Meta and Google</h2>
                   <span className="muted xs" title={`${d.notes.join(' ')} Each platform counts the sales it claims; the store's own sales are the total.`}>{vs} <Icon name="info" size="sm"/></span></div>
@@ -271,18 +280,20 @@ function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
                 </div>
               </section>
             </div>
-            <section className="card ov-card" aria-label="Store sales, ad spend and MER by day">
-              <div className="grid cols-2">
-                <div><div className="muted small mb-8">Store sales and ad spend a day · {span}</div>
-                  <LineChart ariaLabel="Store sales and ad spend by day" height={200} yFormat={usd} area
-                    series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
-                        { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
-                <div><div className="muted small mb-8">MER a day, against the target · {span}</div>
-                  <LineChart ariaLabel="MER by day" height={200} yFormat={x2} refLine={{ y: d.targets.mer, label: `Target ${x2(d.targets.mer)}` }} extremes="high"
-                    series={[{ key: 'mer', label: 'MER', color: SERIES.mer, points: shown.map((r) => ({ x: r.date, y: r.mer_ex_bulk })) }]}/></div>
-              </div>
-            </section>
-          </>);
+            <div className="span-12">
+              <section className="card ov-card" aria-label="Store sales, ad spend and MER by day">
+                <div className="grid cols-2">
+                  <div><div className="muted small mb-8">Store sales and ad spend a day · {span}</div>
+                    <LineChart ariaLabel="Store sales and ad spend by day" height={200} yFormat={usd} area
+                      series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
+                          { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
+                  <div><div className="muted small mb-8">MER a day, against the target · {span}</div>
+                    <LineChart ariaLabel="MER by day" height={200} yFormat={x2} refLine={{ y: d.targets.mer, label: `Target ${x2(d.targets.mer)}` }} extremes="high"
+                      series={[{ key: 'mer', label: 'MER', color: SERIES.mer, points: shown.map((r) => ({ x: r.date, y: r.mer_ex_bulk })) }]}/></div>
+                </div>
+              </section>
+            </div>
+          </div>);
       }}
     </AdsGate>);
 }
@@ -357,8 +368,9 @@ function CampaignTable({ campaigns, target, lines, onAds, resetKey }) {
         <tbody>{page.map((c) => (<Fragment key={c.id}>
           <tr className="clickable" onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id}>
             <td className="title-cell" style={nameCell(280)} title="Click for its ad sets or groups"><span className="ttl" title={c.name}><Icon name={open === c.id ? 'chevronDown' : 'chevronRight'} size="sm"/> {c.name}</span></td>
-            <td className="nowrap small muted" style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>{multi ? <><PlatformTag platform={c.platform}/> </> : null}{c.type_label} · {line(c.product_line)}
-              {c.is_brand ? <> · <span title="People searching for the brand by name. Its ROAS is not comparable with other campaigns.">brand search</span></> : null}</td>
+            {/* A table cell ignores max-width, so the long kind ran under the Status pill (8 Dec 2026): the clip sits on a block inside it. */}
+            <td className="small muted"><div className="ellipsis" style={{ maxWidth: 160 }} title={`${c.type_label} · ${line(c.product_line)}${c.is_brand ? ' · brand search' : ''}`}>{multi ? <><PlatformTag platform={c.platform}/> </> : null}{c.type_label} · {line(c.product_line)}
+              {c.is_brand ? <> · <span title="People searching for the brand by name. Its ROAS is not comparable with other campaigns.">brand search</span></> : null}</div></td>
             <td><AdStatus status={c.status}/></td>
             <td className="r">{c.daily_budget === null ? <span className="muted xs">per ad set</span> : usd(c.daily_budget)}</td>
             <td className="r">{usd(c.spend)}</td><td className="r">{fmtInt(c.purchases)}</td>

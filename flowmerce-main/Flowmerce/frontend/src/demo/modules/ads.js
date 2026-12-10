@@ -34,9 +34,21 @@ export const DEFAULT_RULES = {
   gate_green_3d: 2.2, gate_green_7d: 2.0, gate_red: 1.8,
   budget_up_7d: 2.2, budget_up_3d: 1.8, budget_down_7d: 1.6, budget_down_3d: 1.4, budget_step_pct: 20,
   test_spend: 110, proven_spend: 220, stop_roas: 1.5, scale_roas: 2.2, scale_3d_roas: 1.8, scale_min_purchases: 5,
-  graduate_min_purchases: 3, cbo_min_ads: 4, cbo_max_ads: 8,
+  graduate_min_purchases: 3, cbo_min_ads: 4, cbo_max_ads: 8, max_offer_pct: 70,
+  // The media buyer's sheet (owner, 9 Dec 2026): judging a test, copy tests and audience tests (Ads > Tests).
+  win_roas: 2.2, extend_roas: 1.8, extend_days: 2,
+  copy_winner_purchases: 20, copy_test_days: 3, copy_min_purchases: 5,
+  audience_min_purchases: 30, audience_min_roas: 2.2, audience_daily_budget: 50, audience_test_days: 5, audience_win_pct: 15,
+  audience_test_purchases: 10, audience_max_running: 2,
 };
-const RULE_LIMITS = { fx_rate: [1, 500], goal_daily_sales: [100, 1e7], bulk_order_min: [50, 1e6], budget_step_pct: [1, 50], cbo_min_ads: [1, 50], cbo_max_ads: [1, 50] };
+const RULE_LIMITS = { fx_rate: [1, 500], goal_daily_sales: [100, 1e7], bulk_order_min: [50, 1e6], budget_step_pct: [1, 50], cbo_min_ads: [1, 50], cbo_max_ads: [1, 50], max_offer_pct: [0, 100],
+  extend_days: [1, 14], copy_winner_purchases: [1, 1000], copy_test_days: [1, 30], copy_min_purchases: [1, 100], audience_min_purchases: [1, 1000],
+  audience_daily_budget: [1, 10000], audience_test_days: [1, 30], audience_win_pct: [1, 200], audience_test_purchases: [1, 100], audience_max_running: [1, 10] };
+// "Needs a fair test" (metrics.is_starved, owner 9 Dec 2026). The sample ads have no ad text, so the
+// "Old sale text" cards only appear on real data.
+const STARVED_DAYS = 3;
+const FAIR_TEST_DAYS = 3;
+const MOST_FAIR_TEST_CARDS = 10;
 
 const LINES = { quilt: 'Quilt', rectangle: 'Rectangle tablecloth', round: 'Round tablecloth', stripe: 'Stripe tablecloth', skirt: 'Tree skirt', all: 'All products' };
 const HOOKS = {
@@ -410,6 +422,68 @@ function gapPairs(c) {
   return pairs;
 }
 
+/* ------------------------------------------------------------------ Ads > Tests (owner, 9 Dec 2026) */
+// The same answer as ads/service.py tests(): the launch map, copy tests and audience tests. The sample ad sets are not
+// named like test ad sets, so no test shows as running here.
+const COPY_TEXTS = ['Text A: the offer', 'Text B: the benefits', 'Text C: a story'];
+const AUDIENCE_TESTS = [
+  ['placements', 'Placements', 'Placements: Manual, untick Audience Network and Threads. Nothing else.'],
+  ['purchases', 'Optimise for purchases', 'Performance goal: "Maximise number of conversions" (Purchase) instead of "Maximise value". Nothing else.'],
+  ['suggestions', 'Audience suggestions', 'Advantage+ audience, "Add suggestions": women 30-65; interests such as Pottery Barn, Williams-Sonoma, Anthropologie, tablescape, entertaining, home decor.'],
+];
+const MOST_COPY_CANDIDATES = 6;
+const WORK_KINDS = { launch: true, copy: true, audience: true };
+const WORK_STATUSES = ['todo', 'in_progress', 'done', 'skipped'];
+const workOf = (db, brand, id) => ({ status: 'todo', owner: null, due_date: null, note: null, target: null, ...db.ads.work[brand][id] });
+const stampOf = (n) => new Date(n * DAY).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' }).replace(/ /g, '-');
+
+function onePerCreative(ads) {
+  const best = new Map();
+  for (const a of ads) {
+    if (a.status !== 'ACTIVE' || a.campaign_type === 'catalog') continue;
+    const kept = best.get(a.code);
+    if (!kept || a.lifetime.purchases > kept.lifetime.purchases) best.set(a.code, a);
+  }
+  return [...best.values()].sort((x, y) => y.lifetime.purchases - x.lifetime.purchases);
+}
+
+function testsAnswer(c, db) {
+  const r = c.rules;
+  const ads = metaAds({ ...c, from: c.to - 6, prevFrom: c.to - 13, prevTo: c.to - 7 });
+  const camps = c.acc.campaigns.filter((x) => x.platform === 'meta');
+  const spend7 = (x) => round2(ads.filter((a) => a.campaign_id === x.id).reduce((s, a) => s + a.spend, 0));
+  const cbos = camps.filter((x) => x.type === 'cbo');
+  const launch = camps.filter((x) => x.type === 'abo' && (x.status === 'ACTIVE' || spend7(x))).sort((a, b) => spend7(b) - spend7(a)).map((x) => {
+    const item_id = `launch:${x.id}`;
+    const work = workOf(db, c.brand, item_id);
+    const target = cbos.find((k) => k.id === work.target) ?? cbos.find((k) => k.line === x.line);
+    return { item_id, product_line: x.line, line_label: LINES[x.line], test_campaign_id: x.id, test_campaign: x.name, spend_7d: spend7(x),
+      scale_campaign_id: target?.id ?? null, scale_campaign: target?.name ?? null, chosen: !!work.target, work };
+  });
+  const testIn = {};
+  for (const x of launch) testIn[x.product_line] ??= x.test_campaign;
+  const stamp = stampOf(todayNum());
+  const winners = onePerCreative(ads);
+  const copy = winners.filter((a) => a.lifetime.purchases >= r.copy_winner_purchases && (a.lifetime.roas ?? 0) >= r.win_roas).slice(0, MOST_COPY_CANDIDATES)
+    .map((a) => ({ item_id: `copy:${a.code}`, code: a.code, name: a.name, where: `${a.campaign} › ${a.ad_set}`, purchases: a.lifetime.purchases, roas: a.lifetime.roas,
+      test_campaign: testIn[a.product_line] ?? null, new_ad_set: `${a.code} | Copy test | ${stamp}`,
+      budget: `3 ads × $${r.test_spend} = $${(3 * r.test_spend).toLocaleString('en-US')} over ${r.copy_test_days} days`, work: workOf(db, c.brand, `copy:${a.code}`) }));
+  const audience = winners.filter((a) => a.lifetime.purchases >= r.audience_min_purchases && (a.lifetime.roas ?? 0) >= r.audience_min_roas)
+    .map((a) => ({ code: a.code, name: a.name, where: `${a.campaign} › ${a.ad_set}`, ad_set: a.ad_set, purchases: a.lifetime.purchases, roas: a.lifetime.roas,
+      control_name: `${a.code} | CONTROL | ${stamp}`,
+      tests: AUDIENCE_TESTS.map(([key, label, how]) => ({ item_id: `audience:${a.code}:${key}`, key, label, how, test_name: `${a.code} | TEST - ${label} | ${stamp}`,
+        work: workOf(db, c.brand, `audience:${a.code}:${key}`) })) }));
+  return {
+    brand: c.brand, as_of: isoOf(c.to), saving_ready: true,
+    rule: { sheet_rule_on: false, test_spend: r.test_spend, win_roas: r.win_roas, extend_roas: r.extend_roas, extend_days: r.extend_days,
+      words: "The verdicts still follow the Daily sheet ($110, then $220). The media buyer's rule is switched off (ADS_SHEET_TEST_RULE)." },
+    launch, scale_choices: cbos.map((x) => ({ id: x.id, name: x.name, live: x.status === 'ACTIVE' })),
+    copy: { candidates: copy, running: [], texts: COPY_TEXTS },
+    audience: { candidates: audience, running: [], running_count: 0, max_running: r.audience_max_running, budget: r.audience_daily_budget, days: r.audience_test_days },
+    read_only: 'Flowmerce changes nothing in Meta: make each test in Ads Manager with the ad set name shown, and its results appear here.',
+  };
+}
+
 /* ------------------------------------------------------------------ rule-based suggestions */
 function actionList(c, db) {
   const recent = { ...c, from: c.to - 6, prevFrom: c.to - 13, prevTo: c.to - 7, days: 7, platform: 'meta' };
@@ -431,7 +505,13 @@ function actionList(c, db) {
   for (const a of ads.filter((x) => x.verdict === 'iterate' && x.status === 'ACTIVE' && !['none', 'early'].includes(x.weakest.key)).sort((x, y) => y.spend_7d - x.spend_7d).slice(0, 3))
     push({ id: `iterate:${a.id}`, group: 'iterate', title: a.name, where: `${a.campaign} › ${a.ad_set}`, current: `7-day ROAS ${a.roas_7d?.toFixed(2) ?? 'n/a'}`, proposed: `New version that fixes the ${a.weakest.label.toLowerCase()}`,
       evidence: `${a.reason} Weakest step: ${a.weakest.label}.` });
-  const order = { stop: 0, refresh: 1, budget: 2, iterate: 3 };
+  const test = c.rules.test_spend;
+  const starved = ads.filter((x) => x.campaign_type === 'abo' && x.status === 'ACTIVE' && x.days_live >= STARVED_DAYS && x.lifetime.spend < test);
+  for (const a of starved.sort((x, y) => x.days_live - y.days_live).slice(0, MOST_FAIR_TEST_CARDS))
+    push({ id: `test:${a.id}`, group: 'test', title: a.name, where: `${a.campaign} › ${a.ad_set}`, current: `$${Math.round(a.lifetime.spend)} of $${Math.round(test)} after ${a.days_live} days`,
+      proposed: `New ad set: $${Math.round(test)} over ${FAIR_TEST_DAYS} days`, evidence: 'A new version is judged only after its test spend; it has not had it.',
+      daily_impact: Math.round(test / FAIR_TEST_DAYS) });
+  const order = { offer: 0, stop: 1, test: 2, refresh: 3, budget: 4, iterate: 5 };
   return out.sort((a, b) => order[a.group] - order[b.group]).map((a, i) => ({ n: i + 1, ...a }));
 }
 
@@ -476,6 +556,7 @@ export function seed(db) {
     rules: { ridhi: { ...DEFAULT_RULES, fx_from: from }, cpc: { ...DEFAULT_RULES, fx_from: from, goal_daily_sales: 8000 } },
     status: { ridhi: {}, cpc: {} },
     history: [],
+    work: { ridhi: {}, cpc: {} },
   };
 }
 
@@ -664,6 +745,21 @@ export const routes = [
     else db.ads.status[c.brand][action.id] = body.status;
     db.ads.history.unshift({ id: db.ads.history.length + 1, brand: c.brand, action_id: action.id, title: action.title, group: action.group, status: body.status, by: 'Demo user', at: new Date().toISOString() });
     return { ...action, status: body.status };
+  }],
+  ['GET', '/ads/tests', ({ query, db }) => testsAnswer(ctx({ ...query, platform: 'meta', from: undefined, to: undefined }, db), db)],
+  ['PATCH', '/ads/tests/:id', ({ params, query, body, db }) => {
+    const c = ctx({ ...query, from: undefined, to: undefined }, db);
+    if (!WORK_KINDS[params.id.split(':')[0]]) throw new DemoError(400, `Unknown Tests row '${params.id}': reload the page.`, 'bad_request');
+    if (!body || typeof body !== 'object' || !Object.keys(body).length) throw new DemoError(400, 'Send what to change: status, owner, due_date, note or target.', 'bad_request');
+    const next = workOf(db, c.brand, params.id);
+    for (const [k, v] of Object.entries(body)) {
+      if (k === 'status' && !WORK_STATUSES.includes(v)) throw new DemoError(400, `status must be one of ${WORK_STATUSES.join(', ')}.`, 'bad_request');
+      if (k === 'due_date' && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new DemoError(400, 'due_date must be a date as YYYY-MM-DD.', 'bad_request');
+      if (!['status', 'owner', 'due_date', 'note', 'target'].includes(k)) throw new DemoError(400, `Unknown field '${k}'.`, 'bad_request');
+      next[k] = k === 'status' ? v : (String(v ?? '').trim() || null);
+    }
+    db.ads.work[c.brand][params.id] = next;
+    return { item_id: params.id, ...next };
   }],
   ['GET', '/ads/rules', ({ query, db }) => {
     const c = ctx(query, db);
