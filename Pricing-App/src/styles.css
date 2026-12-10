@@ -1949,6 +1949,11 @@
 /* 7 across on a phone (a week, or 14 days): small but complete — weekday, date, sales */
 @container mis (max-width:640px){#mis .strip[data-cols="7"]{gap:4px}#mis .strip[data-cols="7"] .st{padding:6px 4px 5px;border-radius:8px;text-align:center}
  #mis .strip[data-cols="7"] .st .a{font-size:8.5px}#mis .strip[data-cols="7"] .st .b{font-size:14px!important}#mis .strip[data-cols="7"] .st .c{font-size:9.5px;letter-spacing:-.01em}#mis .strip[data-cols="7"] .st .u{margin-top:4px}}
+/* Six across is right for day numbers but not for the week and month strips, whose tiles carry a real label —
+   "30 Nov–6 Dec" in a 58px column wraps to three lines. On a phone those go 3 + 3 instead: still even rows,
+   twice the width. Written as a column list, NOT as --cols: drawStrip sets --cols inline, and an inline custom
+   property beats any rule, so overriding the variable here would silently do nothing. */
+@container mis (max-width:640px){#mis .strip[data-cols="6"]{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container mis (max-width:380px){#mis .st .b{font-size:13px!important}#mis .nav button,#mis.embed .nav button{font-size:10.5px}}
 @media(prefers-reduced-motion:reduce){#mis *{animation:none!important}}
 
