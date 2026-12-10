@@ -1081,6 +1081,11 @@
      <div class="stripw" id="stripW"><div class="sth"><b id="stT">Last 14 days</b><span class="stl"><span class="k ok">On goal</span><span class="k mid">Close</span><span class="k low">Below</span></span></div><div class="strip" id="strip"></div></div>
      <div class="err" id="err"></div>
 
+     <!-- Where we stand: the chosen period against its goal, as a verdict and a band. drawStand() in
+          app/mis/dashboard.js fills it; it is empty here so nothing flashes before the data lands, and it
+          hides itself on Events, where there is no period to be at goal against. -->
+     <div id="stand"></div>
+
      <div class="sth" id="kpiH"><b>Headline numbers</b><select class="cb" data-k="kpi"><option value="all">Total</option><option value="SP">Ridhi</option><option value="CPC">CPC</option></select></div>
      <div class="grid" id="tiles" style="margin-bottom:16px"></div>
 
