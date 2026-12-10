@@ -47,10 +47,13 @@ function flowPrintWhat(r, plan) {
   /* EMBROIDERY IS DONE ON THE RUNNING CLOTH (Ravi, 21 Oct): a line on Printing + Embroidery is printed as fabric, whatever the
    * master says about cutting — the pieces are cut out after the embroidery. */
   const emb = !!plan && flowRouteOf(plan) === 'emb';
-  /* WHO DECIDES: the unit the line's own print order was made in (flowPrintKept); for a line on no print order yet, the master row, as before
-   * (Ravi, 10 Oct: the master row beats the print rule) - Cutting required = No -> cut pieces. */
+  /* WHO DECIDES: the unit the line's own print order was made in (flowPrintKept) wins first, a line
+   * already out. Else the SKU's own "Printing" field (Ravi, 10 Dec), set apart from Cutting required
+   * so one SKU can say "print this on running cloth" while another says "print it as cut pieces" —
+   * whatever Cutting required says about actually cutting the garment. Only when Printing is blank
+   * does the old master rule (Ravi, 10 Oct: Cutting required = No -> cut pieces) still decide. */
   const kept = flowPrintKept(r);
-  const asPcs = kept ? kept === 'sku' : m.cuttingRequired === false;
+  const asPcs = kept ? kept === 'sku' : m.printMode === 'cutpiece' ? true : m.printMode === 'running' ? false : m.cuttingRequired === false;
   if (asPcs && !emb)
     return { kind: 'sku', code: obUC(r.sku), mode: 'Cut pieces', label: 'printed on the SKU itself (no cutting)', unit: 'pcs' };
   const fab = String((plan && plan.fabric && plan.fabric.name) || m.fabric || '').trim();

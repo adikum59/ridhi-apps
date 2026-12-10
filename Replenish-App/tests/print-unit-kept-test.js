@@ -18,7 +18,7 @@ const CODE = [line(CORE, 'const flowKey ='), line(PO, 'let FLOW_POX ='), cut(PO,
 function what(o) {
   const ctx = {
     FLOW: { po: o.po || {} }, obUC: s => String(s == null ? '' : s).trim().toUpperCase(),
-    cutSkuOf: () => ({ cuttingRequired: o.cut, fabric: 'Cambric', color: 'Agate Green', articleType: 'Lampshade', subtype: 'Small Lampshade' }),
+    cutSkuOf: () => ({ cuttingRequired: o.cut, printMode: o.pm || '', fabric: 'Cambric', color: 'Agate Green', articleType: 'Lampshade', subtype: 'Small Lampshade' }),
     flowRouteOf: () => (o.emb ? 'emb' : 'inhouse'), ptPrintIssueAs: () => o.rule || '', ordColCodeOf: () => '005',
     flowFabDirs: () => ['Vertical'], flowDirDefault: () => 'Vertical', flowDirAsked: () => false, flowDirAuto: d => d[0], flowFabHits: () => [{ sku: 'AGTG', side: '' }],
   };
@@ -39,6 +39,14 @@ ok('a new line, master Yes, no rule: running cloth, as before', what({ cut: true
 ok('a new line, master Yes, rule "cut": running cloth, cut here from the printed fabric (as before)', what({ cut: true, rule: 'cut' }).unit === 'm' && /cut here/.test(what({ cut: true, rule: 'cut' }).mode));
 ok('embroidery is running cloth even on a line given as pieces', what({ cut: false, emb: true, po: po('sku') }).unit === 'm');
 ok('the flow reads the unit of a line through this one function (flow-core.js)', /const pcsWise = flowPrintWhat\(r, p\)\.kind === 'sku'/.test(CORE));
+
+/* THE SKU'S OWN "Printing" FIELD (Ravi, 10 Dec): running vs cut piece, set apart from Cutting required,
+ * for a line that has not yet been given to a printer. */
+ok('a new line, master No (cut pieces), Printing = Running -> running cloth: Printing overrides Cutting required', what({ cut: false, pm: 'running' }).unit === 'm');
+ok('a new line, master Yes (running), Printing = Cut Piece -> cut pieces: Printing overrides Cutting required', what({ cut: true, pm: 'cutpiece' }).unit === 'pcs' && what({ cut: true, pm: 'cutpiece' }).kind === 'sku');
+ok('a new line, Printing = Running, a "cut" rule set too -> Printing (the more specific one) wins', what({ cut: false, pm: 'running', rule: 'cut' }).unit === 'm');
+ok('a line already given to a printer as cut pieces keeps that, even if Printing now says Running', what({ cut: false, pm: 'running', po: po('sku') }).unit === 'pcs');
+ok('Printing left blank: Cutting required still decides, as before', what({ cut: false, pm: '' }).unit === 'pcs' && what({ cut: true, pm: '' }).unit === 'm');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
