@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 
 /**
@@ -77,11 +78,14 @@ export type ConnectionProblem = { service: HealthService; name: string; since: D
 /** The background connections whose latest note says they failed, newest first. */
 export async function connectionProblems(now = new Date()): Promise<ConnectionProblem[]> {
   const services = Object.keys(HEALTH_SERVICES) as HealthService[];
-  const latest = await Promise.all(
-    services.map((service) =>
-      db.apiCall.findFirst({ where: { service }, orderBy: { createdAt: "desc" }, select: { ok: true, error: true, createdAt: true } }).then((row) => ({ service, row })),
-    ),
-  );
+  // The latest note of every connection in one query instead of one per connection (speed work, 10 Dec 2026). It walks the
+  // (service, createdAt) index, like the findFirst per service it replaces.
+  const notes = await db.$queryRaw<{ service: string; ok: boolean; error: string | null; createdAt: Date }[]>`
+    SELECT DISTINCT ON ("service") "service", "ok", "error", "createdAt"
+    FROM "ApiCall"
+    WHERE "service" IN (${Prisma.join(services)})
+    ORDER BY "service", "createdAt" DESC`;
+  const latest = services.map((service) => ({ service, row: notes.find((note) => note.service === service) ?? null }));
   return latest
     .filter(({ row }) => row && !row.ok && now.getTime() - row.createdAt.getTime() < SHOW_FOR_MS)
     .map(({ service, row }) => ({ service, ...HEALTH_SERVICES[service], fix: fixFor(service, row!.error), since: row!.createdAt, error: row!.error }))

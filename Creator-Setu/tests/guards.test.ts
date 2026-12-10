@@ -6434,3 +6434,63 @@ test("Facebook Login on the live site needs APP_URL, so the return address never
     }
   }
 });
+
+test("Home's faster reads give the same figures: a person's own outreach and the latest note of each connection (speed work, 10 Dec 2026)", async () => {
+  const { ownOutreach } = await import("@/lib/outreach-stats");
+  const { connectionProblems } = await import("@/lib/connection-health");
+  const { resolvePeriod } = await import("@/lib/report-period");
+  const { startOfDayInZone, startOfWeekInZone } = await import("@/lib/format");
+
+  // ownOutreach: one read of message times now, counted in code; the four counts it replaced must agree with it.
+  const { user: me, campaign } = await makeUserAndCampaign("speed-own", ["home decor"]);
+  const { campaign: elsewhere } = await makeUserAndCampaign("speed-other", ["home decor"]);
+  const other = await db.user.create({ data: { name: "Other", email: "speed-other-person@example.com", passwordHash: "x", role: "marketer", brandId: "test" } });
+  const mine = await makeCreator(campaign.id, "speed_mine");
+  const away = await makeCreator(elsewhere.id, "speed_away");
+  const now = new Date();
+  const weekStart = startOfWeekInZone(now);
+  const dayStart = startOfDayInZone(now);
+  const lastWeek = resolvePeriod("last-week", undefined, undefined, now);
+  const message = (direction: "outbound" | "inbound", sentAt: Date, userId = me.id, campaignCreatorId = mine.id) => ({ campaignCreatorId, userId, channel: "dm" as const, direction, body: "x", sentAt });
+  const minute = 60_000;
+  await db.message.createMany({
+    data: [
+      message("outbound", new Date(now.getTime() - minute)), // today and this week
+      message("outbound", new Date(Math.max(weekStart.getTime(), dayStart.getTime() - minute))), // this week, today only on the week's first day
+      message("outbound", new Date(lastWeek.from.getTime() + minute)), // last week: not in any outbound figure
+      message("inbound", new Date(now.getTime() - 2 * minute)), // a reply this week
+      message("inbound", new Date(lastWeek.from.getTime() + 2 * minute)), // a reply last week
+      message("inbound", new Date(lastWeek.to.getTime() - minute)), // a reply at the very end of last week
+      message("outbound", new Date(now.getTime() - minute), other.id), // someone else's
+      message("outbound", new Date(now.getTime() - minute), me.id, away.id), // another campaign
+    ],
+  });
+  const inCampaign = { campaignCreator: { campaign: { id: campaign.id } } };
+  const count = (direction: "outbound" | "inbound", from: Date, to: Date) => db.message.count({ where: { userId: me.id, direction, sentAt: { gte: from, lt: to }, ...inCampaign } });
+  const expected = {
+    weekMessages: await count("outbound", weekStart, now),
+    todayMessages: await count("outbound", dayStart, now),
+    weekReplies: await count("inbound", weekStart, now),
+    lastWeekReplies: await count("inbound", lastWeek.from, lastWeek.to),
+  };
+  assert.deepEqual(await ownOutreach(me.id, { id: campaign.id }, lastWeek, now), expected);
+  assert.equal(expected.lastWeekReplies, 2, "the test covers last week's replies");
+
+  // connectionProblems: one query for every connection's latest note. Notes are stamped a month ahead so they are the
+  // newest whatever other tests wrote.
+  const later = new Date(now.getTime() + 30 * DAY_MS);
+  const ahead = (hours: number) => new Date(later.getTime() - hours * 60 * 60 * 1000);
+  await db.apiCall.createMany({
+    data: [
+      { service: "dropbox", label: "health", ok: false, error: "refused", createdAt: ahead(5) },
+      { service: "dropbox", label: "health", ok: true, createdAt: ahead(1) }, // working again: not a problem
+      { service: "post_finder", label: "health", ok: true, createdAt: ahead(6) },
+      { service: "post_finder", label: "health", ok: false, error: "(#10) no permission", createdAt: ahead(2) }, // broken now
+      { service: "erp_products", label: "health", ok: false, error: "refused", createdAt: ahead(4 * 24) }, // too old to show
+      { service: "dropbox_pages", label: "health", ok: true, createdAt: ahead(3) },
+      { service: "creator_marketplace", label: "creators page", ok: false, error: "not a health note", createdAt: ahead(0) },
+    ],
+  });
+  const problems = await connectionProblems(later);
+  assert.deepEqual(problems.map((problem) => [problem.service, problem.error, problem.since.getTime()]), [["post_finder", "(#10) no permission", ahead(2).getTime()]]);
+});

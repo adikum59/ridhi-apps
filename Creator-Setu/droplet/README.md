@@ -203,6 +203,60 @@ A changed cap takes effect with `sudo /opt/setu/deploy-setu.sh "$(cat /opt/setu/
   `sudo docker exec edge-nginx nginx -t && sudo docker exec edge-nginx nginx -s reload`.
 - Stop Setu only: `cd /opt/setu && sudo docker compose down` (everything else keeps running; `/setu` gives a 502).
 
+## Speed (10 Dec 2026)
+
+Umesh measured `/setu/today` at 15 s, `/setu/orders` at 8.5 s and `/setu/health` at 2.9 s. The database is in Virginia and
+the Droplet in Bangalore, so every round trip to the database costs about 0.22 s. Two things made that slow:
+
+1. **`pgbouncer=true` in `DATABASE_URL`.** With it, Prisma wraps every query in `BEGIN`, `DEALLOCATE ALL`, the query and
+   `COMMIT`: four round trips instead of one. That is why `/health` (a single `SELECT 1`) took 2.9 s. Each query also holds
+   its connection about four times longer, so pages queue for the pool and some loads fail with P2024 ("Timed out
+   fetching a new connection from the connection pool"). `pgbouncer=true` is for Supabase's transaction pooler (port 6543),
+   which suits Netlify's short-lived functions. The Droplet runs one long-lived server, which is what the **session
+   pooler** (port 5432, the `DIRECT_URL` address) is for.
+2. **Too many queries, run one after another.** Home ran about 70 queries; its nine task queues alone were 36, because
+   Prisma runs a nested read as one query per level, one level after the other. Gifts loaded each page of gifts in seven
+   steps in a row.
+
+**What to set in `/opt/setu/.env`** (then redeploy or restart `setu`):
+
+```
+DATABASE_URL=<the DIRECT_URL value>?connection_limit=5
+```
+
+That is the session pooler address with no `pgbouncer=true`. `connection_limit=5` keeps Setu's share of Supabase's pool
+small while Netlify is still live. After Switch day, `connection_limit=10` makes Home a little faster (table below).
+**Check the pool size first:** Supabase > Project Settings > Database > Connection pooling (Pool Size). Setu's limit plus
+what Netlify uses must stay under it. Needs verification on our plan.
+
+**What the code does now** (pull request "Setu speed"): Home's queues are read in two steps of flat queries (36 queries
+became 5), a person's four message counts became one read, the four connection-health reads became one, the "has the
+daily run run?" check is remembered in the server for 6 hours instead of asked on every Home load, the unused campaign
+name in Recent activity is no longer read, and Gifts reads its gifts, items, products, creator records, campaigns and
+creators in three steps instead of seven. The pages show exactly the same text as before. That was checked by saving
+Home (four ways), Gifts (two ways) and Admin from the old and new code on the same data and comparing them.
+
+**Measured** on the office PC: the local test database (about 2,000 creators) behind a stand-in link that adds 0.11 s
+each way and 0.66 s to every new connection, like Bangalore to Virginia. Pages were warmed up first, then loaded five times:
+
+| Page | Before (old code, `pgbouncer=true`, 5) | New code, `pgbouncer=true`, 5 | New code, session pooler, 5 | New code, session pooler, 10 |
+|---|---|---|---|---|
+| `/health` | 1.3 s | 1.2-1.5 s | 0.25-0.26 s | 0.26 s |
+| `/today` | 22-36 s | 11-19 s, some P2024 errors | 1.7-2.0 s | 1.5-2.2 s |
+| `/today?all=1` | (not measured) | 15-19 s | 1.8-2.5 s | 1.5-1.8 s |
+| `/orders` | 15-24 s | 17-25 s | 1.3-1.7 s | 1.3-1.8 s |
+
+The first load after the server starts is slower (up to about 2.7 s), while the pool opens its connections. A stand-in is
+not the real link: **measure on the Droplet** (below).
+
+**Measuring on the Droplet.** Put `SETU_DB_TIMING=1` in `/opt/setu/.env` and restart `setu`. Every database query then
+prints one line in `docker logs setu`: the time, how long it took and the query's shape (tables and columns, never the
+values). Open a page, then count its lines with `docker logs --since 1m setu | grep -c " db "`. Remove the setting
+afterwards; the lines are noisy.
+
+**The biggest win left** is putting the database and the app in the same region: Supabase in Mumbai or Singapore (a
+database move), or Setu on a server in the US. Each makes a round trip about 0.01 s instead of 0.22 s.
+
 ## Safety rules
 
 - **One scheduler.** Only Netlify's or Setu's own (the timer inside `setu`, or `setu-ticks` if going back to it) may ever be

@@ -112,6 +112,8 @@ type AutomationSummary = {
  */
 export async function runAutomations(trigger: "cron" | "manual" | "dashboard", now = new Date()): Promise<AutomationSummary> {
   const run = await db.automationRun.create({ data: { trigger, startedAt: now } });
+  // A run stamped in the future (only tests pass such a time) is not remembered, so it can never hold Home's check off.
+  if (run.startedAt.getTime() <= Date.now() && (!lastRunSeen.startedAt || run.startedAt > lastRunSeen.startedAt)) lastRunSeen.startedAt = run.startedAt;
   const actor = await automationUserId();
 
   const open = CREATOR_STATUSES.filter((status) => !TERMINAL_STATUSES.has(status));
@@ -212,12 +214,21 @@ export async function runAutomations(trigger: "cron" | "manual" | "dashboard", n
 
 const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 
+// Kept on globalThis so every server chunk that bundles this file shares one value (as with the Prisma client, db.ts).
+const lastRunSeen = ((globalThis as unknown as { __setuLastAutomationRun?: { startedAt: Date | null } }).__setuLastAutomationRun ??= { startedAt: null });
+
 /**
  * Runs the automation if it has not run in the last 6 hours. Home (/today)
  * calls this, so things keep moving even where no scheduler is set up.
  */
 export async function runAutomationsIfStale(now = new Date()): Promise<void> {
+  // The newest run start this server has seen. Runs are only ever added, so if that one is recent enough, the newest in
+  // the database is too, and Home skips the query (speed work, 10 Dec 2026: on the Droplet every query is a round trip to
+  // Virginia, and this one held up everything else on Home). A server that has not seen a recent run asks the database.
+  const seen = lastRunSeen.startedAt;
+  if (seen && now.getTime() - seen.getTime() < STALE_AFTER_MS) return;
   const last = await db.automationRun.findFirst({ where: { trigger: { notIn: NOT_AUTOMATION_RUNS } }, orderBy: { startedAt: "desc" }, select: { startedAt: true } });
+  if (last && (!lastRunSeen.startedAt || last.startedAt > lastRunSeen.startedAt)) lastRunSeen.startedAt = last.startedAt;
   if (last && now.getTime() - last.startedAt.getTime() < STALE_AFTER_MS) return;
   try {
     await runAutomations("dashboard", now);
