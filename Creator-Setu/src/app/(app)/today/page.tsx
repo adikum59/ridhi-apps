@@ -1,4 +1,4 @@
-import type { CreatorStatus } from "@prisma/client";
+import type { CreatorStatus, Prisma } from "@prisma/client";
 import { cn } from "cn";
 import { Check, ChevronRight, Clapperboard, Clock, ExternalLink, MessageCircle, Plus, Reply, ShoppingBag, Truck } from "lucide-react";
 import type { Metadata } from "next";
@@ -14,7 +14,7 @@ import { MessageComposer } from "@/components/message-button";
 import { TaskList, type TaskRow } from "@/components/task-list";
 import { Button } from "@/components/ui/button";
 import { NOT_AUTOMATION_RUNS, runAutomationsIfStale } from "@/lib/automation";
-import { activityIn, brandsIn, viewed } from "@/lib/brand-scope";
+import { activityIn, type BrandScope, brandsIn, viewed } from "@/lib/brand-scope";
 import { brandName, DEFAULT_BRAND } from "@/lib/brands";
 import { AMAZON_CONSOLE_URL, CREATOR_CONNECTIONS_ROW, isAmazonCreator, REACHABLE_INFLUENCER_SELECT } from "@/lib/channels";
 import { db } from "@/lib/db";
@@ -51,6 +51,74 @@ const STAGES: { label: string; statuses: CreatorStatus[] }[] = [
 const FUNNEL_FROM = 2;
 // One colour per funnel step (the stages from Contacted on), palest first.
 const FUNNEL_COLORS = ["#c7d7fe", "#93b4fb", "#6d8ef5", "#f2b45a", "#4ade80"];
+
+/** What the task list shows of each row: the same fields as one nested read of these would give. */
+type QueueItem = Prisma.CampaignCreatorGetPayload<{
+  select: {
+    id: true;
+    status: true;
+    nextAction: true;
+    nextActionDueAt: true;
+    replyWarmth: true;
+    replyRead: true;
+    campaign: { select: { name: true; creatorConnections: true } };
+    influencer: { select: typeof REACHABLE_INFLUENCER_SELECT };
+  };
+}>;
+
+/**
+ * The first `take` rows of each queue, longest wait first, in QUEUES order (an empty list for a queue not chosen).
+ *
+ * Five flat queries for all nine queues, in two steps (speed work, 10 Dec 2026). Before, each queue had its own nested
+ * read, and Prisma runs a nested read as one query per level, one after another (the rows, then their campaigns, then
+ * the creators, then their profiles): 36 queries, which on the Droplet (database in Virginia, about 0.22 s a round
+ * trip) queued in the connection pool for seconds. Now one light read lists every due row (ids and status only), the
+ * first rows per queue are picked here, and the rows, campaigns, creators and profiles are read side by side.
+ * The queues never share a status, so a row belongs to exactly one queue, as before.
+ */
+async function queueItemsFor(view: BrandScope, now: Date, narrowed: Prisma.CampaignCreatorWhereInput, activeQueue: string | null, take: number): Promise<QueueItem[][]> {
+  const queues = QUEUES.filter((queue) => !activeQueue || activeQueue === queue.key);
+  const due = await db.campaignCreator.findMany({
+    where: { ...dueWhere(view, queues.flatMap((queue) => queue.statuses), now), ...narrowed },
+    orderBy: { nextActionDueAt: "asc" },
+    select: { id: true, status: true, campaignId: true, influencerId: true },
+  });
+  const picked = new Map<string, typeof due>(queues.map((queue) => [queue.key, []]));
+  for (const row of due) {
+    const queue = queues.find((item) => item.statuses.includes(row.status));
+    const list = queue ? picked.get(queue.key)! : null;
+    if (list && list.length < take) list.push(row);
+  }
+  const wanted = [...picked.values()].flat();
+  if (wanted.length === 0) return QUEUES.map(() => []);
+
+  const { profiles, ...influencerFields } = REACHABLE_INFLUENCER_SELECT;
+  const influencerIds = [...new Set(wanted.map((row) => row.influencerId))];
+  const [rows, campaigns, influencers, socialProfiles] = await Promise.all([
+    db.campaignCreator.findMany({
+      where: { id: { in: wanted.map((row) => row.id) } },
+      select: { id: true, status: true, nextAction: true, nextActionDueAt: true, replyWarmth: true, replyRead: true },
+    }),
+    db.campaign.findMany({ where: { id: { in: [...new Set(wanted.map((row) => row.campaignId))] } }, select: { id: true, name: true, creatorConnections: true } }),
+    db.influencer.findMany({ where: { id: { in: influencerIds } }, select: influencerFields }),
+    db.socialProfile.findMany({ where: { influencerId: { in: influencerIds } }, select: { ...profiles.select, influencerId: true }, orderBy: profiles.orderBy }),
+  ]);
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const campaignById = new Map(campaigns.map(({ id, ...campaign }) => [id, campaign]));
+  const influencerById = new Map(influencers.map((influencer) => [influencer.id, influencer]));
+  const profilesOf = new Map<string, QueueItem["influencer"]["profiles"]>();
+  for (const { influencerId, ...profile } of socialProfiles) profilesOf.set(influencerId, [...(profilesOf.get(influencerId) ?? []), profile]);
+
+  // Back in each queue's due order; a row that left the list between the two steps is skipped.
+  return QUEUES.map((queue) =>
+    (picked.get(queue.key) ?? []).flatMap((pick) => {
+      const row = rowById.get(pick.id);
+      const campaign = campaignById.get(pick.campaignId);
+      const influencer = influencerById.get(pick.influencerId);
+      return row && campaign && influencer ? [{ ...row, campaign, influencer: { ...influencer, profiles: profilesOf.get(influencer.id) ?? [] } }] : [];
+    }),
+  );
+}
 
 /** The word on the task button: the one thing to do, not the generic "Message". */
 function verbFor(queueKey: string, message: boolean): string {
@@ -94,27 +162,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const [dueCounts, queueItems, groups, templates, lastRun, activities, mine, targets, inTransit, toApprove, contentOverdue, month, monthBefore, openCampaigns, amazonWaiting, ccByStatus, ccDue, amazonHotTotal, giftsThisWeek] = await Promise.all([
     // Every queue's count from one query: the queues never share a status, so each count is the sum of its own statuses.
     db.campaignCreator.groupBy({ by: ["status", "replyWarmth"], where: { ...dueAny, ...narrowed }, _count: { _all: true } }),
-    Promise.all(
-      QUEUES.map((queue) =>
-        activeQueue && activeQueue !== queue.key
-          ? []
-          : db.campaignCreator.findMany({
-              where: { ...dueWhere(view, queue.statuses, now), ...narrowed },
-              orderBy: { nextActionDueAt: "asc" },
-              take: showAll ? ALL : PER_QUEUE,
-              select: {
-                id: true,
-                status: true,
-                nextAction: true,
-                nextActionDueAt: true,
-                replyWarmth: true,
-                replyRead: true,
-                campaign: { select: { name: true, creatorConnections: true } },
-                influencer: { select: REACHABLE_INFLUENCER_SELECT },
-              },
-            }),
-      ),
-    ),
+    queueItemsFor(view, now, narrowed, activeQueue, showAll ? ALL : PER_QUEUE),
     db.campaignCreator.groupBy({ by: ["status"], where: notArchived, _count: { _all: true } }),
     db.template.findMany({ where: { archived: false, campaignId: null }, orderBy: { name: "asc" }, select: { id: true, name: true, purpose: true, body: true } }),
     db.automationRun.findFirst({ where: { finishedAt: { not: null }, trigger: { notIn: NOT_AUTOMATION_RUNS } }, orderBy: { startedAt: "desc" }, select: { startedAt: true } }),
@@ -122,7 +170,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       where: activityIn(view, user.id),
       orderBy: { createdAt: "desc" },
       take: RECENT,
-      select: { id: true, body: true, createdAt: true, automated: true, user: { select: { name: true } }, campaignCreator: { select: { campaign: { select: { name: true } } } } },
+      // The campaign name was read here too but never shown; leaving it out saves two round trips (speed work, 10 Dec 2026).
+      select: { id: true, body: true, createdAt: true, automated: true, user: { select: { name: true } } },
     }),
     ownOutreach(user.id, openCampaign, resolvePeriod("last-week", undefined, undefined, now), now),
     sharedBrandTargets(brandsIn(view).map((brand) => brand.id)),

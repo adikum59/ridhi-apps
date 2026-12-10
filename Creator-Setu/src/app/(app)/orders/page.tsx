@@ -1,5 +1,5 @@
 import { withBase } from "@/lib/base-path";
-import type { GiftOrderStatus } from "@prisma/client";
+import type { GiftOrderStatus, Prisma } from "@prisma/client";
 import { ClipboardPaste, Download } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -33,6 +33,66 @@ const TAB_LABELS: Record<GiftOrderStatus, string> = {
   cancelled: "Cancelled",
 };
 
+const ORDER_PRODUCT = { title: true, color: true, size: true, sku: true, amazonUrl: true, price: true, imageUrl: true, stock: true } as const;
+const LINE_PRODUCT = { title: true, color: true, size: true, sku: true, price: true, imageUrl: true } as const;
+const LINE = { id: true, position: true, quantity: true, approved: true } as const;
+const CREATOR_RECORD = { id: true, influencerId: true, collaborationType: true, approvedFee: true } as const;
+const CAMPAIGN = { id: true, name: true, brandId: true, arrivalCheckDays: true } as const;
+
+/** A gift with what the list shows of it: the same shape one nested read of these would give. */
+type GiftWithParts = Prisma.GiftOrderGetPayload<{
+  include: {
+    product: { select: typeof ORDER_PRODUCT };
+    lines: { select: typeof LINE & { product: { select: typeof LINE_PRODUCT } } };
+    campaignCreator: { select: typeof CREATOR_RECORD & { campaign: { select: typeof CAMPAIGN }; influencer: { select: { id: true; name: true } } } };
+  };
+}>;
+
+const pick = <T extends object, K extends keyof T>(row: T, keys: Record<K, true>): Pick<T, K> =>
+  Object.fromEntries(Object.keys(keys).map((key) => [key, row[key as K]])) as Pick<T, K>;
+
+/**
+ * The gifts of one page, each with its product, its items (every item, with a person's Approve / Don't approve decision;
+ * line 1 is also the product) and its creator and campaign.
+ *
+ * Flat queries in three steps (speed work, 10 Dec 2026). Prisma runs a nested read as one query per level, one after
+ * another: gifts, products, items, item products, creator records, campaigns, creators made seven round trips, and on
+ * the Droplet (database in Virginia, about 0.22 s each) that alone took over 1.5 s. Now the gifts come first, then
+ * their items and creator records side by side, then every product, campaign and creator side by side.
+ */
+async function giftRowsFor(args: Pick<Prisma.GiftOrderFindManyArgs, "where" | "orderBy" | "take">): Promise<GiftWithParts[]> {
+  const gifts = await db.giftOrder.findMany(args);
+  if (gifts.length === 0) return [];
+  const [lines, records] = await Promise.all([
+    db.giftOrderLine.findMany({ where: { giftOrderId: { in: gifts.map((gift) => gift.id) } }, orderBy: { position: "asc" }, select: { ...LINE, giftOrderId: true, productId: true } }),
+    db.campaignCreator.findMany({ where: { id: { in: [...new Set(gifts.map((gift) => gift.campaignCreatorId))] } }, select: { ...CREATOR_RECORD, campaignId: true } }),
+  ]);
+  const productIds = [...new Set([...gifts.map((gift) => gift.productId), ...lines.map((line) => line.productId)])];
+  const [products, campaigns, influencers] = await Promise.all([
+    db.product.findMany({ where: { id: { in: productIds } }, select: { id: true, ...ORDER_PRODUCT } }),
+    db.campaign.findMany({ where: { id: { in: [...new Set(records.map((record) => record.campaignId))] } }, select: CAMPAIGN }),
+    db.influencer.findMany({ where: { id: { in: [...new Set(records.map((record) => record.influencerId))] } }, select: { id: true, name: true } }),
+  ]);
+  const productById = new Map(products.map((product) => [product.id, product]));
+  const campaignById = new Map(campaigns.map((campaign) => [campaign.id, campaign]));
+  const influencerById = new Map(influencers.map((influencer) => [influencer.id, influencer]));
+  const recordById = new Map(records.map((record) => [record.id, record]));
+
+  return gifts.flatMap((gift) => {
+    const product = productById.get(gift.productId);
+    const record = recordById.get(gift.campaignCreatorId);
+    const campaign = record && campaignById.get(record.campaignId);
+    const influencer = record && influencerById.get(record.influencerId);
+    // Every gift has its product and creator record (required relations); a row that vanished mid-read is skipped.
+    if (!product || !record || !campaign || !influencer) return [];
+    const giftLines = lines.flatMap((line) => {
+      const lineProduct = line.giftOrderId === gift.id ? productById.get(line.productId) : undefined;
+      return lineProduct ? [{ ...pick(line, LINE), product: pick(lineProduct, LINE_PRODUCT) }] : [];
+    });
+    return [{ ...gift, product: pick(product, ORDER_PRODUCT), lines: giftLines, campaignCreator: { ...pick(record, CREATOR_RECORD), campaign, influencer } }];
+  });
+}
+
 const SORTS = { newest: "Newest first", oldest: "Oldest first", status: "By status" } as const;
 type Sort = keyof typeof SORTS;
 
@@ -44,18 +104,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const sort: Sort = params.sort === "oldest" || params.sort === "status" ? params.sort : "newest";
 
   const [stored, counts, campaignsDelivered, toOrderCounts, giftCampaigns] = await Promise.all([
-    db.giftOrder.findMany({
+    giftRowsFor({
       where: { ...view.gifts, status: filter ?? { in: [...OPEN_GIFT_STATUSES] } },
       orderBy: sort === "status" ? [{ status: "asc" }, { createdAt: "desc" }] : { createdAt: sort === "oldest" ? "asc" : "desc" },
       take: PAGE_SIZE,
-      include: {
-        product: { select: { title: true, color: true, size: true, sku: true, amazonUrl: true, price: true, imageUrl: true, stock: true } },
-        // Every item, with a person's Approve / Don't approve decision (line 1 is also the product above).
-        lines: { orderBy: { position: "asc" }, select: { id: true, position: true, quantity: true, approved: true, product: { select: { title: true, color: true, size: true, sku: true, price: true, imageUrl: true } } } },
-        campaignCreator: {
-          select: { id: true, influencerId: true, collaborationType: true, approvedFee: true, campaign: { select: { id: true, name: true, brandId: true, arrivalCheckDays: true } }, influencer: { select: { id: true, name: true } } },
-        },
-      },
     }),
     db.giftOrder.groupBy({ by: ["status"], where: view.gifts, _count: { _all: true } }),
     // Campaigns that have had a delivery already: delivering a gift in any other campaign is its first.

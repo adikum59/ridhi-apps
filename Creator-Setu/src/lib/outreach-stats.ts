@@ -119,16 +119,24 @@ export async function personStats(period: Period, campaign: Prisma.CampaignWhere
  * The same filters as personStats, narrowed to the one person, so Home skips everyone else's figures.
  */
 export async function ownOutreach(userId: string, campaign: Prisma.CampaignWhereInput, lastWeek: Period, now = new Date()) {
-  const inCampaign = { campaignCreator: { campaign } };
-  const count = (direction: "outbound" | "inbound", from: Date, to: Date) => db.message.count({ where: { userId, direction, sentAt: { gte: from, lt: to }, ...inCampaign } });
   const weekStart = startOfWeekInZone(now);
-  const [weekMessages, todayMessages, weekReplies, lastWeekReplies] = await Promise.all([
-    count("outbound", weekStart, now),
-    count("outbound", startOfDayInZone(now), now),
-    count("inbound", weekStart, now),
-    count("inbound", lastWeek.from, lastWeek.to),
-  ]);
-  return { weekMessages, todayMessages, weekReplies, lastWeekReplies };
+  const dayStart = startOfDayInZone(now);
+  // One read of the person's message times over the whole span, counted here, instead of four counts (speed work,
+  // 10 Dec 2026: on the Droplet every query is a round trip to Virginia). The same filters as before; only send
+  // times and directions are read, and one person's two weeks of messages are a few hundred rows at most.
+  const from = new Date(Math.min(weekStart.getTime(), dayStart.getTime(), lastWeek.from.getTime()));
+  const to = new Date(Math.max(now.getTime(), lastWeek.to.getTime()));
+  const rows = await db.message.findMany({
+    where: { userId, direction: { in: ["outbound", "inbound"] }, sentAt: { gte: from, lt: to }, campaignCreator: { campaign } },
+    select: { direction: true, sentAt: true },
+  });
+  const count = (direction: "outbound" | "inbound", start: Date, end: Date) => rows.filter((row) => row.direction === direction && row.sentAt >= start && row.sentAt < end).length;
+  return {
+    weekMessages: count("outbound", weekStart, now),
+    todayMessages: count("outbound", dayStart, now),
+    weekReplies: count("inbound", weekStart, now),
+    lastWeekReplies: count("inbound", lastWeek.from, lastWeek.to),
+  };
 }
 
 /** How many weeks the outreach report and its CSV look back. */
