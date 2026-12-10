@@ -183,56 +183,70 @@ var RED='#A31915',AMB='#6B4E00',GRN='#14602A';
 
 /* ---------------- the cards ---------------- */
 function moneyToday(T){
-  var out=[];
-  // SALES — today so far against the goal: the same hours last year, doubled.
-  var v=sum(T,T), l=lyToday(), thin=noLY(l.s,v.s), g=thin?0:l.s*2, p=g?v.s/g:NaN;
-  var early=hourPT()<8;                                  // before 8am Pacific a part-day says nothing
-  var tone=early||thin?'na':band(p);
-  out.push(card(tone,'Sales today',
+  var out=[], Y=sh(T,-1);
+  /* SALES — YESTERDAY, the last day that is actually finished. Today so far was the honest thing to show and
+     still a poor thing to read: for most of the working day in India it is a couple of Pacific hours old, so
+     the figure was tiny, the verdict was always "too early to judge", and the card said nothing. A whole day
+     compared against the whole same day last year, doubled, is the same goal the Dashboard uses — and because
+     both halves are complete, the percentage means what it says from the first glance of the morning. */
+  var v=sum(Y,Y), l=sumLY(Y,Y), thin=noLY(l.s,v.s), g=thin?0:l.s*2, p=g?v.s/g:NaN;
+  var tone=thin?'na':band(p);
+  out.push(card(tone,'Sales yesterday',
     '<p class="big">'+m(v.s)+'</p>'+
-    '<p class="lead '+tone+'">'+(early?'Too early in the day to judge':thin?'No goal — last year has too little to compare':
-      pc(p)+' of pace · goal by now '+m(g))+'</p>'+
+    '<p class="lead '+tone+'">'+(thin?'No goal — last year has too little to compare':
+      pc(p)+' of goal '+m(g))+'</p>'+
     '<div class="boxes b2">'+box('Orders',nn(v.o),thin?'':nn(l.o)+' last year')+box('Units',nn(v.u),thin?'':nn(l.u)+' last year')+'</div>',
-    'Ridhi + CPC, Amazon + Shopify. Goal = the same hours last year, doubled.'));
+    dn(Y)+' · Ridhi + CPC, Amazon + Shopify. Goal = the same day last year, doubled.'));
 
-  /* AD SPEND — against its own last-7-day average, the only baseline this business actually keeps.
-     Amazon posts a day's ad spend hours after the day starts, so until it has, today's figure is not a small
-     number: it is a missing one. Calling $119 against an $11k average a 99% saving would be the exact kind of
-     false reading this page refuses. The same tenth as everywhere else decides it. */
-  var Y=sh(T,-1), a7=ads(sh(Y,-6),Y), sp=ads(T,T).all, avg=a7.all/7;
-  if(a7.all>0){
-    var yet=!early&&!noLY(sp,avg), up=avg?sp/avg-1:NaN;
+  /* AD SPEND — yesterday too, so it sits beside the sales it bought, against the average of the SEVEN DAYS
+     BEFORE IT (not including it, which would flatten the very gap we are looking for).
+     Amazon posts a day's ad spend hours late, and on a bad morning it has not posted yesterday's either. A
+     missing figure is not a small one: calling $119 against an $11k average a 99% saving would be the exact
+     false reading this page refuses, so the same tenth as everywhere else decides whether it is in yet. */
+  var a7=ads(sh(Y,-6),Y), aPrev=ads(sh(Y,-7),sh(Y,-1)), sp=ads(Y,Y).all, avg=aPrev.all/7;
+  if(aPrev.all>0){
+    var yet=!noLY(sp,avg), up=avg?sp/avg-1:NaN;
     var aTone=!yet?'na':up>.25?'mid':'ok';
-    out.push(card(aTone,'Ad spend today',
+    out.push(card(aTone,'Ad spend yesterday',
       '<p class="big">'+(yet?m(sp):'—')+'</p>'+
       '<p class="lead '+aTone+'">'+(yet?(up>=0?'▲ ':'▼ ')+pc(Math.abs(up))+' vs daily average '+m(avg)
         :'Not in yet — Amazon posts the day’s spend later. Daily average '+m(avg))+'</p>',
-      'Amazon ads + Meta. Average of the 7 days to yesterday.'));
-
-    /* TACOS over the last 7 WHOLE days, not today: both halves of the sum have to be complete for the ratio to
-       mean anything, and today's are not. Read against the 30-day figure — its own level, not an invented target. */
-    var s7=sum(sh(Y,-6),Y).s, t7=s7?a7.all/s7:NaN;
-    var a30=ads(sh(Y,-29),Y), s30=sum(sh(Y,-29),Y).s, t30=s30?a30.all/s30:NaN;
-    if(isFinite(t7)&&isFinite(t30)){
-      var tTone=t7<=t30?'ok':t7<=t30*1.1?'mid':'low';
-      out.push(card(tTone,'TACOS · last 7 days',
-        '<p class="big">'+(t7*100).toFixed(1)+'%</p>'+
-        '<p class="lead '+tTone+'">30-day: '+(t30*100).toFixed(1)+'%</p>',
-        'Ad money spent for every $100 of all sales. Lower is better. Whole days only.'));
-    }
+      dn(Y)+' · Amazon ads + Meta. Average of the 7 days before it.'));
   }
 
-  // MONTH RUN RATE — where the month lands if the rest of it looks like the part we have.
+  /* TACOS over the last 7 WHOLE days, never today: both halves of the ratio have to be complete for it to mean
+     anything. Stands on its own guard — a week of spend can be there to divide even on a morning when
+     yesterday's own figure has not landed yet. Read against the 30-day figure: its own level, not an
+     invented target. */
+  var s7=sum(sh(Y,-6),Y).s, t7=s7?a7.all/s7:NaN;
+  var a30=ads(sh(Y,-29),Y), s30=sum(sh(Y,-29),Y).s, t30=s30?a30.all/s30:NaN;
+  if(a7.all>0&&isFinite(t7)&&isFinite(t30)){
+    var tTone=t7<=t30?'ok':t7<=t30*1.1?'mid':'low';
+    out.push(card(tTone,'TACOS · last 7 days',
+      '<p class="big">'+(t7*100).toFixed(1)+'%</p>'+
+      '<p class="lead '+tTone+'">30-day: '+(t30*100).toFixed(1)+'%</p>',
+      'Ad money spent for every $100 of all sales. Lower is better. Whole days only.'));
+  }
+
+  /* MONTH RUN RATE — where the month lands if the rest of it looks like the part we have.
+     WHOLE DAYS ONLY, up to yesterday. Counting today as one of the days is what drags this figure down every
+     morning: at 4am Pacific today has taken a few hundred dollars and the sum is divided as though it had
+     taken a full day's worth, so the month reads ten per cent short of where it is really heading. Ending the
+     window at yesterday means both halves of mtd ÷ done are complete, the same rule the sales and ad cards
+     above now follow. On the 1st of a month there is no finished day yet, so the card stays away rather than
+     project a month from nothing. */
   var mon=T.slice(0,8)+'01', mEnd=new Date(Date.UTC(+T.slice(0,4),+T.slice(5,7),0)).toISOString().slice(0,10);
-  var mtd=sum(mon,T).s, done=days(mon,T).length, all=days(mon,mEnd).length;
-  var mGoalLy=sumLY(mon,mEnd).s, mThin=noLY(mGoalLy,mtd/done*all), mGoal=mThin?0:mGoalLy*2;
-  var proj=mtd/done*all, mp=mGoal?proj/mGoal:NaN, mTone=mThin?'na':band(mp);
-  out.push(card(mTone,'Month run rate',
-    '<p class="big">'+m(proj)+'</p>'+
-    '<p class="lead '+mTone+'">'+(mThin?'No goal — last year has too little to compare':pc(mp)+' of goal '+m(mGoal))+'</p>'+
-    (mGoal?'<div class="bar" role="img" aria-label="'+pc(mp)+' of the month goal"><i style="width:'+
-      Math.min(100,Math.max(0,mp*100))+'%;background:'+(mTone==='ok'?'#1E7B34':mTone==='mid'?'#B98900':'#C5221F')+'"></i></div>':''),
-    'Sold '+dn(mon)+'–'+dn(T)+': '+m(mtd)+' in '+done+' of '+all+' days. Where the month lands at this pace.'));
+  if(Y>=mon){
+    var mtd=sum(mon,Y).s, done=days(mon,Y).length, all=days(mon,mEnd).length;
+    var mGoalLy=sumLY(mon,mEnd).s, mThin=noLY(mGoalLy,mtd/done*all), mGoal=mThin?0:mGoalLy*2;
+    var proj=mtd/done*all, mp=mGoal?proj/mGoal:NaN, mTone=mThin?'na':band(mp);
+    out.push(card(mTone,'Month run rate',
+      '<p class="big">'+m(proj)+'</p>'+
+      '<p class="lead '+mTone+'">'+(mThin?'No goal — last year has too little to compare':pc(mp)+' of goal '+m(mGoal))+'</p>'+
+      (mGoal?'<div class="bar" role="img" aria-label="'+pc(mp)+' of the month goal"><i style="width:'+
+        Math.min(100,Math.max(0,mp*100))+'%;background:'+(mTone==='ok'?'#1E7B34':mTone==='mid'?'#B98900':'#C5221F')+'"></i></div>':''),
+      'Sold '+dn(mon)+'–'+dn(Y)+': '+m(mtd)+' in '+done+' whole days of '+all+'. Where the month lands at this pace.'));
+  }
   return out;
 }
 
@@ -377,7 +391,7 @@ function section(title,cards,cls){
 
 function render(){
   var T=PD.day;
-  var html=section('1. Money today',moneyToday(T),'g260')+
+  var html=section('1. Money',moneyToday(T),'g260')+
            section('2. Are shoppers buying?',shoppers(T),'g340')+
            section('3. Customers and account',account(),'g260')+
            stock(T);
