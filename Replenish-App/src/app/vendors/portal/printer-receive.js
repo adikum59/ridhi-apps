@@ -169,18 +169,78 @@ function vprSplitHint(v) {
 }
 
 /* ---- the table ---- */
-/** One table for every tab: the order sheet of the sketch (vpSheetCells, vendor-portal.js, 21 Nov) and Receive at the end. */
 /* EDIT AND DELETE, RIGHT HERE (Ravi, 7 Dec: "mujhe vendor order screen me hi ye action chahiye alag se nahi") — the same dialog the
  * separate Vendor Orders tab opens (voOpen, accept-delivery.js: change ordered qty, cancel a line, delete if nothing has been
  * delivered yet), reached from this screen instead of a different tab. Shown once per order, under its order number. */
+/* SAME SKU, DIFFERENT ORDERS, ONE GROUP (Ravi, 9 Dec: "jese same sku me order h to order combine hokar dikhne chahiye and koi
+ * article jo running me banta h uska fabric bhi combine hokr dikhkna chahiye", example rpc327-1616/1818/2020). The sheet's own
+ * rows (and their Receive cells) are not touched — only grouped under one heading, running cloth by fabric+direction+colour and
+ * cut pieces by SKU, exactly the key vpProductBoard already uses so the two views agree. Every id passed to vprRecvCell stays
+ * o.id + '|' + i, the line's own positional index on its OWN order — grouping is display only. */
+function vprGroupKey(l, run) {
+  return run ? 'R|' + [obUC(l.fabricType || l.sku), String(l.printDirection || '').toLowerCase(), vpColour(l).toLowerCase()].join('|') : 'C|' + obUC(l.sku);
+}
+function vprGroupItems(items) {
+  const groups = new Map();
+  items.forEach(it => {
+    const run = it.o.orderType === 'running', key = vprGroupKey(it.l, run);
+    const g = groups.get(key) || { key, run, l: it.l, items: [] };
+    g.items.push(it);
+    groups.set(key, g);
+  });
+  const dueIso = g => g.items.reduce((m, x) => { const d = (x.due && x.due.due) || voWant(x.l) || '9999'; return d < m ? d : m; }, '9999');
+  return [...groups.values()].sort((a, b) => dueIso(a).localeCompare(dueIso(b)) || a.key.localeCompare(b.key));
+}
+/** The combined heading for one group: what it is, how many SKUs/orders, and the same ordered/sent/received wording and
+ * "all in" pill the rest of this screen already uses (vpToReceiveCell, vpSentStatus) — no new status logic. */
+function vprGroupHead(g, colspan) {
+  const unit = g.run ? 'm' : 'pcs', q = n => nf(Math.round((+n || 0) * 100) / 100);
+  const ord = g.items.reduce((s, x) => s + vpOrdOf(x.o, x.l), 0);
+  const rcQty = g.items.reduce((s, x) => s + vpRecvOf(x.l, x.o).qty, 0);
+  const sent = g.items.reduce((s, x) => s + vpSentKept(x.o, x.l), 0);
+  const left = vpToReceive(ord, rcQty);
+  const skus = new Set(g.items.map(x => obUC(x.l.sku))).size, orders = new Set(g.items.map(x => x.o.orderNo || x.o.id)).size;
+  const what = g.run ? [g.l.fabricType, g.l.printDirection].filter(Boolean).join(' · ') : (g.l.articleSubtype || g.l.articleType || '');
+  const label = [what, vpColour(g.l)].filter(Boolean).join(' · ') || (g.run ? (g.l.fabricType || g.l.sku) : g.l.sku);
+  const pill = left > 0 ? `<span class="pill pill-low">${rcQty > 0 ? 'Partially received' : 'Not received yet'}</span>` : '<span class="pill pill-ok">all in</span>';
+  return `<tr style="background:var(--line-2,#f8fafc)"><td colspan="${colspan}" style="text-align:left;padding:6px 10px;font-size:12.5px;white-space:normal">`
+    + `<b>${esc(label)}</b> <span class="muted">· ${nf(skus)} SKU${skus === 1 ? '' : 's'} · ${nf(orders)} order${orders === 1 ? '' : 's'} · `
+    + `ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''}</span> ${pill}</td></tr>`;
+}
+/* SAME SKU, SEVERAL ORDERS, ONE SUB-ROW (Ravi, 11 Dec: "same sku... wo 1 sath dikhe"). A fabric group above can now hold
+ * more than one SKU (the group key dropped the SKU), so each SKU gets its own sub-heading naming it — except when the
+ * whole group is one SKU, where the group heading already says enough and nothing new is shown. A SKU that spans more
+ * than one order gets its combined ordered/sent/received figures on the sub-heading; its own order rows (and their Receive
+ * cells, untouched) still follow underneath, one per real line — the sub-heading never carries a Receive of its own. */
+function vprSkuHead(items, colspan, named) {
+  if (!named && items.length < 2) return '';
+  const run = items[0].o.orderType === 'running', unit = run ? 'm' : 'pcs', q = n => nf(Math.round((+n || 0) * 100) / 100);
+  const ord = items.reduce((s, x) => s + vpOrdOf(x.o, x.l), 0), rcQty = items.reduce((s, x) => s + vpRecvOf(x.l, x.o).qty, 0);
+  const sent = items.reduce((s, x) => s + vpSentKept(x.o, x.l), 0), left = vpToReceive(ord, rcQty);
+  const orders = new Set(items.map(x => x.o.orderNo || x.o.id)).size;
+  const pill = left > 0 ? `<span class="pill pill-low">${rcQty > 0 ? 'Partially received' : 'Not received yet'}</span>` : '<span class="pill pill-ok">all in</span>';
+  return `<tr><td colspan="${colspan}" style="text-align:left;padding:4px 10px 4px 22px;font-size:12px;white-space:normal;color:var(--muted,#6b7686)">`
+    + `<b style="color:inherit">${esc(items[0].l.sku || '')}</b>${orders > 1 ? ` · ${nf(orders)} orders · ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''} ${pill}` : ''}</td></tr>`;
+}
+/** One table for every tab: the order sheet of the sketch (vpSheetCells, vendor-portal.js, 21 Nov) and Receive at the end,
+ * now with same-fabric/SKU lines from different orders grouped under one combined heading (9 Dec), and, inside it, the
+ * same SKU from more than one order combined under its own sub-heading (11 Dec). */
 function vprSheet(rows, f) {
   const may = vprMay(), items = vpSheetLines(rows, f), editLink = vprOn() && !!ME.admin, seen = new Set();
   if (!items.length) return VP_SHEET_EMPTY;
-  const body = items.map(({ o, l, i, due }) => {
-    const first = !seen.has(o.id); seen.add(o.id);
-    const note = first && editLink ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
-    return `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, note)
-      + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</tr>';
+  const colspan = VP_SHEET_COLS.length + (may ? 1 : 0);
+  const body = vprGroupItems(items).map(g => {
+    const bySku = new Map();
+    g.items.forEach(it => { const k = obUC(it.l.sku); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(it); });
+    const named = bySku.size > 1;
+    const skuRows = [...bySku.values()].map(skuItems => vprSkuHead(skuItems, colspan, named)
+      + skuItems.map(({ o, l, i, due }) => {
+        const first = !seen.has(o.id); seen.add(o.id);
+        const note = first && editLink ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
+        return `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, note)
+          + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</tr>';
+      }).join('')).join('');
+    return vprGroupHead(g, colspan) + skuRows;
   }).join('');
   return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '') + vpSheetTable(VP_SHEET_COLS.concat(may ? ['Receive'] : []), body);
 }
