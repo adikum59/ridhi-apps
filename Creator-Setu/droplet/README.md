@@ -249,6 +249,10 @@ each way and 0.66 s to every new connection, like Bangalore to Virginia. Pages w
 The first load after the server starts is slower (up to about 2.7 s), while the pool opens its connections. A stand-in is
 not the real link: **measure on the Droplet** (below).
 
+**On the Droplet, 10 Dec 2026** (Umesh, from the browser): with the session pooler setting and the OLD code (2691d85),
+`/setu/today` 15 s → 5.5 s, `/setu/orders` 8.5 s → 4.4 s, `/setu/health` 2.9 s → 0.62 s (4 s on the first call after a
+restart). That matches the "old code, session pooler" row measured here (Today about 5.5 s). The new code is the rest.
+
 **Measuring on the Droplet.** Put `SETU_DB_TIMING=1` in `/opt/setu/.env` and restart `setu`. Every database query then
 prints one line in `docker logs setu`: the time, how long it took and the query's shape (tables and columns, never the
 values). Open a page, then count its lines with `docker logs --since 1m setu | grep -c " db "`. Remove the setting
