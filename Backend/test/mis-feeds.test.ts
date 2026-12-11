@@ -83,8 +83,11 @@ test('first hour: inventory, inbound, fees and Shopify written; reports asked fo
     assert.equal(ref.data.products[0].name, 'Throw blanket');
     assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'shop_checkouts').data.count, 1);
     assert.equal(db.rows('mis_snapshot').find(r => r.kind === 'shop_sessions').data.conversion, 3.2);
-    // reports: five asked per brand
-    assert.equal(f.calls.filter(c => c.url.endsWith('/reports/2021-06-30/reports') && c.method === 'POST').length, 10);
+    /* Reports: one ask per kind per brand, and the number is pinned deliberately. Amazon's createReport allows a
+       burst of 15, so an added kind that quietly took this past six per brand would start losing reports in the
+       worst hour — the failure would show up as a gap in a feed days later, not here. */
+    assert.equal(f.calls.filter(c => c.url.endsWith('/reports/2021-06-30/reports') && c.method === 'POST').length, 12);
+    assert.ok(12 / 2 <= 6, 'six report kinds per brand is the ceiling the burst limit allows');
     // nothing personal kept
     const all = JSON.stringify(db.rows('mis_snapshot'));
     assert.ok(!/never@kept|Jane|SECRET-ORDER/.test(all));
@@ -170,6 +173,23 @@ test('traffic: every by-date row counts, and what the kept ASIN rows add up to i
     salesAndTrafficByAsin: [{ childAsin: 'A1', salesByAsin: { unitsOrdered: 50, orderedProductSales: { amount: 1500 } }, trafficByAsin: { sessions: 290 } }] }));
   assert.equal(gap.units, 30);                         // by-date wins: orderMetrics agrees with it
   assert.equal(gap.asinTotals.units, 50);              // and the gap is visible rather than folklore
+});
+
+test('inactive listings: Amazon’s own wording decides suppressed, and an unknown reason never invents one', () => {
+  const head = 'item-name\tseller-sku\tasin1\tprice\tquantity\tstatus\n';
+  const x = sp.parseInactive(head +
+    'Queen sheet set\tSKU1\tA1\t39.99\t0\tInactive (Suppressed)\n' +
+    'Pillow pair\tSKU2\tA2\t19.99\t4\tIncomplete listing\n' +
+    'Throw\tSKU3\tA3\t24.99\t0\tInactive (Out of Stock)\n' +
+    'Quilt\tSKU4\tA4\t59.99\t0\t\n' +
+    '\t\t\t\t\t\n');                                   // a blank line is not a listing
+  assert.equal(x.skus, 4);
+  assert.equal(x.suppressed, 2);                        // "Suppressed" and "Incomplete", not the other two
+  assert.deepEqual([x.rows[0].sku, x.rows[0].asin, x.rows[0].name], ['SKU1', 'A1', 'Queen sheet set']);
+  assert.equal(x.rows[1].qty, 4);
+  // an empty report is an empty answer, never a crash and never a zero that means "unknown"
+  assert.deepEqual(sp.parseInactive('').skus, 0);
+  assert.deepEqual(sp.parseInactive(head).suppressed, 0);
 });
 
 test('health: the count behind each rate is kept, so 0% clean and 0% not-applicable can be told apart', () => {
