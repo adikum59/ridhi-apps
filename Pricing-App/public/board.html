@@ -83,7 +83,10 @@ h2.sec{font-size:18px;font-weight:700}
 .slider:hover .track{animation-play-state:paused!important}
 .tile{width:320px;flex-shrink:0;margin-right:16px;border-radius:16px;padding:16px;display:flex;gap:14px;align-items:center;border:2px solid #B98900;background:#FFF4CC}
 .tile.low{border-color:#C5221F;background:#FDE8E7}
-.tile .pic{width:112px;height:90px;flex-shrink:0;background:#fff;border:2px dashed #8A919E;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;color:#4B5260;text-align:center}
+.tile .pic{width:112px;height:90px;flex-shrink:0;background:#fff;border:2px dashed #8A919E;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;color:#4B5260;text-align:center;overflow:hidden}
+/* a SKU with a photo on file: solid frame, drawn box only where there is nothing to show */
+.tile .pic.has{border:2px solid #D7DBE0;gap:2px;padding:4px 0}
+.tile .pic img{width:98px;height:56px;object-fit:cover;border-radius:6px;display:block}
 .btn{min-height:44px;padding:0 18px;border-radius:999px;border:2px solid #131A22;background:#fff;color:#131A22;font:700 14px Inter,system-ui,sans-serif;cursor:pointer}
 @media (max-width:560px){
   .hdr h1{font-size:22px}.big{font-size:32px}.wrap{padding:16px 10px 28px;gap:14px}
@@ -407,10 +410,15 @@ function stock(T){
   /* Out of stock first, the biggest bleed at the front. Sorting these by days-left put a line selling 0.2 a
      day ahead of one selling 3.9, because once the shelf is empty every one of them is at zero days. */
   skus.sort(function(p,q){return ((p.have>0)-(q.have>0))||(p.have>0?p.left-q.left:q.per-p.per)});
-  skus=skus.slice(0,10);
+  /* Twenty different lines, not ten shown twice. The track carries two copies because that is the only way a
+     marquee loops without a jump — it slides by exactly half its width — but with ten in each copy the same
+     SKUs came round again before the first pass had finished, and a repeat reads as a second problem rather
+     than the same one. Twenty means a full cycle is twenty different products; the copy behind it is hidden
+     from screen readers and exists only to carry the seam. */
+  skus=skus.slice(0,20);
   var tile=function(s){var low=s.left<14;
     return '<div class="tile'+(low?' low':'')+'">'+
-      '<div class="pic"><svg width="48" height="36" viewBox="0 0 48 36" aria-hidden="true"><rect x="2" y="2" width="44" height="26" rx="2" fill="none" stroke="#4B5260" stroke-width="2.5"/><path d="M16 34 H32 M24 28 V34" stroke="#4B5260" stroke-width="2.5"/></svg>'+nn(s.have)+' units</div>'+
+      '<div class="pic" data-sku="'+esc(s.sku)+'"><svg width="48" height="36" viewBox="0 0 48 36" aria-hidden="true"><rect x="2" y="2" width="44" height="26" rx="2" fill="none" stroke="#4B5260" stroke-width="2.5"/><path d="M16 34 H32 M24 28 V34" stroke="#4B5260" stroke-width="2.5"/></svg>'+nn(s.have)+' units</div>'+
       '<div style="display:flex;flex-direction:column;gap:4px;min-width:0">'+
       '<p style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(s.sku)+'</p>'+
       '<p style="font-size:20px;font-weight:800;color:'+(low?RED:AMB)+'">'+(s.have<=0?'OUT OF STOCK':s.left+' days left')+'</p>'+
@@ -451,6 +459,46 @@ function render(){
   if(btn){var track=document.querySelector('.track'),paused=false;
     btn.addEventListener('click',function(){paused=!paused;track.style.animationPlayState=paused?'paused':'running';
       btn.textContent=paused?'Play slider':'Pause slider'})}
+  paintImages();
+}
+
+/* PRODUCT PHOTOS. They do not ride along in either feed — the board asks a lookup of its own,
+   sellora.sku_images, which takes SKUs and gives back a URL or nothing. Two things follow from that, and
+   both are deliberate:
+     - it runs AFTER the board is already on screen, so a slow CDN or a dead endpoint can never hold up a
+       figure. The page is complete and readable before the first photo arrives;
+     - a tile is only changed once its image has actually loaded. A SKU with no photo on file, or one whose
+       picture fails to fetch, keeps the drawn placeholder rather than collapsing to an empty frame.
+   no-referrer: the CDN is told nothing about where the request came from. */
+function paintImages(){
+  var pics=[].slice.call(document.querySelectorAll('.pic[data-sku]'));
+  if(!pics.length)return;
+  var want={};pics.forEach(function(p){want[p.getAttribute('data-sku')]=1});
+  var skus=Object.keys(want).slice(0,200);       // the function caps at 200 too; never ask for more
+  if(!skus.length)return;
+  var ctl=('AbortController' in window)?new AbortController():null,
+      t=ctl&&setTimeout(function(){ctl.abort()},10000);
+  fetch(MIS_URL.replace('mis_data','sku_images'),{method:'POST',cache:'no-store',signal:ctl&&ctl.signal,
+      headers:{apikey:MIS_KEY,'Content-Type':'application/json','Content-Profile':'sellora','Accept-Profile':'sellora'},
+      body:JSON.stringify({p_skus:skus})})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(map){
+      if(t)clearTimeout(t);
+      if(!map||typeof map!=='object')return;
+      pics.forEach(function(p){
+        var u=map[p.getAttribute('data-sku')];
+        if(typeof u!=='string'||u.slice(0,8)!=='https://')return;
+        /* No loading="lazy" here. The image is built detached so that it can be swapped in only once it has
+           actually arrived — and a detached lazy image is never near the viewport, so the browser never
+           fetches it at all and every tile keeps its placeholder for ever. Twenty thumbnails is a small
+           enough load to simply ask for. */
+        var img=new Image();
+        img.alt='';img.referrerPolicy='no-referrer';
+        img.onload=function(){var s=p.querySelector('svg');if(s){p.replaceChild(img,s);p.className+=' has'}};
+        img.src=u;
+      });
+    })
+    .catch(function(){if(t)clearTimeout(t)});
 }
 
 /* ---------------- load ---------------- */
