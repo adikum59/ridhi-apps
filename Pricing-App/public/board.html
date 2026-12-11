@@ -290,19 +290,29 @@ function shoppers(T){
 
 function account(){
   var out=[];
-  // ACCOUNT HEALTH — Amazon's own figures, judged by Amazon's own limits (1% defects, 4% late).
+  /* ACCOUNT HEALTH — Amazon's own figures, judged by Amazon's own limits (1% defects, 4% late).
+     "0.00%" was the one number on this page that could be a blank wearing a good number's clothes. The record
+     we get back carries valid-tracking 0% and on-time-delivery 0% beside them, and those two cannot literally
+     be zero for an account that is shipping — so when every rate in the record is exactly 0, Amazon has sent
+     us no rates, not a perfect month. The card now says so instead of printing a clean sheet nobody earned.
+     The AHR score beside them is Amazon's own verdict and arrives whether or not the rates do, so it stays
+     and it is what the colour is read from. */
   var h=latest('health')[0];
   if(h){
-    var v=h.v, bad=(v.orderDefectRate>.01)||(v.lateShipmentRate>.04)||(v.policyIssues>0);
-    var hTone=bad?(v.policyIssues>0?'mid':'low'):'ok';
-    var fp=function(x){return x==null?'—':(x*100).toFixed(2)+'%'};
+    var v=h.v;
+    var rated=!!(v.orderDefectRate||v.lateShipmentRate||v.cancelRate||v.validTrackingRate||v.onTimeDeliveryRate);
+    var bad=rated&&((v.orderDefectRate>.01)||(v.lateShipmentRate>.04));
+    var hTone=(v.policyIssues>0)?'mid':bad?'low':(v.ahrScore>0||rated)?'ok':'na';
+    var fp=function(x){return !rated||x==null?'—':(x*100).toFixed(2)+'%'};
+    var sub=function(x,lim){return rated?'under '+lim:'not reported'};
     out.push(card(hTone,'Account health',
       '<p class="big">'+(v.ahrScore==null?'—':nn(v.ahrScore))+'</p>'+
       '<p class="lead '+hTone+'">'+esc(v.ahrStatus||'')+'</p>'+
       '<div class="boxes b2">'+
-        box('Order defects',fp(v.orderDefectRate),'under 1%',v.orderDefectRate>.01?RED:GRN)+
-        box('Late shipment',fp(v.lateShipmentRate),'under 4%',v.lateShipmentRate>.04?RED:GRN)+'</div>',
-      (h.b==='SP'?'Ridhi':'CPC')+' account · '+nn(v.policyIssues||0)+' policy issue'+((v.policyIssues||0)===1?'':'s')+' open.'));
+        box('Order defects',fp(v.orderDefectRate),sub(v.orderDefectRate,'1%'),!rated?'#4B5260':v.orderDefectRate>.01?RED:GRN)+
+        box('Late shipment',fp(v.lateShipmentRate),sub(v.lateShipmentRate,'4%'),!rated?'#4B5260':v.lateShipmentRate>.04?RED:GRN)+'</div>',
+      (h.b==='SP'?'Ridhi':'CPC')+' account · '+nn(v.policyIssues||0)+' policy issue'+((v.policyIssues||0)===1?'':'s')+' open.'+
+      (rated?'':' Amazon sent no performance rates in this report, so none are shown.')));
   }
   /* ORDERS TO SHIP — Shopify, and the only card here about work waiting on a person.
      Both brands keep their own row, so both are added up; taking the first would quietly report one store's
@@ -352,21 +362,51 @@ function account(){
   return out;
 }
 
-/* CRITICAL STOCK — the slider. Same arithmetic as the dashboard's reorder list: units in hand ÷ units sold per day
-   over the last 30 days, and the same 14 / 30 day bands. Only SKUs that actually sell appear. */
+/* CRITICAL STOCK — the slider: units in hand ÷ units sold a day, with the dashboard's 14 / 30 day bands.
+
+   THE RATE IS CALIBRATED, AND HERE IS WHY. Amazon's Sales & Traffic report disagrees with itself. Its
+   by-date section gives the day's units (583 for Ridhi on 7 Dec); its by-ASIN section, of which we keep only
+   the top 200 by sales, sums to 966 for the SAME day — a subset larger than the whole. Across the eleven days
+   we hold, the by-ASIN sum runs 1.0 to 2.5 times the day total, and the multiple moves day to day, so it is
+   not a definition we could convert. Both come from one report pulled for one day (Sellora-Backend
+   spapi.parseTraffic), so this is Amazon's inconsistency, not ours.
+   Taken raw, the by-ASIN units made every rate on this slider up to twice what the rest of the page says the
+   company sold, which halved days-of-cover and inflated the count under 14 days. Taken away, there is no
+   per-ASIN source at all and the slider cannot exist. So the by-ASIN rows decide the ORDER — their relative
+   sizes are the one thing both sections agree on — and the by-date totals set the SCALE. Never scaled up:
+   if the two ever agree, the factor is 1 and nothing changes. */
 function stock(T){
   var inv=latest('inventory'), tr=mk('traffic').filter(function(r){return (r.v.asins||[]).length});
   if(!inv.length||!tr.length)return '';
   var from=sh(T,-30), recent=tr.filter(function(r){return r.d>=from});
   if(!recent.length)return '';
-  var sold={};recent.forEach(function(r){(r.v.asins||[]).forEach(function(x){sold[x.asin]=(sold[x.asin]||0)+x.units})});
+  var sold={}, asinTot=0, dayTot=0;
+  recent.forEach(function(r){
+    dayTot+=+r.v.units||0;
+    (r.v.asins||[]).forEach(function(x){sold[x.asin]=(sold[x.asin]||0)+(+x.units||0);asinTot+=+x.units||0});
+  });
+  var cal=asinTot>0?Math.min(1,dayTot/asinTot):0;
+  if(!cal)return '';
   var n=Math.max(1,new Set(recent.map(function(r){return r.d})).size);
-  var skus=[];inv.forEach(function(r){(r.v.skus||[]).forEach(function(s){
-    var per=(sold[s.asin]||0)/n;if(per>0)skus.push({sku:s.sku,per:per,have:s.fulfillable,left:Math.round(s.fulfillable/per)})})});
-  skus=skus.filter(function(s){return s.left<30}).sort(function(p,q){return p.left-q.left});
+  /* One line per ASIN, not per SKU. 491 of these ASINs carry more than one SKU (one carries eleven), and
+     giving each SKU the whole ASIN's sales counted the same demand over and over — every one of them then
+     read as running out. Stock is pooled the same way it sells. */
+  var by={};inv.forEach(function(r){(r.v.skus||[]).forEach(function(s){
+    if(!s.asin)return;
+    var g=by[s.asin]||(by[s.asin]={sku:s.sku||s.asin,have:0,inb:0});
+    g.have+=+s.fulfillable||0; g.inb+=+s.inbound||0;
+  })});
+  var skus=[];Object.keys(by).forEach(function(a){
+    var per=(sold[a]||0)*cal/n; if(!(per>0))return;
+    var g=by[a];skus.push({sku:g.sku,per:per,have:g.have,inb:g.inb,left:Math.round(g.have/per)});
+  });
+  skus=skus.filter(function(s){return s.left<30});
   if(!skus.length)return '';
-  // count every SKU under 14 days, then show the ten worst: the headline is the real number, not the slice
+  // count every line under 14 days, then show the ten worst: the headline is the real number, not the slice
   var urgentAll=skus.filter(function(s){return s.left<14}).length;
+  /* Out of stock first, the biggest bleed at the front. Sorting these by days-left put a line selling 0.2 a
+     day ahead of one selling 3.9, because once the shelf is empty every one of them is at zero days. */
+  skus.sort(function(p,q){return ((p.have>0)-(q.have>0))||(p.have>0?p.left-q.left:q.per-p.per)});
   skus=skus.slice(0,10);
   var tile=function(s){var low=s.left<14;
     return '<div class="tile'+(low?' low':'')+'">'+
@@ -374,14 +414,18 @@ function stock(T){
       '<div style="display:flex;flex-direction:column;gap:4px;min-width:0">'+
       '<p style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(s.sku)+'</p>'+
       '<p style="font-size:20px;font-weight:800;color:'+(low?RED:AMB)+'">'+(s.have<=0?'OUT OF STOCK':s.left+' days left')+'</p>'+
-      '<p class="note">'+s.per.toFixed(1)+' sold a day</p></div></div>'};
+      '<p class="note">'+s.per.toFixed(1)+' sold a day'+(s.inb>0?' · '+nn(s.inb)+' arriving':'')+'</p></div></div>'};
   var row=skus.map(tile).join('');
   if(urgentAll)COUNT.low++;
   return '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">'+
     '<h2 class="sec">Restock these first — '+urgentAll+' under 14 days</h2>'+
     '<button type="button" class="btn" id="pauseBtn">Pause slider</button></div>'+
     '<div class="slider"><div class="track"><div style="display:flex">'+row+'</div>'+
-    '<div style="display:flex" aria-hidden="true">'+row+'</div></div></div>';
+    '<div style="display:flex" aria-hidden="true">'+row+'</div></div></div>'+
+    '<p class="note" style="margin-top:10px">One line per ASIN, stock pooled across its SKUs. Sold-a-day is each '+
+    'ASIN’s share of Amazon’s own day totals over the '+n+' days its traffic report covers'+
+    (cal<1?' (its per-ASIN rows add up to '+Math.round(1/cal*100)+'% of those totals, so they are scaled to fit)':'')+
+    '. Lines with no sales in that window are not here.</p>';
 }
 
 function section(title,cards,cls){
