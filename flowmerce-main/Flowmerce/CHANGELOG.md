@@ -2,9 +2,25 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-11 (Team sign-in comes to the Droplet copy, switched off)
+
+Owner, 11 Dec 2026 ("make it live on the droplet"): the team sign-in in the entries below, and in the earlier entries
+of 24 Nov, 25 Nov and 2 Dec, is merged into this copy file by file, keeping the /flowmerce hosting changes.
+
+- **Changed** Until `FLOWMERCE_SUPABASE_URL` and `FLOWMERCE_SUPABASE_KEY` are set on the Droplet, sign-in works as
+  today: the shared admin name with `FLOWMERCE_LOGIN_PASSWORD`. Everyone is signed out once after the deploy, because
+  the session cookie changed format.
+- **Changed** With those two settings (and `FLOWMERCE_SUPABASE_SECRET_KEY` for Settings → Team), each person signs in
+  with their own email and password. The shared password then signs nobody in, and sessions made with it end at once.
+- **Changed** The new session cookie is set and removed under `/flowmerce` only, like the old one, and an ended session
+  goes back to `/flowmerce/login`.
+- **Note** Add nobody on Settings → Team before those settings are in: until then the page shows the older account
+  list, and people added there do not carry over to the personal sign-ins.
+- Way back: remove the settings and restart (the shared password works again). Full undo: revert this change.
+
 ## 2026-12-11 (Team sign-in: hide what a person cannot use)
 
-Owner, 11 Dec 2026: step 6. Only on the branch, nothing committed. Apart from the audit export below, the server
+Owner, 11 Dec 2026: step 6, built on the team-logins branch. Apart from the audit export below, the server
 already refused all of this, so the change is what people see, not what they may do.
 
 - **Fixed** (security) The audit log could be downloaded by a team member with SEO & Blog at Full: Data management's
@@ -67,7 +83,7 @@ no roles. Flowmerce's audit log keeps the history lines of the test changes.
 
 ## 2026-12-11 (Team sign-in: Settings → Team)
 
-Owner, 11 Dec 2026: step 4 of per-person sign-in. On the team-logins branch only, not live; nothing was written to
+Owner, 11 Dec 2026: step 4 of per-person sign-in. Built on the team-logins branch; nothing was written to
 the ERP project by this step.
 
 - **Added** Settings → Team for the online workspace with Supabase sign-in (`modules/seo/team.py`, its Supabase calls
@@ -105,7 +121,7 @@ the ERP project by this step.
 ## 2026-12-11 (Team sign-in: the server lock per section)
 
 Owner, 11 Dec 2026: step 3 of per-person sign-in, with choice A (team members are "viewer" in the database; Flowmerce
-checks the levels). On the team-logins branch only, not live.
+checks the levels). Built on the team-logins branch.
 
 - **Added** `modules/seo/section_access.py`: every `/api` address belongs to one section (Home, SEO & Blog, Shipping,
   CRO, Ads, Creative Strategist), Settings or "open". Hidden refuses reading, View only refuses every change, Full
@@ -155,13 +171,60 @@ Owner, 11 Dec 2026: step 2 of per-person sign-in, Hidden / View only / Full per 
 ## 2026-12-11 (Team sign-in branch brought up to date with main, again)
 
 Owner request 2026-12-11: step 1 of per-person sign-in with Hidden / View only / Full per section. Main (5c79e76b, which
-includes the CRO Drop points, Site health and Visitor journey work) merged into the team-logins branch, on the branch
-only (not live). Checks are listed in the completion report of that day.
+includes the CRO Drop points, Site health and Visitor journey work) merged into the team-logins branch. Checks are listed in the completion report of that day.
 
 - **Changed** The sidebar keeps main's switched-off pages (`pagesOff`) and menu badges, and still shows only the
   modules a person was given. Settings items follow main's `navItemShown` and the branch's hosted-only rule.
 - **Changed** `/api/auth/me` returns main's `pagesOff` beside the person's access.
 - **Changed** `docs/operations/hosting-digitalocean.md` lists the two Supabase sign-in settings as "leave out for now".
+## 2026-12-11 (CRO Homepage ideas, phase 1; pushed 11 Dec 2026)
+
+### Added
+- CRO › **Homepage ideas**, its own sidebar page after Page attention (owner, 11 Dec 2026;
+  `docs/plans/cro-homepage-ideas.md`). Nobody can see another brand's clicks, so the page shows what each watched brand
+  puts on its homepage, top to bottom (sections, headings, buttons, prices, marked New or Changed since the week before,
+  and what is gone), next to our own homepage's figures per device: how often visits that start on the homepage order
+  against the whole store, where visitors go next (GA4, US visitors, 28 days), and scroll, quick-backs and script errors
+  (stored Clarity rows). One request when the page opens. On phones one brand is shown at a time, picked from a list.
+- Watched brands per store (`app_settings` `cro_homepage_sites:{brand}`), at most 6, edited on the page
+  (`PUT /api/cro/homepage-sites`, audited). Ridhi starts from a suggested list; CPC from none.
+- Weekly read behind `CRO_HOMEPAGE_READ` (off by default), on its own background thread (`cro-homepage`): plain web
+  requests named `FlowmerceHomepageCheck/1.0` that obey `robots.txt` and stop at a refusal; no browser, no sign-in, no
+  Shopify write. Only public websites: a saved address must be a website name (no IP address, localhost or .local
+  name), and every host reached, redirects included, must resolve to public addresses. The read waits until Tuesday
+  noon store time so Sunday's GA4 and Clarity figures are in; the figures cover the four whole weeks before. Stored in `flowmerce.cro_homepage_read` and `flowmerce.cro_homepage_idea` (kept 400 days); needs
+  `new-database-sql/cro_homepage.sql` (undo: `cro_homepage_rollback.sql`). No Claude in phase 1.
+- Tests: `tests/unit/cro/test_homepage_read.py`, `tests/unit/cro/test_homepage_ideas.py`,
+  `frontend/tests/cro-homepage.test.mjs`.
+- `cro_homepage.sql` run in Supabase and switched on locally 11 Dec 2026; the first read saved all 8 homepages and both stores' figures (switch off on the Droplet).
+
+### Known limits
+- Sections a homepage fills in with JavaScript after it loads (for example Brooklinen's product rows) are not in the
+  read. Sites that are not built on Shopify sections show "could not be read".
+
+## 2026-12-11 (Shipping: Invalid tracking says which parcel needs the check)
+
+The owner saw numbers that scan under "Invalid tracking". An order is listed in its worst parcel's section with all its
+parcels, so a parcel moving fine appeared there beside its sister parcel that has no carrier word.
+
+### Changed
+- **Shipments list:** a parcel listed only because of its order shows its own state ("On track 0-3 days") and "Listed with
+  its order: another parcel is in Invalid tracking" (the same for Tracking missing, Needs checks and the late lists). In
+  an order of several parcels, the one in a hand-check section says "This parcel needs the check". `parcelStatus` in
+  `frontend/src/lib/shipping.js`; tests in `frontend/tests/shipping-parcel-status.test.mjs`.
+
+### Fixed
+- **"· 2 parcels" counts one brand's order only.** Ridhi and Cotton Print Club share order numbers; the parcel count (list
+  and order panel) now keys on brand and order number (`_packages`, `_order_key` in `shipping/board.py`), so an order is
+  never given the other brand's parcels. No count changed on 11 Dec (no active number shared by both brands).
+- **An order number both brands use is never opened as one order.** On both brands together, the order panel and its
+  notes and marks refuse such a number with "Order … exists in both Ridhi Block Print and Cotton Print Club. Pick one brand at the
+  top, then open the order again." (409), instead of listing both brands' parcels together and saving a note to the
+  first one's store. The screen already opens every order with its own brand (5 Dec), so this guards links and calls
+  made without one (`_find` in `shipping/board.py`).
+- Undo: revert `parcelStatus` and its use in `ShipmentsTable` (`frontend/src/components/shipping.jsx`), delete the test
+  file, and revert `_packages` / `_order_key` / `public_row` / the order panel's `counts` / `_find` in
+  `shipping/board.py` with the three tests in `test_board.py`.
 
 ## 2026-12-11 (CRO screens easier to read on phones; pushed 11 Dec 2026)
 
@@ -1140,6 +1203,20 @@ picture, and Claude was given neither the ad's text nor a picture big enough to 
 - `PROJECT_RULES.md` section 4: owner rule "Light pages" (few requests, read data once, least code, no new load on
   the hosted server without a check, proof in the completion report). Documentation only.
 
+## 2026-12-02 (Team sign-in branch brought up to date with main)
+
+Owner request 2026-12-02: resolve the team-logins branch against main, on the branch only (not live). Verified: Python
+suite (1,364 passed; the 2 Creative brand-voice tests need the git-ignored brand guides, which this copy lacks), the
+sign-in tests (61, 3 new), frontend tests (156), `next build`. Not checked: signing in against the real project, the
+Docker image, Render.
+
+- **Changed** Sections: Ads is now a section like Shipping and CRO (menu and API). Creative opens with the Ads section,
+  because Supabase has no Creative section. Home's combined read leaves out the Shipping summary for a person without
+  the Shipping section.
+- **Changed** The sidebar keeps main's Home items and "Modules" group, showing only the modules a person was given.
+- **Changed** The sign-in lockout stays in the API (ADR 0011); the address it uses comes from `lib/clientIp.mjs`, so
+  `CLIENT_IP_HEADER` (DigitalOcean) still applies.
+
 ## 2026-12-01 (New database: Flowmerce copies Meta and Google Ads again)
 
 Flowmerce now owns schema `flowmerce` and takes data streams over one at a time. Ads is the first.
@@ -1962,6 +2039,31 @@ in legacy files are unchanged.
   in a new form: the question is now which access level the Cloud project holds.
 - **Architecture** Both ad APIs are called over REST with `httpx`, already a project dependency. Google's official
   `google-ads` package would be a new dependency, which the project rules require the owner to approve first.
+## 2026-11-25 (Hosted copy: sign-in through Supabase Auth)
+
+Owner request 2026-11-25, after the handover for the ERP's Supabase project (schema `flowmerce`, publishable key only):
+build sign-in on that design. Verified: the Python suite (848, 28 new in `test_supabase_identity.py`), frontend tests
+(114, 1 new), `next build` in hosted mode, and a hosted-mode copy on this computer signing in against the real project
+with the supplied login, read-only (11 checks: wrong password refused, owner key refused, sign-in, who is signed in, no
+token in any answer, people list from Supabase, people cannot be added here, sign-out), plus the Team page in the
+browser. Not checked: a viewer or a restricted person on the real project (the supplied login is an admin), changing a
+password on the real project, the Docker image, and the live Render workspace.
+
+- **Architecture** [ADR 0012](docs/decisions/0012-supabase-sign-in.md): with `FLOWMERCE_SUPABASE_URL` and
+  `FLOWMERCE_SUPABASE_KEY` set, Supabase Auth checks the password and `flowmerce.my_access` says what the person may
+  open. Their tokens stay on the server, encrypted. Access is read again at most once a minute.
+- **Added** `modules/seo/identity.py`: Supabase sign-in, token renewal, sign-out, password change, `my_access`, the
+  member list, and the `identity_sessions` table.
+- **Added** Role "viewer" (looks, changes nothing). Supabase roles map to Flowmerce permissions: owner and admin to
+  Admin, manager and editor to SEO Manager, viewer to Viewer. A viewer's changing request is refused on every route.
+- **Added** Sections: the menu shows only the modules a person was given, and the Shipping and CRO APIs refuse a
+  person without that section. The brand switch offers only the person's stores.
+- **Changed** Settings → Team is a read-only list from Supabase in this mode; adding or changing people in Flowmerce
+  answers 409. The owner key signs nobody in.
+- **Changed** `is_role` accepts only the three roles the local `users` table allows.
+- **Added** Dependency `cryptography` (seals the stored tokens).
+- **Not done** Shipping, CRO and SEO & Blog still read their earlier data sources; see the ADR's "Not done here".
+
 ## 2026-11-24 (Ads pages about twice as fast; repeat visits instant; Home asks for sales once)
 
 Owner request 2026-11-24: test the loading speed of every page, newly built ones especially, then speed up Ads. Measured
@@ -2205,6 +2307,35 @@ comparison, phone width without sideways scroll). Not checked on live data: the 
   instead of a panel on the left.
 - **Removed** "Top countries (month on month)" from a landing page's deep dive, with its two Shopify queries
   (`landing_detail.page_detail` no longer returns `countries`). Countries by store stay on the Conversion tab.
+
+## 2026-11-24 (Hosted copy: each person signs in with their own account)
+
+Owner request 2026-11-24: separate logins for each team member; everyone can open every section; the admin creates
+accounts and hands over the password. Verified: the Python suite (820, 31 new in `test_hosted_auth.py`), frontend tests
+(113, 8 new), `next build` in hosted and local mode, the local smoke test (`ci_smoke.py --web`), the hosted probe (23
+checks) against a hosted-mode copy on this computer with an empty database, and in the browser: sign-in, Team page,
+adding a person, a reviewer's menu, and an ended session returning to sign-in. Not checked: the Docker image (no Docker
+on this computer; the CI job "Hosted container" covers it) and the live Render workspace.
+
+- **Architecture** [ADR 0011](docs/decisions/0011-hosted-team-sign-in.md): on the hosted copy the Python API decides who
+  is signed in. Every `/api` call acts as the person whose session it carries, with their role; the Next.js middleware
+  stays the public gate and hands sign-in to the API. Local operator mode and the demo are unchanged. No database change.
+- **Added** Settings → Team (administrators, hosted copy only): add a person with a generated password shown once,
+  edit name, email and role, reset a password, deactivate and reactivate. Deactivating, resetting or changing a role
+  signs that person out at once.
+- **Added** Account menu on the hosted copy: the signed-in person's name and role, Change password (their other
+  devices are signed out) and Sign out.
+- **Added** The owner key: `admin` with `FLOWMERCE_LOGIN_PASSWORD` signs in as the first administrator. It is the first
+  way in and the way back in; changing it in Render signs everyone out once.
+- **Changed** The sign-in page asks for an email. Wrong passwords pause sign-in per person (8 from one address, 20 from
+  any) instead of pausing everyone behind one address after 5. Sign-ins, failed sign-ins for real accounts, sign-outs
+  and password changes are in the audit log under the person's own name.
+- **Changed** `PATCH /api/users/{id}` can correct an email, checks a new password before changing anything, and keeps
+  an administrator's own session when they edit their own name or email.
+- **Changed** `scripts/hosted_probe.py` also checks that a person signs in as themselves, that a role is enforced, that
+  a browser cannot call the sign-in API or pose as the server, and that deactivating signs a person out
+  (`--gate-only` leaves those out).
+- **Removed** `frontend/src/views/Users.jsx` (unmounted read-only list), replaced by `views/Team.jsx`.
 
 ## 2026-11-23 (Shipping and CRO: no tab bar under the title)
 
