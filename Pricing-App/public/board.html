@@ -276,6 +276,31 @@ function shoppers(T){
         'Amazon only. Units sold for every 100 sessions, against its own recent level. Amazon’s traffic report ends '+dn(last)+'.'));
     }
   }
+  /* VISITS, PAID AND UNPAID — the same question as the sales split, asked of the traffic.
+     Three things keep this honest, and without them it would be a plausible-looking invention:
+       · AMAZON ONLY. Sessions come from Amazon's traffic report, so only Amazon's ad clicks belong beside them.
+         Meta's clicks go to Shopify and would inflate the paid share against a denominator they never touched.
+       · ITS OWN DAY. That report ends days behind, so this uses the last day it HAS, not yesterday, and says so.
+         Putting it under a "yesterday" heading would date one figure by another feed's calendar.
+       · A SESSION IS NOT A CLICK. A session is a visit to the listing from anywhere; an ad click is one paid
+         arrival. Most paid clicks become sessions, but not all, so this says "arrived from an ad" and never
+         claims a clean organic-vs-paid split of one quantity. If the ad clicks ever exceed the sessions the
+         comparison has broken down, and the row is dropped rather than shown at over 100%. */
+  var tSplit='', tNote='';
+  var tRows=mk('traffic').filter(function(r){return r.v.sessions>0});
+  if(tRows.length){
+    var tD=tRows.map(function(r){return r.d}).sort().pop();
+    var se=tRows.filter(function(r){return r.d===tD}).reduce(function(t,r){return t+(+r.v.sessions||0)},0);
+    var ac=ads(tD,tD).c;                      // Amazon ad clicks only: .c, never .mc
+    if(se>0&&ac>0&&ac<=se){
+      var pShare=ac/se;
+      tSplit='<p class="note" style="margin-top:4px">Visits '+dn(tD)+': '+nn(se)+'</p>'+
+        '<div class="split"><i style="width:'+Math.round((1-pShare)*100)+'%;background:#1F4E8C;color:#fff">Unpaid '+pc(1-pShare)+'</i>'+
+        '<i style="width:'+Math.round(pShare*100)+'%;background:#F29A38;color:#1D1200">From ads '+pc(pShare)+'</i></div>'+
+        '<p class="note">'+nn(se-ac)+' arrived on their own · '+nn(ac)+' from an Amazon ad click</p>';
+      tNote=' The visits bar is Amazon only and ends '+dn(tD)+', the last day its traffic report covers.';
+    }
+  }
   // ADS vs ORGANIC — how much of yesterday we paid for.
   var yv=sum(Y,Y), ya=ads(Y,Y);
   if(yv.s>0&&ya.allSales>0){
@@ -285,8 +310,8 @@ function shoppers(T){
       '<p class="note">Sales: '+m(yv.s)+'</p>'+
       '<div class="split"><i style="width:'+Math.round((1-share)*100)+'%;background:#1F4E8C;color:#fff">Organic '+pc(1-share)+'</i>'+
       '<i style="width:'+Math.round(share*100)+'%;background:#F29A38;color:#1D1200">Ads '+pc(share)+'</i></div>'+
-      '<p class="note">Organic '+m(orgS)+' · Ads '+m(adS)+' from '+m(ya.all)+' spent</p></div>',
-      'Ad sales are what Amazon and Meta report back. Organic means unpaid — the rest.'));
+      '<p class="note">Organic '+m(orgS)+' · Ads '+m(adS)+' from '+m(ya.all)+' spent</p>'+tSplit+'</div>',
+      'Ad sales are what Amazon and Meta report back. Organic means unpaid — the rest.'+tNote));
   }
   return out;
 }
@@ -362,6 +387,45 @@ function account(){
       '<div class="row"><span>Value stuck in them</span><strong>'+m(sv)+'</strong></div>'+
       '<div class="row"><span>Unfulfillable (damaged)</span><strong style="color:'+(un?AMB:'#16191F')+'">'+nn(un)+' units</strong></div>',
       'Amazon FBA · '+nn(sk)+' SKUs stranded. Value is at your own price.'));
+  }
+  /* INACTIVE LISTINGS — switched off, so earning nothing, and nothing complains about it.
+     The neighbour above is stock with no listing; this is a listing with no shelf. Amazon's report says WHICH
+     SKUs are off but not what stock stands behind them, so the split is made here against the inventory feed —
+     the only place that holds both. Three cases, because each needs a different person to act:
+       suppressed            Amazon is hiding it: a listing problem, fix the content
+       stock sitting there   units in the warehouse and the listing off — the worst case, money already spent
+       stock on the way      inbound units arriving into a listing that will not sell them
+     A SKU is counted once, in the first of those it matches. Anything left over is off with no stock behind it,
+     which is ordinary and is not shown as a problem. The card only appears when a listing is actually off. */
+  var inact=latest('inactive');
+  if(inact.length){
+    var stockBy={};
+    latest('inventory').forEach(function(r){(r.v.skus||[]).forEach(function(s){
+      if(!s.sku)return;
+      var g=stockBy[s.sku]||(stockBy[s.sku]={have:0,inb:0});
+      g.have+=+s.fulfillable||0; g.inb+=+s.inbound||0;
+    })});
+    var seen={}, nOff=0, nSup=0, nHave=0, nInb=0;
+    inact.forEach(function(r){(r.v.rows||[]).forEach(function(x){
+      if(!x.sku||seen[x.sku])return; seen[x.sku]=1; nOff++;
+      var g=stockBy[x.sku]||{have:0,inb:0};
+      if(/suppress|incomplete|quality|search/i.test(x.reason||''))nSup++;
+      else if(g.have>0)nHave++;
+      else if(g.inb>0)nInb++;
+    })});
+    /* The count comes from the rows actually read, not the report's own total: the backend keeps the first 200,
+       and a figure in the headline that the three lines below it cannot add up to is worse than a smaller one
+       that they can. When the report was longer than that, the note says so. */
+    var claimed=inact.reduce(function(t,r){return t+(+r.v.skus||0)},0);
+    if(nOff>0){
+      var iTone=(nSup>0||nHave>0)?'low':'mid';
+      out.push(card(iTone,'Inactive listings: '+nn(nOff),
+        '<div class="row"><span>Suppressed (hidden)</span><strong style="color:'+(nSup?RED:'#16191F')+'">'+nn(nSup)+'</strong></div>'+
+        '<div class="row"><span>Stock available, not live</span><strong style="color:'+(nHave?RED:'#16191F')+'">'+nn(nHave)+'</strong></div>'+
+        '<div class="row"><span>Stock inbound (on the way)</span><strong style="color:'+(nInb?AMB:'#16191F')+'">'+nn(nInb)+'</strong></div>',
+        'Amazon listings that are switched off'+(claimed>nOff?', of '+nn(claimed)+' Amazon reported (the first '+nn(nOff)+' are read)':'')+
+        '. Stock is matched from the FBA inventory feed; the rest are off with no stock behind them.'));
+    }
   }
   // RETURNS — the nearest thing we hold to "are customers happy", and it is real.
   var T=PD.day, Y=sh(T,-1), rr=inRange(mk('returns'),sh(Y,-29),Y);
