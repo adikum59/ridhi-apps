@@ -117,8 +117,11 @@ function brPdf(title, sub, rows, tot) {
     if (x.late) { bar(y - 3, RH - 2, '1 0.92 0.92'); }   // the pink band stays clear of the colour rule above it
     if (firstOfColour) T(col.colour, y, brFit(x.color || '(blank)', col.cw), true);
     red = !!x.late;
-    T(col.sku, y, brFit(x.sku, 20), true); if (ord) T(col.order, y, brFit(x.order, 13)); T(col.sub, y, brFit(x.sub, col.sw)); T(col.size, y, brFit(x.size, 13)); TR(col.pcs, y, brQty(x.qty, x.unit));
-    if (x.late) T(col.pcs - 34, y, x.late < x.qty ? brQty(x.late, x.unit) + ' late' : 'LATE', true, 7);
+    const qtyStr = brQty(x.qty, x.unit);
+    T(col.sku, y, brFit(x.sku, 20), true); if (ord) T(col.order, y, brFit(x.order, 13)); T(col.sub, y, brFit(x.sub, col.sw)); T(col.size, y, brFit(x.size, 13)); TR(col.pcs, y, qtyStr);
+    /* the badge sits to the LEFT of the qty figure, however wide either one is (Ravi, 11 Dec: "alignment sahi nahi aa rha h") —
+     * a fixed offset from col.pcs overlapped the qty once it or the badge ran longer than whatever the offset was tuned for. */
+    if (x.late) TR(col.pcs - qtyStr.length * 9 * 0.556 - 6, y, x.late < x.qty ? brQty(x.late, x.unit) + ' late' : 'LATE', true, 7);
     red = false;
     prev = x.color;
     const next = rows[i + 1];
