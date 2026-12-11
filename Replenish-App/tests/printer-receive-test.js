@@ -29,8 +29,8 @@ const PARTS = [line(VO, 'const voLines ='), line(VO, 'const voParts ='), line(VP
   line(PR, 'const VPR ='), line(PR, 'const VPR_RETRY_MS ='), cut(PR, 'vprEnsure'), line(PR, 'const vprOn ='), line(PR, 'const vprMay ='), line(PR, 'const vprReady ='), (src => { const i = src.indexOf('const vprKeys ='); return src.slice(i, src.indexOf('};\n', i) + 3); })(PR),
   line(PR, 'let VPR_IX ='), cut(PR, 'vprDueIndex'), cut(PR, 'vprTargets'), cut(PR, 'vprOffer'), cut(PR, 'vprKeysPending'), cut(PR, 'vprReceiveLine'), cut(PR, 'vprSplit'), cut(PR, 'vprShareOut'),
   cut(PR, 'vprWholePieces'), cut(PR, 'vprRoundMetres'), line(PR, 'const vprOnlyGiven ='), cut(PR, 'vprRecvCell'), cut(PR, 'vprPendingAll'), cut(PR, 'vprReceiveFor'),
-  line(VP, 'const VP_SHEET_COLS ='), line(VP, 'const VP_SHEET_NUM ='), line(VP, 'const VP_SHEET_EMPTY ='), cut(VP, 'vpSheetLines'), cut(VP, 'vpSheetCells'), cut(VP, 'vpOrderLabel'), cut(VP, 'vpTotalNote'), line(VP, 'const vpFabricPendingNote ='), cut(VP, 'vpToReceiveCell'), line(VP, 'const vpToReceive ='), line(VP, 'const vpOnTheWay ='), cut(VP, 'vpSheetTable'), line(VP, 'const vpColour ='),
-  cut(PR, 'vprGroupKey'), cut(PR, 'vprGroupItems'), cut(PR, 'vprGroupHead'), cut(PR, 'vprHeldOf'), cut(PR, 'vprComboOffer'), cut(PR, 'vprComboHtml'), cut(PR, 'vprComboReceive'), cut(PR, 'vprSkuHead'),
+  line(VP, 'const VP_SHEET_COLS ='), line(VP, 'const VP_SHEET_NUM ='), line(VP, 'const VP_SHEET_EMPTY ='), cut(VP, 'vpSheetLines'), cut(VP, 'vpSheetCells'), cut(VP, 'vpOrderLabel'), cut(VP, 'vpTotalNote'), cut(VP, 'vpToReceiveCell'), line(VP, 'const vpToReceive ='), line(VP, 'const vpOnTheWay ='), cut(VP, 'vpSheetTable'), line(VP, 'const vpColour ='), cut(VP, 'vpPicSku'),
+  cut(PR, 'vprGroupKey'), cut(PR, 'vprGroupItems'), line(PR, 'const VPR_GRID_COLS ='), cut(PR, 'vprGridImgInner'), cut(PR, 'vprGridItemHtml'), cut(PR, 'vprSkuCluster'), line(PR, 'const VPR_SEEN ='), cut(PR, 'vprGridLine'), cut(PR, 'vprHeldOf'),
   cut(PR, 'vprSplitHint'), cut(PR, 'vprSheet'), cut(PR, 'vprReceive'), cut(PR, 'vprBarSync'), cut(PR, 'vprTabSync'), line(PR, 'const VPR_HIST ='), line(PR, 'const vprHistRows ='), cut(PR, 'vprHistTotals'), cut(PR, 'vprHistHtml'), (src => { const i = src.indexOf('const VP_DUE_ONLY ='); return src.slice(i, src.indexOf('\n};', i) + 3); })(VP), cut(VP, 'vpDueOnlyOk'), cut(VP, 'vpDueChip'), cut(VP, 'vpRejNote'), line(PR, 'const VPR_REJ_REASONS ='), line(PR, 'const VPR_REJ ='), cut(PR, 'vprReject'), line(PR, 'const vprRejLink ='), cut(PR, 'vprFabricOf'), cut(PR, 'vprHistRejects'), line(PR, 'const vprIsoOfDmy ='), line(PR, 'const vprSkuFabric ='), cut(PR, 'vprHistOld'), (src => { const i = src.indexOf('const vprHistAll ='); return src.slice(i, src.indexOf('\nfunction', i) + 1); })(PR), cut(PR, 'vprRejSeen'), line(PR, 'const vprHistId ='), (src => { const i = src.indexOf('const vprHistEditLink ='); return src.slice(i, src.indexOf('function vprHistEditForm', i)); })(PR), cut(PR, 'vprRejectReceived'), line(PR, 'const vprRejPending ='), (src => { const i = src.indexOf('const flowMixTxt ='); return src.slice(i, src.indexOf("'0'; };", i) + 7); })(FR)].join('\n');
 let pass = 0, fail = 0;
 const ok = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n); } else { fail++; console.log('  FAIL ' + n + (d ? ' — ' + d : '')); } };
@@ -51,13 +51,13 @@ function load(o) {
     VP_PART: '', vpPartOk: () => true, vpQOk: () => true, vpLineOn: () => false, voLineMatches: () => true, voDueOf: (x, l) => l.dueX || null, voWant: () => '',
     vpDueClass: x => (x && x.st === 'late' ? 'vo-late' : ''), voDueHtml: x => (x ? x.due : '—'), vpIsShop: () => false, vpForOrders: l => ((l && l.forOrders) || []).map(x => x && x.orderNo).filter(Boolean),
     ptImgCellSrc: () => '<td></td>', ptImgCell: () => '<td></td>', vpRunPic: () => '<td></td>', flowVoProgSync: () => syncs.push(1), $: id => els[id], reads: [], flowChIndex: () => o.chIx || {}, flowRecvRows: () => o.recvRows || [], vpHistRows: () => o.oldRows || [], patches: [], ptPatch: async p => { if (o.patchFails) throw new Error('offline'); ctx.patches.push(p); }, voProm: l => l.prom || '', VO_SOON: 3, flowDueDay: d => d,
-    pclForLine: () => o.held || [], pclIsHeld: c => !!(c && c.held),
+    ptImgInner: () => '', ptImgSrc: () => '', pclForLine: () => o.held || [], pclIsHeld: c => !!(c && c.held),
     flowEnsureData: () => { ctx.reads.push(1); return Promise.resolve(); },
     flowDueRecvSave: async (pk, got, opt) => { saves.push({ pk, got, opt }); flowDueRecvSaveSaid(); return o.saveErr || ''; },
   };
   function flowDueRecvSaveSaid() { ctx.flowDueRecvSave.said = 'Received from RBP-Bagru on RFD-1.'; }
   const names = Object.keys(ctx);
-  const A = new Function(...names, PARTS + '\nreturn { vprPendingAll, vprReceiveFor, vpVsSum, vpVsWait, vpVsApproved, vpOrdOf, vpVsSplit, vpVsAdd, vpLineIsHist, vpCustStatus, vpCustKpis, flowExtraAsks, flowExtraAnswer, vprSplit, vprOffer, vprRecvCell, vprSheet, vprReceive, vprReceiveLine, vprBarSync, vprTabSync, vprEnsure, VPR, VPR_HIST, vprHistRows, vprHistTotals, vprHistHtml, vpDueOnlyOk, vpDueChip, vpSentKept, vprHistOld, flowMostOf, vpToReceiveCell, vpOnTheWay, vprRejectReceived, vprHistEditLink, vprReject, vpRejNote, vprRejSeen, vprRejPending, VPR_REJ, vprComboOffer, vprComboHtml, vprComboReceive, vprSkuHead, vprHeldOf };')(...names.map(k => ctx[k]));
+  const A = new Function(...names, PARTS + '\nreturn { vprPendingAll, vprReceiveFor, vpVsSum, vpVsWait, vpVsApproved, vpOrdOf, vpVsSplit, vpVsAdd, vpLineIsHist, vpCustStatus, vpCustKpis, flowExtraAsks, flowExtraAnswer, vprSplit, vprOffer, vprRecvCell, vprSheet, vprReceive, vprBarSync, vprTabSync, vprEnsure, VPR, VPR_HIST, vprHistRows, vprHistTotals, vprHistHtml, vpDueOnlyOk, vpDueChip, vpSentKept, vprHistOld, flowMostOf, vpToReceiveCell, vpOnTheWay, vprRejectReceived, vprHistEditLink, vprReject, vpRejNote, vprRejSeen, vprRejPending, VPR_REJ };')(...names.map(k => ctx[k]));
   return Object.assign(A, { patches: ctx.patches, puts, saves, said, syncs, els, ctx });
 }
 
@@ -190,16 +190,19 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
     const o5d = Object.assign(cloth({ k: mb(5) }, { a: 4 }), { orderDate: '12/11/2026' });
     const sheet = at(o5d, { master: {} }).vprSheet([o5d], {});
     const heads = (sheet.match(/<th[^>]*>([^<]*)<\/th>/g) || []).map(x => x.replace(/<[^>]+>/g, '')).join('|');
-    ok('the one table: Date, Image, Order Number, Item, Ordered, Sent by printer, To receive, Due Date, Receive',
-      heads === 'Date|Image|Order Number|Item|Ordered|Sent by printer|To receive|Due Date|Receive', heads);
-    /* the group/SKU headings (11 Dec) are <tr> with no class — only the sheet's own data row carries <tr class="...">. */
-    const cells = ((sheet.match(/<tr class="[^"]*">([\s\S]*?)<\/tr>/) || [])[1] || '').split('</td>').map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-    ok('…the row reads: order date, order number, the cloth, 10 m ordered, 5 sent with "1 on the way" under it (4 are in), 6 m to receive with "4 m received" under it',
-      cells[0] === '12/11/2026' && cells[2] === 'VPO-9' && /Sheeting 82/.test(cells[3]) && cells[4] === '10 m' && cells[5] === '5 1 on the way' && cells[6] === '6 m 4 m received', JSON.stringify(cells));
+    ok('the one table (11 Dec, his own sheet): Image, Item, Order Date, Due Date, Order Number, Size, Ordered, Sent by printer, To receive, Receive',
+      heads === 'Image|Item|Order Date|Due Date|Order Number|Size|Ordered|Sent by printer|To receive|Receive', heads);
+    /* the banner heading and the SKU sub-row are gone (11 Dec, his own sheet): Image and Item merge over the SKU's own orders
+     * instead, and every <tr> in the body is now plain, with no class. */
+    const tbody = sheet.slice(sheet.indexOf('<tbody>'));
+    const cells = ((tbody.match(/<tr>([\s\S]*?)<\/tr>/) || [])[1] || '').split('</td>').map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    ok('…the row reads: order date, the cloth, 10 m ordered, 5 sent with "1 on the way" under it (4 are in), 6 m to receive with "4 m received" under it, and the order number with what already came in',
+      cells[2] === '12/11/2026' && /Sheeting 82/.test(cells[1]) && /VPO-9/.test(cells[4]) && /4 m received/.test(cells[4]) && cells[6] === '10 m' && cells[7] === '5 1 on the way' && cells[8] === '6 m 4 m received', JSON.stringify(cells));
     /* 25 Nov: Sent by printer keeps the total (it showed 0 once everything was received); the real order is the number */
     const allIn = cloth({ k: mb(5) }, { a: 5 }), shAll = at(allIn, { master: {} }).vprSheet([allIn], {});
-    const cAll = ((shAll.match(/<tr class="[^"]*">([\s\S]*?)<\/tr>/) || [])[1] || '').split('</td>').map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-    ok('…everything the printer sent is in: Sent by printer still says 5 (it showed 0), with nothing "on the way"', cAll[5] === '5', JSON.stringify(cAll));
+    const tbAll = shAll.slice(shAll.indexOf('<tbody>'));
+    const cAll = ((tbAll.match(/<tr>([\s\S]*?)<\/tr>/) || [])[1] || '').split('</td>').map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    ok('…everything the printer sent is in: Sent by printer still says 5 (it showed 0), with nothing "on the way"', cAll[7] === '5', JSON.stringify(cAll));
     const withSo = cloth({ k: mb(5) }, { a: 4 }); withSo.lines[0].forOrders = [{ orderNo: 'AMZ-24112026-AIR', qty: 100 }];
     const shSo = at(withSo, { master: {} }).vprSheet([withSo], {});
     ok('the order number on the sheet is the real order (AMZ-24112026-AIR), the VPO small under it', /AMZ-24112026-AIR[^<]*<div[^>]*>VPO-9<\/div>/.test(shSo), shSo.slice(shSo.indexOf('<tbody>'), shSo.indexOf('<tbody>') + 500));
@@ -211,7 +214,7 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
     ok('…and the printer own sheet calls the to-receive figure "Pending with you"', /'Pending with you'/.test(VP));
     ok('…a Shopify reference is kept as it was', /vpIsShop\(o\) && \(l\.shopRef/.test(VP));
     ok('…Sent by printer is the number alone — no batches, no approval note', !/batch\(es\)|waiting approval/.test(sheet));
-    ok('…as many cells as headings', cells.filter(Boolean).length >= 8 && (sheet.match(/<tr class="[^"]*">[\s\S]*?<\/tr>/)[0].match(/<td/g) || []).length === 9);
+    ok('…as many cells as headings', cells.filter(Boolean).length >= 8 && (tbody.match(/<tr>[\s\S]*?<\/tr>/)[0].match(/<td/g) || []).length === 10);
     const view = load({ rows: [o5], due: [D16, D18], me: { tabs: ['vpview'] }, vp: { viewAs: true } }).vprSheet([o5], {});
     ok('the view-only box: the same table without Receive, and nothing to press', !/>Receive</.test(view) && !/data-vprgo/.test(view) && />Order Number</.test(view));
     ok('a printer’s own sign-in never gets Receive', !/data-vprgo/.test(load({ rows: [o5], due: [D16, D18], me: { tabs: ['flchl'] }, vp: { viewAs: true }, vendor: true }).vprSheet([o5], {})));
@@ -238,41 +241,18 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
     ok('pressed twice before the first save is back: one save, the second is told to wait', D.saves.length === 1 && !r1 && /Still saving/.test(r2), JSON.stringify([r1, r2, D.saves.length]));
     ok('a line gone from the screen is refused', /not on screen any more/.test(await at(o5).vprReceive('zz|0', 5)));
 
-    /* SAME SKU, TWO ORDERS (11 Dec): no redundant sub-heading when the fabric group is one SKU; one combined box gives
-     * it to its orders oldest first, each capped exactly as its own Receive box already is. */
+    /* SAME SKU, TWO ORDERS (11 Dec, his own sheet; FIFO combo box removed again 11 Dec — Ravi: "ye button yaha nahi hona
+     * chahiye"): Image and Item merge (rowspan) over every order of one SKU cluster — the banner heading and the SKU
+     * sub-row are gone, and nothing but the picture and what it is sits in that merged Item cell. */
     {
-      const dOld = due('B2B-OLD__P16', 20, 20), dNew = due('B2B-NEW__P16', 30, 30);
-      const sameSku = (id, orderNo, atDate, part) => ({ id, vendorCode: 'P1', orderNo, orderType: 'running', orderDate: atDate, at: atDate, vSent: {}, recv: {},
-        lines: [{ lineId: 'a', sku: 'RBPSF9-H-82', fabricType: 'Sheeting 82', printDirection: 'Vertical', color: 'Red', meters: 10, flowPart: part }] });
-      const oOld = sameSku('oA', 'VPO-A', '2026-11-01', 'B2B-OLD__P16|body'), oNew = sameSku('oB', 'VPO-B', '2026-12-01', 'B2B-NEW__P16|body');
-      const G = load({ rows: [oOld, oNew], due: [dOld, dNew], me: { tabs: ['flchl'] }, vp: { viewAs: true } });
-      const sameSkuItems = [{ o: oOld, l: oOld.lines[0], i: 0 }, { o: oNew, l: oNew.lines[0], i: 0 }];
-      ok('one SKU across two orders: the sub-heading is empty — the fabric group header above already says enough',
-        G.vprSkuHead(sameSkuItems, 9, false, true) === '');
-      const itemsNewestFirst = [{ o: oNew, l: oNew.lines[0], i: 0 }, { o: oOld, l: oOld.lines[0], i: 0 }];
-      const combo = G.vprComboOffer(itemsNewestFirst);
-      ok('combo sorts oldest order first regardless of input order', combo && combo.ids.join(',') === 'oA|0,oB|0', JSON.stringify(combo));
-      ok('combo caps at the sum of what both orders may still take (22 + 33, cloth 10% over)', combo && combo.most === 55, JSON.stringify(combo));
-      const H = load({ rows: [oOld, oNew], due: [due('B2B-OLD__P16', 20, 20), due('B2B-NEW__P16', 30, 30)], me: { tabs: ['flchl'] }, vp: { viewAs: true } });
-      const r40 = await H.vprComboReceive(['oA|0', 'oB|0'], 'm', 40, [oOld, oNew]);
-      ok('40 m, oldest (22 cap) first: 22 on the old order, 18 on the new, nothing left over',
-        r40.done === 40 && !r40.remaining && !r40.stoppedAt && H.saves.length === 2 && H.saves[0].pk === 'P1' && H.saves[1].pk === 'P1', JSON.stringify([r40, H.saves.length]));
-      const K = load({ rows: [oOld, oNew], due: [due('B2B-OLD__P16', 20, 20), due('B2B-NEW__P16', 30, 30)], me: { tabs: ['flchl'] }, vp: { viewAs: true } });
-      const r90 = await K.vprComboReceive(['oA|0', 'oB|0'], 'm', 90, [oOld, oNew]);
-      ok('more than both orders can take (90 of 55): both filled to their own cap, the rest left over, no order refused',
-        r90.done === 55 && r90.remaining === 35 && !r90.stoppedAt, JSON.stringify(r90));
-      const E = load({ rows: [oOld, oNew], due: [due('B2B-OLD__P16', 20, 20), due('B2B-NEW__P16', 30, 30)], me: { tabs: ['flchl'] }, vp: { viewAs: true }, saveErr: 'Could not save: offline' });
-      const rErr = await E.vprComboReceive(['oA|0', 'oB|0'], 'm', 40, [oOld, oNew]);
-      ok('the old order\'s save fails: it stops there, names the order, nothing from the new one', rErr.done === 0 && /VPO-A.*Could not save/.test(rErr.stoppedAt), JSON.stringify(rErr));
-      const pcsOld = due('B2B-OLDP__P1', 5, 5, { unit: 'pcs' }), pcsNew = due('B2B-NEWP__P1', 5, 5, { unit: 'pcs' });
-      const pcsSku = (id, orderNo, atDate, part) => ({ id, vendorCode: 'P1', orderNo, orderType: 'cut', orderDate: atDate, at: atDate, vSent: {}, recv: {},
-        lines: [{ lineId: 'a', sku: 'CUT-1', qty: 5, flowPart: part }] });
-      const pOld = pcsSku('pA', 'VPO-PA', '2026-11-01', 'B2B-OLDP__P1|sku'), pNew = pcsSku('pB', 'VPO-PB', '2026-12-01', 'B2B-NEWP__P1|sku');
-      const PC = load({ rows: [pOld, pNew], due: [pcsOld, pcsNew], me: { tabs: ['flchl'] }, vp: { viewAs: true } });
-      const rPcs = await PC.vprComboReceive(['pA|0', 'pB|0'], 'pcs', 7, [pOld, pNew]);
-      ok('pieces stay whole across the split: 5 on the old (its whole cap), 2 on the new', rPcs.done === 7
-        && PC.saves[0].got['B2B-OLDP__P1'] === 5 && PC.saves[1].got['B2B-NEWP__P1'] === 2,
-        JSON.stringify([rPcs, PC.saves.map(s => s.got)]));
+      const D16b = due('B2B-6__P16', 5, 5), D18b = due('B2B-6__P18', 3, 3);
+      const o6 = { id: 'o6', vendorCode: 'P1', orderNo: 'VPO-20', orderType: 'running', orderDate: '01/12/2026', at: '2026-12-01', vSent: { k: mb(3) }, recv: {},
+        lines: [{ lineId: 'a', sku: 'RBPSF9-H-82', fabricType: 'Sheeting 82', meters: 8, flowPart: 'B2B-6__P16|body+B2B-6__P18|body' }] };
+      const sh2 = load({ rows: [o5d, o6], due: [D16, D18, D16b, D18b], me: { tabs: ['flchl'] }, vp: { viewAs: true }, master: {} }).vprSheet([o5d, o6], {});
+      const tb2 = sh2.slice(sh2.indexOf('<tbody>'));
+      ok('two orders, one SKU: Image and Item merge into one rowspan="2" cell, no combo box, and two data rows follow',
+        (tb2.match(/<td rowspan="2"[^>]*>/g) || []).length === 2 && !/data-vprcombo/.test(tb2)
+        && (tb2.match(/<tr>/g) || []).length === 2, tb2.slice(0, 900));
     }
   }
 
