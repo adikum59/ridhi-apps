@@ -212,16 +212,84 @@ function vprGroupHead(g, colspan) {
  * whole group is one SKU, where the group heading already says enough and nothing new is shown. A SKU that spans more
  * than one order gets its combined ordered/sent/received figures on the sub-heading; its own order rows (and their Receive
  * cells, untouched) still follow underneath, one per real line — the sub-heading never carries a Receive of its own. */
-function vprSkuHead(items, colspan, named) {
-  if (!named && items.length < 2) return '';
+function vprSkuHead(items, colspan, named, may) {
+  if (!named) return '';
   const run = items[0].o.orderType === 'running', unit = run ? 'm' : 'pcs', q = n => nf(Math.round((+n || 0) * 100) / 100);
   const ord = items.reduce((s, x) => s + vpOrdOf(x.o, x.l), 0), rcQty = items.reduce((s, x) => s + vpRecvOf(x.l, x.o).qty, 0);
   const sent = items.reduce((s, x) => s + vpSentKept(x.o, x.l), 0), left = vpToReceive(ord, rcQty);
   const orders = new Set(items.map(x => x.o.orderNo || x.o.id)).size;
   const pill = left > 0 ? `<span class="pill pill-low">${rcQty > 0 ? 'Partially received' : 'Not received yet'}</span>` : '<span class="pill pill-ok">all in</span>';
+  const combo = may && orders > 1 ? vprComboHtml(items, unit) : '';
   return `<tr><td colspan="${colspan}" style="text-align:left;padding:4px 10px 4px 22px;font-size:12px;white-space:normal;color:var(--muted,#6b7686)">`
-    + `<b style="color:inherit">${esc(items[0].l.sku || '')}</b>${orders > 1 ? ` · ${nf(orders)} orders · ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''} ${pill}` : ''}</td></tr>`;
+    + `<b style="color:inherit">${esc(items[0].l.sku || '')}</b>${orders > 1 ? ` · ${nf(orders)} orders · ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''} ${pill}` : ''}${combo}</td></tr>`;
 }
+/* FIFO, ONE BOX (Ravi, 11 Dec: "order fulfilment FIFO method se karna hai ... qty sirf ek jagah daalo jisse uska time
+ * bache"): one figure for the whole SKU, given to its own orders oldest-first, each up to its own real cap (vprOffer) —
+ * exactly the same call (vprReceiveLine) and the same cap every single order's own Receive box already uses, just run
+ * for each order in turn until the figure runs out. Nothing is merged in the data; every save still lands on its own
+ * order. Held fabric (vprHeldOf) asks its own "yes" dialog, which a loop cannot show mid-flight, so the combined box
+ * is left out whenever any member order has fabric held — those stay on their own row, received one at a time as today. */
+function vprComboOffer(items) {
+  if (!vprReady()) return null;
+  const sorted = items.slice().sort((a, b) => String(a.o.at || a.o.orderDate || '9999').localeCompare(String(b.o.at || b.o.orderDate || '9999'))
+    || String(a.o.orderNo || a.o.id).localeCompare(String(b.o.orderNo || b.o.id)));
+  const parts = sorted.map(x => ({ id: x.o.id + '|' + x.i, v: vprOffer(x.o, x.l) })).filter(p => p.v.t.length && p.v.most > 0);
+  if (parts.length < 2 || parts.some(p => vprHeldOf(p.id).length)) return null;
+  const most = flowR2(parts.reduce((s, p) => s + p.v.most, 0));
+  return most > 0 ? { ids: parts.map(p => p.id), most } : null;
+}
+function vprComboHtml(items, unit) {
+  const c = vprComboOffer(items); if (!c) return '';
+  const key = c.ids.join(','), q = n => flowQtyTxt(n, unit);
+  if (VPR.saving === 'combo:' + key) return ' <span class="muted" style="font-size:11px">Saving…</span>';
+  return ` <span style="display:inline-flex;gap:4px;align-items:center;margin-left:6px">`
+    + `<input data-vprcombobox="${esc(key)}" type="number" min="${unit === 'pcs' ? 1 : 0.01}" max="${esc(String(c.most))}" step="${unit === 'pcs' ? 1 : 0.01}" placeholder="0" style="width:64px;padding:3px 6px;font-size:12px;text-align:right" aria-label="How much came, for every one of its orders, oldest first">`
+    + `<button type="button" data-vprcombo="${esc(key)}" data-unit="${esc(unit)}" style="width:auto;padding:4px 10px;font-size:12px">Receive — oldest order first</button></span>`
+    + `<div style="font-size:10.5px;color:var(--muted,#6b7686);margin-top:2px">one figure, given to its orders oldest first — at most ${esc(q(c.most))}</div>`;
+}
+/** Give one figure to a SKU's own orders, oldest first (the order `ids` already comes in), each up to its own real cap
+ * (vprOffer) — the same call and the same cap every single order's own Receive box already uses, run once per order
+ * until the figure runs out or an order refuses it. Returns what was actually received, what was left over (an order's
+ * cap shrank between the box being drawn and the button being pressed), and where it stopped on a refusal. */
+async function vprComboReceive(ids, unit, qty, rows) {
+  let remaining = flowR2(qty), done = 0, stoppedAt = '';
+  for (const id of ids) {
+    if (!(remaining > 0)) break;
+    const [oid, i] = id.split('|'), o = (rows || VP.rows || []).find(r => r && r.id === oid), l = o && voLines(o)[+i];
+    if (!l) continue;
+    const v = vprOffer(o, l); if (!(v.most > 0)) continue;
+    let share = flowR2(Math.min(remaining, v.most));
+    if (unit === 'pcs') share = Math.floor(share + 1e-9);
+    if (!(share > 0)) continue;
+    const er = await vprReceiveLine(id, share, rows);
+    if (er) { stoppedAt = `${o.orderNo || o.id}: ${er}`; break; }
+    remaining = flowR2(remaining - share); done = flowR2(done + share);
+  }
+  return { done, remaining, stoppedAt };
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
+  const t = e.target; if (!t || !t.closest) return;
+  const combo = t.closest('[data-vprcombo]'); if (!combo || combo.disabled) return;
+  e.preventDefault();
+  const key = combo.getAttribute('data-vprcombo'), ids = key.split(',').filter(Boolean), unit = combo.getAttribute('data-unit') || 'pcs';
+  const box = document.querySelector(`input[data-vprcombobox="${CSS.escape(key)}"]`);
+  const qty = flowR2(+(box ? box.value : 0) || 0);
+  if (!(qty > 0)) { vprSay('Type how much came.'); return; }
+  if (unit === 'pcs' && qty !== Math.round(qty)) { vprSay('Pieces are whole.'); return; }
+  if (VPR.saving) { vprSay('Still saving the last receive — wait a moment.'); return; }
+  VPR.saving = 'combo:' + key; renderVp();
+  let r; try { r = await vprComboReceive(ids, unit, qty, VP.rows); } finally { VPR.saving = ''; }
+  if (r.done > 0 && typeof flowVoProgSync === 'function') flowVoProgSync();
+  if (r.stoppedAt) { renderVp(); vprSay(`Received ${flowQtyTxt(r.done, unit)} before it stopped — ${r.stoppedAt}`); return; }
+  if (!(r.done > 0)) { renderVp(); vprSay('Nothing was received — press Refresh.'); return; }
+  const left = r.remaining > 1e-6 ? ` ${esc(flowQtyTxt(r.remaining, unit))} more than its orders could take right now was not received — press Refresh and try the rest again.` : '';
+  VPR.said = `Received ${flowQtyTxt(r.done, unit)}, oldest order first.${left} The printer's portal shows it in a few seconds.`;
+  renderVp(); vprSay('');
+});
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('input', e => {
+  const t = e.target; if (!t || !t.dataset || t.dataset.vprcombobox == null || !t.max) return;
+  if (+t.value > +t.max) t.value = t.max;
+});
 /** One table for every tab: the order sheet of the sketch (vpSheetCells, vendor-portal.js, 21 Nov) and Receive at the end,
  * now with same-fabric/SKU lines from different orders grouped under one combined heading (9 Dec), and, inside it, the
  * same SKU from more than one order combined under its own sub-heading (11 Dec). */
@@ -233,7 +301,7 @@ function vprSheet(rows, f) {
     const bySku = new Map();
     g.items.forEach(it => { const k = obUC(it.l.sku); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(it); });
     const named = bySku.size > 1;
-    const skuRows = [...bySku.values()].map(skuItems => vprSkuHead(skuItems, colspan, named)
+    const skuRows = [...bySku.values()].map(skuItems => vprSkuHead(skuItems, colspan, named, may)
       + skuItems.map(({ o, l, i, due }) => {
         const first = !seen.has(o.id); seen.add(o.id);
         const note = first && editLink ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
