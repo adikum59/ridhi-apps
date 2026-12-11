@@ -73,18 +73,37 @@ export function parseTraffic(text: string) {
       units: num(s.unitsOrdered), sales: r2(s.orderedProductSales && s.orderedProductSales.amount),
       sessions: num(t.sessions), pageViews: num(t.pageViews), buyBox: r2(t.buyBoxPercentage), conversion: r2(t.unitSessionPercentage) };
   });
-  const byDate = (j.salesAndTrafficByDate || [])[0] || {};
-  const T = byDate.trafficByDate || {}, S = byDate.salesByDate || {};
-  const sessions = num(T.sessions) || asins.reduce((t: number, a: any) => t + a.sessions, 0);
-  const pageViews = num(T.pageViews) || asins.reduce((t: number, a: any) => t + a.pageViews, 0);
-  const units = num(S.unitsOrdered) || asins.reduce((t: number, a: any) => t + a.units, 0);
+  /* EVERY by-date row, not just the first. We ask for one PT day, so there is normally one — but the range
+     is sent as UTC instants and Amazon rounds it to whole marketplace days, so a report can come back split
+     across two rows. Taking [0] then reported part of a day as the whole of it. Summing is right either way:
+     with one row it is that row. */
+  const dates = (j.salesAndTrafficByDate || []);
+  const sumBy = (f: (x: any) => number) => dates.reduce((t: number, d: any) => t + (f(d) || 0), 0);
+  const sessions = sumBy(d => num((d.trafficByDate || {}).sessions)) || asins.reduce((t: number, a: any) => t + a.sessions, 0);
+  const pageViews = sumBy(d => num((d.trafficByDate || {}).pageViews)) || asins.reduce((t: number, a: any) => t + a.pageViews, 0);
+  const units = sumBy(d => num((d.salesByDate || {}).unitsOrdered)) || asins.reduce((t: number, a: any) => t + a.units, 0);
+  const sales = r2(sumBy(d => num(((d.salesByDate || {}).orderedProductSales || {}).amount)) || asins.reduce((t: number, a: any) => t + a.sales, 0));
   // Buy Box: weighted by page views, as Amazon's own account-level figure is.
   const bbW = asins.reduce((t: number, a: any) => t + a.buyBox * a.pageViews, 0);
+  const bbDate = dates.length === 1 ? num((dates[0].trafficByDate || {}).buyBoxPercentage) : 0;
+  const kept = asins.sort((a: any, b: any) => b.sales - a.sales).slice(0, 200);
+  /* WHAT THE KEPT ROWS ADD UP TO, written down rather than left to be rediscovered.
+     The two halves of this report do not reconcile. On 7 Dec 2026 the by-date section said 583 units and
+     $20,616.55 for Ridhi — matched to the cent by the Sales API's own orderMetrics, which is a different
+     endpoint entirely — while the top 200 by-ASIN rows alone summed to 966 units and $33,972: a subset
+     larger than the whole. Across eleven days the by-ASIN sum ran 1.0 to 2.5 times the by-date total, the
+     multiple moving day to day, so it is not a definition that can be converted.
+     Two independent Amazon endpoints agreeing makes the by-date total the one to trust. The by-ASIN rows are
+     still the only per-product shape there is, so they are kept for ranking — and their sum is stored beside
+     the totals so anything reading this can see the gap and scale to it, instead of re-adding 200 rows a day
+     and guessing why they do not fit. */
+  const asinTotals = kept.reduce((t: any, a: any) => ({ units: t.units + a.units, sales: r2(t.sales + a.sales), sessions: t.sessions + a.sessions }),
+    { units: 0, sales: 0, sessions: 0 });
   return {
-    sessions, pageViews, units, sales: r2((S.orderedProductSales && S.orderedProductSales.amount) || asins.reduce((t: number, a: any) => t + a.sales, 0)),
-    buyBox: num(T.buyBoxPercentage) || (pageViews ? r2(bbW / pageViews) : 0),
-    conversion: num(T.unitSessionPercentage) || (sessions ? r2(units / sessions * 100) : 0),
-    asins: asins.sort((a: any, b: any) => b.sales - a.sales).slice(0, 200),
+    sessions, pageViews, units, sales,
+    buyBox: bbDate || (pageViews ? r2(bbW / pageViews) : 0),
+    conversion: (dates.length === 1 && num((dates[0].trafficByDate || {}).unitSessionPercentage)) || (sessions ? r2(units / sessions * 100) : 0),
+    days: dates.length, asins: kept, asinTotals,
   };
 }
 
@@ -115,11 +134,37 @@ export function parseHealth(text: string) {
     'customerProductReviewsPolicyViolations', 'otherPolicyViolations', 'documentRequests'];
   const policy: Record<string, number> = {};
   for (const p of policies) { const c = count(pm[p]); if (c) policy[p] = c; }
+  /* THE DENOMINATORS. A rate on its own cannot be read, and this account proves it: Amazon answers 0 for
+     every one of these, and 0 means two completely different things. Order defects is the FBA figure and 0
+     there is a real, clean result over real orders. Late shipment, valid tracking and on-time delivery are
+     seller-fulfilled measures, and every Amazon order here ships FBA, so their 0 is "does not apply" wearing
+     the same clothes. With only the rate stored, the board showed 0.00% first as a clean sheet and then as
+     "not reported", and both were guesses about data we already had and threw away.
+     Amazon sends the counts alongside each rate. Keeping them costs nothing and settles it: a rate with
+     orders behind it is a result, a rate with none is a metric this account does not have. Field names vary
+     by metric, so each is tried in turn and absent stays null rather than becoming a zero. */
+  const num_ = (x: any, ...names: string[]) => {
+    if (!x || typeof x !== 'object') return null;
+    for (const n of names) if (x[n] != null && x[n] !== '') return Number(x[n]);
+    return null;
+  };
+  const defects = (x: any) => num_(x, 'defectsCount', 'count', 'lateShipmentCount', 'cancellationCount', 'invoiceDefectCount');
+  const orders = (x: any) => num_(x, 'orderCount', 'ordersCount', 'shipmentCount', 'shipmentsCount', 'totalCount', 'invoiceCount');
+  const pair = (x: any) => ({ defects: defects(x), orders: orders(x) });
+  const counts = {
+    orderDefect: pair(odr.afn || odr.mfn || odr),
+    lateShipment: pair(pm.lateShipmentRate),
+    cancel: pair(pm.preFulfillmentCancellationRate),
+    validTracking: pair(pm.validTrackingRate),
+    onTimeDelivery: pair(pm.onTimeDeliveryRate),
+    invoiceDefect: pair(pm.invoiceDefectRate),
+  };
   return {
     ahrScore: ahr.ahrScore != null ? Number(ahr.ahrScore) : null, ahrStatus: ahr.ahrStatus || null,
     orderDefectRate: rate(odr.afn) ?? rate(odr.mfn) ?? rate(odr), lateShipmentRate: rate(pm.lateShipmentRate),
     cancelRate: rate(pm.preFulfillmentCancellationRate), validTrackingRate: rate(pm.validTrackingRate),
     onTimeDeliveryRate: rate(pm.onTimeDeliveryRate), invoiceDefectRate: rate(pm.invoiceDefectRate),
+    counts,
     policyIssues: Object.values(policy).reduce((t, v) => t + v, 0), policy,
   };
 }

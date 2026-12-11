@@ -147,6 +147,46 @@ test('parsers on their own', () => {
   assert.equal(ptDay(NOW), '2026-11-30');
 });
 
+test('traffic: every by-date row counts, and what the kept ASIN rows add up to is written down', () => {
+  // one day: the totals are that day's, and the kept rows happen to agree with it
+  const one = sp.parseTraffic(JSON.stringify(TRAFFIC));
+  assert.deepEqual([one.units, one.sales, one.sessions, one.days], [30, 900, 300, 1]);
+  assert.deepEqual(one.asinTotals, { units: 30, sales: 900, sessions: 300 });
+  assert.equal(one.buyBox, 97.5);                      // Amazon's own figure is used when there is one day
+  assert.equal(one.conversion, 10);
+
+  /* Split across two rows: Amazon rounds the UTC range we send to whole marketplace days, so a one-day ask
+     can come back as two. Taking the first row reported half a day as the whole of it. */
+  const split = sp.parseTraffic(JSON.stringify({ ...TRAFFIC, salesAndTrafficByDate: [
+    TRAFFIC.salesAndTrafficByDate[0],
+    { date: '2026-11-30', salesByDate: { unitsOrdered: 12, orderedProductSales: { amount: 360 } }, trafficByDate: { sessions: 100, pageViews: 150 } }] }));
+  assert.deepEqual([split.units, split.sales, split.sessions, split.days], [42, 1260, 400, 2]);
+  assert.equal(split.conversion, 10.5);                // recomputed, not taken from one of the two rows
+
+  /* The real account's shape: the kept rows add up to more than the whole day. Both are reported as they
+     are — no scaling here, so whoever reads it can see the gap. */
+  const gap = sp.parseTraffic(JSON.stringify({ ...TRAFFIC,
+    salesAndTrafficByDate: [{ date: '2026-11-29', salesByDate: { unitsOrdered: 30, orderedProductSales: { amount: 900 } }, trafficByDate: { sessions: 300 } }],
+    salesAndTrafficByAsin: [{ childAsin: 'A1', salesByAsin: { unitsOrdered: 50, orderedProductSales: { amount: 1500 } }, trafficByAsin: { sessions: 290 } }] }));
+  assert.equal(gap.units, 30);                         // by-date wins: orderMetrics agrees with it
+  assert.equal(gap.asinTotals.units, 50);              // and the gap is visible rather than folklore
+});
+
+test('health: the count behind each rate is kept, so 0% clean and 0% not-applicable can be told apart', () => {
+  const h = sp.parseHealth(JSON.stringify({ performanceMetrics: [{
+    accountHealthRating: { ahrScore: 1000, ahrStatus: 'GREAT' },
+    orderDefectRate: { afn: { rate: 0, defectsCount: 0, orderCount: 12431 } },   // real: clean over real orders
+    lateShipmentRate: { rate: 0 },                                              // no orders behind it: FBA only
+  }] }));
+  assert.equal(h.orderDefectRate, 0);
+  assert.deepEqual(h.counts.orderDefect, { defects: 0, orders: 12431 });
+  assert.deepEqual(h.counts.lateShipment, { defects: null, orders: null });
+  // a metric Amazon leaves out entirely stays null all the way down, never a zero
+  assert.equal(h.validTrackingRate, null);
+  assert.deepEqual(h.counts.validTracking, { defects: null, orders: null });
+  assert.deepEqual(sp.parseHealth('{}').counts.orderDefect, { defects: null, orders: null });
+});
+
 test('orders to ship: refunded / voided / closed orders are not waiting; shipped = fulfilments made in the last 24 h; split by age', () => {
   const at = (days: number) => new Date(NOW - days * 86400000).toISOString();
   const o = (days: number, ful: string, pay = 'PAID', extra: object = {}) => ({ createdAt: at(days), displayFulfillmentStatus: ful, displayFinancialStatus: pay, fulfillments: [], ...extra });
