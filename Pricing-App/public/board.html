@@ -294,28 +294,45 @@ function shoppers(T){
 function account(){
   var out=[];
   /* ACCOUNT HEALTH — Amazon's own figures, judged by Amazon's own limits (1% defects, 4% late).
-     "0.00%" was the one number on this page that could be a blank wearing a good number's clothes. The record
-     we get back carries valid-tracking 0% and on-time-delivery 0% beside them, and those two cannot literally
-     be zero for an account that is shipping — so when every rate in the record is exactly 0, Amazon has sent
-     us no rates, not a perfect month. The card now says so instead of printing a clean sheet nobody earned.
-     The AHR score beside them is Amazon's own verdict and arrives whether or not the rates do, so it stays
-     and it is what the colour is read from. */
+     "0.00%" was the one number on this page that could be a blank wearing a good number's clothes, and
+     guessing which it was went wrong twice: first printed as a clean sheet nobody had earned, then as
+     "not reported" when Amazon had in fact reported it. A rate cannot be read on its own, so the backend
+     now keeps the count Amazon sends beside it and the card reads that instead of inferring:
+       orders > 0  — a real measurement. The rate is shown with what it was measured over.
+       orders = 0  — nothing to measure. Every Amazon order here ships FBA, so the seller-fulfilled rates
+                     (late shipment, valid tracking, on-time delivery) land here: not a pass, not a failure.
+       no count    — a record written before the backend kept them. Shown as not reported, and it mends
+                     itself on the next nightly run rather than needing anything here.
+     The AHR score is Amazon's own verdict, arrives whichever way the rates do, and is what the colour is
+     read from. */
   var h=latest('health')[0];
   if(h){
-    var v=h.v;
-    var rated=!!(v.orderDefectRate||v.lateShipmentRate||v.cancelRate||v.validTrackingRate||v.onTimeDeliveryRate);
-    var bad=rated&&((v.orderDefectRate>.01)||(v.lateShipmentRate>.04));
-    var hTone=(v.policyIssues>0)?'mid':bad?'low':(v.ahrScore>0||rated)?'ok':'na';
-    var fp=function(x){return !rated||x==null?'—':(x*100).toFixed(2)+'%'};
-    var sub=function(x,lim){return rated?'under '+lim:'not reported'};
+    var v=h.v, cn=v.counts||{};
+    var state=function(k,rate){
+      var c=cn[k];
+      if(c&&c.orders>0)return{s:'real',n:c.defects,d:c.orders};
+      if(c&&c.orders===0)return{s:'none'};
+      return rate>0?{s:'real'}:{s:'unknown'};            // old record: a rate above zero is still a rate
+    };
+    var od=state('orderDefect',v.orderDefectRate), ls=state('lateShipment',v.lateShipmentRate);
+    var bad=(od.s==='real'&&v.orderDefectRate>.01)||(ls.s==='real'&&v.lateShipmentRate>.04);
+    var hTone=(v.policyIssues>0)?'mid':bad?'low':(v.ahrScore>0||od.s==='real')?'ok':'na';
+    var hbox=function(lbl,st,rate,lim,cap){
+      if(st.s==='unknown')return box(lbl,'—','not reported','#4B5260');
+      if(st.s==='none')return box(lbl,'—','none to measure','#4B5260');
+      var over=rate>lim;
+      return box(lbl,(rate*100).toFixed(2)+'%',
+        st.d?nn(st.n||0)+' in '+nn(st.d)+' orders':(over?'over ':'under ')+cap,over?RED:GRN);
+    };
     out.push(card(hTone,'Account health',
       '<p class="big">'+(v.ahrScore==null?'—':nn(v.ahrScore))+'</p>'+
       '<p class="lead '+hTone+'">'+esc(v.ahrStatus||'')+'</p>'+
       '<div class="boxes b2">'+
-        box('Order defects',fp(v.orderDefectRate),sub(v.orderDefectRate,'1%'),!rated?'#4B5260':v.orderDefectRate>.01?RED:GRN)+
-        box('Late shipment',fp(v.lateShipmentRate),sub(v.lateShipmentRate,'4%'),!rated?'#4B5260':v.lateShipmentRate>.04?RED:GRN)+'</div>',
+        hbox('Order defects',od,v.orderDefectRate,.01,'1%')+
+        hbox('Late shipment',ls,v.lateShipmentRate,.04,'4%')+'</div>',
       (h.b==='SP'?'Ridhi':'CPC')+' account · '+nn(v.policyIssues||0)+' policy issue'+((v.policyIssues||0)===1?'':'s')+' open.'+
-      (rated?'':' Amazon sent no performance rates in this report, so none are shown.')));
+      (ls.s==='none'?' Every Amazon order here ships FBA, so Amazon has no seller-fulfilled shipments to rate.':'')+
+      (od.s==='unknown'?' Amazon sent no count behind these rates in this report, so none are shown.':'')));
   }
   /* ORDERS TO SHIP — Shopify, and the only card here about work waiting on a person.
      Both brands keep their own row, so both are added up; taking the first would quietly report one store's
@@ -386,7 +403,13 @@ function stock(T){
   var sold={}, asinTot=0, dayTot=0;
   recent.forEach(function(r){
     dayTot+=+r.v.units||0;
-    (r.v.asins||[]).forEach(function(x){sold[x.asin]=(sold[x.asin]||0)+(+x.units||0);asinTot+=+x.units||0});
+    var rows=r.v.asins||[], sum=0;
+    rows.forEach(function(x){sold[x.asin]=(sold[x.asin]||0)+(+x.units||0);sum+=+x.units||0});
+    /* The backend now writes down what its kept rows add up to. Prefer it: it is what that day's rows
+       really summed to before anything was dropped, and re-adding them here is only the fallback for a
+       record written before it was stored. */
+    var t=r.v.asinTotals;
+    asinTot+=(t&&t.units>0)?+t.units:sum;
   });
   var cal=asinTot>0?Math.min(1,dayTot/asinTot):0;
   if(!cal)return '';
