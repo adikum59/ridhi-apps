@@ -140,20 +140,18 @@ function vprFabricOf(o, l) {
   let m = {}; try { m = cutSkuOf(l.sku) || {}; } catch (e) { m = {}; }
   return { cloth: String((run ? l.fabricType : '') || (due && due.l.fabric) || m.fabric || '').trim(), sub: run ? (l.sku || '') : 'printed as pieces' };
 }
-/** Receive: "Receive 5 m" and ✎, or a box when the printer entered nothing; a shared cloth line says where it goes.
- * A plain block, not a cell — the card layout (11 Dec) has no table to put a &lt;td&gt; in; every condition and
- * figure below is unchanged from the sheet's own Receive column, only the wrapping tag is not a &lt;td&gt;. */
+/** Receive: "Receive 5 m" and ✎, or a box when the printer entered nothing; a shared cloth line says where it goes. */
 function vprRecvCell(o, l, id) {
-  if (!vprReady()) return `<div class="muted" style="font-size:11px">${VPR.err ? 'could not read the figures — press Refresh' : 'reading…'}</div>`;
-  if (VPR.saving === id) return '<button type="button" disabled style="width:auto;padding:5px 12px;font-size:12.5px">Saving…</button>';
+  if (!vprReady()) return `<td><span class="muted" style="font-size:11px">${VPR.err ? 'could not read the figures — press Refresh' : 'reading…'}</span></td>`;
+  if (VPR.saving === id) return '<td style="text-align:right"><button type="button" disabled style="width:auto;padding:5px 12px;font-size:12.5px">Saving…</button></td>';
   const v = vprOffer(o, l);
-  if (!v.t.length || !(v.most > 0)) return '<span class="muted">—</span>';
+  if (!v.t.length || !(v.most > 0)) return '<td><span class="muted">—</span></td>';
   const q = n => flowQtyTxt(n, v.unit), note = (t, c) => `<div style="font-size:11px;color:${c || '#b45309'};margin-top:3px;white-space:normal">${t}</div>`;
   const waitTxt = v.wait > 0 ? note(`+${esc(q(v.wait))} waiting approval`) : '';
   const box = (val, why) => `<span style="display:inline-flex;gap:4px;align-items:center"><input data-vprbox="${esc(id)}" type="number" min="${v.unit === 'pcs' ? 1 : 0.01}" max="${esc(String(v.most))}" step="${v.unit === 'pcs' ? 1 : 0.01}" value="${esc(String(val || ''))}" placeholder="0" style="width:70px;padding:3px 6px;font-size:12px;text-align:right" aria-label="How much came">`
     + `<button type="button" data-vprgo="${esc(id)}" style="width:auto;padding:4px 10px;font-size:12px">Receive</button>${VPR.less === id ? '<button type="button" class="ghost" data-vprx="1" style="width:auto;padding:4px 8px;font-size:12px">Cancel</button>' : ''}</span>`
     + note(`${why}At most ${esc(q(v.most))} — still to come`, 'var(--muted,#6b7686)') + waitTxt;
-  const cell = inner => `<div style="width:230px;white-space:normal">${inner}${vprSplitHint(v)}</div>`;
+  const cell = inner => `<td style="text-align:right;white-space:nowrap"><div style="width:230px;margin-left:auto;white-space:normal">${inner}${vprSplitHint(v)}</div></td>`;
   if (!v.entered) return cell(box('', '<span style="color:#b45309">Printer has not entered it.</span> '));
   if (!(v.n > 0)) return cell(box('', '<span style="color:#b45309">All the printer entered is in.</span> '));
   if (VPR.less === id) return cell(box(v.n, '') + vprRejLink(v, id));
@@ -193,13 +191,9 @@ function vprGroupItems(items) {
   const dueIso = g => g.items.reduce((m, x) => { const d = (x.due && x.due.due) || voWant(x.l) || '9999'; return d < m ? d : m; }, '9999');
   return [...groups.values()].sort((a, b) => dueIso(a).localeCompare(dueIso(b)) || a.key.localeCompare(b.key));
 }
-/** The card for one group: what it is, how many SKUs/orders, and the same ordered/sent/received wording and "all in"
- * pill the rest of this screen already uses (vpToReceiveCell, vpSentStatus) — no new status logic. Card markup (11
- * Dec, Ravi: "grouping is tarah se neat and clean chahiye" — the clean card he pointed at, vpb-wrap/vpb-grid/vpb-card,
- * the same classes vpProductBoard already uses on a printer's own "By product" view) in place of the dense table that
- * used to hold this heading as its own &lt;tr&gt;; `inner` is everything the card expands to (the SKU sub-cards or,
- * for a one-SKU group, the order rows straight away). */
-function vprGroupCard(g, inner) {
+/** The combined heading for one group: what it is, how many SKUs/orders, and the same ordered/sent/received wording and
+ * "all in" pill the rest of this screen already uses (vpToReceiveCell, vpSentStatus) — no new status logic. */
+function vprGroupHead(g, colspan) {
   const unit = g.run ? 'm' : 'pcs', q = n => nf(Math.round((+n || 0) * 100) / 100);
   const ord = g.items.reduce((s, x) => s + vpOrdOf(x.o, x.l), 0);
   const rcQty = g.items.reduce((s, x) => s + vpRecvOf(x.l, x.o).qty, 0);
@@ -207,15 +201,11 @@ function vprGroupCard(g, inner) {
   const left = vpToReceive(ord, rcQty);
   const skus = new Set(g.items.map(x => obUC(x.l.sku))).size, orders = new Set(g.items.map(x => x.o.orderNo || x.o.id)).size;
   const what = g.run ? [g.l.fabricType, g.l.printDirection].filter(Boolean).join(' · ') : (g.l.articleSubtype || g.l.articleType || '');
-  const label = what || (g.run ? (g.l.fabricType || g.l.sku) : g.l.sku);
-  const pic = g.run ? vpRunPic(g.l, 44) : ptImgSpan(g.l.sku, 44);
+  const label = [what, vpColour(g.l)].filter(Boolean).join(' · ') || (g.run ? (g.l.fabricType || g.l.sku) : g.l.sku);
   const pill = left > 0 ? `<span class="pill pill-low">${rcQty > 0 ? 'Partially received' : 'Not received yet'}</span>` : '<span class="pill pill-ok">all in</span>';
-  return `<div class="vpb-card"><div class="vpb-line" style="border-top:0;padding-top:0">${pic}<div class="vpb-what"><span class="vpb-sku">${esc(label)}</span>`
-    + `<b style="font-size:13.5px">${esc(vpColour(g.l) || '')}</b></div>${pill}</div>`
-    + `<div class="vpb-tot" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div><span>Ordered</span><b>${q(ord)}</b></div>`
-    + `<div class="s"><span>Sent</span><b>${q(sent)}</b></div><div class="r"><span>Received</span><b>${q(rcQty)}</b></div>`
-    + `<div class="b"><span>Remaining</span><b>${q(left)}</b></div></div>`
-    + `<details><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(skus)} SKU${skus === 1 ? '' : 's'} · ${nf(orders)} order${orders === 1 ? '' : 's'} · ${unit} across all SKUs</summary>${inner}</details></div>`;
+  return `<tr style="background:var(--line-2,#f8fafc)"><td colspan="${colspan}" style="text-align:left;padding:6px 10px;font-size:12.5px;white-space:normal">`
+    + `<b>${esc(label)}</b> <span class="muted">· ${nf(skus)} SKU${skus === 1 ? '' : 's'} · ${nf(orders)} order${orders === 1 ? '' : 's'} · `
+    + `ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''}</span> ${pill}</td></tr>`;
 }
 /* SAME SKU, SEVERAL ORDERS, ONE SUB-ROW (Ravi, 11 Dec: "same sku... wo 1 sath dikhe"). A fabric group above can now hold
  * more than one SKU (the group key dropped the SKU), so each SKU gets its own sub-heading naming it — except when the
@@ -230,26 +220,8 @@ function vprSkuHead(items, colspan, named, may) {
   const orders = new Set(items.map(x => x.o.orderNo || x.o.id)).size;
   const pill = left > 0 ? `<span class="pill pill-low">${rcQty > 0 ? 'Partially received' : 'Not received yet'}</span>` : '<span class="pill pill-ok">all in</span>';
   const combo = may && orders > 1 ? vprComboHtml(items, unit) : '';
-  return `<div class="vpb-line" style="align-items:flex-start;padding-top:6px"><div class="vpb-what"><b style="font-size:12.5px">${esc(items[0].l.sku || '')}</b>`
-    + (orders > 1 ? `<span class="muted">${nf(orders)} order${orders === 1 ? '' : 's'} · ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''}</span>` : '')
-    + `</div>${pill}</div>${combo}`;
-}
-/** One order's own line, as a card row: the order (the real sales order first, the VPO small under it — vpOrderLabel,
- * unchanged), what it is, ordered/sent/to-receive/due, and the real Receive control for THIS line alone (vprRecvCell,
- * keyed o.id+'|'+i exactly as the table version was — the card is a reshuffle of the same rows, not a new action). */
-function vprLineCard(o, l, i, due, may, editLink, first) {
-  const run = o.orderType === 'running', unit = run ? 'm' : 'pcs', ord = vpOrdOf(o, l), rc = vpRecvOf(l, o);
-  const sent = vpSentKept(o, l), left = vpToReceive(ord, rc.qty);
-  const size = run ? '' : (l.size || '');
-  const note = first && editLink ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
-  return `<div class="vpb-line ${vpDueClass(due)}" style="align-items:flex-start">`
-    + `<div class="vpb-what"><b style="font-size:12.5px">${vpOrderLabel(o, l)}</b>${note}`
-    + `<span class="muted">${esc(o.orderDate || '—')}${size ? ' · ' + esc(size) : ''}${typeof pclLineHtml === 'function' ? pclLineHtml(o, l) : ''}</span></div>`
-    + `<div class="vpb-n"><b>${nf(ord)}</b><span class="muted">${unit} ordered</span>${vpTotalNote(l, ord, unit)}${vpFabricPendingNote(l)}</div>`
-    + (snt => `<div class="vpb-n"><b>${nf(snt)}</b><span class="muted">sent</span>${snt > rc.qty + 0.01 && rc.qty > 0 ? `<span class="muted" style="font-size:10.5px">${nf(vpOnTheWay(snt, rc.qty))} on the way</span>` : ''}</div>`)(sent)
-    + `<div class="vpb-n">${left > 0 ? `<b style="color:var(--bad)">${nf(left)}</b>` : '<span class="pill pill-ok">all in</span>'}<span class="muted">to receive</span>${rc.qty > 0 ? `<span style="font-size:10.5px;color:#166534">${nf(rc.qty)} received</span>` : ''}</div>`
-    + `<div class="vpb-n" style="font-size:12px">${voDueHtml(due, voWant(l))}<span class="muted">due</span></div>`
-    + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</div>';
+  return `<tr><td colspan="${colspan}" style="text-align:left;padding:4px 10px 4px 22px;font-size:12px;white-space:normal;color:var(--muted,#6b7686)">`
+    + `<b style="color:inherit">${esc(items[0].l.sku || '')}</b>${orders > 1 ? ` · ${nf(orders)} orders · ordered ${q(ord)} ${unit} · sent ${q(sent)} ${unit} · received ${q(rcQty)} ${unit}${left > 0 ? ` · remaining ${q(left)} ${unit}` : ''} ${pill}` : ''}${combo}</td></tr>`;
 }
 /* FIFO, ONE BOX (Ravi, 11 Dec: "order fulfilment FIFO method se karna hai ... qty sirf ek jagah daalo jisse uska time
  * bache"): one figure for the whole SKU, given to its own orders oldest-first, each up to its own real cap (vprOffer) —
@@ -321,29 +293,24 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 /** One table for every tab: the order sheet of the sketch (vpSheetCells, vendor-portal.js, 21 Nov) and Receive at the end,
  * now with same-fabric/SKU lines from different orders grouped under one combined heading (9 Dec), and, inside it, the
  * same SKU from more than one order combined under its own sub-heading (11 Dec). */
-/** The printer's receive screen, as cards (11 Dec — Ravi sent the same reference screenshot again: "mujhe grouping is
- * tarah se neat and clean chahiye", the RPC327 card he'd already pointed at for vpProductBoard, a printer's own "By
- * product" view). Same grouping, same figures, same Receive/FIFO controls as the table this replaces — only the
- * markup is vpProductBoard's own vpb-wrap/vpb-grid/vpb-card/`<details>` language, not a new one. */
 function vprSheet(rows, f) {
   const may = vprMay(), items = vpSheetLines(rows, f), editLink = vprOn() && !!ME.admin, seen = new Set();
   if (!items.length) return VP_SHEET_EMPTY;
-  const groups = vprGroupItems(items);
-  const cards = groups.map(g => {
+  const colspan = VP_SHEET_COLS.length + (may ? 1 : 0);
+  const body = vprGroupItems(items).map(g => {
     const bySku = new Map();
     g.items.forEach(it => { const k = obUC(it.l.sku); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(it); });
     const named = bySku.size > 1;
-    const inner = [...bySku.values()].map(skuItems => vprSkuHead(skuItems, 0, named, may)
+    const skuRows = [...bySku.values()].map(skuItems => vprSkuHead(skuItems, colspan, named, may)
       + skuItems.map(({ o, l, i, due }) => {
         const first = !seen.has(o.id); seen.add(o.id);
-        return vprLineCard(o, l, i, due, may, editLink, first);
+        const note = first && editLink ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
+        return `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, note)
+          + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</tr>';
       }).join('')).join('');
-    return vprGroupCard(g, inner);
+    return vprGroupHead(g, colspan) + skuRows;
   }).join('');
-  return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '')
-    + `<div class="card vpb-wrap"><div class="vpb-order"><b style="font-size:15px">Printer's view — receive</b>`
-    + `<span class="muted" style="font-size:12px">${nf(groups.length)} group${groups.length === 1 ? '' : 's'} across ${nf(items.length)} line${items.length === 1 ? '' : 's'}</span></div>`
-    + `<div class="vpb-grid">${cards}</div></div>`;
+  return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '') + vpSheetTable(VP_SHEET_COLS.concat(may ? ['Receive'] : []), body);
 }
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
   const t = e.target.closest('[data-vpeditorder]'); if (!t) return;
