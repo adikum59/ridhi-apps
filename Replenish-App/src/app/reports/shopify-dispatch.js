@@ -256,8 +256,8 @@ $('repExport').onclick = () => {
     out.push(['Article (pending now)', 'Pending pieces', 'Orders', 'Ridhi pieces', 'CPC pieces', 'Oldest order', 'Order numbers'].map(csvCell).join(','));
     REP.shd.now.arts.forEach(a => out.push([a.art, a.pcs, a.orders, a.SP, a.CPC, a.oldest, (a.ords || []).map(o => (o.brand === 'CPC' ? 'CPC ' : '') + o.no).join(' ')].map(csvCell).join(',')));
     out.push('');
-    out.push(['Pending now — every line', 'Brand', 'Order', 'Order date', 'Age bucket', 'SKU', 'Article', 'Pending pieces'].map(csvCell).join(','));
-    (REP.shd.now.lines || []).forEach(l => out.push(['', l.brand === 'CPC' ? 'CPC' : 'Ridhi', l.no, l.at, l.ageLabel, l.sku, l.art, l.pcs].map(csvCell).join(',')));
+    out.push(['Pending now — every line', 'Brand', 'Order', 'Order date', 'Age bucket', 'SKU', 'Article', 'Pending pieces', 'Status (your note)'].map(csvCell).join(','));
+    (REP.shd.now.lines || []).forEach(l => out.push(['', l.brand === 'CPC' ? 'CPC' : 'Ridhi', l.no, l.at, l.ageLabel, l.sku, l.art, l.pcs, ''].map(csvCell).join(',')));
     return ptDownload('shopify-dispatch-' + REP.shd.ym, out);
   }
   if ($('repView').value === 'wow') {
