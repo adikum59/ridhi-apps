@@ -30,7 +30,7 @@ const PARTS = [line(VO, 'const voLines ='), line(VO, 'const voParts ='), line(VP
   line(PR, 'let VPR_IX ='), cut(PR, 'vprDueIndex'), cut(PR, 'vprTargets'), cut(PR, 'vprOffer'), cut(PR, 'vprKeysPending'), cut(PR, 'vprReceiveLine'), cut(PR, 'vprSplit'), cut(PR, 'vprShareOut'),
   cut(PR, 'vprWholePieces'), cut(PR, 'vprRoundMetres'), line(PR, 'const vprOnlyGiven ='), cut(PR, 'vprRecvCell'), cut(PR, 'vprPendingAll'), cut(PR, 'vprReceiveFor'),
   line(VP, 'const VP_SHEET_COLS ='), line(VP, 'const VP_SHEET_NUM ='), line(VP, 'const VP_SHEET_EMPTY ='), cut(VP, 'vpSheetLines'), cut(VP, 'vpSheetCells'), cut(VP, 'vpOrderLabel'), cut(VP, 'vpTotalNote'), line(VP, 'const vpFabricPendingNote ='), cut(VP, 'vpToReceiveCell'), line(VP, 'const vpToReceive ='), line(VP, 'const vpOnTheWay ='), cut(VP, 'vpSheetTable'), line(VP, 'const vpColour ='),
-  cut(PR, 'vprGroupKey'), cut(PR, 'vprGroupItems'), cut(PR, 'vprGroupCard'), cut(PR, 'vprLineCard'), cut(PR, 'vprHeldOf'), cut(PR, 'vprComboOffer'), cut(PR, 'vprComboHtml'), cut(PR, 'vprComboReceive'), cut(PR, 'vprSkuHead'),
+  cut(PR, 'vprGroupKey'), cut(PR, 'vprGroupItems'), cut(PR, 'vprGroupHead'), cut(PR, 'vprHeldOf'), cut(PR, 'vprComboOffer'), cut(PR, 'vprComboHtml'), cut(PR, 'vprComboReceive'), cut(PR, 'vprSkuHead'),
   cut(PR, 'vprSplitHint'), cut(PR, 'vprSheet'), cut(PR, 'vprReceive'), cut(PR, 'vprBarSync'), cut(PR, 'vprTabSync'), line(PR, 'const VPR_HIST ='), line(PR, 'const vprHistRows ='), cut(PR, 'vprHistTotals'), cut(PR, 'vprHistHtml'), (src => { const i = src.indexOf('const VP_DUE_ONLY ='); return src.slice(i, src.indexOf('\n};', i) + 3); })(VP), cut(VP, 'vpDueOnlyOk'), cut(VP, 'vpDueChip'), cut(VP, 'vpRejNote'), line(PR, 'const VPR_REJ_REASONS ='), line(PR, 'const VPR_REJ ='), cut(PR, 'vprReject'), line(PR, 'const vprRejLink ='), cut(PR, 'vprFabricOf'), cut(PR, 'vprHistRejects'), line(PR, 'const vprIsoOfDmy ='), line(PR, 'const vprSkuFabric ='), cut(PR, 'vprHistOld'), (src => { const i = src.indexOf('const vprHistAll ='); return src.slice(i, src.indexOf('\nfunction', i) + 1); })(PR), cut(PR, 'vprRejSeen'), line(PR, 'const vprHistId ='), (src => { const i = src.indexOf('const vprHistEditLink ='); return src.slice(i, src.indexOf('function vprHistEditForm', i)); })(PR), cut(PR, 'vprRejectReceived'), line(PR, 'const vprRejPending ='), (src => { const i = src.indexOf('const flowMixTxt ='); return src.slice(i, src.indexOf("'0'; };", i) + 7); })(FR)].join('\n');
 let pass = 0, fail = 0;
 const ok = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n); } else { fail++; console.log('  FAIL ' + n + (d ? ' — ' + d : '')); } };
@@ -186,31 +186,34 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
     const pc = load(Object.assign({ rows: [pcs2], due: [due('A__D1', 3, 2.5, { unit: 'pcs' }), due('A__D2', 3, 2.5, { unit: 'pcs' })] }, recv)).vprRecvCell(pcs2, pcs2.lines[0], 'o3|0');
     ok('pieces: the most is whole on each line (2 + 2), so "Receive 4 pcs" is offered, not 5', /Receive 4 pcs/.test(pc), pc);
 
-    /* THE ORDER SHEET, AS CARDS (21 Nov, the sketch; rebuilt as cards 11 Dec — Ravi sent the same reference screenshot
-     * again, "mujhe grouping is tarah se neat and clean chahiye": vpb-wrap/vpb-grid/vpb-card/<details>, the same
-     * classes vpProductBoard already uses, in place of the table — same grouping and figures, same Receive/FIFO. */
+    /* THE ORDER SHEET (21 Nov, the sketch): Date, Image, Order Number, Item, Ordered, Sent by printer, Received, Due Date — and Receive. */
     const o5d = Object.assign(cloth({ k: mb(5) }, { a: 4 }), { orderDate: '12/11/2026' });
     const sheet = at(o5d, { master: {} }).vprSheet([o5d], {});
-    ok('cards, not a table: vpb-wrap/vpb-grid/vpb-card, each opening via <details>', /vpb-wrap/.test(sheet) && /vpb-grid/.test(sheet) && /vpb-card/.test(sheet) && /<details>/.test(sheet));
-    ok('the card totals: 10 m ordered, 5 sent, 4 received, 6 remaining', /<span>Ordered<\/span><b>10<\/b>/.test(sheet) && /<span>Sent<\/span><b>5<\/b>/.test(sheet) && /<span>Received<\/span><b>4<\/b>/.test(sheet) && /<span>Remaining<\/span><b>6<\/b>/.test(sheet), sheet);
-    ok('…the order date, order number and cloth are on its own line, with "1 on the way" (4 are in) under what the printer sent',
-      /12\/11\/2026/.test(sheet) && />VPO-9</.test(sheet) && /Sheeting 82/.test(sheet) && /<b>5<\/b><span class="muted">sent<\/span><span[^>]*>1 on the way/.test(sheet), sheet);
+    const heads = (sheet.match(/<th[^>]*>([^<]*)<\/th>/g) || []).map(x => x.replace(/<[^>]+>/g, '')).join('|');
+    ok('the one table: Date, Image, Order Number, Item, Ordered, Sent by printer, To receive, Due Date, Receive',
+      heads === 'Date|Image|Order Number|Item|Ordered|Sent by printer|To receive|Due Date|Receive', heads);
+    /* the group/SKU headings (11 Dec) are <tr> with no class — only the sheet's own data row carries <tr class="...">. */
+    const cells = ((sheet.match(/<tr class="[^"]*">([\s\S]*?)<\/tr>/) || [])[1] || '').split('</td>').map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    ok('…the row reads: order date, order number, the cloth, 10 m ordered, 5 sent with "1 on the way" under it (4 are in), 6 m to receive with "4 m received" under it',
+      cells[0] === '12/11/2026' && cells[2] === 'VPO-9' && /Sheeting 82/.test(cells[3]) && cells[4] === '10 m' && cells[5] === '5 1 on the way' && cells[6] === '6 m 4 m received', JSON.stringify(cells));
     /* 25 Nov: Sent by printer keeps the total (it showed 0 once everything was received); the real order is the number */
     const allIn = cloth({ k: mb(5) }, { a: 5 }), shAll = at(allIn, { master: {} }).vprSheet([allIn], {});
-    ok('…everything the printer sent is in: the card still totals Sent 5 (it showed 0), with nothing "on the way"', /<span>Sent<\/span><b>5<\/b>/.test(shAll) && !/on the way/.test(shAll), shAll);
+    const cAll = ((shAll.match(/<tr class="[^"]*">([\s\S]*?)<\/tr>/) || [])[1] || '').split('</td>').map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    ok('…everything the printer sent is in: Sent by printer still says 5 (it showed 0), with nothing "on the way"', cAll[5] === '5', JSON.stringify(cAll));
     const withSo = cloth({ k: mb(5) }, { a: 4 }); withSo.lines[0].forOrders = [{ orderNo: 'AMZ-24112026-AIR', qty: 100 }];
     const shSo = at(withSo, { master: {} }).vprSheet([withSo], {});
-    ok('the order number on the sheet is the real order (AMZ-24112026-AIR), the VPO small under it', /AMZ-24112026-AIR[^<]*<div[^>]*>VPO-9<\/div>/.test(shSo), shSo);
+    ok('the order number on the sheet is the real order (AMZ-24112026-AIR), the VPO small under it', /AMZ-24112026-AIR[^<]*<div[^>]*>VPO-9<\/div>/.test(shSo), shSo.slice(shSo.indexOf('<tbody>'), shSo.indexOf('<tbody>') + 500));
     const gated = cloth({ k: mb(5) }, { a: 4 }); gated.lines[0].orderedTotal = 100;
     const shG = at(gated, { master: {} }).vprSheet([gated], {});
-    ok('a line shown for the fabric given so far says the whole order under Ordered: 10 m, "of 100 m total"', /<b>10<\/b><span class="muted">m ordered<\/span><div[^>]*>of 100 m total<\/div>/.test(shG), shG);
+    ok('a line shown for the fabric given so far says the whole order under Ordered: 10 m, "of 100 m total"', />10 <span[^>]*>m<\/span><div[^>]*>of 100 m total<\/div>/.test(shG), shG.slice(shG.indexOf('<tbody>'), shG.indexOf('<tbody>') + 700));
     ok('…a line that is the whole order says nothing extra', !/total<\/div>/.test(sheet));
-    ok('…a line that names no sales order keeps the VPO', />VPO-9</.test(sheet));
+    ok('…a line that names no sales order keeps the VPO', /<td[^>]*>VPO-9</.test(sheet));
     ok('…and the printer own sheet calls the to-receive figure "Pending with you"', /'Pending with you'/.test(VP));
     ok('…a Shopify reference is kept as it was', /vpIsShop\(o\) && \(l\.shopRef/.test(VP));
     ok('…Sent by printer is the number alone — no batches, no approval note', !/batch\(es\)|waiting approval/.test(sheet));
+    ok('…as many cells as headings', cells.filter(Boolean).length >= 8 && (sheet.match(/<tr class="[^"]*">[\s\S]*?<\/tr>/)[0].match(/<td/g) || []).length === 9);
     const view = load({ rows: [o5], due: [D16, D18], me: { tabs: ['vpview'] }, vp: { viewAs: true } }).vprSheet([o5], {});
-    ok('the view-only box: the same cards without Receive, and nothing to press', !/data-vprgo/.test(view) && /vpb-card/.test(view) && />VPO-9</.test(view));
+    ok('the view-only box: the same table without Receive, and nothing to press', !/>Receive</.test(view) && !/data-vprgo/.test(view) && />Order Number</.test(view));
     ok('a printer’s own sign-in never gets Receive', !/data-vprgo/.test(load({ rows: [o5], due: [D16, D18], me: { tabs: ['flchl'] }, vp: { viewAs: true }, vendor: true }).vprSheet([o5], {})));
 
     const R = at(o5);
