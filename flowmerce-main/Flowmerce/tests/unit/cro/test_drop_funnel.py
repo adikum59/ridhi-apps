@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from flowmerce.modules.cro import data, drop_funnel, service
+from flowmerce.modules.cro import data, drop_cards, drop_funnel, service
 from flowmerce.modules.cro.drop_funnel import Trio, Windows
 from flowmerce.modules.cro.shopify import AnalyticsError
 
@@ -236,6 +236,33 @@ def test_seen_is_added_up_for_the_store_and_given_per_page() -> None:
 def test_one_device_has_no_seen_step_because_impressions_are_not_split_by_device() -> None:
     d = drop_funnel.build(sources({"/p/busy": page(1000, 10)}, {}), W, "mobile")
     assert "seen" not in d["store"] and "seen" not in d["pages"][0]
+    assert "seen_read" not in d
+
+
+def test_seen_read_tells_not_read_and_nothing_stored_apart_from_figures() -> None:
+    rows = {"/blogs/a": {"clicks": 0, "impressions": 0}}
+    assert drop_funnel.seen_read({"now": None, "usual": {}, "last_year": {}}) == "not_read"
+    assert drop_funnel.seen_read({"now": {}, "usual": rows, "last_year": None}) == "none_stored"
+    # rows with no showings still count as read: the card then says no showings, not "not read"
+    assert drop_funnel.seen_read({"now": rows, "usual": rows, "last_year": rows}) == "read"
+    # only the range itself decides: a failed usual or last year does not make the source unread
+    assert drop_funnel.seen_read({"now": rows, "usual": None, "last_year": None}) == "read"
+    assert drop_funnel.seen_read({}) == "not_read"
+
+
+def test_the_answer_says_which_seen_source_was_read() -> None:
+    src = sources({"/p/busy": page(1000, 10)}, {})
+    d = drop_funnel.build(src, W, "all")
+    assert d["seen_read"] == {"search": "read", "ads": "read"}
+    blank = drop_funnel.Sources(
+        pages=src.pages,
+        store=src.store,
+        search={"now": {}, "usual": {}, "last_year": {}},
+        ads={"now": None, "usual": None, "last_year": None},
+    )
+    d = drop_funnel.build(blank, W, "all")
+    assert d["seen_read"] == {"search": "none_stored", "ads": "not_read"}
+    assert d["store"]["seen"] == {"search": None, "ads": None}
 
 
 def test_without_the_usual_read_every_page_is_unjudged_rather_than_new() -> None:
@@ -287,7 +314,12 @@ def test_ga4_with_no_visits_gives_no_rates() -> None:
 @pytest.fixture
 def quiet_sources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     """Shopify, Ads, Search and GA4 faked; `state` says what each one answers."""
-    state: dict[str, Any] = {"shopify_errors": {}}
+    empty = service.PageBehaviour([], [])
+    state: dict[str, Any] = {
+        "average": (drop_cards.AverageOrder(100_000, 10), None),
+        "shopify_errors": {},
+        "google_reaches": service.GoogleReach(date(2026, 12, 7), known=True),
+    }
     data.forget_reads()
     monkeypatch.setattr(service, "store_timezone", lambda store: ZoneInfo("UTC"))
 
@@ -307,7 +339,12 @@ def quiet_sources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     monkeypatch.setattr(drop_funnel, "read_shopify", shopify)
     monkeypatch.setattr(service, "_ad_impressions", no_ads)
     monkeypatch.setattr(service, "_search_impressions", lambda brand, w: {})
-    monkeypatch.setattr(service, "_ga4_pages", lambda *a: ({"/p": {"visits": 1}}, None))
+    monkeypatch.setattr(service, "_search_reaches", lambda store, today: state["google_reaches"])
+    monkeypatch.setattr(
+        service, "_page_behaviour", lambda run, paths, device: state.get("behaviour", empty)
+    )
+    monkeypatch.setattr(service, "_average_order", lambda run: state["average"])
+    monkeypatch.setattr(service, "_page_speed", lambda run, path: ("poor", None))
     yield state
     data.forget_reads()
 
@@ -320,10 +357,19 @@ def test_the_page_answers_with_the_comparisons_it_has_and_lists_the_rest(
 ) -> None:
     quiet_sources["shopify_errors"] = {"pages_usual": "Shopify timed out"}
     d = service.drop_points_page("ridhi", RANGE, "all", 0)
-    assert set(d["missing"]) == {"usual", "ads"}
+    assert set(d["missing"]) == {"usual", "ads", "clarity_votes"}
     assert "Meta is not connected" in d["missing"]["ads"]
-    assert d["pages"][0]["ga4"] == {"visits": 1}
+    assert d["pages"][0]["ga4"] is None
     assert d["periods"]["usual"] == {"from": "2026-11-03", "to": "2026-11-30"}
+
+
+def test_a_range_ending_after_googles_newest_day_lists_the_delay(
+    quiet_sources: dict[str, Any],
+) -> None:
+    quiet_sources["google_reaches"] = service.GoogleReach(date(2026, 12, 5), known=True)
+    d = service.drop_points_page("ridhi", RANGE, "all", 0)
+    assert set(d["missing"]) == {"ads", "search_late", "clarity_votes"}
+    assert "5 Dec" in d["missing"]["search_late"]
 
 
 def test_shopify_not_answering_for_the_range_fails_the_page(quiet_sources: dict[str, Any]) -> None:
@@ -395,6 +441,7 @@ def test_search_impressions_join_url_spellings_of_one_blog_page(
 ) -> None:
     from flowmerce.modules.seo.services import analytics
 
+    monkeypatch.delenv("CRO_GSC_PAGE_READ", raising=False)  # blog pages only, whatever .env says
     asked: list[tuple[str, str, str]] = []
 
     def search_pages(brand: str, frm: str, to: str) -> dict[str, dict[str, int]]:
@@ -481,42 +528,235 @@ def test_ga4_with_only_quoted_paths_asks_nothing() -> None:
 
 
 @pytest.fixture
-def ga4_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(service, "_ctx", lambda brand: ("ridhi-store", ZoneInfo("UTC"), None))
+def stored_store(monkeypatch: pytest.MonkeyPatch) -> service._DropRun:
     monkeypatch.setattr(service, "cro_client", lambda: object())
     monkeypatch.setattr(service.data, "store_row", lambda store, c: {"id": "store-1"})
+    return service._DropRun({}, {}, None, W, WEEK, "ridhi-store", ZoneInfo("UTC"))  # type: ignore[arg-type]
 
 
-def test_ga4_on_the_old_database_says_why_and_shows_no_figures(
-    monkeypatch: pytest.MonkeyPatch, ga4_store: None
+def test_stored_rows_on_the_old_database_say_why_and_show_nothing(
+    monkeypatch: pytest.MonkeyPatch, stored_store: service._DropRun
 ) -> None:
     monkeypatch.setattr(service, "is_new_db", lambda c: False)
-    assert service._ga4_pages("ridhi", ["/p/a"], WEEK, "all") == (
-        {},
-        "GA4 page figures need the new database.",
-    )
+    got = service._page_behaviour(stored_store, ["/p/a"], "all")
+    assert got.ga4 == [] and got.clarity == []
+    assert got.ga4_why == "GA4 page figures need the new database."
+    assert got.clarity_why == "Clarity needs the new database."
 
 
-def test_ga4_not_answering_falls_back_quietly_with_the_reason(
-    monkeypatch: pytest.MonkeyPatch, ga4_store: None
+def test_one_source_not_answering_leaves_the_other_and_says_why(
+    monkeypatch: pytest.MonkeyPatch, stored_store: service._DropRun
 ) -> None:
     from flowmerce.modules.shipping.supabase import SupabaseError
 
-    def refuses(c: Any, ask: Any) -> list[dict[str, Any]]:
+    def clarity_refuses(c: Any, ask: Any) -> list[dict[str, Any]]:
         raise SupabaseError("failed", "timeout reading cro_behaviour_daily")
 
     monkeypatch.setattr(service, "is_new_db", lambda c: True)
-    monkeypatch.setattr(drop_funnel, "read_ga4", refuses)
-    figures, why = service._ga4_pages("ridhi", ["/p/a"], WEEK, "all")
-    assert figures == {} and why is not None and "timeout reading" in why
+    monkeypatch.setattr(drop_funnel, "read_ga4", lambda c, ask: [{"page_path": "/p/a"}])
+    monkeypatch.setattr(drop_funnel, "read_clarity", clarity_refuses)
+    got = service._page_behaviour(stored_store, ["/p/a"], "all")
+    assert got.ga4 == [{"page_path": "/p/a"}] and got.ga4_why is None
+    assert got.clarity == [] and "timeout reading" in (got.clarity_why or "")
 
 
-def test_ga4_figures_reach_the_pages_shown(
-    monkeypatch: pytest.MonkeyPatch, ga4_store: None
+def test_stored_rows_are_asked_from_the_start_of_the_usual_days_to_the_end_of_the_range(
+    monkeypatch: pytest.MonkeyPatch, stored_store: service._DropRun
 ) -> None:
+    asked: list[Any] = []
     monkeypatch.setattr(service, "is_new_db", lambda c: True)
-    monkeypatch.setattr(
-        drop_funnel, "read_ga4", lambda c, ask: [ga4_row("/p/a", "2026-12-02T00:00:00+00:00", 40)]
+    monkeypatch.setattr(drop_funnel, "read_ga4", lambda c, ask: asked.append(ask) or [])
+    monkeypatch.setattr(drop_funnel, "read_clarity", lambda c, ask: asked.append(ask) or [])
+    service._page_behaviour(stored_store, ["/p/a"], "mobile")
+    assert [a.window for a in asked] == [(date(2026, 11, 3), date(2026, 12, 7))] * 2
+    assert asked[0].device == "mobile"
+
+
+def test_no_pages_shown_asks_nothing(stored_store: service._DropRun) -> None:
+    got = service._page_behaviour(stored_store, [], "all")
+    assert got == service.PageBehaviour([], [])
+
+
+def test_ga4_figures_reach_the_pages_shown(quiet_sources: dict[str, Any]) -> None:
+    quiet_sources["behaviour"] = service.PageBehaviour(
+        [ga4_row("/p", "2026-12-02T00:00:00+00:00", 40)], []
     )
-    figures, why = service._ga4_pages("ridhi", ["/p/a"], WEEK, "all")
-    assert why is None and figures["/p/a"]["engaged_pct"] == 50.0
+    d = service.drop_points_page("ridhi", RANGE, "all", 0)
+    assert d["pages"][0]["ga4"]["engaged_pct"] == 50.0
+
+
+def test_the_why_of_each_page_shown_comes_with_the_page(quiet_sources: dict[str, Any]) -> None:
+    d = service.drop_points_page("ridhi", RANGE, "all", 0)
+    why = d["pages"][0]["why"]
+    assert set(why) == {"verdict", "votes", "money_cents", "cause", "speed"}
+    assert set(why["votes"]) == {"shopify", "ga4", "clarity"}
+
+
+def test_a_page_with_no_average_order_has_no_money_figure(quiet_sources: dict[str, Any]) -> None:
+    quiet_sources["average"] = (None, "The money at stake could not be worked out: x")
+    d = service.drop_points_page("ridhi", RANGE, "all", 0)
+    assert d["pages"][0]["why"]["money_cents"] is None
+    assert d["missing"]["money"].startswith("The money at stake")
+
+
+def test_clarity_with_too_few_days_says_so_under_updates(quiet_sources: dict[str, Any]) -> None:
+    d = service.drop_points_page("ridhi", RANGE, "all", 0)
+    assert "0 of the 21 days" in d["missing"]["clarity_votes"]
+
+
+def test_one_page_why_has_the_speed_and_refuses_a_page_not_in_the_list(
+    quiet_sources: dict[str, Any],
+) -> None:
+    got = service.drop_point_why("ridhi", RANGE, "all", "/p")
+    assert got["path"] == "/p" and got["why"]["speed"] == "poor"
+    with pytest.raises(service.InputError):
+        service.drop_point_why("ridhi", RANGE, "all", "/not-a-landing-page")
+
+
+# --- Phase 4 reads: Clarity rows, average order, biggest ad, page speed ---
+
+
+def test_clarity_is_read_for_every_device_of_the_pages_shown() -> None:
+    table = FakeTable(2)
+    ask = drop_funnel.Ga4Ask("store-1", ["/p/a"], WEEK, "mobile")
+    assert len(drop_funnel.read_clarity(table, ask)) == 2  # type: ignore[arg-type]
+    params = table.asks[0][0]
+    assert ("source", "eq.clarity") in params
+    assert not any(key == "device" for key, _ in params)  # the card compares devices
+
+
+def test_the_average_order_comes_from_the_order_copy_over_the_usual_days(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    def order(n: int, day: int, total: float, cancelled: bool = False) -> data.Order:
+        placed = datetime(2026, 11, day, 12, tzinfo=UTC)
+        return data.Order(
+            n,
+            f"#{n}",
+            placed,
+            placed if cancelled else None,
+            "paid",
+            "USD",
+            total,
+            total,
+            0,
+            0,
+            0,
+            0,
+        )
+
+    orders = (
+        order(1, 5, 60.0),
+        order(2, 20, 40.0),
+        order(3, 21, 999.0, cancelled=True),  # a cancelled order is not an order
+        order(4, 29, 55.5),
+        order(5, 2, 1000.0),  # before the usual days
+    )
+    seen: list[Any] = []
+
+    def snapshot(store: str, since: Any) -> Any:
+        seen.append(since)
+        return type("Snap", (), {"orders": orders})()
+
+    monkeypatch.setattr(service.data, "snapshot_since", snapshot)
+    run = service._DropRun({}, {}, None, W, WEEK, "ridhi-store", ZoneInfo("UTC"))  # type: ignore[arg-type]
+    average, why = service._average_order(run)
+    assert why is None and average == drop_cards.AverageOrder(15_550, 3)
+    assert seen[0].date() == date(2026, 11, 3)
+
+
+def test_no_orders_in_the_usual_days_is_no_average_and_not_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        service.data, "snapshot_since", lambda store, since: type("S", (), {"orders": ()})()
+    )
+    run = service._DropRun({}, {}, None, W, WEEK, "ridhi-store", ZoneInfo("UTC"))  # type: ignore[arg-type]
+    assert service._average_order(run) == (None, None)
+
+
+def test_an_order_copy_that_cannot_be_read_says_so_and_gives_no_average(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(store: str, since: Any) -> Any:
+        raise RuntimeError("order copy is loading")
+
+    monkeypatch.setattr(service.data, "snapshot_since", broken)
+    run = service._DropRun({}, {}, None, W, WEEK, "ridhi-store", ZoneInfo("UTC"))  # type: ignore[arg-type]
+    average, why = service._average_order(run)
+    assert average is None and "money at stake" in (why or "")
+
+
+def sources_with_ads(ads: dict[str, Any] | None) -> drop_funnel.Sources:
+    return drop_funnel.Sources({}, {}, {}, {"now": ads})
+
+
+def test_the_biggest_ad_is_the_one_with_the_most_landing_page_views() -> None:
+    ads = {"/p": {"ads": [{"lpv": 40}, {"lpv": 300}, {"lpv": 9}]}}
+    run = service._DropRun({}, {}, sources_with_ads(ads), W, WEEK, "s", ZoneInfo("UTC"))
+    assert service._top_ad_visits(run, "/p", "all") == 300
+    assert service._top_ad_visits(run, "/other", "all") == 0  # read, and no ad sent anyone there
+
+
+def test_ad_views_are_not_split_by_device_or_known_when_ads_were_not_read() -> None:
+    ads = {"/p": {"ads": [{"lpv": 300}]}}
+    run = service._DropRun({}, {}, sources_with_ads(ads), W, WEEK, "s", ZoneInfo("UTC"))
+    assert service._top_ad_visits(run, "/p", "mobile") is None
+    unread = service._DropRun({}, {}, sources_with_ads(None), W, WEEK, "s", ZoneInfo("UTC"))
+    assert service._top_ad_visits(unread, "/p", "all") is None
+
+
+def speed_row(loads: float, lcp: float | None, inp: float | None) -> list[dict[str, Any]]:
+    return [{"page_loads": loads, "lcp_p75_ms": lcp, "inp_p75_ms": inp}]
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        (speed_row(500, 5000, 100), "poor"),  # LCP over 4 s
+        (speed_row(500, 1500, 600), "poor"),  # INP over 500 ms
+        (speed_row(500, 1500, 100), "good"),
+        (speed_row(500, 3000, 100), "good"),  # needs improvement is not poor
+        (speed_row(99, 5000, 100), None),  # too few loads to judge
+        (speed_row(500, None, None), None),  # nothing measured
+        ([], None),
+    ],
+)
+def test_a_pages_mobile_speed_is_poor_good_or_not_known(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]], expected: str | None
+) -> None:
+    from flowmerce.modules.cro import site_health
+
+    asked: list[str] = []
+
+    def answer(store: str, query: str, gql: Any = None) -> list[dict[str, Any]]:
+        asked.append(query)
+        return rows
+
+    monkeypatch.setattr(site_health, "run", answer)
+    assert site_health.page_speed("s", "/p", WEEK) == expected
+    assert "page_path = '/p'" in asked[0] and "device_type = 'Mobile'" in asked[0]
+
+
+def test_a_path_with_a_quote_is_not_put_into_the_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    from flowmerce.modules.cro import site_health
+
+    def must_not_ask(store: str, query: str, gql: Any = None) -> list[dict[str, Any]]:
+        raise AssertionError("a quote would end the ShopifyQL string")
+
+    monkeypatch.setattr(site_health, "run", must_not_ask)
+    assert site_health.page_speed("s", "/p'; DROP", WEEK) is None
+
+
+def test_shopify_not_answering_for_the_speed_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    from flowmerce.modules.cro import site_health
+
+    def refuses(*a: Any, **k: Any) -> Any:
+        raise AnalyticsError("shopify_error", "Shopify timed out")
+
+    monkeypatch.setattr(site_health, "page_speed", refuses)
+    run = service._DropRun({}, {}, None, W, WEEK, "s", ZoneInfo("UTC"))  # type: ignore[arg-type]
+    speed, why = service._page_speed(run, "/p")
+    assert speed is None and "mobile speed could not be read" in (why or "")

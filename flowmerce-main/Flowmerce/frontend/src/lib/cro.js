@@ -8,6 +8,8 @@
 
 export const TABS = [
     { key: 'overview', label: 'Overview' },
+    // Page speed in plain words, next to the Overview (owner, 10 Dec 2026); it was under Advanced.
+    { key: 'site', label: 'Site health' },
     // What to do and whether it worked come right after the Overview (2026-11-30): this is what
     // Shopify's own reports do not give. They were under Advanced from 2026-11-21.
     { key: 'recommendations', label: 'Action plan' },
@@ -20,7 +22,6 @@ export const TABS = [
     { key: 'products', label: 'Products' },
     { key: 'sales', label: 'Sales' },
     // Opened now and then: kept in the sidebar's Advanced group.
-    { key: 'site', label: 'Site health', advanced: true },
     { key: 'alarms', label: 'Alarms', advanced: true },
     { key: 'changes', label: 'Change log', advanced: true },
 ];
@@ -410,26 +411,8 @@ export function toCsv(rows) {
 }
 
 /* ------------------------------------------------------------------ landing pages, site health, payments */
-/** Google's Core Web Vitals as the Site health tab names them. */
-export const VITALS = [
-    { key: 'lcp', label: 'Main content shows (LCP)', help: 'Largest Contentful Paint: how long until the biggest image or text block is on screen. Good: 2.5 s or less.' },
-    { key: 'inp', label: 'Reacts to a tap (INP)', help: 'Interaction to Next Paint: how long the page takes to respond to a tap or click. Good: 200 ms or less.' },
-    { key: 'cls', label: 'Layout stays put (CLS)', help: 'Cumulative Layout Shift: how much the page jumps while loading. Good: 0.1 or less.' },
-];
-/** Google's rating of a vital, as a calendar-lane chip. */
-export const RATING = {
-    good: { label: 'Good', lane: 'lane-live' },
-    needs_improvement: { label: 'Needs work', lane: 'lane-event' },
-    poor: { label: 'Poor', lane: 'lane-due' },
-};
-
-/** A vital's p75 for display: LCP in seconds, INP in milliseconds, CLS as a plain number. */
-export function fmtVital(metric, v) {
-    if (v === null || v === undefined || Number.isNaN(v)) return '—';
-    if (metric === 'cls') return Number(v).toFixed(2);
-    if (metric === 'lcp') return `${(v / 1000).toFixed(2)} s`;
-    return `${Math.round(v)} ms`;
-}
+/* Page speed words live in lib/speed.js (one place, owner 10 Dec 2026); kept importable from here. */
+export { RATING, VITALS, fmtVital } from './speed.js';
 
 /** Shopify's machine labels made readable: 'credit_card' -> 'Credit card', 'shopify_pay' -> 'Shop Pay'. */
 const LABELS = { shopify_pay: 'Shop Pay', apple_pay: 'Apple Pay', google_pay: 'Google Pay', paypal: 'PayPal', cardserver_token: 'Saved card', meta_pay: 'Meta Pay' };
@@ -466,12 +449,48 @@ export const DROP_STEPS = {
     completed_checkout: { label: 'Bought', of: 'of checkouts', unit: 'orders' },
 };
 
-/** The Seen card's sources. Search Console is only read for blog pages (SEO & Blog), so the label says so (owner's
- *  choice, 8 Dec 2026: search for product and collection pages comes later). */
-export const SEEN_SOURCES = [
-    { key: 'search', label: 'Google search, blog pages', went: 'clicked' },
-    { key: 'ads', label: 'Meta ads', went: 'visited' },
-];
+/** The Seen card's sources. `searchPages` is the API's search_pages: 'all' once Search Console is stored for every page
+ *  (CRO_GSC_PAGE_READ, owner 8 Dec 2026), otherwise 'blogs' (SEO & Blog's figures), and then the label says so. */
+export function seenSources(searchPages) {
+    return [
+        { key: 'search', label: searchPages === 'all' ? 'Google search' : 'Google search, blog pages', went: 'clicked' },
+        { key: 'ads', label: 'Meta ads', went: 'visited' },
+    ];
+}
+
+/** The Seen card's line for each source without figures, saying why instead of "no impressions" (owner, 10 Dec 2026):
+ *  not split by device, not read (its reason is in Updates), only blog pages read, nothing stored for these days, or
+ *  read with no showings. Meta ads are counted only through ads with a saved link to the store (ads without one are
+ *  left out by the Ads module), so their lines say so. `seenRead` is the answer's per-source state; `device` is the
+ *  answer's own device; `path` is set when one page is picked. */
+export function seenGaps({ seen, seenRead, searchPages, device, path }) {
+    if (device && device !== 'all') return ['Impressions are not split by device: pick All devices.'];
+    const blogsOnly = searchPages !== 'all';
+    const where = path ? 'led to this page' : 'for these days';
+    return seenSources(searchPages).filter((s) => !seen?.[s.key]).map((s) => {
+        const ads = s.key === 'ads';
+        const name = ads ? 'Meta ads' : 'Google search';
+        const state = seenRead?.[s.key];
+        if (state === 'not_read') return `${name}: not read (the reason is in Updates).`;
+        if (!ads && blogsOnly && path && !path.startsWith('/blogs/')) return 'Google search: only blog pages are read.';
+        if (state === 'none_stored' && ads) return 'Meta ads: no ad with a saved link to the store for these days.';
+        if (state === 'none_stored' && blogsOnly) return 'Google search: only blog pages are read, and none are stored for these days.';
+        if (state === 'none_stored' || !state) return `${name}: no figures stored for these days.`;
+        if (ads) return `Meta ads: no showings from ads with a saved link ${where}.`;
+        return `Google search: no showings${blogsOnly && !path ? ' on blog pages' : ''} ${where}.`;
+    });
+}
+
+/** What a published industry figure is a share of, per card (modules/cro/industry.py, owner 8 Dec 2026). */
+const INDUSTRY_OF = { visits: 'of visits buy', added_to_cart: 'of visits add to cart', completed_checkout: 'of checkouts buy' };
+
+/** A card's Industry line: "Industry 5.9% of visits add to cart · ours 8.0%". Our own share is left out where it is the
+ *  card's big number already (Bought). Null for a card without a published figure. */
+export function industryText(card, line) {
+    if (!line || !INDUSTRY_OF[card]) return null;
+    const ours = card === 'completed_checkout' ? '' : ` · ours ${pct(line.ours, 1)}`;
+    return `Industry ${pct(line.industry, 1)} ${INDUSTRY_OF[card]}${ours}`;
+}
 
 /** A step's verdict against our usual (drop_funnel.verdict) as a chip label and a tint. */
 export const DROP_STATE = {
@@ -495,6 +514,36 @@ export function ordersVsUsual(lost) {
     return `${Math.abs(lost).toLocaleString('en-US')} ${lost > 0 ? 'fewer' : 'more'}`;
 }
 
+/** A page's verdict (modules/cro/drop_points.py page_verdict) as a chip label and tint. */
+export const DROP_VERDICT = {
+    drop_point: { label: 'Drop point', tint: 'poor' },
+    watch: { label: 'Watch', tint: 'warn' },
+    disagree: { label: 'Sources disagree', tint: 'plain' },
+    no_drop: { label: 'No drop', tint: 'good' },
+};
+
+/** The three witnesses, in the order they vote, and what one vote is called. */
+export const DROP_WITNESSES = { shopify: 'Shopify', ga4: 'GA4', clarity: 'Clarity' };
+export const VOTE_LABEL = { worse: 'worse than usual', better: 'better than usual', usual: 'as usual', too_little: 'too little data' };
+
+/** What each measured share is (cro/drop_cards.py witness measures). A clue is shown but does not vote. */
+export const MEASURE_LABEL = {
+    orders: 'Orders of visits', carts: 'Add-to-carts of sessions', engaged: 'Engaged sessions',
+    rage_clicks: 'Sessions with rage clicks', dead_clicks: 'Sessions with dead clicks', quick_backs: 'Sessions with quick backs',
+    script_errors: 'Sessions with script errors',
+};
+
+/** "About $1,000 at stake": the orders lost times one average order; '—' without a figure, none when sold more than usual. */
+export function stakeText(cents) {
+    if (cents === null || cents === undefined) return '—';
+    return cents === 0 ? 'none' : money(cents / 100, 'USD', 0);
+}
+
+/** One figure of a witness's card: "0.5% now · usual 5.0%". */
+export function measureText(m) {
+    return `${pct(m.now, 1)} now · usual ${pct(m.usual, 1)}`;
+}
+
 /** '14:00' for an hour of the day. */
 export const fmtHour = (h) => `${String(h).padStart(2, '0')}:00`;
 
@@ -504,6 +553,20 @@ export const fmtHour = (h) => `${String(h).padStart(2, '0')}:00`;
 export function tileDays(rows, h, latest) {
     if (h.period === 'custom' && h.from < h.to) return rows.filter((d) => d.date >= h.from && d.date <= h.to);
     return rows.slice(-latest);
+}
+
+/** Which row each chart event label sits on, so labels never overlap (Thanksgiving and Black Friday are two days apart
+ *  and drew over each other, found 8 Dec 2026). `labels` are `{ x, width }` in drawing order, x being the label's
+ *  centre; each label takes the lowest row whose last label ends at least `gap` px before it starts. Row 0 is lowest. */
+export function eventLabelRows(labels, gap = 4) {
+    const rowEnds = [];
+    return labels.map(({ x, width }) => {
+        const start = x - width / 2;
+        const free = rowEnds.findIndex((end) => end + gap <= start);
+        const row = free === -1 ? rowEnds.length : free;
+        rowEnds[row] = x + width / 2;
+        return row;
+    });
 }
 
 /**
@@ -517,4 +580,58 @@ export function fitInside(panel, area, gap = 16) {
     const width = Math.min(panel.width, room);
     const left = Math.max(area.left + gap, Math.min(panel.left, area.right - gap - width));
     return { shift: left - panel.left, maxWidth: width < panel.width ? width : null };
+}
+
+/* ------------------------------------------------------------------ page attention and visitor journey */
+/* Owner, 11 Dec 2026 (docs/plans/cro-journey.md): Clarity's behaviour figures per landing page and the visitor journey,
+ * in plain words. The figures come from /api/cro/page-attention (cro/attention.py) and /api/cro/journey
+ * (cro/journey.py); these are only their words and formats. */
+
+/** Clarity's problems on a page, in the order the table shows them. Script errors are shown, never ranked. */
+export const ATTENTION_PROBLEMS = [
+    { key: 'quick_backs', label: 'Quick backs', help: 'Visits that left for another page and came straight back: the page did not give what they expected.' },
+    { key: 'rage_clicks', label: 'Rage clicks', help: 'Visits with fast repeated clicks on one spot: something did not respond.' },
+    { key: 'dead_clicks', label: 'Dead clicks', help: 'Visits with a click on something that is not a link or a button.' },
+    { key: 'script_errors', label: 'Script errors', help: 'Visits where a script on the page failed, often an app or a tracking tag. Shown, not ranked.' },
+];
+export const ATTENTION_DEVICES = [{ key: 'all', label: 'All devices' }, { key: 'mobile', label: 'Phones' }, { key: 'desktop', label: 'Computers' }, { key: 'tablet', label: 'Tablets' }];
+export const JOURNEY_DEVICE = { mobile: 'Phones', desktop: 'Computers', tablet: 'Tablets' };
+
+/** A share of visits (0-1) as a whole percent; "—" without one. */
+export function shareText(rate, digits = 0) {
+    return rate === null || rate === undefined || Number.isNaN(rate) ? '—' : pct(rate * 100, digits);
+}
+
+/** Seconds as "45 s" or "2 min 5 s"; "—" without a figure. Rounded once, so 59.6 s reads "1 min 0 s", never "60 s". */
+export function secondsText(s) {
+    if (s === null || s === undefined || Number.isNaN(s)) return '—';
+    const whole = Math.round(s);
+    return whole < 60 ? `${whole} s` : `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}
+
+/** Minutes to one decimal ("2.8 min"); "—" without a figure. */
+export function minutesText(m) {
+    return m === null || m === undefined || Number.isNaN(m) ? '—' : `${Number(m).toFixed(1)} min`;
+}
+
+/** The ranked problems (script errors are shown, never ranked; as cro/attention.py RANKED_BY). */
+const ATTENTION_RANKED = ['rage_clicks', 'dead_clicks', 'quick_backs'];
+
+/**
+ * Page attention's rows for one device, worst first on that device's own figures (the server ranks on all devices
+ * together): its worst share of quick backs, rage and dead clicks, then busiest, then by path. Pages with fewer than
+ * `minVisits` visits on that device come last, busiest first, marked `few` (their shares say little).
+ */
+export function attentionRows(pages, device, minVisits) {
+    const rows = pages.map((p) => {
+        const f = p.devices[device];
+        const worst = Math.max(...ATTENTION_RANKED.map((k) => f.problems[k]?.rate ?? 0));
+        return { path: p.path, f, worst, few: f.visits < minVisits };
+    });
+    return rows.sort((a, b) => (a.few - b.few) || (a.few ? 0 : b.worst - a.worst) || (b.f.visits - a.f.visits) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** The page's full address on the store's web address, for Clarity's URL box. */
+export function pageAddress(home, path) {
+    return home ? `https://${home}${path}` : path;
 }

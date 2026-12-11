@@ -16,10 +16,14 @@ Comparisons:
 * last year: the same days LAST_YEAR earlier (364 days, so the weekdays line up).
 A step is called worse or better than usual only when the difference is bigger than chance gives
 (a two-proportion test at Z_LIMIT) and both periods have at least MIN_STEP_BASE visits at the step
-before; otherwise it is "usual" or "too_little". Outside benchmarks are not used here.
+before; otherwise it is "usual" or "too_little". Published industry figures sit beside three of
+the store's cards (industry.py) and never change a verdict.
 
-Seen: impressions count showings, not people. The SEO module stores Google search impressions for
-blog pages only; Meta ad impressions come through the ads' links. Neither is split by device.
+Seen: impressions count showings, not people. Google search impressions are stored for every page
+by search_pages.py (switch CRO_GSC_PAGE_READ; off, the SEO module's blog pages only); Meta ad
+impressions come through the ads' links. Neither is split by device. `seen_read` says per source
+whether it answered for the range, so the card never shows "no impressions" for figures it did not
+read or that are not stored (owner, 10 Dec 2026).
 
 Error strategy (one for the feature):
 * fails loudly: Shopify not answering for the range itself (the page shows the error);
@@ -32,12 +36,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from ..shipping.supabase import SupabaseClient
-from . import shopify
-from .behaviour import GA4_BLOCK
+from . import industry, shopify
+from .behaviour import GA4_BLOCK, stored_day
 from .conversion import FUNNEL_FIELDS, FUNNEL_STEPS, HUMAN
 from .landing import min_sessions, norm_path
 from .landing_detail import STEP_KEYS
@@ -272,6 +276,20 @@ def _seen_counts(c: dict[str, int], went: str) -> Counts:
     return {"impressions": int(c.get("impressions") or 0), went: int(c.get(went) or 0)}
 
 
+SEEN_READ = "read"  # the source answered for the range (it may still have no showings)
+SEEN_NONE_STORED = "none_stored"  # it answered with no figures at all for the range
+SEEN_NOT_READ = "not_read"  # it could not be read; the reason is under `missing`
+
+
+def seen_read(by_period: dict[str, dict[str, dict[str, Any]] | None]) -> str:
+    """Whether one Seen source answered for the range itself, so the card can tell "not read" and
+    "nothing stored for these days" apart from "no showings" (pure)."""
+    now = by_period.get("now")
+    if now is None:
+        return SEEN_NOT_READ
+    return SEEN_READ if now else SEEN_NONE_STORED
+
+
 def add_up(
     by_page: dict[str, dict[str, Any]] | None, keys: tuple[str, ...]
 ) -> dict[str, int] | None:
@@ -293,27 +311,33 @@ class Sources:
 
 
 def build(src: Sources, w: Windows, device: str) -> dict[str, Any]:
-    """The store's funnel and every landing page with enough visits, worst first (pure). Seen is
-    only given for all devices: impressions are not split by device."""
+    """The store's funnel and every landing page with enough visits, worst first (pure). Seen, and
+    whether each of its sources was read, is only given for all devices: impressions are not split
+    by device."""
     least = min_sessions(days_in(w.now))
     now_pages = src.pages["now"] or {}
     rows = [page_row(path, src, w, device) for path, c in now_pages.items() if c["visits"] >= least]
     rows.sort(key=worst_first)
     store_now = src.store["now"] or _blank()
     store = funnel(Trio(store_now, src.store["usual"], src.store["last_year"]), w)
+    store["industry"] = industry.lines(store_now, device)
     if device == "all":
         store["seen"] = seen_card(
             {p: add_up(src.search[p], ("clicks", "impressions")) for p in PERIODS},
             {p: add_up(src.ads[p], ("lpv", "impressions")) for p in PERIODS},
         )
-    return {
+    out: dict[str, Any] = {
         "device": device,
         "periods": {p: span(getattr(w, p)) for p in PERIODS},
         "min_visits": least,
         "store": store,
         "pages": rows,
         "left_out": len(now_pages) - len(rows),
+        "industry_source": industry.SOURCE,
     }
+    if device == "all":
+        out["seen_read"] = {"search": seen_read(src.search), "ads": seen_read(src.ads)}
+    return out
 
 
 def worst_first(row: dict[str, Any]) -> tuple[bool, int, int]:
@@ -380,17 +404,31 @@ class Ga4Ask:
 
 
 def read_ga4(c: SupabaseClient, ask: Ga4Ask) -> list[dict[str, Any]]:
-    """The stored GA4 page rows (cro_behaviour_daily, source 'ga4', every channel) of the asked
+    """The stored GA4 page rows (cro_behaviour_daily, source 'ga4', whole-page channel) of the asked
     pages and device around the window; ga4_figures keeps the window's own days."""
+    return _read_stored(c, ask, "ga4", [("device", f"eq.{ask.device}")])
+
+
+def read_clarity(c: SupabaseClient, ask: Ga4Ask) -> list[dict[str, Any]]:
+    """The stored Clarity page rows (source 'clarity', whole-page channel) of the asked pages around
+    the window, for every device: the Why card compares devices. `ask.device` is not used."""
+    return _read_stored(c, ask, "clarity", [])
+
+
+def _read_stored(
+    c: SupabaseClient, ask: Ga4Ask, source: str, only: list[tuple[str, str]]
+) -> list[dict[str, Any]]:
+    """The stored rows of one source for the asked pages, a day either side of the window (a
+    source's days sit in its own time zone), 1,000 rows at a time."""
     paths = [p for p in ask.paths if '"' not in p]
     if not paths:
         return []
     params = [
-        ("select", "window_start,page_path,metrics"),
+        ("select", "window_start,page_path,device,metrics"),
         ("store_id", f"eq.{ask.store_id}"),
-        ("source", "eq.ga4"),
+        ("source", f"eq.{source}"),
         ("channel", "eq.all"),
-        ("device", f"eq.{ask.device}"),
+        *only,
         ("page_path", "in.(" + ",".join(f'"{p}"' for p in paths) + ")"),
         ("window_start", f"gte.{ask.window[0] - timedelta(days=1)}"),
         ("window_start", f"lt.{ask.window[1] + timedelta(days=2)}"),
@@ -411,7 +449,7 @@ def ga4_figures(rows: list[dict[str, Any]], w: Days) -> dict[str, dict[str, Any]
     (pure). A row's day is the middle of its 24-hour window, so any GA4 time zone works."""
     acc: dict[str, dict[str, Any]] = {}
     for r in rows:
-        day = (datetime.fromisoformat(str(r["window_start"])) + timedelta(hours=12)).date()
+        day = stored_day(r)
         if not w[0] <= day <= w[1]:
             continue
         m = (r.get("metrics") or {}).get(GA4_BLOCK) or {}

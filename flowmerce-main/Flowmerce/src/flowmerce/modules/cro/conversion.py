@@ -138,7 +138,7 @@ def run(store: str, query: str, gql: shopify.Gql | None = None) -> list[dict[str
         if hit is not None:
             return hit
         with slot:
-            rows = shopify.shopifyql(gql or shopify.gql_for(store), query)
+            rows = shopify.shopifyql(gql or shopify.report_gql_for(store), query)
         _store_answer(key, rows, ttl_for(store, query))
     return rows
 

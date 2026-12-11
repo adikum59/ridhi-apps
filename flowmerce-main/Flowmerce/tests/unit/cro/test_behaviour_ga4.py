@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import httpx
@@ -30,10 +30,10 @@ def _ga4(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("CRO_GA4_PAGE_READ", "true")
     monkeypatch.setattr(google, "_token", lambda scope: "google-token")
     monkeypatch.setattr(google, "ga4_configured", lambda b: True)
-    behaviour._ga4_state.clear()
+    behaviour.GA4_PAGES.state.clear()
     data._stores.clear()
     yield
-    behaviour._ga4_state.clear()
+    behaviour.GA4_PAGES.state.clear()
     data._stores.clear()
 
 
@@ -167,36 +167,38 @@ def test_no_rows_give_nothing() -> None:
 
 # ------------------------------------------------------------------ when the read is due
 def test_due_with_no_read_yet() -> None:
-    assert behaviour.ga4_due({}, JUST_AFTER_MIDNIGHT) is True
+    assert behaviour.daily_read_due({}, JUST_AFTER_MIDNIGHT) is True
 
 
 def test_not_due_again_on_the_same_store_day() -> None:
     late = JUST_AFTER_MIDNIGHT.replace(hour=23, minute=59)
-    assert behaviour.ga4_due({"done": JUST_AFTER_MIDNIGHT.date()}, late) is False
+    assert behaviour.daily_read_due({"done": JUST_AFTER_MIDNIGHT.date()}, late) is False
 
 
 def test_due_again_after_the_stores_midnight() -> None:
     done = (JUST_AFTER_MIDNIGHT - timedelta(days=1)).date()
-    assert behaviour.ga4_due({"done": done}, JUST_AFTER_MIDNIGHT) is True
+    assert behaviour.daily_read_due({"done": done}, JUST_AFTER_MIDNIGHT) is True
 
 
 @pytest.mark.parametrize(("minutes", "due"), [(-1, False), (0, True)])
 def test_after_a_failure_it_waits(minutes: int, due: bool) -> None:
     state = {"wait_until": JUST_AFTER_MIDNIGHT}
-    assert behaviour.ga4_due(state, JUST_AFTER_MIDNIGHT + timedelta(minutes=minutes)) is due
+    assert behaviour.daily_read_due(state, JUST_AFTER_MIDNIGHT + timedelta(minutes=minutes)) is due
 
 
 def test_a_refused_ga4_waits_until_the_stores_next_day_and_other_failures_an_hour() -> None:
     evening = datetime(2026, 12, 8, 21, 30, tzinfo=NY)
-    assert behaviour._ga4_wait_until("refused", evening) == datetime(2026, 12, 9, 0, 0, tzinfo=NY)
-    assert behaviour._ga4_wait_until("server_error", evening) == evening + timedelta(hours=1)
+    assert behaviour.wait_after_failure("refused", evening) == datetime(
+        2026, 12, 9, 0, 0, tzinfo=NY
+    )
+    assert behaviour.wait_after_failure("server_error", evening) == evening + timedelta(hours=1)
 
 
 # ------------------------------------------------------------------ asking GA4
 def test_a_server_error_is_asked_again_after_a_pause() -> None:
     transport, seen = ga4_answering(httpx.Response(503), answer())
     pauses: list[float] = []
-    got = google.ga4_run_report(RIDHI, {"x": 1}, transport=transport, sleep=pauses.append)
+    got = google.ga4_run_report(RIDHI, {"x": 1}, google.Hooks(transport, pauses.append))
     assert got["rowCount"] == 0 and len(seen) == 2 and pauses == [5.0]
 
 
@@ -206,7 +208,7 @@ def test_a_server_error_is_asked_again_after_a_pause() -> None:
 def test_a_refusal_or_the_quota_is_not_asked_again(status: int, state: str) -> None:
     transport, seen = ga4_answering(httpx.Response(status, json={"error": {"message": "no"}}))
     with pytest.raises(google.GoogleApiError) as e:
-        google.ga4_run_report(RIDHI, {}, transport=transport, sleep=lambda s: None)
+        google.ga4_run_report(RIDHI, {}, google.Hooks(transport, lambda s: None))
     assert e.value.state == state and len(seen) == 1
     assert RIDHI.id in e.value.message and "google-token" not in e.value.message
 
@@ -215,7 +217,7 @@ def test_network_failures_stop_after_three_attempts_with_growing_pauses() -> Non
     transport, seen = ga4_answering(*[httpx.ConnectError("down")] * 3)
     pauses: list[float] = []
     with pytest.raises(google.GoogleApiError) as e:
-        google.ga4_run_report(RIDHI, {}, transport=transport, sleep=pauses.append)
+        google.ga4_run_report(RIDHI, {}, google.Hooks(transport, pauses.append))
     assert e.value.state == "connection_failed" and len(seen) == 3 and pauses == [5.0, 20.0]
 
 
@@ -237,6 +239,14 @@ def test_a_report_without_a_time_zone_is_an_error() -> None:
 
 
 # ------------------------------------------------------------------ the daily read
+def with_history() -> FakeDb:
+    """A database that already holds GA4 days from 40 days before the read: no history read."""
+    db = FakeDb()
+    old = JUST_AFTER_MIDNIGHT - timedelta(days=40)
+    db.tables["cro_behaviour_daily"] = [{"window_start": old.astimezone(UTC).isoformat()}]
+    return db
+
+
 def three_reads() -> tuple[httpx.MockTransport, list[dict[str, Any]]]:
     return ga4_answering(
         answer(ga4_row("20261205", "/a", 30)),
@@ -246,7 +256,7 @@ def three_reads() -> tuple[httpx.MockTransport, list[dict[str, Any]]]:
 
 
 def test_the_three_reads_are_stored_and_the_day_counts_as_done() -> None:
-    db = FakeDb()
+    db = with_history()
     transport, seen = three_reads()
     out = behaviour.read_ga4_pages_if_due("RBP", JUST_AFTER_MIDNIGHT, connections(db, transport))
     assert out["state"] == "ok" and len(seen) == 3
@@ -294,11 +304,15 @@ def test_a_failed_read_is_tried_again_an_hour_later_and_never_breaks_the_round()
     )
     assert out["state"] == "failed"
     assert (
-        behaviour.ga4_due(behaviour._ga4_state["RBP"], JUST_AFTER_MIDNIGHT + timedelta(minutes=59))
+        behaviour.daily_read_due(
+            behaviour.GA4_PAGES.state["RBP"], JUST_AFTER_MIDNIGHT + timedelta(minutes=59)
+        )
         is False
     )
     assert (
-        behaviour.ga4_due(behaviour._ga4_state["RBP"], JUST_AFTER_MIDNIGHT + timedelta(hours=1))
+        behaviour.daily_read_due(
+            behaviour.GA4_PAGES.state["RBP"], JUST_AFTER_MIDNIGHT + timedelta(hours=1)
+        )
         is True
     )
 
@@ -308,20 +322,157 @@ def test_a_database_failure_never_breaks_the_round() -> None:
     out = behaviour.read_ga4_pages_if_due(
         "RBP", JUST_AFTER_MIDNIGHT, connections(FakeDb(fail=True), transport)
     )
-    assert out["state"] == "failed" and "done" not in behaviour._ga4_state["RBP"]
+    assert out["state"] == "failed" and "done" not in behaviour.GA4_PAGES.state["RBP"]
 
 
 def test_old_ga4_rows_are_removed_after_a_read() -> None:
-    db = FakeDb()
+    db = with_history()
     transport, _ = three_reads()
     behaviour.read_ga4_pages_if_due("RBP", JUST_AFTER_MIDNIGHT, connections(db, transport))
     deletes = [p for m, t, p, _ in db.writes if m == "DELETE" and t == "cro_behaviour_daily"]
     assert [p["source"] for p in deletes] == ["eq.ga4"]
-    assert deletes[0]["window_end"].startswith("lt.")
+    cut_off = JUST_AFTER_MIDNIGHT - timedelta(days=behaviour.KEEP_DAYS)  # the read's own time
+    assert deletes[0]["window_end"] == f"lt.{cut_off.isoformat()}"
 
 
-# The CRO round (scheduler.run_once): both behaviour reads run after every store's orders, each
-# with the store's own local time, and their answers are filed under the store.
+# ------------------------------------------------------------------ the one-time history read
+TODAY = date(2026, 12, 8)
+RECENT = {"startDate": "3daysAgo", "endDate": "yesterday"}
+HISTORY = [
+    {"startDate": "10daysAgo", "endDate": "4daysAgo"},
+    {"startDate": "17daysAgo", "endDate": "11daysAgo"},
+    {"startDate": "24daysAgo", "endDate": "18daysAgo"},
+    {"startDate": "31daysAgo", "endDate": "25daysAgo"},
+]
+
+
+def test_with_nothing_stored_the_read_goes_back_31_days_in_week_pieces_newest_first() -> None:
+    assert behaviour.ga4_ranges(None, TODAY) == [RECENT, *HISTORY]
+
+
+def test_the_pieces_cover_every_day_once() -> None:
+    days = []
+    for r in behaviour.ga4_ranges(None, TODAY)[1:]:
+        start, end = (int(r[k].removesuffix("daysAgo")) for k in ("startDate", "endDate"))
+        days += range(end, start + 1)
+    assert sorted(days) == list(range(4, 32))
+
+
+@pytest.mark.parametrize(
+    ("days_back", "history"), [(29, False), (40, False), (28, True), (5, True)]
+)
+def test_a_short_stored_history_is_read_again(days_back: int, history: bool) -> None:
+    got = behaviour.ga4_ranges(TODAY - timedelta(days=days_back), TODAY)
+    assert (len(got) > 1) is history
+
+
+class SplitDb(FakeDb):
+    """GA4 rows kept per read (page, page+device, page+channel); a GET answers the oldest row of the
+    asked read from the asked time on, as PostgREST would."""
+
+    def __init__(self, oldest: dict[str, str]) -> None:
+        super().__init__()
+        self.oldest = oldest  # read name -> its oldest window_start
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if request.method != "GET" or not request.url.path.endswith("cro_behaviour_daily"):
+            return super().__call__(request)
+        read = {"neq.all": {"device": "page+device", "channel": "page+channel"}}
+        name = next(
+            (read["neq.all"][k] for k in ("device", "channel") if params.get(k) == "neq.all"),
+            "page",
+        )
+        since = datetime.fromisoformat(params["window_start"].removeprefix("gte."))
+        start = self.oldest.get(name)
+        rows = [{"window_start": start}] if start and datetime.fromisoformat(start) >= since else []
+        return httpx.Response(200, json=rows, headers={"content-range": f"*/{len(rows)}"})
+
+
+def oldest(db: FakeDb, since: date = TODAY - timedelta(days=31)) -> date | None:
+    return behaviour.oldest_ga4_day("store-1", SupabaseClient(CFG, httpx.MockTransport(db)), since)
+
+
+NOV_7 = "2026-11-07T05:00:00+00:00"  # New York's 7 Nov
+
+
+def test_the_oldest_day_is_the_latest_of_the_three_reads_oldest_days() -> None:
+    db = SplitDb({"page": NOV_7, "page+device": NOV_7, "page+channel": "2026-11-20T05:00:00+00:00"})
+    assert oldest(db) == date(2026, 11, 20)
+
+
+def test_a_read_that_saved_nothing_means_no_history() -> None:
+    # the oldest piece saved its page rows, then its device read failed
+    assert oldest(SplitDb({"page": NOV_7, "page+channel": NOV_7})) is None
+
+
+def test_days_before_the_last_31_do_not_count() -> None:
+    # the read was off for a month: only rows from 60 days back are stored
+    old = (datetime.combine(TODAY - timedelta(days=60), time(5), UTC)).isoformat()
+    assert oldest(SplitDb(dict.fromkeys(behaviour.GA4_READS, old))) is None
+
+
+def test_a_half_saved_oldest_piece_is_read_again() -> None:
+    db = SplitDb({"page": NOV_7, "page+channel": NOV_7})
+    replies = [answer(ga4_row("20261120", "/a", 9))] * 15
+    transport, seen = ga4_answering(*replies)
+    out = behaviour.read_ga4_pages_if_due("RBP", JUST_AFTER_MIDNIGHT, connections(db, transport))
+    assert out["history"] is True and len(seen) == 15
+
+
+def test_after_a_month_switched_off_the_read_fills_the_last_31_days_again() -> None:
+    sixty_days = JUST_AFTER_MIDNIGHT - timedelta(days=60)
+    db = SplitDb(dict.fromkeys(behaviour.GA4_READS, sixty_days.astimezone(UTC).isoformat()))
+    transport, seen = ga4_answering(*[answer(ga4_row("20261120", "/a", 9))] * 15)
+    out = behaviour.read_ga4_pages_if_due("RBP", JUST_AFTER_MIDNIGHT, connections(db, transport))
+    assert out["history"] is True and len(seen) == 15
+
+
+@pytest.mark.parametrize(
+    ("window_start", "day"),
+    [
+        (
+            "2026-12-06T05:10:00+00:00",
+            date(2026, 12, 6),
+        ),  # Clarity window ending just after New York midnight
+        (
+            "2026-12-06T08:00:00+00:00",
+            date(2026, 12, 6),
+        ),  # GA4 day in Los Angeles (Cotton Print Club)
+        (
+            "2026-12-05T18:30:00+00:00",
+            date(2026, 12, 6),
+        ),  # GA4 day in Kolkata: starts the evening before
+        ("2026-12-06T00:00:00Z", date(2026, 12, 6)),  # GA4 day in UTC, written with a Z
+    ],
+)
+def test_a_stored_row_counts_for_the_day_it_covers(window_start: str, day: date) -> None:
+    assert behaviour.stored_day({"window_start": window_start}) == day
+
+
+def test_the_first_read_asks_the_recent_days_then_the_history_and_saves_each_piece() -> None:
+    db = FakeDb()
+    replies = [answer(ga4_row("20261120", "/a", 9))] * 15
+    transport, seen = ga4_answering(*replies)
+    out = behaviour.read_ga4_pages_if_due("RBP", JUST_AFTER_MIDNIGHT, connections(db, transport))
+    assert out["state"] == "ok" and out["history"] is True
+    assert [b["dateRanges"][0] for b in seen[::3]] == [RECENT, *HISTORY]
+    assert len(db.posted("cro_behaviour_daily")) == 15
+    assert out["reads"]["page"]["rows"] == 5
+
+
+def test_a_history_read_that_fails_part_way_keeps_what_it_saved() -> None:
+    db = FakeDb()
+    transport, _ = ga4_answering(
+        *[answer(ga4_row("20261120", "/a", 9))] * 6, *[httpx.ConnectError("down")] * 3
+    )
+    out = behaviour.read_ga4_pages_if_due("RBP", JUST_AFTER_MIDNIGHT, connections(db, transport))
+    assert out["state"] == "failed"
+    assert len(db.posted("cro_behaviour_daily")) == 6
+
+
+# The CRO round (scheduler.run_once): the behaviour and search reads run after every store's
+# orders, each with the store's own local time, and their answers are filed under the store.
 
 STORE_ZONES = {"RBP": "America/New_York", "CPC": "America/Los_Angeles"}
 
@@ -330,7 +481,16 @@ def quiet_round(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
     """Fake everything in the round except the behaviour reads' wiring; returns the reads asked."""
     from zoneinfo import ZoneInfo
 
-    from flowmerce.modules.cro import alarms, brief_mail, scheduler, service, sync
+    from flowmerce.modules.cro import (
+        alarms,
+        brief_mail,
+        journey,
+        scheduler,
+        search_pages,
+        service,
+        speed_tests,
+        sync,
+    )
 
     monkeypatch.setenv("CRO_WARM_VIEWS", "false")
     monkeypatch.setattr(sync, "sync_store", lambda store: {"store": store, "state": "skipped"})
@@ -350,10 +510,13 @@ def quiet_round(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
 
     monkeypatch.setattr(behaviour, "read_clarity_if_due", reader("clarity"))
     monkeypatch.setattr(behaviour, "read_ga4_pages_if_due", reader("ga4"))
+    monkeypatch.setattr(search_pages, "read_if_due", reader("search"))
+    monkeypatch.setattr(speed_tests, "read_field_if_due", reader("crux"))
+    monkeypatch.setattr(journey, "read_journey_if_due", reader("journey"))
     return asked
 
 
-def test_the_round_asks_both_reads_with_each_stores_own_time(
+def test_the_round_asks_every_read_with_each_stores_own_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from flowmerce.modules.cro import scheduler
@@ -364,8 +527,14 @@ def test_the_round_asks_both_reads_with_each_stores_own_time(
         [
             ("clarity", "RBP", "America/New_York"),
             ("ga4", "RBP", "America/New_York"),
+            ("search", "RBP", "America/New_York"),
+            ("crux", "RBP", "America/New_York"),
+            ("journey", "RBP", "America/New_York"),
             ("clarity", "CPC", "America/Los_Angeles"),
             ("ga4", "CPC", "America/Los_Angeles"),
+            ("search", "CPC", "America/Los_Angeles"),
+            ("crux", "CPC", "America/Los_Angeles"),
+            ("journey", "CPC", "America/Los_Angeles"),
         ]
     )
 
@@ -378,10 +547,13 @@ def test_the_round_files_each_read_under_its_own_name(monkeypatch: pytest.Monkey
     assert out["stores"]["RBP"]["clarity"] == {"state": "clarity read for RBP"}
     assert out["stores"]["RBP"]["ga4_pages"] == {"state": "ga4 read for RBP"}
     assert out["stores"]["CPC"]["ga4_pages"] == {"state": "ga4 read for CPC"}
+    assert out["stores"]["CPC"]["search_pages"] == {"state": "search read for CPC"}
+    assert out["stores"]["CPC"]["visitor_report"] == {"state": "crux read for CPC"}
+    assert out["stores"]["RBP"]["journey"] == {"state": "journey read for RBP"}
     assert out["stores"]["RBP"]["state"] == "skipped"  # the order sync's answer is kept beside them
 
 
-def test_a_store_without_a_time_zone_skips_both_reads_and_the_round_goes_on(
+def test_a_store_without_a_time_zone_skips_every_read_and_the_round_goes_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from flowmerce.modules.cro import scheduler, service
@@ -396,3 +568,6 @@ def test_a_store_without_a_time_zone_skips_both_reads_and_the_round_goes_on(
     assert asked == []
     assert out["stores"]["RBP"]["clarity"]["state"] == "failed"
     assert out["stores"]["CPC"]["ga4_pages"]["state"] == "failed"
+    assert out["stores"]["CPC"]["search_pages"]["state"] == "failed"
+    assert out["stores"]["CPC"]["visitor_report"]["state"] == "failed"
+    assert out["stores"]["CPC"]["journey"]["state"] == "failed"

@@ -50,7 +50,13 @@ def by_page(ads: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         p["impressions"] += int(a.get("impressions") or 0)
         p["purchases"] += float(a.get("purchases") or 0)
         p["value"] += float(a.get("value") or 0)
-        p["ads"].append({"name": a.get("name") or "", "spend": float(a.get("spend") or 0)})
+        p["ads"].append(
+            {
+                "name": a.get("name") or "",
+                "spend": float(a.get("spend") or 0),
+                "lpv": int(a.get("lpv") or 0),
+            }
+        )
     for p in acc.values():
         p["ads"].sort(key=lambda x: -x["spend"])
     return dict(acc)
