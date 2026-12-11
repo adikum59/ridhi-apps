@@ -18,13 +18,17 @@ async function sp<T = any>(c: LwaCred, what: string, path: string, init: Request
 }
 
 /* ---------------- reports ---------------- */
-export type ReportKind = 'traffic' | 'returns' | 'health' | 'aged' | 'stranded';
+export type ReportKind = 'traffic' | 'returns' | 'health' | 'aged' | 'stranded' | 'inactive';
 export const REPORTS: Record<ReportKind, { type: string; days?: number; options?: Record<string, string> }> = {
   traffic: { type: 'GET_SALES_AND_TRAFFIC_REPORT', options: { dateGranularity: 'DAY', asinGranularity: 'CHILD' } },
   returns: { type: 'GET_FBA_FULFILLMENT_CUSTOMER_RETURNS_DATA', days: 30 },
   health: { type: 'GET_V2_SELLER_PERFORMANCE_REPORT' },
   aged: { type: 'GET_FBA_INVENTORY_PLANNING_DATA' },
   stranded: { type: 'GET_STRANDED_INVENTORY_UI_DATA' },
+  /* Listings that are not selling. STRANDED above is the neighbouring case — stock Amazon holds with no listing
+     attached to it — and the two do not overlap: this one is the listing switched off while the stock, if there
+     is any, is filed correctly. A listing can sit here for weeks earning nothing, because nothing complains. */
+  inactive: { type: 'GET_MERCHANT_LISTINGS_INACTIVE_DATA' },
 };
 
 /** Ask for a report. `from`/`to` are ISO times (only for reports with a date range). Returns the report id. */
@@ -189,6 +193,26 @@ export function parseStranded(text: string) {
     reason: pick(r, 'status-primary', 'stranded-reason', 'primary-action'), fulfillable: num(pick(r, 'fulfillable-qty')), unfulfillable: num(pick(r, 'unfulfillable-qty')),
     price: r2(pick(r, 'your-price')) })).filter(r => r.sku);
   return { skus: rows.length, units: rows.reduce((t, r) => t + r.fulfillable + r.unfulfillable, 0), value: r2(rows.reduce((t, r) => t + r.price * (r.fulfillable + r.unfulfillable), 0)), rows: rows.slice(0, 200) };
+}
+
+/** Inactive listings → one row per SKU, with Amazon's own reason where it gives one.
+ *  WHY THE STOCK SPLIT IS NOT DONE HERE. "Suppressed", "stock on the way", "stock sitting there and still not
+ *  live" are the three cases worth acting on, and they differ only by what stock stands behind the SKU — which
+ *  this report does not carry, and the inventory feed written the same hour does. Joining them here would mean
+ *  fetching inventory twice, and would freeze the split at the moment the report was parsed. The counts are
+ *  left to whoever holds both feeds, and this stays what Amazon actually said. */
+export function parseInactive(text: string) {
+  const rows = tsv(text).map(r => ({
+    sku: pick(r, 'seller-sku', 'sku'), asin: pick(r, 'asin1', 'asin'),
+    name: pick(r, 'item-name', 'product-name').slice(0, 80),
+    reason: pick(r, 'status', 'item-condition-note', 'listing-status'),
+    price: r2(pick(r, 'price', 'your-price')), qty: num(pick(r, 'quantity')),
+  })).filter(r => r.sku);
+  /* Amazon words suppression differently across accounts and report versions, so the test is on the text rather
+     than on one exact value — and a row that says nothing recognisable is counted as inactive, never as
+     suppressed, because overstating a suppression sends somebody hunting for a problem that is not there. */
+  const suppressed = rows.filter(r => /suppress|incomplete|quality|search/i.test(r.reason)).length;
+  return { skus: rows.length, suppressed, rows: rows.slice(0, 200) };
 }
 
 /* ---------------- FBA inventory (direct) ---------------- */

@@ -10,6 +10,7 @@
  *                                 health   (once a day)             ODR, late shipment, cancels, policy issues  health
  *                                 aged     (once a day)             stock by age, storage cost next month        aged
  *                                 stranded (twice a day)            stock that cannot sell                       stranded
+ *                                 inactive (once a day)             listings switched off, and why               inactive
  *   mis_inbound     6 hours     shipments on their way to Amazon                                               → inbound
  *   mis_bsr         once a day  sales rank of the top 15 ASINs by yesterday's sales                           → bsr
  *   mis_fees        6 hours     Amazon fees and refunds posted in the last 3 days (hourly, + 4 older days a run,
@@ -48,7 +49,10 @@ export async function misInventory(db: Db, cfg: BrandConfig, now: number): Promi
 }
 
 interface RepState { pending?: string; askedMs?: number; doneFor?: string; lastMs?: number; err?: string }
-const REPORT_EVERY: Record<sp.ReportKind, number> = { traffic: 24 * HOUR, returns: 12 * HOUR, health: 24 * HOUR, aged: 24 * HOUR, stranded: 12 * HOUR };
+/* Once a day for inactive listings: a listing that switched itself off is not going to switch back on within the
+   hour, and asking more often only spends report quota. createReport allows a burst of 15 and this is the sixth
+   kind, so the worst hour — every kind due at once — is 6 per brand, 12 across both. */
+const REPORT_EVERY: Record<sp.ReportKind, number> = { traffic: 24 * HOUR, returns: 12 * HOUR, health: 24 * HOUR, aged: 24 * HOUR, stranded: 12 * HOUR, inactive: 24 * HOUR };
 
 export async function misReports(db: Db, cfg: BrandConfig, now: number): Promise<Out> {
   const b = cfg.brand, c = cfg.sales!, key = 'mis_reports:' + b, st = await db.getState<Partial<Record<sp.ReportKind, RepState>>>(key);
@@ -91,6 +95,7 @@ async function writeReport(db: Db, b: Brand, kind: sp.ReportKind, text: string, 
   if (kind === 'health') return db.upsert('mis_snapshot', [snap(b, 'health', day, sp.parseHealth(text), now)], 'brand,kind,day');
   if (kind === 'aged') return db.upsert('mis_snapshot', [snap(b, 'aged', day, sp.parseAged(text), now)], 'brand,kind,day');
   if (kind === 'stranded') return db.upsert('mis_snapshot', [snap(b, 'stranded', day, sp.parseStranded(text), now)], 'brand,kind,day');
+  if (kind === 'inactive') return db.upsert('mis_snapshot', [snap(b, 'inactive', day, sp.parseInactive(text), now)], 'brand,kind,day');
   // returns: one row per day it covers (a day with none is written as zero, so a quiet day reads 0, not "missing")
   const byDay = sp.parseReturns(text), rows = [];
   for (let d = shiftDay(ptDay(now), -30); d <= ptDay(now); d = shiftDay(d, 1)) rows.push(snap(b, 'returns', d, byDay.get(d) || { units: 0, reasons: {}, products: {} }, now));
