@@ -208,6 +208,20 @@ def landing_daily(
     return _call(lambda: service.landing_daily(brand, paths[:6000], _int(days, 60, 7, 60)))
 
 
+@cro.get("/page-attention")
+def page_attention(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """Clarity's stored figures per landing page and device over the last week, worst first."""
+    require_perm(request, "view")
+    return _call(lambda: service.page_attention(brand))
+
+
+@cro.get("/journey")
+def visitor_journey(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The stored visitor journey: GA4's product step and Shopify's cart to order, with times."""
+    require_perm(request, "view")
+    return _call(lambda: service.visitor_journey(brand))
+
+
 @cro.get("/landing-page")
 def landing_page(request: Request, brand: str = "ridhi", path: str = "") -> dict[str, Any]:
     """One landing page's deep dive (the last 60 complete days)."""
@@ -232,6 +246,17 @@ def drop_points(
     rq = _rq(request)
     at = _int(offset, 0, 0, 100_000)
     return _call(lambda: service.drop_points_page(brand, rq, device[:10], at))
+
+
+@cro.get("/drop-points/why")
+def drop_point_why(
+    request: Request, path: str, brand: str = "ridhi", device: str = "all"
+) -> dict[str, Any]:
+    """The Why of one landing page: verdict, votes, money at stake, likely cause and its mobile
+    speed. Asked only when a page's card is opened."""
+    require_perm(request, "view")
+    rq = _rq(request)
+    return _call(lambda: service.drop_point_why(brand, rq, device[:10], path[:2000]))
 
 
 @cro.get("/traffic-changes")

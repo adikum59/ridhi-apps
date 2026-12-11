@@ -2,6 +2,105 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-11 (CRO Visitor journey: GA4 counts US visitors only; pushed 11 Dec 2026)
+
+### Changed
+- The Visitor journey's "viewed a product" step (GA4) counts visitors in the United States only (owner, 11 Dec 2026;
+  `cro/journey.py` `GA4_COUNTRY`). CPC's GA4 counted about 20,000 bot visits from Singapore, Brazil and other countries
+  that Shopify leaves out, so it showed 27,678 computer visitors against Shopify's 7,894; with the filter it is 8,558
+  against 7,686. The screen says "US people". Findings in `docs/plans/cro-journey.md` section 5.
+
+## 2026-12-11 (CRO Page attention, Open in Clarity and the Visitor journey; pushed 11 Dec 2026)
+
+### Added
+- CRO › Landing pages › **7. Page attention** (managers' meeting of 10 Dec 2026; `docs/plans/cro-journey.md`): each
+  landing page's Clarity figures over the last 7 stored days (quick backs, rage and dead clicks, script errors, scroll,
+  time on page) per device, worst first; pages under 30 Clarity visits are counted, not ranked. Built from the stored
+  Clarity rows only (`cro/attention.py`, `GET /api/cro/page-attention`): no extra Clarity call.
+- **Open heatmap / Watch recordings** buttons on Page attention and under the Drop points Why card: they open the
+  store's Clarity project and copy the page's address (Clarity has no documented deep link). Hidden until
+  `RIDHI_CLARITY_PROJECT_ID` / `CPC_CLARITY_PROJECT_ID` are set.
+- CRO › Landing pages › **8. Visitor journey** (`cro/journey.py`, `GET /api/cro/journey`): visits → viewed a product
+  (GA4, people) → cart → checkout → order (Shopify, visits) over 28 complete days, for the store, per device and for
+  the 15 busiest landing pages, with average minutes to checkout and an estimate of the minutes in checkout (Shopify's
+  time to first purchase minus time to first checkout). Read once per store's day in the CRO round behind
+  `CRO_JOURNEY_READ` (off), stored in `flowmerce.cro_journey`, kept 90 days.
+- `seo/integrations/google.py`: `ga4_run_funnel_report` (GA4 Data API v1alpha `runFunnelReport`, same time limit and
+  retries as `ga4_run_report`).
+- `new-database-sql/cro_journey.sql` (and `_rollback.sql`): table `flowmerce.cro_journey`. Run in Supabase on 11 Dec 2026;
+  first real reads saved the same day with `CRO_JOURNEY_READ` on locally.
+- Tests: `tests/unit/cro/test_attention.py`, `tests/unit/cro/test_journey.py`, `frontend/tests/cro-journey.test.mjs`.
+
+### Changed
+- The CRO round's answer carries `journey`; the round tests fake it, so a switched-on `.env` never calls Shopify or GA4.
+- The Drop points answer carries `clarity` and `home` for the Why card's buttons (no extra request).
+
+## 2026-12-10 (CRO Site health in plain words, with Google's lab tests and visitor report)
+
+### Added
+- CRO › Site health shows every speed measurement in plain words (owner, 10 Dec 2026; `docs/plans/cro-site-health.md`):
+  "Main content shows in", "Page reacts to a tap in", "Page jumps while loading", "First text or picture shows in",
+  "Store starts answering in", each with Google's full name and limits, a Good / Needs work / Poor mark and a line on
+  what it means for shoppers; phones and computers side by side, phones first; the typical (median) visit below.
+  The words live in `frontend/src/lib/speed.js`; Google's limits and ratings stay on the server.
+- Shopify's FCP, TTFB and median LCP are read with the other speed figures (`site_health.py`; FCP 1.8 s / 3.0 s and
+  TTFB 0.8 s / 1.8 s added to `LIMITS`).
+- Google PageSpeed lab tests once a day for the homepage and the 10 busiest landing pages, mobile and desktop, in their
+  own background thread (`cro/speed_tests.py`, switch `CRO_LAB_TEST_READ`, page count `CRO_LAB_TEST_PAGES`): score,
+  lab timings and Google's top 3 fixes in plain words. A page Google cannot finish in 180 s is shown as "Did not finish".
+- Google's Chrome UX Report for each store's website once a day in the CRO round (switch `CRO_CRUX_READ`); the reader
+  takes any website, for a later competitor comparison.
+- `seo/integrations/google.py`: `pagespeed_run` and `crux_record` (key `GOOGLE_SPEED_API_KEY` in a request header,
+  time limits, retries with growing waits; a lab time-out is not retried). A Google time-out is now its own state
+  (`timeout`) and is retried like a network failure for GA4 and Search Console; a 404 is `not_found`.
+- `new-database-sql/cro_page_speed.sql` (and `_rollback.sql`): table `flowmerce.cro_page_speed`. Run in Supabase on 10 Dec 2026.
+- `.env.example`: every setting name the app reads, without values.
+
+### Changed
+- Site health moved out of Advanced to right after Overview in the sidebar (`routes.mjs`, `lib/cro.js` `TABS`).
+- `VITALS`, `RATING` and `fmtVital` moved to `lib/speed.js`; `lib/cro.js` re-exports them.
+- The CRO round's answer carries `visitor_report`; the round tests fake it, so a switched-on `.env` never calls Google.
+
+## 2026-12-10 (CRO Drop points: the Seen card says why a source has no figures)
+
+### Fixed
+- Drop points' Seen card said "No impressions for these days" whenever it had no figures, also when Google search was
+  not read or had nothing stored and when Meta ads were not set up (found in the real-data check of 10 Dec 2026: Search
+  Console had 5,769 Ridhi and 3,532 CPC impressions stored for those days). The answer now carries `seen_read`
+  (`drop_funnel.seen_read`: `read`, `none_stored` or `not_read` per source, all devices only) and the card gives each
+  source without figures one line saying why (`seenGaps` in `lib/cro.js`): not read (reason in Updates), only blog
+  pages read, nothing stored for these days, or no showings. Meta lines name ads with a saved link, the only ones the
+  Ads module counts. A source with figures shows them, as before, and the other source now gets its own line instead of
+  disappearing; the lines follow the answer's own device, not the switch, while a new answer loads. No new request.
+  Tests: `test_drop_funnel.py` (2), `cro-drop-points.test.mjs` (5).
+- `test_search_impressions_join_url_spellings_of_one_blog_page` read `CRO_GSC_PAGE_READ` from the local `.env` and
+  failed with it on; it now clears the switch itself, as the tests in `test_search_pages.py` do.
+
+## 2026-12-10 (CRO Drop points onto main: the CRO work only)
+
+The Drop points work was handed over as a zip and as the branch `cro-drop-points`, both copies of a working folder
+that also held unfinished Ads work (the media buyer's plan), app-wide glass, motion, phone and tablet styles, and files
+that were not in either copy. This branch, `cro-drop-points-dev`, starts from `main` and brings in the CRO work only
+(owner, 10 Dec 2026). The entries below dated 7-10 Dec are the CRO ones from that branch.
+
+### Added
+- `seo/integrations/shopify.py`: `ask_once` and `SlowDown`, which CRO's report reads needed and the handover did not
+  contain. `ask_once` asks Shopify once and never sleeps; a 429 or THROTTLED answer raises `SlowDown` with Shopify's
+  Retry-After and the answer's `extensions` (the report allowance). `_gql` is unchanged. Tests:
+  `tests/unit/seo/test_shopify_ask_once.py` (9).
+- "Drop points" in the CRO menu, after Experiments (`lib/routes.mjs`, `tests/routes.test.mjs`).
+
+### Changed
+- `ads/service.py`: only `ad_spend_with_links` passes each ad's `impressions` on (Drop points' "Seen" step). The
+  branch's media buyer's plan (`ad_tests`, work items) is not in here.
+- `globals.css`: only the CRO styles (Drop points, the Why card, the Overview's level cards and day strip, the date
+  picker on tablets, a CRO-only phone block). The glass, motion, loading-outline, tablet-sidebar and Shipping phone
+  styles are not in here.
+
+### Removed
+- "Do these first" and "What moved orders" from the CRO Overview, as the branch has it (owner, 10 Dec 2026), and their
+  styles.
+
 ## 2026-12-11 (Creative Strategist in US dollars)
 
 ### Changed

@@ -19,6 +19,10 @@
 * GA4: once per store's local day, the last 3 days by GA4's own calendar (GA4 settles a day within
   about 48 hours, so each day is read three times and overwritten), per page, per page x device and
   per page x channel; one row per GA4 day with its start and end in the GA4 property's time zone.
+  When the stored history is short (the first read, or after the read was off for a while: the
+  oldest day all three reads have within the last GA4_HISTORY_DAYS is under 29 days back), the read
+  also goes back GA4_HISTORY_DAYS in week-long pieces, so Drop points' votes have each page's usual
+  28 days (owner, 8 Dec 2026).
   Switch CRO_GA4_PAGE_READ (off by default).
 
 Error strategy: nothing here is shown to the team as a failure; the CRO round reports the state. A
@@ -27,7 +31,7 @@ stops the reads for 24 hours (a warning naming the store). A network failure or 
 `clarity.read_insights`; what still fails is logged and tried again next round while calls are
 left. A database failure is logged and ends the round's read. `read_clarity_if_due` never raises.
 GA4 the same way: not set up or switched off is quiet; a refused GA4 waits until the store's next
-day, any other failure an hour (GA4_RETRY_AFTER), each with a warning naming the store;
+day, any other failure an hour (RETRY_AFTER), each with a warning naming the store;
 `read_ga4_pages_if_due` never raises.
 """
 
@@ -36,7 +40,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as clock
 from typing import Any
@@ -65,7 +69,7 @@ READS: dict[str, tuple[str, ...]] = {
 CALL_CAP = 8  # attempts in any 24 hours (Clarity allows 10 a day; 2 stay free for a manual check)
 STOP_STATES = ("token_refused", "daily_limit")  # after one of these, no read for 24 hours
 WINDOW = timedelta(hours=24)
-KEEP_DAYS = 400  # behaviour rows kept
+KEEP_DAYS = 400  # behaviour rows kept: 13 months (owner, 8 Dec 2026)
 KEEP_CALL_DAYS = 30  # call log kept
 CONFLICT = "store_id,source,window_start,page_url,device,channel"
 
@@ -135,7 +139,7 @@ def reads_due(calls: list[dict[str, Any]], local_now: datetime) -> tuple[str, ..
 def read_clarity(job: ReadJob, c: SupabaseClient, conn: Connections) -> dict[str, Any]:
     """The job's reads for one 24-hour window ending now, each saved as it comes. Returns what
     happened per read. Raises SupabaseError when the database refuses a write."""
-    owner = _owner_ids(job.store, c)
+    owner = owner_ids(job.store, c)
     end = job.local_now.astimezone(UTC).replace(second=0, microsecond=0)
     window = {"window_start": (end - WINDOW).isoformat(), "window_end": end.isoformat()}
     used = job.calls_used
@@ -233,7 +237,7 @@ def recent_calls(store: str, now: datetime, c: SupabaseClient) -> list[dict[str,
 
 def _remove_old(store_id: str, now: datetime, c: SupabaseClient) -> None:
     """Delete behaviour rows past KEEP_DAYS and call rows past KEEP_CALL_DAYS (only ids return)."""
-    _remove_old_rows(store_id, SOURCE, now, c)
+    remove_old_rows(store_id, SOURCE, now, c)
     c.delete_returning(
         CALL_TABLE,
         [
@@ -244,7 +248,8 @@ def _remove_old(store_id: str, now: datetime, c: SupabaseClient) -> None:
     )
 
 
-def _owner_ids(store: str, c: SupabaseClient) -> dict[str, str]:
+def owner_ids(store: str, c: SupabaseClient) -> dict[str, str]:
+    """The store's workspace and store ids, which every stored behaviour row carries."""
     row = data.store_row(store, c)
     return {"workspace_id": str(row["workspace_id"]), "store_id": str(row["id"])}
 
@@ -253,7 +258,7 @@ def _at(call: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(str(call["called_at"]).replace("Z", "+00:00"))
 
 
-def _remove_old_rows(store_id: str, source: str, now: datetime, c: SupabaseClient) -> None:
+def remove_old_rows(store_id: str, source: str, now: datetime, c: SupabaseClient) -> None:
     """Delete one source's behaviour rows that ended more than KEEP_DAYS days before `now`."""
     c.delete_returning(
         BEHAVIOUR_TABLE,
@@ -268,7 +273,13 @@ def _remove_old_rows(store_id: str, source: str, now: datetime, c: SupabaseClien
 
 # ------------------------------------------------------------------ GA4 page report (phase 2)
 GA4_SOURCE = "ga4"
-GA4_DAYS = {"startDate": "3daysAgo", "endDate": "yesterday"}  # GA4's own calendar (property zone)
+GA4_RECENT_DAYS = 3  # read again every day: GA4 settles a day within about 48 hours
+GA4_DAYS = {"startDate": f"{GA4_RECENT_DAYS}daysAgo", "endDate": "yesterday"}  # GA4's own calendar
+# While the store has less than this many days stored, the read also goes back this far, so Drop
+# points' votes have a page's usual 28 days at once (owner, 8 Dec 2026): 28 + GA4's 3 settling days.
+GA4_HISTORY_DAYS = 31
+GA4_HISTORY_SPAN = 7  # days per piece of that read, each saved before the next (Render: 512 MB)
+GA4_HISTORY_SLACK = 2  # a history this close to complete counts as read (the zones differ by a day)
 # Read name -> (the row column it fills, GA4's dimension for it); None = not split.
 GA4_READS: dict[str, tuple[str, str] | None] = {
     "page": None,
@@ -293,95 +304,197 @@ GA4_METRICS = (
 GA4_BLOCK = "Page"  # metrics key for GA4's page figures
 GA4_PAGE_ROWS = 10_000  # rows per request
 GA4_MAX_ROWS = 100_000  # never page further (Ridhi: about 1,400 rows a day split by channel)
-GA4_RETRY_AFTER = timedelta(hours=1)
+RETRY_AFTER = timedelta(hours=1)  # a daily Google read that failed is tried again this much later
 NOT_SET = "(not set)"
-# Store -> {"done": the store's local day of the last full read, "wait_until": after a failure}.
-# Kept in memory: after a restart the days are read again, which overwrites the same rows.
-_ga4_state: dict[str, dict[str, Any]] = {}
 
 
-def read_ga4_pages_if_due(
-    store: str, local_now: datetime, conn: Connections | None = None
-) -> dict[str, Any]:
-    """Read the store's last 3 GA4 days per page, once per store's local day. `local_now` is the
-    store's own time (timezone-aware). Never raises; returns {"state": ...} for the CRO round."""
-    if not cro_config().ga4_page_read:
-        return {"state": "off"}
-    brand = config.brands.get(STORE_BRAND.get(store, ""))
-    if brand is None or not google.ga4_configured(brand):
-        return {"state": "not_configured"}
-    conn = conn or Connections()
-    c = conn.db or cro_client()
-    if not is_new_db(c):
-        return {"state": "old_database"}
-    if not ga4_due(_ga4_state.get(store, {}), local_now):
-        return {"state": "not_due"}
-    try:
-        out = read_ga4_pages(store, brand, c, conn)
-    except google.GoogleApiError as e:
-        _ga4_state[store] = {"wait_until": _ga4_wait_until(e.state, local_now)}
-        log.warning("GA4 page report for %s failed: %s", store, e.message)
-        return {"state": "failed", "error": e.message[:300]}
-    except SupabaseError as e:
-        _ga4_state[store] = {"wait_until": local_now + GA4_RETRY_AFTER}
-        log.warning("GA4 page report for %s could not use the database: %s", store, e.message)
-        return {"state": "failed", "error": e.message[:300]}
-    except Exception as e:  # noqa: BLE001 - the CRO round must go on
-        _ga4_state[store] = {"wait_until": local_now + GA4_RETRY_AFTER}
-        log.exception("GA4 page report for %s crashed", store)
-        return {"state": "failed", "error": str(e)[:300]}
-    _ga4_state[store] = {"done": local_now.date()}
-    return out
+@dataclass(frozen=True)
+class DailyRead:
+    """A once-a-day Google read per store (GA4 pages here, Search Console pages in
+    search_pages.py): its name for log lines, its memory of each store's last read, whether it is
+    switched on and set up for a brand, and the read itself (store, local time, connections with
+    the database set; raises GoogleApiError or SupabaseError)."""
+
+    name: str
+    state: dict[str, dict[str, Any]]  # store -> {"done": local day} or {"wait_until": time}
+    switched_on: Callable[[], bool]
+    configured: Callable[[BrandConfig], bool]
+    read: Callable[[str, datetime, Connections], dict[str, Any]]
+
+    def run(self, store: str, local_now: datetime, conn: Connections | None) -> dict[str, Any]:
+        """Run the read when due. `local_now` is the store's own time (timezone-aware). Never
+        raises; returns {"state": ...} for the CRO round."""
+        if not self.switched_on():
+            return {"state": "off"}
+        brand = config.brands.get(STORE_BRAND.get(store, ""))
+        if brand is None or not self.configured(brand):
+            return {"state": "not_configured"}
+        conn = conn or Connections()
+        c = conn.db or cro_client()
+        if not is_new_db(c):
+            return {"state": "old_database"}
+        if not daily_read_due(self.state.get(store, {}), local_now):
+            return {"state": "not_due"}
+        return self._attempt(store, local_now, replace(conn, db=c))
+
+    def _attempt(self, store: str, local_now: datetime, conn: Connections) -> dict[str, Any]:
+        """The read once; a failure is logged naming the store and sets when to try again."""
+        try:
+            out = self.read(store, local_now, conn)
+        except google.GoogleApiError as e:
+            return self._failed(store, wait_after_failure(e.state, local_now), e.message)
+        except SupabaseError as e:
+            return self._failed(store, wait_after_failure("error", local_now), e.message)
+        except Exception as e:  # noqa: BLE001 - the CRO round must go on
+            log.exception("%s for %s crashed", self.name, store)
+            return self._failed(store, wait_after_failure("error", local_now), str(e))
+        self.state[store] = {"done": local_now.date()}
+        return out
+
+    def _failed(self, store: str, wait_until: datetime, message: str) -> dict[str, Any]:
+        self.state[store] = {"wait_until": wait_until}
+        log.warning("%s for %s failed: %s", self.name, store, message)
+        return {"state": "failed", "error": message[:300]}
 
 
-def ga4_due(state: dict[str, Any], local_now: datetime) -> bool:
-    """Whether the GA4 read should run now: not when it already ran on the store's local day, and
-    not before the wait after a failure has passed."""
+def daily_read_due(state: dict[str, Any], local_now: datetime) -> bool:
+    """Whether a once-a-day read should run now: not when it already ran on the store's local
+    day, and not before the wait after a failure has passed."""
     if state.get("done") == local_now.date():
         return False
     wait_until = state.get("wait_until")
     return wait_until is None or local_now >= wait_until
 
 
-def _ga4_wait_until(state: str, local_now: datetime) -> datetime:
-    """After a refused GA4 (access taken away), wait for the store's next day; otherwise an hour."""
+def wait_after_failure(state: str, local_now: datetime) -> datetime:
+    """After a refused Google API (access taken away), wait for the store's next day; otherwise
+    RETRY_AFTER."""
     if state == "refused":
         return datetime.combine(local_now.date() + timedelta(days=1), clock(0), local_now.tzinfo)
-    return local_now + GA4_RETRY_AFTER
+    return local_now + RETRY_AFTER
 
 
-def read_ga4_pages(
-    store: str, brand: BrandConfig, c: SupabaseClient, conn: Connections
-) -> dict[str, Any]:
-    """The three GA4 reads for the last 3 days, each saved as it comes. Raises GoogleApiError or
+def read_ga4_pages(store: str, local_now: datetime, conn: Connections) -> dict[str, Any]:
+    """The three GA4 reads for the last 3 days (and, while the stored history is short, the days
+    before back to GA4_HISTORY_DAYS), each saved as it comes. Raises GoogleApiError or
     SupabaseError; reads saved before a failure stay saved (they are read again next time)."""
-    owner = _owner_ids(store, c)
+    c = conn.db or cro_client()
+    brand = config.brands[STORE_BRAND[store]]
+    owner = owner_ids(store, c)
     home = clarity.web_address(brand)
-    out: dict[str, Any] = {"state": "ok", "reads": {}}
-    for name, split in GA4_READS.items():
-        rows, zone = ga4_page_report(brand, split, conn)
-        pages = ga4_rows(rows, Ga4Shape(split, zone, home))
-        if pages:
-            c.upsert(
-                BEHAVIOUR_TABLE, [{**owner, "source": GA4_SOURCE, **p} for p in pages], CONFLICT
-            )
-        out["reads"][name] = {
-            "rows": len(pages),
-            "ga4_rows": len(rows),
-            "cut_off": len(rows) >= GA4_MAX_ROWS,
-        }
-        if len(rows) >= GA4_MAX_ROWS:
-            log.warning("GA4 page report %s for %s stopped at %d rows", name, store, GA4_MAX_ROWS)
-    _remove_old_rows(owner["store_id"], GA4_SOURCE, datetime.now(UTC), c)
+    today = local_now.date()
+    since = today - timedelta(days=GA4_HISTORY_DAYS)
+    ranges = ga4_ranges(oldest_ga4_day(owner["store_id"], c, since), today)
+    if len(ranges) > 1:
+        log.info("GA4 page report for %s: reading %d days back once", store, GA4_HISTORY_DAYS)
+    out: dict[str, Any] = {"state": "ok", "reads": {}, "history": len(ranges) > 1}
+    for days in ranges:
+        for name, split in GA4_READS.items():
+            rows, zone = ga4_page_report(brand, split, conn, days)
+            pages = ga4_rows(rows, Ga4Shape(split, zone, home))
+            if pages:
+                c.upsert(
+                    BEHAVIOUR_TABLE, [{**owner, "source": GA4_SOURCE, **p} for p in pages], CONFLICT
+                )
+            got = out["reads"].setdefault(name, {"rows": 0, "ga4_rows": 0, "cut_off": False})
+            got["rows"] += len(pages)
+            got["ga4_rows"] += len(rows)
+            if len(rows) >= GA4_MAX_ROWS:
+                got["cut_off"] = True
+                log.warning(
+                    "GA4 page report %s for %s stopped at %d rows", name, store, GA4_MAX_ROWS
+                )
+    remove_old_rows(owner["store_id"], GA4_SOURCE, local_now, c)
     return out
 
 
+def ga4_ranges(oldest: date | None, today: date) -> list[dict[str, str]]:
+    """GA4's date ranges for one read: the last 3 days, then, when `oldest` (oldest_ga4_day) is None
+    or later than GA4_HISTORY_DAYS (less GA4_HISTORY_SLACK) days back, the days before back to
+    GA4_HISTORY_DAYS in pieces of GA4_HISTORY_SPAN days. Newest first, so a read that fails part-way
+    still finds its history short and is read again next time (pure)."""
+    complete = today - timedelta(days=GA4_HISTORY_DAYS - GA4_HISTORY_SLACK)
+    if oldest is not None and oldest <= complete:
+        return [GA4_DAYS]
+    pieces = range(GA4_RECENT_DAYS + 1, GA4_HISTORY_DAYS + 1, GA4_HISTORY_SPAN)
+    return [GA4_DAYS] + [
+        {
+            "startDate": f"{min(end + GA4_HISTORY_SPAN - 1, GA4_HISTORY_DAYS)}daysAgo",
+            "endDate": f"{end}daysAgo",
+        }
+        for end in pieces
+    ]
+
+
+def oldest_ga4_day(store_id: str, c: SupabaseClient, since: date) -> date | None:
+    """The oldest GA4 day from `since` on that all three reads (page, page x device, page x channel)
+    have stored: the latest of their oldest days, None when one of them has none. Each read of a
+    piece is saved in turn, so a piece that failed half-way still shows as missing; days before
+    `since` don't count, so a month with the read switched off shows as a short history."""
+    oldest = []
+    for split in GA4_READS.values():
+        rows = c.select(
+            BEHAVIOUR_TABLE,
+            [
+                ("select", "window_start"),
+                ("store_id", f"eq.{store_id}"),
+                ("source", f"eq.{GA4_SOURCE}"),
+                *_split_filters(split),
+                # a day's window can start the evening before in UTC (zones east of UTC)
+                (
+                    "window_start",
+                    f"gte.{(datetime.combine(since, clock(0), UTC) - WINDOW).isoformat()}",
+                ),
+                ("order", "window_start.asc"),
+            ],
+            limit=1,
+        ).rows
+        if not rows:
+            return None
+        oldest.append(stored_day(rows[0]))
+    return max(oldest)
+
+
+def _split_filters(split: tuple[str, str] | None) -> list[tuple[str, str]]:
+    """The rows one GA4 read stores: its own column split, the other one 'all'."""
+    column = split[0] if split else None
+    return [(k, f"{'neq' if k == column else 'eq'}.{clarity.ALL}") for k in ("device", "channel")]
+
+
+def stored_day(row: dict[str, Any]) -> date:
+    """The day a stored behaviour row covers: the middle of its window, so GA4's days in any time
+    zone (they start between the evening before and the morning in UTC) and Clarity's 24-hour
+    windows (read just after the store's midnight) land on the day they cover."""
+    start = datetime.fromisoformat(str(row["window_start"]).replace("Z", "+00:00"))
+    return (start + WINDOW / 2).date()
+
+
+# Kept in memory: after a restart the days are read again, which overwrites the same rows.
+GA4_PAGES = DailyRead(
+    "GA4 page report",
+    {},
+    lambda: cro_config().ga4_page_read,
+    lambda b: google.ga4_configured(b),
+    read_ga4_pages,
+)
+
+
+def read_ga4_pages_if_due(
+    store: str, local_now: datetime, conn: Connections | None = None
+) -> dict[str, Any]:
+    """Read the store's last 3 GA4 days per page, once per store's local day (GA4_PAGES.run)."""
+    return GA4_PAGES.run(store, local_now, conn)
+
+
 def ga4_page_report(
-    brand: BrandConfig, split: tuple[str, str] | None, conn: Connections
+    brand: BrandConfig,
+    split: tuple[str, str] | None,
+    conn: Connections,
+    days: dict[str, str] = GA4_DAYS,
 ) -> tuple[list[dict[str, Any]], str]:
-    """GA4's rows for the last 3 days per page (and device or channel), all pages of them, and the
-    property's time zone. Raises GoogleApiError, also when GA4 names no time zone (days can't be
-    placed without one)."""
+    """GA4's rows for `days` (a GA4 date range; the last 3 days unless given) per page (and device
+    or channel), all pages of them, and the property's time zone. Raises GoogleApiError, also when
+    GA4 names no time zone (days can't be placed without one)."""
     dims = [{"name": "date"}, {"name": "pagePath"}] + ([{"name": split[1]}] if split else [])
     rows: list[dict[str, Any]] = []
     zone = ""
@@ -389,14 +502,13 @@ def ga4_page_report(
         answer = google.ga4_run_report(
             brand,
             {
-                "dateRanges": [GA4_DAYS],
+                "dateRanges": [days],
                 "dimensions": dims,
                 "metrics": [{"name": m} for m in GA4_METRICS],
                 "limit": GA4_PAGE_ROWS,
                 "offset": len(rows),
             },
-            transport=conn.google_transport,
-            sleep=conn.sleep,
+            google.Hooks(conn.google_transport, conn.sleep),
         )
         zone = zone or str((answer.get("metadata") or {}).get("timeZone") or "")
         batch = answer.get("rows") or []

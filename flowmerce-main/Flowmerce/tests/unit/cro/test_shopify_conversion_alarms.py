@@ -417,8 +417,11 @@ def test_the_warm_up_reads_each_default_view_once_and_keeps_going(
     ):
         monkeypatch.setattr(service, name, fake(name))
     monkeypatch.setattr(service, "recommendation_list", fake("recommendation_list", fail=True))
+    room: list[str] = []  # the warm-up checks for room before every read
+    monkeypatch.setattr(service, "_leave_room_for_pages", lambda store, brand: room.append(store))
     out = service.warm_views("ridhi", pause=0)
     assert out["failed"] == ["recommendations"] and out["reads"] == len(seen)
+    assert room == ["RBP"] * len(seen)
     day = next(rq for name, rq in seen if name == "overview")
     assert (day.frm, day.to, day.compare) == (
         "2026-11-20",

@@ -11,17 +11,20 @@ import { tabLabel } from '../lib/routes.mjs';
 import { fmtDate, fmtDateTime, fmtDay, fmtInt, isoDay, timeAgo } from '../lib/format';
 import {
     ADVICE_AREA, AREAS, EFFORT_TONE, IMPACT_TONE, PRIORITY_TONE, RULE_KIND, TABS, storeTimezone,
-    RATING, VITALS, areaLabel, conversionScale, effectiveCompare, fmtSpan, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seriesOf, shiftDay, signedPct,
+    VITALS, areaLabel, conversionScale, effectiveCompare, fmtSpan, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seenGaps, seriesOf, shiftDay, signedPct,
     signedPts, stripFrom, stripUnit, todayIn,
 } from '../lib/cro';
 import { LineChart } from '../components/charts';
 import { CroEmpty, CroGate, ExplainedError, KpiTile, RangeBar, Seg } from '../components/cro';
 import { RingBody } from '../components/dash';
 import { Gauge } from '../components/motion';
-import { DayStrip, GaugeCard, HealthTile, HeatmapCard, JourneyCard, MoversCard, OrdersCard, SalesChart, SalesTile, TrendsRow, VisitsCard } from '../components/croOverview';
+import { DayStrip, GaugeCard, HealthTile, HeatmapCard, JourneyCard, OrdersCard, SalesChart, SalesTile, TrendsRow, VisitsCard } from '../components/croOverview';
 import { FunnelByPage, LandingCompare, PageDive, PagesDaily } from '../components/croLanding';
-import { PageGrid, StepCards } from '../components/croDropPoints';
+import { PageGrid, StepCards, WhyCard } from '../components/croDropPoints';
 import { DateRangePicker } from '../components/croDates';
+import { LabTests, RealVisits, VisitorReport } from '../components/croSiteHealth';
+import { ClarityLinks, PageAttention } from '../components/croAttention';
+import { VisitorJourney } from '../components/croJourney';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/overlays';
 import { Button, Card, Field, LoadingBlock, OneBrandOnly, PageHead, Paged, Pill, Skeleton } from '../components/ui';
@@ -127,9 +130,9 @@ function trendRange(rq) {
 /* ------------------------------------------------------------------ Overview */
 /**
  * Overview (design A2): the last 14 days as calendar tiles, then orders, conversion and visits side by side, the
- * sales chart, the shopper journey and the monthly goal. After the figures and the sales chart (on top 30 Nov - 2 Dec): "Do these first" (TopActions), the
- * three open actions worth the most and what the fixes marked done have earned (the longer "What to do next" card was
- * removed on 2026-11-24 at the owner's request; the full plan lives on the Action plan tab). The strip always shows the store's latest
+ * sales chart, the shopper journey and the monthly goal. "Do these first" and "What moved orders" were removed on
+ * 2026-12-08 at the owner's request (the longer "What to do next" card went on 2026-11-24); the actions live on the
+ * Action plan tab. The strip always shows the store's latest
  * 14 days; the gauge's bands, the orders blocks and the chart read the 28 days ending on the last chosen day (and the
  * 28 before, for the chart's comparison).
  *
@@ -149,7 +152,7 @@ function OverviewTab({ rq: wanted, today, unit, onUnit, onTab, onPickDay }) {
     // Every read in ONE request (GET /api/batch; the "Light pages" rule): 15 separate requests used to queue behind each
     // other on the hosted server. Each part is still its own route's answer and fails on its own. The page is drawn
     // from the last complete set (useSettled).
-    const [{ q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, movers, heat, trends, breakdown, health }, rq, updating] = useSettled(useBatch({
+    const [{ q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, heat, trends, breakdown, health }, rq, updating] = useSettled(useBatch({
         q: `/cro/overview${qs(wanted)}`,
         conv: `/cro/conversion${qs(wanted)}`,
         conv28: `/cro/conversion${qs({ brand: wanted.brand, from: wFromT, to: wanted.to, compare: 'previous' })}`,
@@ -161,7 +164,6 @@ function OverviewTab({ rq: wanted, today, unit, onUnit, onTab, onPickDay }) {
         stripConv: `/cro/conversion${qs(wStrip)}`,
         mtd: `/cro/overview${qs({ brand: wanted.brand, from: wMonth.from, to: wMonth.to, compare: 'previous' })}`,
         goal: `/cro/goal${qs({ brand: wanted.brand })}`,
-        movers: `/cro/traffic-changes${qs(wanted)}`,
         heat: `/cro/buy-heatmap${qs({ brand: wanted.brand, days: 28 })}`,
         // Average order by day: the chosen days when there are two or more, else the 28 days ending on the one day.
         trends: `/cro/overview-trends${qs({ brand: wanted.brand, from: chosenDays >= 2 ? wanted.from : wFrom28, to: wanted.to, compare: 'previous' })}`,
@@ -176,7 +178,7 @@ function OverviewTab({ rq: wanted, today, unit, onUnit, onTab, onPickDay }) {
     const days = (trend.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null }));
     // Calendar events (built-in ones apply to every store) shade the sales chart. No events is fine: the chart just has no bands.
     const events = (cal.data?.events ?? []).filter((e) => !e.brand_id || e.brand_id === rq.brand).map((e) => ({ date: e.date, name: e.name }));
-    const all = [q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, movers, heat, trends, breakdown, health];
+    const all = [q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, heat, trends, breakdown, health];
     if (!all.every((x) => x.data !== null || x.error || !x.loading))
         return <OverviewLoading/>;
     return (<div className={`col cro-page${updating ? ' cro-stale' : ''}`} style={{ gap: 18 }} aria-busy={updating || undefined}>
@@ -199,9 +201,6 @@ function OverviewTab({ rq: wanted, today, unit, onUnit, onTab, onPickDay }) {
       <CroGate query={trend}>
         {(x) => <SalesChart key={`${rq.from}-${rq.to}`} current={x.current} previous={x.previous} events={events} changes={changes.data?.entries ?? []} lastDay={rq.to} chosen={rangeDays(rq.from, rq.to)}/>}
       </CroGate>
-      {/* The figures first, then what to do about them (owner, 2 Dec 2026). */}
-      <TopActions brand={rq.brand} onTab={onTab}/>
-      <MoversCard q={movers}/>
       <JourneyCard t={conv.data?.total}/>
       <div className="ov-two">
         <HeatmapCard q={heat}/>
@@ -282,63 +281,6 @@ function GoalBar({ brand, today, mtd, g }) {
       <div className="goal-meta"><span>{share === null ? 'Reading this month…' : `${Math.round(share * 100)}% reached (${money(got, 'USD', 0)}), ${ahead >= 0 ? `${ahead} pts ahead of` : `${-ahead} pts behind`} pace`}</span>
         <span>{days - day} day{days - day === 1 ? '' : 's'} left</span></div>
     </div>);
-}
-
-/* ------------------------------------------------------------------ Do these first */
-const isOpenRec = (r) => !['done', 'ignored'].includes(r.status);
-
-/**
- * The Overview's first card (2026-11-30, after the manager asked what CRO gives that Shopify's own reports do not): the
- * three open actions worth the most money, what all open actions add up to, how many fixes marked done are still being
- * measured, and what the fixes that worked have earned so far. Shopify shows what happened; this card says what to do
- * next and whether what the team did paid off. It loads on its own, so the rest of the Overview never waits for it.
- */
-function TopActions({ brand, onTab }) {
-    // One request for both (the recommendations are kept on the server for 15 minutes, so this is quick after the first).
-    const { recs, exps } = useBatch({ recs: `/cro/recommendations${qs({ brand })}`, exps: `/cro/experiments${qs({ brand })}` });
-    if (recs.error) return null;   // the Recommendations tab explains what could not be read
-    const d = recs.data;
-    if (!d) return <Skeleton h={190} r={16}/>;
-    const open = d.recommendations.filter(isOpenRec);
-    const top = open.slice(0, 3);
-    const fixes = (exps.data?.experiments ?? []).filter((e) => e.rec_key);
-    const measuring = fixes.filter((e) => ['planned', 'running'].includes(e.result?.state)).length;
-    const worked = fixes.filter((e) => ['win', 'win_so_far', 'better'].includes(e.result?.verdict)).length;
-    const won = exps.data?.summary?.won_value;
-    const priced = open.filter((r) => r.impact !== null);
-    const topSum = top.reduce((a, r) => a + (r.impact ?? 0), 0);
-    // Until a fix has been marked done there is nothing to measure: one plain tile says how results start, instead of
-    // three tiles of zeros and dashes (2026-11-30, the meeting view).
-    const results = fixes.length ? [
-        <div key="m" className="cro-tile lane-research"><span className="lbl">Fixes being measured</span><span className="v num">{measuring}</span><span className="s">result from Shopify</span></div>,
-        <div key="w" className="cro-tile lane-live"><span className="lbl">Fixes that worked</span><span className="v num">{worked} of {fixes.length}</span><span className="s">measured so far</span></div>,
-        <div key="e" className="cro-tile lane-event"><span className="lbl">Fixes earned so far</span><span className="v num">{won?.value ? money(won.value, 'USD', 0) : '—'}</span>
-          <span className="s">{won?.count ? `≈ ${fmtInt(Math.round(won.orders))} extra orders` : 'no confident win yet'}</span></div>,
-    ] : [
-        <div key="t" className="cro-tile lane-live"><span className="lbl">Top 3 together</span><span className="v num">{topSum ? money(topSum, 'USD', 0) : '—'}</span><span className="s">the three actions below</span></div>,
-        <div key="s" className="cro-tile lane-research" style={{ gridColumn: 'span 2' }}><span className="lbl">How results show here</span>
-          <span className="s" style={{ fontSize: 14, marginTop: 6 }}>Mark an action <b>Done</b> on the day the change goes live. Flowmerce then measures it against the days before and shows what it earned.</span></div>,
-    ];
-    return (<section className="card ov-card" aria-labelledby="ov-todo">
-      <div className="ov-card-head">
-        <h2 id="ov-todo" className="serif ov-serif">Do these first</h2>
-        <button type="button" className="link-btn" onClick={() => onTab('recommendations')}>Open the action plan →</button>
-      </div>
-      <div className="cro-tiles" style={{ marginBottom: 14 }}>
-        <div className="cro-tile lane-due"><span className="lbl">Open opportunity</span><span className="v num">{d.total_open_impact ? money(d.total_open_impact, 'USD', 0) : '—'}</span>
-          <span className="s">{priced.length} actions · est. over 28 days</span></div>
-        {results}
-      </div>
-      {top.length ? (<div className="ov-movers">
-        {top.map((r, i) => (<button key={r.key} type="button" className="ov-todo" onClick={() => onTab('recommendations')} title={r.title}>
-          <span className={`lane-chip ${ACTION_META[r.action]?.lane ?? 'plain'}`}>{i + 1}. {ACTION_META[r.action]?.label ?? 'Fix'}</span>
-          <span className="t"><b>{r.title}</b>
-            {r.owner ? <span className="lane-chip plain who">{r.owner}{r.due_date ? ` · ${fmtDay(r.due_date)}` : ''}</span> : null}
-            {r.overdue ? <span className="lane-chip lane-due who">Overdue</span> : null}</span>
-          <span className="m">{r.impact === null ? `${r.effort} effort` : `≈ ${money(r.impact, 'USD', 0)}`}</span>
-        </button>))}
-      </div>) : <div className="muted small">Nothing open: every action the figures support is done or ignored.</div>}
-    </section>);
 }
 
 /**
@@ -486,12 +428,12 @@ function SplitTable({ title, sub, q, label, rps }) {
             });
             const head = (k, l) => (<th key={k} className={k === 'label' ? '' : 'r'} aria-sort={sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
               <button type="button" className="th-sort" onClick={() => setSort((s) => ({ key: k, dir: s.key === k ? -s.dir : -1 }))}>{l}{sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>);
-            return (<div className="table-wrap"><table className="t compact">
+            return (<div className="table-wrap"><table className="t compact sticky-first">
               <thead><tr>{cols.map(([k, l]) => head(k, l))}<th className="r">vs comparison</th></tr></thead>
               <tbody>{rows.map((r) => (<tr key={r.label} className={r.sessions < 100 ? 'fade' : ''}>
                 <td><b>{readable(r.label)}</b></td><td className="r">{fmtInt(r.sessions)}</td><td className="r">{pct(r.added_to_cart_rate, 1)}</td>
                 <td className="r"><b>{pct(r.conversion_rate)}</b></td>{rps ? <td className="r">{r.rps === null ? '—' : money(r.rps)}</td> : null}<td className="r">{fmtInt(r.orders)}</td>
-                <td className="r"><div className="cro-stack">
+                <td className="r"><div className="cro-vs-lines">
                   <span className={r.conversion_rate_change_pts >= 0 ? 'up' : 'down'}>{r.conversion_rate_change_pts === null ? '—' : `${r.conversion_rate_change_pts >= 0 ? '↑' : '↓'} CVR ${signedPts(r.conversion_rate_change_pts)}`}</span>
                   {rps && r.rps_change !== null ? <span className={r.rps_change >= 0 ? 'up' : 'down'}>{r.rps_change >= 0 ? '↑' : '↓'} RPS {signedPct(r.rps_change)}</span> : null}
                   {r.sessions_change_pct !== null ? <span className="muted">visits {signedPct(r.sessions_change_pct)}</span> : null}
@@ -511,7 +453,7 @@ function GeoCard({ rq, q: given }) {
         {(d) => {
             const all = d.countries.reduce((a, r) => a + r.sessions, 0);
             const store = all ? d.countries.reduce((a, r) => a + r.orders, 0) / all * 100 : null;
-            const table = (rows, head) => (rows.length ? (<div className="table-wrap"><table className="t compact">
+            const table = (rows, head) => (rows.length ? (<div className="table-wrap"><table className="t compact sticky-first">
               <thead><tr><th>{head}</th><th className="r">Visits</th><th className="r hide-sm">Add to cart</th><th className="r">Conversion</th><th className="r">Purchases</th></tr></thead>
               <tbody>{rows.slice(0, 8).map((r) => (<tr key={r.label} className={r.too_few_sessions ? 'fade' : ''}>
                 <td>{r.label}</td><td className="r"><b>{fmtInt(r.sessions)}</b> <span className="muted xs">{pct(r.share_pct, 1)}</span></td>
@@ -686,6 +628,8 @@ const DEVICE_OPTIONS = [{ key: 'all', label: 'All devices' }, { key: 'mobile', l
 const DROP_MISSING_TITLE = {
     usual: 'No usual to compare with', last_year: 'No last-year figures', ads: 'Meta ad impressions not shown',
     search: 'Google search impressions not shown', ga4: 'GA4 behaviour not shown',
+    search_late: 'Google search: last days not in yet', clarity: 'Clarity behaviour not shown',
+    clarity_votes: 'Clarity cannot vote yet', money: 'Money at stake not shown', speed: 'Page speed not shown',
 };
 
 function DropPointsTab({ brand, range, today, onRange }) {
@@ -693,6 +637,10 @@ function DropPointsTab({ brand, range, today, onRange }) {
     const [offset, setOffset] = useState(0);
     const [picked, setPicked] = useState(null);   // a page row: the cards show its funnel instead of the store's
     const q = useApi(range ? `/cro/drop-points${qs({ brand, from: range.from, to: range.to, device, offset })}` : null);
+    // The picked page's Why asks once more: its mobile speed is one more Shopify report, so only that card waits for it.
+    const w = useApi(range && picked ? `/cro/drop-points/why${qs({ brand, from: range.from, to: range.to, device, path: picked.path })}` : null);
+    const answer = picked && w.data?.path === picked.path ? w.data : null;   // useApi keeps the last answer while the next loads
+    const pickedWhy = answer?.why;
     const restart = () => { setOffset(0); setPicked(null); };
     return (<>
       <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -704,11 +652,15 @@ function DropPointsTab({ brand, range, today, onRange }) {
           <div className="muted small">
             {picked ? <>Funnel of <b>{picked.path}</b> · <button type="button" className="link-btn" onClick={() => setPicked(null)}>Back to the whole store</button></> : 'Funnel of the whole store'}
             {` · ${fmtSpan(d.window.from, d.window.to)} against our usual (${fmtSpan(d.periods.usual.from, d.periods.usual.to)}) and the same days last year (${fmtSpan(d.periods.last_year.from, d.periods.last_year.to)})`}
+            {!picked && d.industry_source && Object.keys(d.store.industry ?? {}).length ? <> · Industry: <a href={d.industry_source.url} target="_blank" rel="noopener noreferrer">{d.industry_source.label}</a></> : null}
           </div>
-          <StepCards funnel={picked ?? d.store}
-            seenNote={device !== 'all' ? 'Impressions are not split by device: pick All devices.' : picked ? 'No search or ad impressions led to this page.' : 'No impressions for these days.'}/>
-          <PageGrid d={d} picked={picked?.path} onPick={setPicked} onOffset={setOffset}/>
-          {Object.entries(d.missing).map(([k, msg]) => <Notice key={k} tone="warn" title={DROP_MISSING_TITLE[k] ?? 'Not shown'}>{msg}</Notice>)}
+          <StepCards funnel={picked ?? d.store} searchPages={d.search_pages}
+            seenNotes={seenGaps({ seen: (picked ?? d.store).seen, seenRead: d.seen_read, searchPages: d.search_pages, device: d.device, path: picked?.path })}/>
+          {picked ? <WhyCard page={picked} why={pickedWhy ?? picked.why} loading={!answer && !w.error}/> : null}
+          {picked && d.clarity ? <div className="row small" style={{ gap: 8, flexWrap: 'wrap' }}><span className="muted">See it in Clarity:</span><ClarityLinks links={d.clarity} home={d.home} path={picked.path}/></div> : null}
+          <PageGrid d={d} picked={picked?.path} pickedWhy={pickedWhy} onPick={setPicked} onOffset={setOffset}/>
+          {w.error && picked ? <Notice tone="warn" title="Page speed not shown">{`The page's own check did not answer (${w.error.message ?? 'no reply'}); the list's verdict is shown without its mobile speed.`}</Notice> : null}
+          {Object.entries({ ...d.missing, ...(picked ? answer?.missing : null) }).map(([k, msg]) => <Notice key={k} tone="warn" title={DROP_MISSING_TITLE[k] ?? 'Not shown'}>{msg}</Notice>)}
           {d.cut_off ? <Notice tone="info" title="The quietest pages are left out">Shopify gave its first 5,000 page rows for these days; the pages after them have the fewest visits.</Notice> : null}
         </>)}
       </CroGate> : <LoadingBlock rows={4}/>}
@@ -726,6 +678,8 @@ function DropPointsTab({ brand, range, today, onRange }) {
 const LANDING_VIEWS = [
     { key: 'all', label: '1. All landing pages' }, { key: 'compare', label: '2. Week / Month compare' }, { key: 'funnel', label: '3. Funnel by page' },
     { key: 'daily', label: '4. Date-wise' }, { key: 'segments', label: '5. Page type, source, device' }, { key: 'grids', label: '6. Page × source grids' },
+    // Owner, 11 Dec 2026 (docs/plans/cro-journey.md): each loads its stored figures only when opened.
+    { key: 'attention', label: '7. Page attention' }, { key: 'journey', label: '8. Visitor journey' },
 ];
 
 /** The Landing pages tab: six views of the store's landing pages; every page name opens its deep dive in the left-side
@@ -741,7 +695,9 @@ function LandingTab({ rq }) {
           : view === 'funnel' ? <FunnelByPage brand={rq.brand} onOpen={open}/>
             : view === 'daily' ? <PagesDaily brand={rq.brand} onOpen={open}/>
               : view === 'grids' ? <GridCard rq={rq}/>
-                : <LandingReport rq={rq} part={view} onOpen={open}/>}
+                : view === 'attention' ? <PageAttention brand={rq.brand}/>
+                  : view === 'journey' ? <VisitorJourney brand={rq.brand}/>
+                    : <LandingReport rq={rq} part={view} onOpen={open}/>}
       {dive ? <PageDive brand={rq.brand} path={dive.path} type={dive.type} onClose={() => setDive(null)}/> : null}
     </div>);
 }
@@ -768,7 +724,7 @@ function AdsLandingCard({ brand }) {
     return (<Card title="Ads × landing pages" flush
       sub={`Meta spend ${fmtDate(d.window.from)} – ${fmtDate(d.window.to)} per page the ads link to, and how that page converts for every visitor (Shopify). Store conversion ${pct(d.store_conversion_rate)}.`}
       actions={d.flagged_spend ? <span className="lane-chip lane-due">{money(d.flagged_spend, 'USD', 0)} on pages to fix</span> : null}>
-      {d.pages.length ? (<div className="table-wrap"><table className="t compact">
+      {d.pages.length ? (<div className="table-wrap"><table className="t compact sticky-first">
         <thead><tr><th>Page</th><th className="r">Ad spend</th><th className="r hide-sm">Ad visits</th><th className="r">Conversion</th><th className="r hide-sm">Bounce</th>
           <th className="r" title="What one ad visit cost">Cost / ad visit</th><th className="r" title="The page's revenue per visit minus the cost of an ad visit, before product costs">Left / ad visit</th><th>Verdict</th></tr></thead>
         <tbody>{rows.map((r) => {
@@ -924,55 +880,38 @@ function GridCard({ rq }) {
 
 /* ------------------------------------------------------------------ Site health */
 /**
- * Site health (approved design 2026-11-21, under Advanced): mobile page speed as three tiles coloured by Google's
- * rating, the daily loading-time chart against the 2.5 s limit, speed by page type and for the busiest mobile pages,
- * and site search.
+ * Site health (owner, 10 Dec 2026: next to the Overview, in plain words): real visits on phones and computers side by
+ * side, Google's report of real Chrome visits and Google's daily lab test of the busiest pages (components/
+ * croSiteHealth.jsx), then the daily loading-time chart, speed by page type and for the busiest phone pages, and site
+ * search. One request; the Google figures are read once a day in the background and stored, never when the page opens.
  */
+const SPEED_NOTE_TITLE = { lab: 'Lab tests not shown.', field: 'Chrome report not shown.' };
 function SiteHealthTab({ rq }) {
     const q = useApi(`/cro/site-health${qs(rq)}`);
     return (<CroGate query={q}>
-      {(d) => {
-          const mob = d.devices.Mobile || Object.values(d.devices)[0];
-          const desk = d.devices.Desktop;
-          return (<>
-            <WindowNote w={d.window} to={d.to}/>
-            {d.late_note ? <Notice tone="info" icon="clock">{d.late_note}</Notice> : null}
-            <Card title="Mobile page speed" sub={mob ? `What 3 in 4 mobile visits experience (Google's 75th percentile) · ${fmtInt(mob.page_loads)} page loads` : 'Page speed'}>
-              {mob ? (<>
-                <div className="cro-three">{VITALS.map((m) => <VitalTile key={m.key} metric={m} v={mob[m.key]}/>)}</div>
-                {desk ? <p className="muted small" style={{ margin: '12px 0 0' }}>Desktop: {VITALS.map((m) => `${m.key.toUpperCase()} ${fmtVital(m.key, desk[m.key]?.p75)}`).join(' · ')}.</p> : null}
-                {d.trend.length > 1 ? (<div className="mt-16"><div className="small strong">Mobile loading time (LCP) by day · dashed line = Google&rsquo;s 2.5 s limit</div>
-                  <LineChart ariaLabel="Mobile loading time by day" height={200} yFormat={(v) => `${v.toFixed(1)} s`} extremes="low"
-                    refLine={{ y: 2.5, label: 'Good: 2.5 s' }} series={[seriesOf(d.trend, 'lcp_s', 'lcp', 'Loading time', 'var(--info)')]}/></div>) : null}
-              </>) : <div className="muted small">Shopify has no page speed for these days yet.</div>}
-            </Card>
-            {d.speed_available ? (<Card title="Mobile speed by page type" flush>
-              <VitalsTable rows={d.page_types} head="Page type" pick={(r) => r.label}/>
-              <div className="pad-x small strong" style={{ paddingTop: 12 }}>Most-visited mobile pages</div>
-              <VitalsTable rows={d.pages} head="Page" pick={(r) => r.path}/>
-            </Card>) : null}
-            <SearchCard s={d.search}/>
-            <Notice tone="info" title="Not shown yet.">JavaScript errors and 404 pages (Shopify does not record them); rage clicks and scroll depth (need Microsoft Clarity).</Notice>
-            <MissingNote errors={d.errors} names={{ device: 'page speed', page_type: 'speed by page type', pages: 'speed by page', trend: 'the speed trend',
-                search_conv: 'site search', top_terms: 'top searches', zero_terms: 'searches with no results', term_clicks: 'search click rates' }}/>
-          </>);
-      }}
+      {(d) => (<>
+        <WindowNote w={d.window} to={d.to}/>
+        {d.late_note ? <Notice tone="info" icon="clock">{d.late_note}</Notice> : null}
+        {Object.entries(d.speed_notes ?? {}).map(([k, msg]) => <Notice key={k} tone="info" title={SPEED_NOTE_TITLE[k] ?? 'Google speed figures not shown.'}>{msg}</Notice>)}
+        <div className="layout-grid">
+          <RealVisits devices={d.devices} limits={d.limits}/>
+          {d.trend.length > 1 ? (<Card className="span-12" title="Phone loading time by day" sub="Main content shows in (LCP), 3 in 4 phone visits · dashed line = Google&rsquo;s 2.5 s limit">
+            <LineChart ariaLabel="Phone loading time by day" height={200} yFormat={(v) => `${v.toFixed(1)} s`} extremes="low"
+              refLine={{ y: 2.5, label: 'Good: 2.5 s' }} series={[seriesOf(d.trend, 'lcp_s', 'lcp', 'Loading time', 'var(--info)')]}/></Card>) : null}
+          <VisitorReport field={d.speed?.field} limits={d.limits}/>
+          <LabTests lab={d.speed?.lab} limits={d.limits}/>
+          {d.speed_available ? (<Card className="span-12" title="Phone speed by page type" flush>
+            <VitalsTable rows={d.page_types} head="Page type" pick={(r) => r.label}/>
+            <div className="pad-x small strong" style={{ paddingTop: 12 }}>Most-visited pages on phones</div>
+            <VitalsTable rows={d.pages} head="Page" pick={(r) => r.path}/>
+          </Card>) : null}
+        </div>
+        <SearchCard s={d.search}/>
+        <Notice tone="info" title="Not shown yet.">JavaScript errors and 404 pages (Shopify does not record them); rage clicks and scroll depth (need Microsoft Clarity).</Notice>
+        <MissingNote errors={d.errors} names={{ device: 'page speed', page_type: 'speed by page type', pages: 'speed by page', trend: 'the speed trend',
+            search_conv: 'site search', top_terms: 'top searches', zero_terms: 'searches with no results', term_clicks: 'search click rates' }}/>
+      </>)}
     </CroGate>);
-}
-
-/** One Core Web Vital as a tile tinted by Google's rating, with its change against the comparison. */
-function VitalTile({ metric, v }) {
-    const r = RATING[v?.rating];
-    const tint = v?.rating === 'good' ? 'good' : v?.rating === 'poor' ? 'poor' : v?.rating ? 'work' : '';
-    const ch = v?.change;
-    const chText = ch === null || ch === undefined ? 'no comparison' : ch === 0 ? 'no change vs before'
-        : `${ch > 0 ? '+' : '−'}${metric.key === 'cls' ? Math.abs(ch).toFixed(2) : metric.key === 'lcp' ? `${(Math.abs(ch) / 1000).toFixed(2)} s` : `${Math.abs(ch)} ms`} ${ch > 0 ? 'slower' : 'faster'} than before`;
-    return (<div className={`cro-vital ${tint}`} title={metric.help}>
-      <div className="top"><span>{metric.label}</span>{r ? <span className={`lane-chip ${r.lane}`}>{r.label}</span> : null}</div>
-      <span className="v num">{fmtVital(metric.key, v?.p75)}</span>
-      <span className={ch > 0 ? 'down' : ch < 0 ? 'up' : 'muted'} style={{ fontSize: 12 }}>{chText.replace('slower', metric.key === 'cls' ? 'more shift' : 'slower').replace('faster', metric.key === 'cls' ? 'steadier' : 'faster')}</span>
-      {v?.good_share !== null && v?.good_share !== undefined ? <span className="s">{pct(v.good_share, 1)} of loads good · {pct(v.poor_share, 1)} poor</span> : null}
-    </div>);
 }
 
 function VitalsTable({ rows, head, pick }) {
@@ -1369,7 +1308,7 @@ function BoughtTogetherCard({ b }) {
     const max = Math.max(...b.rows.map((x) => x.pct_of_a ?? 0), 1);
     return (<Card title="Bought together" sub="Pairs of products in the same order · cancelled orders left out · pairs seen only once left out" flush
       actions={<div style={{ textAlign: 'right' }}><div className="num" style={{ fontSize: 22, fontWeight: 700 }}>{pct(b.multi_share, 1)}</div><div className="muted xs">of orders had 2+ products ({fmtInt(b.multi_product_orders)} of {fmtInt(b.orders)})</div></div>}>
-      {b.rows.length ? (<div className="table-wrap"><table className="t compact">
+      {b.rows.length ? (<div className="table-wrap"><table className="t compact sticky-first">
         <thead><tr><th>Product</th><th>Also in the order</th><th className="r">Orders together</th><th className="r">Share of the first product&rsquo;s orders</th><th className="r hide-sm">vs chance</th></tr></thead>
         <tbody>{b.rows.map((x) => (<tr key={`${x.a}|${x.b}`}>
           <td style={{ maxWidth: 260 }}><div className="ellipsis strong" title={x.a}>{x.a}</div></td><td style={{ maxWidth: 260 }}><div className="ellipsis" title={x.b}>{x.b}</div></td>
@@ -1393,7 +1332,7 @@ function ProductTable({ d, group, onGroup, resetKey }) {
         {d.groups ? <select className="input sm" value={group ?? ''} onChange={(e) => onGroup(e.target.value || null)} aria-label="Group"><option value="">All groups</option>{Object.entries(GROUP_META).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}</select> : null}
       </div>}>
       {rows.length ? (<Paged rows={rows} resetKey={`${resetKey}-${group}-${s}`}>
-        {(page) => (<div className="table-wrap"><table className="t compact">
+        {(page) => (<div className="table-wrap"><table className="t compact sticky-first">
           <thead><tr><th>Product</th><th className="hide-sm">Category</th><th className="r">Orders</th><th className="r">Net sales</th><th className="r hide-sm">Refund</th>
             {views ? <><th className="r">Views</th><th className="r hide-sm">Add to cart</th><th className="r">Conversion</th></> : null}{d.groups ? <th>Group</th> : null}</tr></thead>
           <tbody>{page.map((p) => (<tr key={p.product_id ?? `t-${p.name}`}>
@@ -1486,7 +1425,7 @@ function DiscountCodesCard({ rq, q: given }) {
                   <div><b>Top codes</b> <span className="muted small">· {fmtInt(d.codes.length)} of {fmtInt(d.code_count)} codes used</span></div>
                   <Seg label="Sort codes" options={CODE_SORT} value={sort} onChange={setSort}/>
                 </div>
-                <div className="table-wrap"><table className="t compact">
+                <div className="table-wrap"><table className="t compact sticky-first">
                   <thead><tr><th>Code</th><th className="r">Orders</th><th className="r">Share of orders</th><th className="r">Average order vs no code</th><th className="r hide-sm">Discount given</th><th className="r hide-sm">Discount</th></tr></thead>
                   <tbody>{codes.map((c) => (<tr key={c.code}>
                     <td><span className="cro-code">{c.code}</span></td><td className="r"><b>{fmtInt(c.orders)}</b></td>
@@ -2106,7 +2045,7 @@ function AlarmsTab({ brand }) {
             </Button>
           </div>
           <Card title="Rules" flush>
-            <div className="table-wrap"><table className="t compact">
+            <div className="table-wrap"><table className="t compact sticky-first">
               <thead><tr><th>Rule</th><th>Alarm at</th><th className="hide-sm">Last checked</th><th>Status</th><th/></tr></thead>
               <tbody>{d.rules.map((r) => <RuleRow key={r.id} r={r} brand={brand} act={act}/>)}</tbody>
             </table></div>

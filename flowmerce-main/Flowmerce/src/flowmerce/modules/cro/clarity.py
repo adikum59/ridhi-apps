@@ -108,10 +108,15 @@ def project_for(brand: str) -> ClarityProject | None:
     if not token:
         return None
     b = config.brands[brand]
+    return ClarityProject(brand, token, store_hosts(b), web_address(b))
+
+
+def store_hosts(b: BrandConfig) -> frozenset[str]:
+    """The store's own hosts: its web address with and without www, and its myshopify address
+    (Clarity and Search Console pages on any other host are not the store's)."""
     web = (b.storefront_domain or "").lower()
     shop = (b.shop_domain or "").lower()
-    hosts = frozenset(d for d in (web, f"www.{web}" if web else "", shop) if d)
-    return ClarityProject(brand, token, hosts, web_address(b))
+    return frozenset(d for d in (web, f"www.{web}" if web else "", shop) if d)
 
 
 def web_address(b: BrandConfig) -> str:
@@ -248,7 +253,7 @@ def left_out(body: list[dict[str, Any]], hosts: frozenset[str]) -> dict[str, int
     urls.discard("")
     return {
         "long_urls": sum(1 for u in urls if len(u) > MAX_URL_LENGTH),
-        "other_hosts": sum(1 for u in urls if len(u) <= MAX_URL_LENGTH and not _on(u, hosts)),
+        "other_hosts": sum(1 for u in urls if len(u) <= MAX_URL_LENGTH and not on_store(u, hosts)),
     }
 
 
@@ -337,7 +342,7 @@ def _url_rows(body: list[dict[str, Any]], hosts: frozenset[str]) -> list[dict[st
         name = str(block.get("metricName") or "").strip()
         for info in block.get("information") or []:
             url = _url(info)
-            if not name or not url or len(url) > MAX_URL_LENGTH or not _on(url, hosts):
+            if not name or not url or len(url) > MAX_URL_LENGTH or not on_store(url, hosts):
                 continue
             key = (url, _split_value(info, "Device"), _split_value(info, "Channel"))
             row = merged.setdefault(
@@ -369,7 +374,7 @@ def _url(info: dict[str, Any]) -> str:
     return str(_field(info, "URL")[1] or "").strip()
 
 
-def _on(url: str, hosts: frozenset[str]) -> bool:
+def on_store(url: str, hosts: frozenset[str]) -> bool:
     """Whether the URL is on one of the store's own hosts (a bare path counts as the store's)."""
     if "://" not in url:
         return True

@@ -54,7 +54,7 @@ worse than usual.
 | **Microsoft Clarity** (Data Export API) | Yes since 7 Dec 2026: `cro/clarity.py`, `cro/behaviour.py` (daily read, switch `CRO_CLARITY_READ`) | Why people struggle: rage clicks, dead clicks, quick backs, excessive scrolling, script errors, scroll depth, time engaged, by page, device and channel | Sales. Element names (the API gives counts, not which button) |
 | **Meta ads** | Yes: `cro/ads_landing.py` | Which ads send paid visitors to a weak page, and what the lost visits cost | Behaviour on the page |
 | **Search Console** | Yes: SEO module | Which searches land on a page, to spot pages that don't match what people searched for | Behaviour on the page |
-| **Benchmarks** (Shopify Benchmarks, Dynamic Yield) and **competitors' public signals** | No | A "typical home stores" band and competitor context (section 5) | Anything about our own pages; never a vote |
+| **Industry figures** (Littledata, built 8 Dec 2026: `cro/industry.py`) and **competitors' public signals** (not built) | Industry: yes, a fixed table | An "Industry" line on three cards and competitor context (section 5) | Anything about our own pages; never a vote |
 
 Shopify, GA4 and Clarity are the three **witnesses**: they measure behaviour independently. Meta and Search Console
 are **context**: they explain why the visitors came.
@@ -107,15 +107,25 @@ What this means for us:
    visits are named constants, for example `MIN_PAGE_VISITS`.
    - **Warm-up:** a witness votes only when the page has at least `MIN_HISTORY_DAYS` (21) days of its own history
      in the last 28. Until then its vote is "too little data".
-   - Shopify and GA4 already have history, but Clarity starts on the day its reader is switched on. **In the first
-     3-4 weeks a page can only become a drop point if both Shopify and GA4 say "worse".** The page says this.
+   - Shopify has years of history. GA4's page report started on 5 Dec 2026 and reads 31 days back once
+     (`behaviour.ga4_ranges`, built 8 Dec 2026), so GA4 votes at once. Clarity starts on the day its reader was
+     switched on (7 Dec 2026), so **until about 28 Dec 2026 a page can only become a drop point if both Shopify and
+     GA4 say "worse".** The page says this.
+   - Known limit: GA4's 31-day read is repeated only when the oldest stored day of the last 31 is too recent. A gap
+     inside them (the read switched off for a week or two) is not read again; those pages vote "too little data"
+     until the gap ages out, which is safe but slower.
+   - **What each witness measures (built 8 Dec 2026, `cro/drop_points.py`):** Shopify: orders out of the visits
+     that started on the page. GA4: add-to-carts out of the sessions that viewed the page. Clarity: the share of
+     visits with a rage click, a dead click or a quick back (there, higher is worse). Script errors and scroll depth
+     are clues for the cause, not votes.
 3. **Drop point = at least 2 of the 3 witnesses say "worse"** for the same page and device. A page with one witness
-   is shown under "Watch" and is not called a drop point. When the witnesses disagree, the card says so and gives no
-   cause.
-4. **Money at stake** = the page's missing add-to-carts or orders against its normal × its revenue per visit
-   (Shopify), rounded once. It decides the order of the list.
-   - Shopify only has revenue per visit for pages where a visit started. **Pages without that figure show "no money
-     figure"** and are listed after the priced ones, ordered by visits lost. No figure is estimated.
+   is shown under "Watch" and is not called a drop point. Two "worse" win over one "better" (owner, 9 Dec 2026).
+   When the witnesses disagree (exactly one says "worse", another "better"), the card says so and gives no cause.
+4. **Money at stake** = the page's orders lost against its usual × the store's average order over the same days
+   (Shopify), in cents, rounded once; 0 when the page sold more than usual. It decides the order of the list.
+   (Changed 8 Dec 2026: Shopify gives no revenue per landing page in our reads, so the average order is used.)
+   - **Pages without a usual show "no money figure"** and are listed after the priced ones, most visits first. No
+     figure is estimated.
 5. **Likely cause from a fixed table of patterns.** Each pattern names its evidence:
 
 | Pattern (evidence needed) | Likely cause | The fix names, from the page's own data |
@@ -126,7 +136,7 @@ What this means for us:
 | Drop on mobile only + mobile LCP or INP poor | Page too slow on phones | The page's own LCP or INP against Google's limit |
 | Good scroll and time engaged, low product-view → add-to-cart | Shoppers like the page but don't buy: price, shipping, a missing size or colour, out of stock | The product's price against its group, stock, sizes sold out (Shopify product data) |
 | Cart → checkout drop above normal | Cost surprise at cart (shipping or tax) | The cart-step figures by device and country |
-| Many searches found nothing | Shoppers can't find a product | The top terms with no results |
+| Many searches found nothing | **Left out (8 Dec 2026):** Shopify's searches that found nothing are not tied to a page, so they can't explain one page's drop | — |
 | None of the above | **Unclear** | A link to recordings for that page and device. No made-up reason |
 
 6. **Claude writes the words, not the cause.** The cards go into the existing CRO action plan (`cro/ai_advice.py`).
@@ -167,15 +177,18 @@ reason for it", shown as a funnel so it is understood at a glance.
   - **Our usual:** the same store or page over the trailing 28 days (already the rule in section 4).
   - **Same period last year:** from Shopify's history (seasonal products such as Christmas linens). Clarity has
     no history before 7 Dec 2026, so its last-year figures start in December 2027; until then the card says so.
-  - **Typical home stores:** a grey band, for context only. It never decides a drop point, never votes, and is
-    never shown as our figure (published figures disagree: home-store add-to-cart is quoted from about 4% to 13.5%,
-    because each source measures it differently). Sources, both free:
-    - Shopify Benchmarks (stores like ours by product type, main market and order size; middle range).
-      *(to confirm)*: which steps it covers beyond conversion rate, and whether Flowmerce can read it through
-      Shopify's API. If not, it is left out rather than copied by hand.
-    - Dynamic Yield's eCommerce Benchmarks (home and furniture, by device: add to cart, conversion, abandoned
-      carts). *(to confirm)*: no API was found, so the figures may be entered once a month into a small table,
-      each with its month and source.
+  - **Industry line (built 8 Dec 2026, owner):** a muted line under three of the whole store's cards, for
+    context only. It never decides a drop point, never votes, and is never shown as our figure. Source: Littledata's
+    medians for Home & Furniture Shopify stores (78 stores, 31 Aug - 28 Nov 2026, checked 8 Dec 2026), named and
+    linked in the funnel heading. Each line puts our own share beside it, counted the same way:
+    - Visits: 1.0% of visits buy (mobile 1.1%, desktop 1.3%);
+    - Added to cart: 5.9% of visits add to cart (all devices only);
+    - Bought: 44% of checkouts buy (all devices only; Littledata's device split looks reversed, so it is left out).
+    The best fifth of stores (1.9%, 9.6%, 63%) shows on hover, all devices only. Viewed a product, Reached checkout,
+    Seen and tablets have no published figure, so they get no line; a figure is never estimated. Single landing pages
+    get no line. The table is fixed in `cro/industry.py` and updated by hand when Littledata publishes a new period.
+    Left out: Shopify Benchmarks (no API; inside the Shopify admin only), Dynamic Yield and IRP (not Shopify stores
+    or not per visit), Baymard's cart abandonment (counts carts, not visits).
   - **Competitor brands, public signals only.** Another brand's add-to-cart or checkout figures are private to its
     own Shopify, so they are never shown or estimated. What is shown, for the brands the owner chooses (section 12):
     - On the "Seen" step: how often our Google ads were shown against theirs (Google Ads auction insights,
@@ -197,7 +210,8 @@ reason for it", shown as a funnel so it is understood at a glance.
 - Opening a row shows the evidence card: each source's figures with its label, the cause, the fix, links to Clarity
   recordings and heatmap for that page, and a "Start experiment" button.
 - Missing data (a Clarity gap, GA4 not connected) goes to the Updates drawer (`<Notice>`), never as a box on the
-  page.
+  page. So does a range that ends after the last day Google's search figures cover (they arrive 2-3 days late;
+  built 8 Dec 2026, `service._search_late`).
 - **Light pages:** one combined request when the page opens (`GET /api/cro/drop-points`), and the card loads only
   when opened. `/api/cro/drop-points` is **not** added to CRO's background warm-up (`CRO_WARM_VIEWS`), because
   of Render's 512 MB. Every request is aimed at under 0.5 s locally. The completion report states the request count and the
@@ -221,7 +235,7 @@ file, for the owner to run.
   own usual, so a steady sample is still a fair witness.
 - A unique key on (store, period start, source, URL, device, channel), so a repeated read overwrites the same row
   and doesn't add a second one.
-- Only pages whose URL variants together have at least 5 visits (`MIN_PAGE_SESSIONS`) in the period are stored. Rows are kept for 400 days. Estimated size:
+- Only pages whose URL variants together have at least 5 visits (`MIN_PAGE_SESSIONS`) in the period are stored. Rows are kept for 400 days (13 months, owner's decision of 8 Dec 2026). Estimated size:
   a few MB a year for both brands *(to confirm after 2 weeks of real data)*.
 - Shopify, Meta and Search Console figures are read live by the existing code, not copied again.
 
@@ -267,8 +281,9 @@ file, for the owner to run.
 | 0 | Setup | Makes a Clarity API token for each store and puts them in `.env` and Render as `<BRAND>_CLARITY_TOKEN` (the same prefix as `<BRAND>_GA4_PROPERTY_ID`). Checks that GA4 enhanced measurement (scrolls) is on. Answers section 12 |
 | 1 | Clarity reader + table + one recorded test call per brand. Tests with a fake Clarity | Runs the SQL |
 | 2 | GA4 page-behaviour report (new function beside `ga4_report`), stored in the same table. **Built 8 Dec 2026.** Each GA4 day is placed in the GA4 property's own time zone (Ridhi: New York; Cotton Print Club: Los Angeles, which may differ from the store's) | Switches `CRO_GA4_PAGE_READ` on |
-| 3 | Witness votes, money at stake and the cause patterns, as plain functions with tests | — |
-| 4 | "Drop points" screen, demo data first, then live. Browser check. **Funnel part built 8 Dec 2026, before phase 3** (owner); votes and causes join it after phase 3 | — |
+| 2b | Google search for every page (owner, 8 Dec 2026): `cro/search_pages.py` stores Search Console's clicks and impressions per page and Pacific day (`source='gsc'`), the first read 400 days back so last year works at once; Drop points' Seen uses them instead of the SEO module's blog pages; only the store's own hosts count (the Search Console properties are whole domains). **Built 8 Dec 2026.** Going live: (1) run `new-database-sql/cro_search_pages.sql`; (2) set `CRO_GSC_PAGE_READ=true` in the local `.env` and restart; (3) wait for one CRO round whose `search_pages` answer is `ok` (the 400-day back-fill; until then "last year" can be partial while the label already says "Google search"); (4) check Drop points; (5) Render only with the owner's yes. Way back: switch off, then `cro_search_pages_rollback.sql` | Runs the SQL, then switches `CRO_GSC_PAGE_READ` on |
+| 3 | Witness votes, money at stake and the cause patterns, as plain functions with tests. **Built 8 Dec 2026** (`cro/drop_points.py`, rules only, not on the screen yet), with the GA4 page report's one-time 31-day read | — |
+| 4 | "Drop points" screen, demo data first, then live. Browser check. **Funnel part built 8 Dec 2026, before phase 3** (owner); **votes, money at stake, causes and the Why card built 9 Dec 2026** (`cro/drop_cards.py`, `/api/cro/drop-points/why`), unit-tested, checked on demo and live Ridhi at desktop and 390 px; uncommitted | — |
 | 5 | Cards go into Claude's CRO action plan, plus the "Start experiment" link | — |
 | Later | Optional: Shopify custom pixel for the whole journey of each visit (`cro.web_event` design in `db/schema.sql`). Hotjar or Lucky Orange if installed | Approval needed: it adds something to the stores |
 
@@ -278,7 +293,8 @@ file, for the owner to run.
 |---|---|---|
 | `src/flowmerce/modules/cro/clarity.py` | New | The only place that calls Clarity: time limit, retries, daily call counter |
 | `src/flowmerce/modules/cro/behaviour.py` | New | Daily reads of Clarity and GA4 into `cro_behaviour_daily`, safe to repeat |
-| `src/flowmerce/modules/cro/drop_points.py` | New (phase 3, not built) | Witness votes, money at stake, cause patterns, evidence cards (pure functions) |
+| `src/flowmerce/modules/cro/drop_cards.py` | New (phase 4, built 9 Dec 2026) | One page's Why from the figures read for it: verdict, votes with figures, money at stake, cause (pure) |
+| `src/flowmerce/modules/cro/drop_points.py` | New (phase 3, built 8 Dec 2026; wired to the screen by `drop_cards.py` in phase 4) | Witness votes, money at stake, cause patterns, evidence cards (pure functions) |
 | `src/flowmerce/modules/cro/drop_funnel.py` | New (built 8 Dec 2026) | The step cards and page grid: Shopify sessions per step, verdicts against usual and last year, GA4 page figures |
 | `src/flowmerce/modules/ads/service.py`, `cro/ads_landing.py`, `seo/services/analytics.py` | Changed (8 Dec 2026) | Ad impressions passed on per page; `search_pages` gives Search Console impressions per page (blog pages) |
 | `src/flowmerce/modules/seo/integrations/google.py` | Changed | A GA4 page-behaviour report beside `ga4_report` |
@@ -298,9 +314,12 @@ file, for the owner to run.
 3. **Other tools?** Is anything besides Clarity installed (Hotjar, Lucky Orange)?
 4. **Cotton Print Club's Clarity traffic:** the first read saw about 31 visits a day. Is that normal for the store,
    or is Clarity missing from some of its pages?
-5. **Which competitor brands?** Found on 7 Dec 2026 selling block-print table linens to US buyers: Pomegranate,
-   Heather Taylor Home, McGee & Co., Block Shop, Sustainable Threads, Sweet Us. The owner picks 3-5, and adds any
-   for Cotton Print Club.
+5. **Which competitor brands?** Competitors to watch (owner's competitor playbook, page 6, given 8 Dec 2026; the
+   direct competitors in block-print and printed table linens): John Robshaw, Pomegranate, Marigold Living, Heather
+   Taylor Home, India Amory, August Table, Saffron Marigold, Ya Living, Les Indiennes, D'Ascoli, Furbish Studio,
+   Maison d'Hermine, Juliska, Kim Seybert, Le Jacquard Francais, Amanda Lindroth. Also found on 7 Dec 2026: McGee &
+   Co., Block Shop, Sustainable Threads, Sweet Us. The playbook's ad counts are marked "not verified". Still open:
+   the owner picks 3-5 to follow first, and says which ones also compete with Cotton Print Club.
 6. **Clarity masking:** please confirm Clarity's masking is on ("Balanced" or "Strict"), so recordings hide what
    shoppers type.
 

@@ -12,7 +12,17 @@ import { ExplainedError, Seg } from './cro';
 import { Skeleton } from './ui';
 import { BarList, LineChart } from './charts';
 import { fmtDay, fmtInt } from '../lib/format';
-import { RATING, VITALS, bestHours, conversionBand, conversionScale, fmtHour, groupStrip, fmtVital, heatLevel, money, niceAxis, pct, rangeDays, readable, stripReady, salesWindow, seriesOf, toCsv } from '../lib/cro';
+import { RATING, VITALS, bestHours, eventLabelRows, conversionBand, conversionScale, fmtHour, groupStrip, fmtVital, heatLevel, money, niceAxis, pct, rangeDays, readable, stripReady, salesWindow, seriesOf, toCsv } from '../lib/cro';
+
+/* Chart event labels (star + name, 12px text) are placed before they are drawn, so their width is estimated. A chart
+ * narrower than EVENT_NAMES_MIN_PX (a phone) shows the star only; screen readers still read the name and the Table
+ * view lists it. */
+const EVENT_ROW_PX = 24;
+const EVENT_NAMES_MIN_PX = 600;
+const EVENT_STAR_PX = 26;
+const EVENT_CHAR_PX = 6.6;
+const EVENT_CHROME_PX = 34;   // star icon, gap and padding
+const eventLabelWidth = (name, iconOnly) => (iconOnly ? EVENT_STAR_PX : EVENT_CHROME_PX + String(name ?? '').length * EVENT_CHAR_PX);
 
 /** Width of an element, kept current as the window resizes (charts draw at 1:1 so text keeps its size). */
 function useWidth(initial = 800) {
@@ -26,6 +36,10 @@ function useWidth(initial = 800) {
     }, []);
     return [ref, w];
 }
+
+/** Where the Visits note sits over a bar at `x`% across: from the left edge for bars in the left half, from the right
+ *  edge for the rest, so on a narrow phone card its minimum width never pushes it past the card (owner, 8 Dec 2026). */
+const tipSide = (x) => (x <= 50 ? { left: `${Math.max(0, x - 15)}%` } : { right: `${Math.max(0, 85 - x)}%` });
 
 const weekday = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
 const dayNum = (iso) => Number(iso.slice(8));
@@ -288,7 +302,7 @@ export function VisitsCard({ trend, total, baseTotal, scale, from, to }) {
         <div className="ov-vbars" onMouseLeave={() => setHover(null)}>
           {rows.map((r, i) => (<span key={r.date} className={`ov-vbar z-${conversionBand(r.conversion_rate, scale) ?? 'none'}${i === show ? ' on' : ''}`}
             style={{ height: `${((r.sessions || 0) / max) * 100}%` }} onMouseEnter={() => setHover(i)}/>))}
-          {s ? (<div className="ov-vtip" style={{ left: `${Math.min(70, Math.max(0, ((show + 0.5) / rows.length) * 100 - 15))}%` }}>
+          {s ? (<div className="ov-vtip" style={tipSide(((show + 0.5) / rows.length) * 100)}>
             <b>{weekday(s.date)} {fmtDay(s.date)}</b>
             {fmtInt(s.sessions)} visits{hover === null ? ', the busiest day' : ''}<br/>{pct(s.conversion_rate)} converted · {fmtInt(s.completed_checkout)} checkouts completed
           </div>) : null}
@@ -446,6 +460,8 @@ export function SalesChart({ current, previous, events, changes, lastDay, chosen
     cur.forEach((r, i) => { if (val(r) > val(cur[pk])) pk = i; });
     const evByDate = new Map((events || []).map((e) => [e.date, e.name]));
     const evIdx = cur.map((r, i) => (evByDate.has(r.date) ? i : -1)).filter((i) => i >= 0);
+    const evIconOnly = W < EVENT_NAMES_MIN_PX;
+    const evRows = eventLabelRows(evIdx.map((i) => ({ x: xs(i), width: eventLabelWidth(evByDate.get(cur[i].date), evIconOnly) })));
     const every = Math.max(1, Math.ceil(m / Math.max(2, Math.floor((X1 - X0) / 64))));
     const h = hover !== null && hover < m ? hover : null;
     const pick = (e) => {
@@ -533,7 +549,7 @@ export function SalesChart({ current, previous, events, changes, lastDay, chosen
             </>) : <circle cx={xs(pk)} cy={ys(val(cur[pk]))} r="5" className="ov-dot"/>}
           </svg>
           <span className="ov-peak" style={{ left: xs(pk), top: ys(val(cur[pk])) }}>{fmt(val(cur[pk]))}</span>
-          {showEv ? evIdx.map((i) => <span key={i} className="lane-chip lane-event ov-evlab" style={{ left: xs(i), top: Y1 - 26 }}><Icon name="star" size="sm"/>{evByDate.get(cur[i].date)}</span>) : null}
+          {showEv ? evIdx.map((i, k) => <span key={i} className={`lane-chip lane-event ov-evlab${evIconOnly ? ' icon-only' : ''}`} style={{ left: xs(i), top: Y1 - 26 - evRows[k] * EVENT_ROW_PX }}><Icon name="star" size="sm"/>{evByDate.get(cur[i].date)}</span>) : null}
           {h !== null ? (() => {
               const p = prev[h];
               const c = p && val(p) ? ((val(cur[h]) - val(p)) / val(p)) * 100 : null;
@@ -550,7 +566,7 @@ export function SalesChart({ current, previous, events, changes, lastDay, chosen
 
       {strip ? (<div className="ov-brush" aria-hidden="true">
         <svg viewBox="0 0 1000 40" preserveAspectRatio="none"><path d={strip}/></svg>
-        <span className="ov-win" style={{ left: `${winLeft}%` }}/>
+        <span className="ov-win" style={{ transform: `translateX(${winLeft}%)` }}/>
       </div>) : null}
       <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
         <span className="muted xs">The strip shows {all.length} days; the highlighted part is drawn above.</span>
@@ -587,28 +603,6 @@ export function JourneyCard({ t }) {
             </div>);
         })}
       </div>
-    </section>);
-}
-
-/* ------------------------------------------------------------------ what changed */
-/**
- * The biggest reasons orders moved against the comparison, as sentences: more or fewer visits from a device or source
- * (traffic) or the same visitors buying more or less often (conversion). From /api/cro/traffic-changes.
- */
-export function MoversCard({ q }) {
-    if (q.error) return <ExplainedError error={q.error} onRetry={q.reload}/>;
-    const d = q.data;
-    if (!d) return null;
-    return (<section className="card ov-card" aria-labelledby="ov-movers">
-      <div className="ov-card-head"><h2 id="ov-movers">What moved orders <InfoMark text="Each change in purchases is split into a visits part (more or fewer visitors) and a conversion part (the same visitors buying more or less often). Bots left out."/></h2></div>
-      {d.too_early ? <div className="muted small">Fewer than 500 visits in these days: too early to say what moved orders.</div>
-          : d.movers.length ? (<div className="ov-movers">
-            {d.movers.map((m) => (<div key={`${m.dimension}-${m.segment}-${m.kind}`} className="ov-mover">
-              <span className={`lane-chip ${m.good ? 'lane-live' : 'lane-due'}`}>{m.good ? '▲' : '▼'} {Math.abs(Math.round(m.effect))}</span>
-              <span>{m.text}</span>
-              <span className="muted xs">{m.kind === 'traffic' ? 'visits' : 'conversion'} · {m.dimension}</span>
-            </div>))}
-          </div>) : <div className="muted small">No device or source changed purchases by one or more against the comparison.</div>}
     </section>);
 }
 
