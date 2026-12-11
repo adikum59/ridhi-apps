@@ -59,7 +59,7 @@ function repShopDispatch(orders, metaOf, today) {
   const z = () => ({ SP: 0, CPC: 0 });
   const via = {}; REP_SHIP_VIA.forEach(k => { via[k] = z(); });
   const st = { placed: z(), shipped: z(), pending: z(), cancelled: z(), closed: z() };
-  const arts = new Map(), ages = [];
+  const arts = new Map(), ages = [], lines = [];
   const day = today || (typeof dToday === 'function' ? dToday() : new Date().toISOString().slice(0, 10));
   const addArt = (map, art, n, b, o) => {
     let a = map.get(art);
@@ -85,9 +85,12 @@ function repShopDispatch(orders, metaOf, today) {
       const art = repShopArt(i);
       addArt(arts, art, n, b, o);
       if (g) { g.pcs[b] += n; addArt(g.arts, art, n, b, o); }
+      lines.push({ brand: b, no: o.no || ('#' + o.id), id: o.id, at: String(o.at || '').slice(0, 10),
+        sku: String((i && i.sku) || '').trim(), art, pcs: n, ageLabel: g ? g.label : '' });
     });
   });
-  return { via, st, arts: repShopArtList(arts), ages: ages.map(g => Object.assign({}, g, { arts: repShopArtList(g.arts) })) };
+  lines.sort((x, y) => x.at.localeCompare(y.at) || x.no.localeCompare(y.no) || x.art.localeCompare(y.art));
+  return { via, st, arts: repShopArtList(arts), ages: ages.map(g => Object.assign({}, g, { arts: repShopArtList(g.arts) })), lines };
 }
 /** Both stores, one window. A store that fails is named, never silently left out of the totals. */
 async function repShopFetch(win) {
@@ -252,6 +255,9 @@ $('repExport').onclick = () => {
     out.push('');
     out.push(['Article (pending now)', 'Pending pieces', 'Orders', 'Ridhi pieces', 'CPC pieces', 'Oldest order', 'Order numbers'].map(csvCell).join(','));
     REP.shd.now.arts.forEach(a => out.push([a.art, a.pcs, a.orders, a.SP, a.CPC, a.oldest, (a.ords || []).map(o => (o.brand === 'CPC' ? 'CPC ' : '') + o.no).join(' ')].map(csvCell).join(',')));
+    out.push('');
+    out.push(['Pending now — every line', 'Brand', 'Order', 'Order date', 'Age bucket', 'SKU', 'Article', 'Pending pieces'].map(csvCell).join(','));
+    (REP.shd.now.lines || []).forEach(l => out.push(['', l.brand === 'CPC' ? 'CPC' : 'Ridhi', l.no, l.at, l.ageLabel, l.sku, l.art, l.pcs].map(csvCell).join(',')));
     return ptDownload('shopify-dispatch-' + REP.shd.ym, out);
   }
   if ($('repView').value === 'wow') {
