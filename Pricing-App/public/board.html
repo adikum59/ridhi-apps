@@ -407,7 +407,12 @@ function stock(T){
   /* Out of stock first, the biggest bleed at the front. Sorting these by days-left put a line selling 0.2 a
      day ahead of one selling 3.9, because once the shelf is empty every one of them is at zero days. */
   skus.sort(function(p,q){return ((p.have>0)-(q.have>0))||(p.have>0?p.left-q.left:q.per-p.per)});
-  skus=skus.slice(0,10);
+  /* Twenty different lines, not ten shown twice. The track carries two copies because that is the only way a
+     marquee loops without a jump — it slides by exactly half its width — but with ten in each copy the same
+     SKUs came round again before the first pass had finished, and a repeat reads as a second problem rather
+     than the same one. Twenty means a full cycle is twenty different products; the copy behind it is hidden
+     from screen readers and exists only to carry the seam. */
+  skus=skus.slice(0,20);
   var tile=function(s){var low=s.left<14;
     return '<div class="tile'+(low?' low':'')+'">'+
       '<div class="pic"><svg width="48" height="36" viewBox="0 0 48 36" aria-hidden="true"><rect x="2" y="2" width="44" height="26" rx="2" fill="none" stroke="#4B5260" stroke-width="2.5"/><path d="M16 34 H32 M24 28 V34" stroke="#4B5260" stroke-width="2.5"/></svg>'+nn(s.have)+' units</div>'+
