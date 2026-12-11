@@ -271,8 +271,8 @@ $('repExport').onclick = () => {
   if ($('repView').value === 'mtg') return mtgExport();
   if ($('repView').value === 'shpd') {
     if (!REP.shd || !REP.shd.now) return;
-    const out = [['Order Date', 'Order Number', 'Article', 'Color Name', 'Size Name', 'Qty (Piece)'].map(csvCell).join(',')];
-    (REP.shd.now.lines || []).forEach(l => out.push([l.at, l.no, l.art, l.color, l.size, l.pcs].map(csvCell).join(',')));
+    const out = [['Order Date', 'Order Number', 'SKU', 'Article', 'Color Name', 'Size Name', 'Qty (Piece)'].map(csvCell).join(',')];
+    (REP.shd.now.lines || []).forEach(l => out.push([l.at, l.no, l.sku, l.art, l.color, l.size, l.pcs].map(csvCell).join(',')));
     return ptDownload('shopify-dispatch-pending-' + REP.shd.ym, out);
   }
   if ($('repView').value === 'wow') {
