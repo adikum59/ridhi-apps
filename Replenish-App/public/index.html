@@ -63188,7 +63188,7 @@ function vpProductBoard(rows, f) {
     if (!keep.length) return;
     const ctx = vpRawCtx(o);
     keep.forEach(({ l, i }) => {
-      const key = (run ? 'R|' + [obUC(l.sku || l.fabricType), String(l.printDirection || '').toLowerCase(), vpColour(l).toLowerCase()].join('|') : 'C|' + obUC(l.sku));
+      const key = (run ? 'R|' + [obUC(l.fabricType || l.sku), String(l.printDirection || '').toLowerCase(), vpColour(l).toLowerCase()].join('|') : 'C|' + obUC(l.sku));
       const g = groups.get(key) || { key, run, l, items: [], pri: 9, want: '' };
       const rw = vpLineRaw(o, l, ctx), w = voWant(l);
       g.items.push({ o, l, i, st, ord: vpQty(o, l), raw: rw.raw, sent: rw.sent, vs: vpVsSum(vpVsOf(o, l)), want: w, due: voDueOf(o, l) });
@@ -63203,11 +63203,18 @@ function vpProductBoard(rows, f) {
     const l = g.l, run = g.run, unit = run ? 'm' : 'pcs';
     const sum = k => g.items.reduce((t, x) => t + (+x[k] || 0), 0), ord = sum('ord'), sent = sum('sent'), vs = sum('vs'), rawKnown = g.items.some(x => x.raw != null), raw = sum('raw');
     const orders = [...new Set(g.items.map(x => x.o.orderNo || x.o.id))];
+    const skus = [...new Set(g.items.map(x => obUC(x.l.sku)))];
     const pic = run ? vpRunPic(l, 44) : ptImgSpan(l.sku, 44);
     const what = run ? [l.fabricType, l.printDirection].filter(Boolean).join(' · ') : [l.articleSubtype || l.articleType, l.size].filter(Boolean).join(' · ');
     const pri = String(l.priority || '').toUpperCase();
     const forOf = x => [...new Set((x.l.forOrders || []).map(fo => fo && fo.orderNo).filter(Boolean))].join(', ') || (x.o.channel ? 'For ' + x.o.channel : '');
-    const rowsH = g.items.slice().sort((a, b) => String(a.want || '9').localeCompare(String(b.want || '9')) || String(a.o.orderNo).localeCompare(String(b.o.orderNo))).map(x => {
+    /* SAME SKU ACROSS ORDERS, ONE ROW (Ravi, 11 Dec: "same sku... wo 1 sath dikhe"): within this fabric card, items for the
+     * same SKU are grouped again. A SKU with one order renders exactly as before (the per-order line, with its own "record a
+     * send" box). A SKU with several gets a combined totals line above its own order lines — nothing is merged in the data,
+     * "record a send" stays on each order's own line so it is never ambiguous which order it is recorded against. */
+    const bySku = new Map();
+    g.items.forEach(x => { const k = obUC(x.l.sku); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(x); });
+    const orderLine = x => {
       const chip = x.raw == null ? '' : x.raw <= 0 ? '<span class="vpb-no">no raw yet</span>' : `<span class="vpb-raw">raw ${q(x.raw)}</span>`;
       return `<div class="vpb-line ${vpDueClass(x.due)}" style="align-items:flex-start"><div class="vpb-what"><b style="font-size:12.5px">${esc(x.o.orderNo || x.o.id)}</b>`
         + `<span class="muted">${esc(forOf(x))}${forOf(x) ? ' · ' : ''}raised ${esc(x.o.orderDate || '—')}</span></div>`
@@ -63215,12 +63222,22 @@ function vpProductBoard(rows, f) {
         + `<div class="vpb-n"><b>${q(x.ord)}</b><span class="muted">${x.sent > 0 ? 'sent ' + q(x.sent) : 'none sent'}</span><span class="muted">remaining ${q(Math.max(0, x.ord - x.sent))}</span>${chip}</div>`
         + `<div class="vpb-n">${vpSentStatus(x.ord, x.sent)}</div></div>`
         + vpVsHtml(x.o, x.l, x.i, x.ord, unit, 'flat');
+    };
+    const rowsH = [...bySku.values()].sort((a, b) => String(a[0].want || '9').localeCompare(String(b[0].want || '9')) || String(a[0].o.orderNo).localeCompare(String(b[0].o.orderNo))).map(items => {
+      const sorted = items.slice().sort((a, b) => String(a.want || '9').localeCompare(String(b.want || '9')) || String(a.o.orderNo).localeCompare(String(b.o.orderNo)));
+      if (sorted.length === 1) return orderLine(sorted[0]);
+      const sOrd = sorted.reduce((t, x) => t + x.ord, 0), sSent = sorted.reduce((t, x) => t + x.sent, 0);
+      const skuOrders = [...new Set(sorted.map(x => x.o.orderNo || x.o.id))].join(', ');
+      const head = skus.length > 1 ? `<div class="vpb-line" style="align-items:flex-start;padding-top:2px"><div class="vpb-what"><b style="font-size:12.5px">${esc(sorted[0].l.sku || '')}</b>`
+        + `<span class="muted">${esc(skuOrders)}</span></div><div class="vpb-n"><b>${q(sOrd)}</b><span class="muted">${sSent > 0 ? 'sent ' + q(sSent) : 'none sent'}</span>`
+        + `<span class="muted">remaining ${q(Math.max(0, sOrd - sSent))}</span></div><div class="vpb-n">${vpSentStatus(sOrd, sSent)}</div></div>` : '';
+      return head + sorted.map(orderLine).join('');
     }).join('');
-    return `<div class="vpb-card"><div class="vpb-line" style="border-top:0;padding-top:0">${pic}<div class="vpb-what"><span class="vpb-sku">${esc(run ? (l.sku || l.fabricType) : l.sku)}</span>`
+    return `<div class="vpb-card"><div class="vpb-line" style="border-top:0;padding-top:0">${pic}<div class="vpb-what"><span class="vpb-sku">${skus.length > 1 ? nf(skus.length) + ' SKUs' : esc(run ? (l.sku || l.fabricType) : l.sku)}</span>`
       + `<span class="muted">${esc(what)}</span><b style="font-size:13.5px">${esc(vpColour(l) || '')}</b></div>${pri ? `<span class="vpb-pri">${esc(pri)}</span>` : ''}${vpSentStatus(ord, sent)}</div>`
       + `<div class="vpb-tot"><div><span>Ordered</span><b>${q(ord)}</b></div><div class="r"><span>Raw</span><b>${rawKnown ? q(raw) : '—'}</b></div>`
       + `<div class="s"><span>Sent</span><b>${q(sent)}</b></div><div class="v"><span>Vendor sent</span><b>${q(vs)}</b></div><div class="b"><span>Remaining</span><b>${q(Math.max(0, ord - sent))}</b></div></div>`
-      + `<details${orders.length === 1 ? '' : ''}><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(orders.length)} order${orders.length === 1 ? '' : 's'} · ${unit}${g.want ? ' · first due ' + day(g.want) : ''}${(n => n ? ` · <span style="color:var(--bad)">${nf(n)} late</span>` : '')(g.items.filter(x => x.due && x.due.st === 'late').length)}</summary>${rowsH}</details></div>`;
+      + `<details${orders.length === 1 ? '' : ''}><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(skus.length)} SKU${skus.length === 1 ? '' : 's'} · ${nf(orders.length)} order${orders.length === 1 ? '' : 's'} · ${unit}${g.want ? ' · first due ' + day(g.want) : ''}${(n => n ? ` · <span style="color:var(--bad)">${nf(n)} late</span>` : '')(g.items.filter(x => x.due && x.due.st === 'late').length)}</summary>${rowsH}</details></div>`;
   }).join('');
   return `<div class="card vpb-wrap"><div class="vpb-order"><b style="font-size:15px">By product</b><span class="muted" style="font-size:12px">${nf(list.length)} product(s) across ${nf(rows.length)} order(s) — open a card's list to see which orders it is for.${vpViewAll() ? '' : ' Record a send on "By order" or "Every line".'}</span></div><div class="vpb-grid">${cards}</div></div>`;
 }
