@@ -69445,11 +69445,35 @@ function repRenderShopDispatch() {
     + '</tbody>';
 }
 
+/* YOUR OWN STATUS NOTE AGAINST A PENDING ORDER (Ravi, 11 Dec: "us particular order ke against apna status add kar
+ * saku") — a free-text note typed under that order in the Orders dropdown, saved as it is, with nothing else reading
+ * or acting on it. Kept at pt_shopDispatchOrderStatus/<brand>_<id> so it survives a refresh and is the same note
+ * whoever opens this report. Read once, lazily, the first time this report is open; a save just updates the one
+ * key in the cache so every row's own note stays independent. */
+let REP_SHD_STATUS = null;
+function repShdStatusEnsure() {
+  if (REP_SHD_STATUS !== null) return;
+  REP_SHD_STATUS = {};
+  ptGet('pt_shopDispatchOrderStatus').then(v => { REP_SHD_STATUS = v || {}; if (REP.view === 'shpd') renderRep(); })
+    .catch(e => console.warn('[shopify dispatch] status notes not read:', (e && e.message) || e));
+}
+const repShdStatusKey = o => (o.brand === 'CPC' ? 'CPC' : 'SP') + '_' + o.id;
+async function repShdStatusSave(key, text) {
+  REP_SHD_STATUS[key] = text;
+  try { await ptPut('pt_shopDispatchOrderStatus/' + key, text || null); } catch (e) { console.warn('[shopify dispatch] status note not saved:', (e && e.message) || e); }
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
+  const t = e.target; if (!t || !t.dataset || t.dataset.shdstatus == null) return;
+  repShdStatusSave(t.dataset.shdstatus, t.value);
+});
 /** The Orders cell: the count, opening a list of the orders — each its Shopify number, linked to that order in Shopify. */
 function repShopOrdersCell(a) {
-  const list = (a.ords || []).map(o => { const u = repShopOrderUrl(o.brand, o.id);
-    return `<div style="white-space:nowrap;padding:2px 0">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="Open this order in Shopify">${esc(o.no)}</a>` : esc(o.no)}`
-      + ` <span class="muted" style="font-size:11px">${o.brand === 'CPC' ? 'CPC' : 'Ridhi'} · ${esc(o.at)} · ${nf(o.pcs)} pcs</span></div>`; }).join('');
+  repShdStatusEnsure();
+  const list = (a.ords || []).map(o => { const u = repShopOrderUrl(o.brand, o.id), key = repShdStatusKey(o);
+    return `<div style="white-space:nowrap;padding:4px 0">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="Open this order in Shopify">${esc(o.no)}</a>` : esc(o.no)}`
+      + ` <span class="muted" style="font-size:11px">${o.brand === 'CPC' ? 'CPC' : 'Ridhi'} · ${esc(o.at)} · ${nf(o.pcs)} pcs</span>`
+      + `<div style="margin-top:2px"><input type="text" data-shdstatus="${esc(key)}" value="${esc(String(REP_SHD_STATUS[key] || ''))}" placeholder="Your status…"
+          style="width:220px;font-size:11.5px;padding:3px 6px;white-space:normal" title="Your own note — saved here, nothing else reads it"></div></div>`; }).join('');
   return list ? `<details style="display:inline-block;text-align:left"><summary style="cursor:pointer;list-style-position:inside">${nf(a.orders)}</summary>`
     + `<div style="max-height:220px;overflow:auto;padding:4px 0">${list}</div></details>` : nf(a.orders);
 }
