@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { More } from '../components/More';
 import { useApp } from '../lib/app';
 import { useNavigate } from '../lib/nav';
+import { moduleAllowed } from '../lib/routes.mjs';
 import { HOME_PERIODS, useHomeAds, useHomePage, useHomePeriod } from '../lib/home';
 import { conversionScale } from '../lib/cro';
 import { fmtCompact, fmtInt, timeAgo } from '../lib/format';
@@ -56,16 +57,20 @@ export default function Home() {
     const oneBrand = brand !== 'all';
     const showBrand = !oneBrand;
     const [period, setPeriod] = useState('yesterday');
+    // A person signed in through Supabase sees only the sections they may open: no sales figures without CRO, no ad
+    // figures without Ads (owner, 11 Dec 2026). On your own computer everything is open.
+    const croOpen = moduleAllowed('cro', me.access?.sections);
+    const adsOpen = moduleAllowed('ads', me.access?.sections);
     // The strip's own Day / Week / Month switch (owner, 7 Dec 2026), as on the CRO and Ads Overviews.
     const [unit, setUnit] = useState('day');
     // A tile clicked on the strip ({ from, to }): its days replace the period until a period button is pressed, or the
     // same tile is clicked again (owner, 7 Dec 2026).
     const [picked, setPicked] = useState(null);
-    const { h: q, strip } = useHomePeriod(brand, period, unit, picked);
+    const { h: q, strip } = useHomePeriod(brand, period, { unit, picked, open: croOpen });
     const pickPeriod = (p) => { setPicked(null); setPeriod(p); };
     const pickTile = (from, to) => setPicked((cur) => (cur && cur.from === from && cur.to === to ? null : { from, to }));
     const h = q.data;
-    const ads = useHomeAds(brand, h?.from, h?.to);
+    const ads = useHomeAds(brand, { from: h?.from, to: h?.to, open: adsOpen });
     // One request for the SEO & Blog summary, the article counts and the shipping summary. The shipping summary is
     // also remembered under the Shipping page's address, so either page shows the other's answer at once.
     const { data, loading, error, reload, counts, shipSummary } = useHomePage(brand);
@@ -78,12 +83,12 @@ export default function Home() {
     return (<>
       <PageHead title="Home" sub={sub} actions={<Seg label="Period" options={HOME_PERIODS} value={picked ? null : period} onChange={pickPeriod}/>}/>
 
-      {q.error && !h ? <ExplainedError error={q.error} onRetry={q.reload}/> : !h ? <LoadingBlock rows={8}/> : (<>
+      {!croOpen ? null : q.error && !h ? <ExplainedError error={q.error} onRetry={q.reload}/> : !h ? <LoadingBlock rows={8}/> : (<>
         <HomeStrip q={strip} unit={unit} onUnit={setUnit} scope={scope} picked={picked} onPick={pickTile}/>
         <div className="hb-grid">
           <SalesHero h={h} scope={scope}/>
           <StoreTiles h={h} scale={scale}/>
-          <AdsTile ads={ads.data} error={ads.error} scope={scope} h={h} today={h.period === 'today' || (h.from === h.to && h.to === h.today)}/>
+          {adsOpen ? <AdsTile ads={ads.data} error={ads.error} scope={scope} h={h} today={h.period === 'today' || (h.from === h.to && h.to === h.today)}/> : null}
           <MixTile h={h} ads={ads.data} brands={brands} oneBrand={oneBrand} today={h.period === 'today' || (h.from === h.to && h.to === h.today)}/>
           <GoalTile goal={h.goal} oneBrand={oneBrand}/>
         </div>
