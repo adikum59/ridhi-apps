@@ -2,6 +2,102 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-11 (CRO screens easier to read on phones; pushed 11 Dec 2026)
+
+### Changed
+- Phones (640 px and narrower, the whole app): text a size bigger with more room (body 15 px, small text 14 px, the
+  smallest 13 px, tables 14 px, wider letter, word and line spacing; owner, 11 Dec 2026). The phone body text was 13.5 px.
+  Computers keep their sizes.
+- CRO Site health on phones: Google's names (LCP, "lab only"), the long shopper explanations and the typical-visit line
+  are left out; Google's lab test rows show the page, its phone score and the biggest fix, with the computer score in
+  the opened page; the speed tables leave out page loads. Shorter card notes on every width.
+- CRO Overview's Site health tile and the speed tables say "Page shows", "Reacts to a tap" and "Page jumps" instead of
+  LCP, INP and CLS (Google's names stay in the hover text); a tap's time is in seconds and a page's jumps are a word
+  (Hardly, A bit, A lot) from Google's rating (`lib/speed.js` `plainVital`). The search line reads "Shoppers who
+  searched: x% bought · others y%".
+- CRO Landing pages › Ads × landing pages on phones: one card per page with ad spend, conversion, what is left per ad
+  visit and the verdict; the full table stays on computers.
+- Visitor journey and Page attention are their own pages in the sidebar, right after Drop points; Landing pages keeps
+  views 1-6.
+- CRO Sales: Discount codes first, then the sales breakdown and order health.
+
+## 2026-12-11 (CRO pages and Home no longer freeze when many people open them at once)
+
+### Fixed
+- **Every CRO page and Home's figures could hang for good when many people opened them at the same moment.** CRO
+  reads through one shared set of 24 background workers (`cro/service.py` `_together`). Three requests hand a step
+  to a worker that then waits on more reads from the same 24: Home's period tiles (`GET /api/cro/home-period`,
+  each store's read, so 2 workers per visitor on All and 1 for one brand), and Drop points' grid and one page's
+  Why (the stored GA4 and Clarity read, 1 worker each). Once about 24 of these ran at once, every worker waited on
+  reads none of them could start and nothing answered again until the app restarted. Shown with the test's fake
+  reads, 4 runs each: Home on All froze with 16 people every time (12 people: once), Home for one brand and the
+  Why with 24, the Drop points grid with 32 (24 people: twice). Ads Diagnosis reads CRO's site health on this pool
+  too, so it would have stopped with it. Found while checking CRO for the Ads freeze fixed today; the same fix.
+  - Now a read that no worker has started yet is run by the thread that is waiting for it, so nobody ever waits
+    on a read stuck in the queue. With free workers the reads still run at the same time, so pages are not
+    slower. The note above the pool, which said its jobs never use it, is corrected.
+  - Tests: `tests/unit/cro/test_read_pool.py` (17 tests, about 3 s: answer order, reads still side by side, one
+    worker, the first error, each of the 4 requests on a one-worker pool, and the crowds above). Today's code
+    failed 10 of them; with the fix all pass.
+  - Undo: revert this change. By hand: in `src/flowmerce/modules/cro/service.py`, `_together`, put back
+    `return [f.result() for f in futures]` and its old one-line docstring, put back the old comment above
+    `_pool`, and delete `tests/unit/cro/test_read_pool.py`.
+
+## 2026-12-11 (Ads pages no longer freeze when a few people open them at once)
+
+### Fixed
+- **Every Ads page could hang for good when a few people opened Ads pages at the same moment.** The Ads pages
+  read the database through one shared set of 8 background workers (`service._together`). Some pages hand a step
+  to a worker that then waits on more reads from the same 8: Company (Home and Ads Overview on All) and Actions
+  (also loaded by Ads Overview for one brand) tie up 2 workers per visitor, Campaigns 1-2, Creatives and CRO's
+  "Ads x landing pages" 1. With four people opening Company at once, all 8 workers waited on reads none of them
+  could start, and every Ads page stopped answering (shown with the test's fake data, 4 runs out of 4; found by
+  the Ads > Today review, 11 Dec 2026).
+  - Now a read that no worker has started yet is run by the thread that is waiting for it, so nobody ever waits
+    on a read stuck in the queue. With free workers the reads still run at the same time, so pages are not
+    slower. This also covers pages added later that nest the same way.
+  - Tests: `tests/unit/ads/test_read_pool.py` (8 tests: answer order, reads still side by side, one worker,
+    the first error, and 4 to 8 people opening Company, Actions and Campaigns at once).
+  - Undo: revert this change. By hand: in `src/flowmerce/modules/ads/service.py`, `_together`, put back
+    `return [f.result() for f in futures]` and its old two-line docstring, and delete
+    `tests/unit/ads/test_read_pool.py`.
+
+## 2026-12-11 (Tests stay off the network)
+
+### Fixed
+- **Tests no longer read the live database on a developer's computer** (owner, 11 Dec 2026). The app loads the local
+  `.env` when it is imported, so every test got the live Supabase address and key and the Google service account.
+  26 tests (24 CRO, 1 Ads, 1 SEO Home, some of them from background read pools) made 285 reads of the live database
+  on every local run; with the uncommitted work of that day it was 43 tests and one Google sign-in. Nothing was
+  written. GitHub's test run has no `.env` and was never affected.
+  - `tests/fixtures/seo.py` now blanks `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `GOOGLE_SERVICE_ACCOUNT_FILE`
+    for every test, next to the picture and Dropbox keys it already blanked. Tests see no database and no Google
+    service account set up, as on GitHub. Other keys in `.env` (Google Ads, Meta, Shopify) still reach the test
+    process; no test used them, and the guard below refuses any call they would make.
+  - New guard in `tests/conftest.py`: every real HTTP request and every connection or name lookup for another
+    computer is refused with `NetworkInTestError`. Refusals made before the summary, including reads a test left
+    queued on a background pool (finished before the list is printed), are listed under "network calls refused"
+    and turn the run red even when every test passed. The last line can still read "N passed": the red section
+    and the exit code are the signal.
+  - Timed with the network blocked: the full suite took 151 s before and 85 s after (the old run waited on retries
+    of refused reads). A normal local run before the fix was not timed.
+  - Only test files and these notes changed; no app code.
+  - Undo: take the three names out of the list in `tests/fixtures/seo.py` and restore `tests/conftest.py` to its
+    previous version (a docstring and the `pytest_plugins` line), for example with
+    `git checkout df2a3e91 -- tests/conftest.py` from `Flowmerce/` (unchanged since the first commit).
+
+## 2026-12-11 (CRO Drop points: GA4 page figures count US visitors only; pushed 11 Dec 2026)
+
+### Changed
+- The daily GA4 page report behind Drop points' GA4 votes (`cro/behaviour.py`, `GA4_COUNTRY`) asks for visitors in
+  the United States only (owner, 11 Dec 2026), as the Visitor journey already does: GA4 kept bot visits from abroad
+  that Shopify leaves out. GA4 rows stored before the change still count every country; removing and reading them
+  again waits for the live server to run this code (`docs/plans/cro-drop-points.md` section 7).
+
+### Fixed
+- Drop points read stored GA4 and Clarity rows 1,000 at a time ordered by day alone, so past 1,000 rows a row could
+  repeat or go missing between pages. The order is now unique (day, page address, device; `drop_funnel.STORED_ORDER`).
+
 ## 2026-12-11 (CRO Visitor journey: GA4 counts US visitors only; pushed 11 Dec 2026)
 
 ### Changed
