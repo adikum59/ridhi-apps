@@ -1,6 +1,6 @@
 <meta charset="utf-8">
 <!-- ================================================================================================
-     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 226 files of src/ joined into one page.
+     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 228 files of src/ joined into one page.
      The real, grouped source: Replenish-App/src/   (map and workflow: src/README.md)
        src/index.html   page markup        src/styles.css   stylesheet        src/app/ORDER   join order
        src/app/<group>/ the code, by group: core, replenishment, masters, production, vendors, orders, shopify, flow, dashboard, people-pay, inventory, reports, shared, meera
@@ -2762,6 +2762,25 @@ html.mob .fgt-p-acts button,html.mob .fgt-views button{flex:1 1 calc(50% - 8px);
 .fbao-bar i.fbao-ready{background:#93c5a8}
 .fbao-acts{white-space:nowrap}
 .fbao-acts button{width:auto;padding:5px 10px;font-size:12.5px;margin-left:6px}
+/* Replenishment: MSL column (msl.js) + Range gaps window (range-gaps.js), 12 Dec 2026 */
+#rTable input.mslin{width:72px;padding:3px 6px;font-size:12.5px;text-align:right;border:1px solid var(--line);border-radius:6px;background:var(--card,#fff)}
+.msl-low{color:var(--bad);font-weight:700;white-space:nowrap}
+.msl-ok{color:#166534;white-space:nowrap}
+.rg-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.rg-bar label{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.rg-bar input[type=number]{width:64px;padding:4px 6px}
+.rg-sum{font-size:12.5px;margin-bottom:8px}
+.rg-wrap{max-height:56vh;border:1px solid var(--line);border-radius:10px}
+.rg-t th small,.rg-t td small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.rg-t th[scope=row]{text-align:left}
+.rg-t td.rg-gap{background:#fff7ed;color:#9a3412;font-size:12.5px}
+.rg-t td.rg-gap.rg-done{background:#f8fafc;color:var(--muted)}
+.rg-t td.rg-gap button{width:auto;padding:2px 10px;font-size:12px;margin-top:4px}
+.rg-t .rg-acts{white-space:nowrap}
+.rg-t .rg-acts button{width:auto;padding:5px 10px;font-size:12.5px}
+.rg-t tr.rg-form td{background:var(--hover,#f1f5f9)}
+.rg-t tr.rg-form textarea{width:100%;min-height:54px;font:inherit}
+.rg-t tr.rg-form button{width:auto;padding:6px 14px}
 /* ================= THE GUIDE CHARACTER (guide.js, 2026-10-21) =================
    Above everything, the scanner included (9999): the dim, the lit box, the arrow, Master ji and his bubble. */
 #gdRoot{position:fixed;inset:0;z-index:10050;pointer-events:none}
@@ -3315,6 +3334,21 @@ html.mob #gdNudge{right:14px;left:14px;max-width:none;bottom:144px}
             <button class="segbtn" data-cover="ok" title="More than 60 days of cover, or no cover figure. Nothing to do.">60 d+</button>
           </div>
           <span class="muted" id="rCoverNote" style="font-size:12px"></span>
+        </div>
+        <!-- MINIMUM STOCK (MSL) AND RANGE GAPS (Ravi, 12 Dec 2026 — msl.js, range-gaps.js). The MSL is set per SKU in the table
+             or from Excel; it only warns. Range gaps: colours that sell in one shape but have no SKU in another. -->
+        <div class="toolbar" id="rMslBar" style="margin-top:8px;align-items:center">
+          <span class="muted" style="font-size:12.5px;flex:0 0 auto">Minimum stock</span>
+          <div class="seg" id="rMslSeg">
+            <button class="segbtn on" data-msl="">All</button>
+            <button class="segbtn" data-msl="below" title="Fulfillable is under the SKU's MSL">Below MSL</button>
+            <button class="segbtn" data-msl="none" title="No MSL set for the SKU yet">No MSL yet</button>
+          </div>
+          <button id="rMslOut" class="ghost" title="The SKUs on screen as Excel, with their MSL — fill the MSL column and bring it back with Upload MSL Excel">Download MSL Excel</button>
+          <button id="rMslIn" class="ghost hide" title="Set many MSLs at once from Excel (SKU + MSL columns). You see every change before it is saved. Empty cell = no change, 0 = remove.">Upload MSL Excel</button>
+          <input id="rMslFile" type="file" accept=".xlsx,.csv,.txt" class="hide">
+          <span class="muted" id="rMslNote" style="font-size:12px"></span>
+          <button id="rGaps" class="ghost" style="margin-left:auto" title="Colours that sell well in one shape (say rectangular tablecloths) but have no SKU in another (round) — to plan what to make">Range gaps</button>
         </div>
         <!-- IT STILL CUTS ACROSS THE BUCKETS. Those partition the catalogue — every SKU in exactly
              one — while "Top seller" narrows whatever is already chosen, which is why it is a
@@ -10483,6 +10517,8 @@ function renderRepl() {
       + nf(topSoon) + ' under 60 days of cover'
     : '';
   if (R_TOP_ONLY) rows = rows.filter(r => r._top);
+  /* All · Below MSL · No MSL yet (msl.js): counted over every SKU of the chosen brands, like the buckets above. */
+  if (typeof mslSeg === 'function') rows = mslSeg(rows);
   const COVER_NOTE = {
     outsell: 'Empty, and selling — every day costs a sale',
     outdead: 'Empty, and nothing sold in 90 days — a decision, not an emergency',
@@ -10564,6 +10600,8 @@ function renderRepl() {
     { k: 'warehouse', t: 'Warehouse', num: 1 },
     { k: 'fulfillable', t: 'Fulfillable', num: 1 },
   );
+  /* MINIMUM STOCK (msl.js, 12 Dec 2026): the MSL Ravi sets per SKU, and how far Fulfillable is from it. */
+  if (typeof mslDefs === 'function') defs.push(...mslDefs());
   recCols.forEach(rc => defs.push({ k: 'rec:' + rc, t: rc, num: 1, map: r => (r.rec && r.rec[rc]) || 0 }));
   defs.push(
     { k: 'inbReceiving', t: 'Inb-Recv', num: 1 },
@@ -10755,8 +10793,10 @@ function renderRepl() {
 
   const val = (r, d) => (d.map ? d.map(r) : r[d.k]);
   const sd = defs.find(d => d.k === R_SORT.k) || defs.find(d => d.k === 'avgSale') || defs[0];
+  /* a column may sort by its own key (sortv) — "Fulfillable vs MSL" puts SKUs without an MSL last both ways */
+  const sv = (r, d) => (d.sortv ? d.sortv(r) : val(r, d));
   rows.sort((a, b) => {
-    const x = val(a, sd), y = val(b, sd);
+    const x = sv(a, sd), y = sv(b, sd);
     const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x || '').localeCompare(String(y || ''));
     return c * R_SORT.dir;
   });
@@ -11015,6 +11055,542 @@ async function rSoOpen() {
 }
 if ($('rSo')) $('rSo').onclick = () => rSoOpen();
 
+/* ============================== FILE: src/app/replenishment/msl.js ============================== */
+/* ================= MINIMUM STOCK LEVEL — MSL (Ravi, 12 Dec 2026) =================
+ * "yaha mujhe MSL (Minimum Stock Label) add krna h like ki is product ka minimum stock label itna rahega wo me khud fill karunga
+ * but excel se kar saku": every SKU may carry the fewest units it should have at FBA. Ravi sets it himself — typed in the table,
+ * or many at once from Excel (Download MSL Excel → fill the MSL column → Upload MSL Excel → check → Save). Agreed design: the
+ * 12 Dec canvas "Replenishment — MSL + colour range gaps", board "MSL · column + Excel upload"; "ok deploy everything".
+ *
+ *   - Two columns after Fulfillable: MSL (a box for whoever may change projections, the number for everybody else, with
+ *     "≈ N days of sale" under it) and "Fulfillable vs MSL" (red "N below MSL", green "OK · N above").
+ *   - Buttons All · Below MSL · No MSL yet, counted over every SKU of the chosen brands (like the Runs-out buttons).
+ *   - It only WARNS (the design's question 2, answered with the safer default): no Air / Sea / AWD Req and no forecast month
+ *     changes because of an MSL.
+ *   - Saved in repl/prodstatus.msl as { SKU: units }, the document the status overrides and Req. Qty live in (same rules).
+ *     No MSL = absent or null. In the Excel an EMPTY cell leaves the SKU as it is and 0 removes its MSL.
+ *   - Who may change it: whoever may change the monthly projections (ME.projEdit). The rules let any Replenishment user write
+ *     the document; this screen is the gate, as it is for the status override. Everybody sees the numbers.
+ * Tested by tests/msl-test.js. */
+var MSL = {};                    // SKU (upper case) → units; filled from repl/prodstatus.msl by fetchProd (top-asin.js)
+let R_MSL = '';                  // the MSL button that is on: '' all · 'below' · 'none'
+const MSL_CHUNK = 400;           // SKUs per save when a whole sheet is uploaded
+const mslKey = v => String(v == null ? '' : v).trim().toUpperCase();
+const mslOf = r => { const n = Number(MSL[mslKey(r && r.sku)]); return n > 0 ? Math.round(n) : 0; };
+/** Fulfillable − MSL; null when the SKU has no MSL. Below zero = under the minimum. */
+const mslGap = r => { const m = mslOf(r); return m ? (Number(r && r.fulfillable) || 0) - m : null; };
+const mslCan = () => !!(typeof ME !== 'undefined' && ME && ME.projEdit);
+const mslLoaded = () => typeof PROD_LOADED === 'undefined' || !!PROD_LOADED;
+
+/** What repl/prodstatus holds, as fetchProd read it. */
+function mslTake(x) {
+  const m = (x && x.msl) || {}, out = {};
+  Object.keys(m).forEach(k => { const n = Number(m[k]); if (n > 0) out[mslKey(k)] = Math.round(n); });
+  MSL = out;
+}
+
+/* ---------- the two columns (renderRepl puts them after Fulfillable) ---------- */
+const mslDays = r => { const m = mslOf(r), avg = Number(r && r.avgSale) || 0; return m && avg > 0 ? `≈ ${nf(Math.round(m / avg))} days of sale` : ''; };
+function mslCell(r) {
+  if (!mslLoaded()) return '<span class="muted" title="Still reading the saved MSLs">…</span>';
+  const m = mslOf(r), d = mslDays(r);
+  const days = d ? `<div class="seatag" title="MSL ÷ Avg/day">${d}</div>` : '';
+  if (!mslCan()) return (m ? nf(m) : '<span class="muted">—</span>') + days;
+  return `<input class="mslin" type="text" inputmode="numeric" autocomplete="off" data-sku="${esc(r.sku)}" value="${m || ''}" placeholder="—"`
+    + ` aria-label="MSL of ${esc(r.sku)}" title="Minimum stock of ${esc(r.sku)} at FBA, in units. Empty = no MSL. Enter or Tab saves and goes to the next SKU.">` + days;
+}
+function mslGapCell(r) {
+  const g = mslGap(r);
+  if (g == null) return '<span class="muted">—</span>';
+  if (g < 0) return `<span class="msl-low">${nf(-g)} below MSL</span>`;
+  return `<span class="msl-ok">${g ? `OK · ${nf(g)} above` : 'OK · at MSL'}</span>`;
+}
+function mslDefs() {
+  return [
+    { k: 'msl', t: 'MSL', num: 1, map: r => mslOf(r), cell: mslCell,
+      tip: 'Minimum stock level: the fewest units this SKU should have at FBA, set by you. '
+        + (mslCan() ? 'Type it in the box (empty = no MSL), or many at once with Download / Upload MSL Excel. ' : 'Set by whoever may change the projections. ')
+        + 'It only warns: Air / Sea / AWD Req do not change with it.' },
+    { k: 'mslGap', t: 'Fulfillable vs MSL', num: 1, noTotal: 1, map: r => { const g = mslGap(r); return g == null ? '' : g; }, cell: mslGapCell,
+      /* a SKU without an MSL goes last, whichever way the column is sorted */
+      sortv: r => { const g = mslGap(r); return g == null ? (R_SORT.dir < 0 ? -1e15 : 1e15) : g; },
+      tip: 'Fulfillable minus MSL. Red: that many units below the minimum. Green: at or above it. —: no MSL set.' },
+  ];
+}
+
+/* ---------- All · Below MSL · No MSL yet ---------- */
+/** Counts the buttons over every SKU of the chosen brands, then applies the one that is on to `rows`. */
+function mslSeg(rows) {
+  const all = typeof R_ALL_ROWS !== 'undefined' && R_ALL_ROWS && R_ALL_ROWS.length ? R_ALL_ROWS : rows;
+  let below = 0, none = 0;
+  all.forEach(r => { const g = mslGap(r); if (g == null) none++; else if (g < 0) below++; });
+  const seg = $('rMslSeg');
+  if (seg) seg.querySelectorAll('[data-msl]').forEach(b => {
+    const k = b.dataset.msl;
+    b.textContent = k === 'below' ? `Below MSL · ${nf(below)}` : k === 'none' ? `No MSL yet · ${nf(none)}` : `All · ${nf(all.length)}`;
+    b.classList.toggle('on', k === R_MSL);
+  });
+  if ($('rMslIn')) $('rMslIn').classList.toggle('hide', !mslCan());   // the upload is for whoever may change MSLs
+  const set = all.length - none, note = $('rMslNote');
+  if (note) note.textContent = !mslLoaded() ? '' : set ? `${nf(set)} SKU(s) have an MSL` : 'No MSL set yet';
+  if (R_MSL === 'below') return rows.filter(r => { const g = mslGap(r); return g != null && g < 0; });
+  if (R_MSL === 'none') return rows.filter(r => !mslOf(r));
+  return rows;
+}
+$('rMslSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-msl]'); if (!b) return;
+  R_MSL = b.dataset.msl === R_MSL ? '' : b.dataset.msl;      // the button that is on turns it off, as the Runs-out ones do
+  renderRepl();
+});
+
+/* ---------- typing one ---------- */
+/** After a save: that row's cells, the buttons' counts and the MSL total — without redrawing the table, so Tab goes on to the
+ *  next box. Whether the row still belongs in a "Below MSL" view is settled at the next redraw. */
+function mslRowRedraw(inp) {
+  const td = inp.closest('td'), tr = td && td.parentElement;
+  const r = ((typeof R_RENDER !== 'undefined' && R_RENDER.rows) || []).find(x => mslKey(x.sku) === mslKey(inp.dataset.sku));
+  if (!r || !tr) { renderRepl(); return; }
+  const d = mslDays(r), tag = td.querySelector('.seatag');
+  if (tag) { if (d) tag.textContent = d; else tag.remove(); }
+  else if (d) td.insertAdjacentHTML('beforeend', `<div class="seatag" title="MSL ÷ Avg/day">${d}</div>`);
+  const ix = R_RENDER.defs.findIndex(x => x.k === 'mslGap');
+  if (ix >= 0 && tr.children[ix]) tr.children[ix].innerHTML = mslGapCell(r);
+  mslSeg([]);
+  const ti = R_RENDER.defs.filter(x => x.num && !x.noTotal).findIndex(x => x.k === 'msl');
+  const tot = $('rTable').querySelector('thead tr.subtot');
+  if (tot && ti >= 0 && tot.children[ti]) tot.children[ti].textContent = nf(R_RENDER.rows.reduce((s, x) => s + mslOf(x), 0));
+}
+let MSL_SEQ = 0;                 // typing fast down the column: only the newest save says "saved" (an error always shows)
+async function mslSaveOne(inp) {
+  const k = mslKey(inp.dataset.sku), was = Number(MSL[k]) || 0;
+  if (!mslCan()) { renderRepl(); return; }
+  const raw = String(inp.value).replace(/[,\s]/g, '');
+  if (raw !== '' && !/^\d+$/.test(raw)) {
+    rMsg(`"${inp.value}" is not a minimum stock — whole units only, or leave the box empty for no MSL.`, true);
+    inp.value = was || ''; return;
+  }
+  const n = raw === '' ? 0 : Number(raw);
+  if (n === was) { inp.value = was || ''; return; }
+  if (n > 0) MSL[k] = n; else delete MSL[k];
+  inp.value = n || '';
+  mslRowRedraw(inp);
+  const seq = ++MSL_SEQ;
+  try {
+    await fsSetDoc(doc(db, 'repl', 'prodstatus'), { msl: { [k]: n > 0 ? n : null } }, { merge: true });
+    if (seq === MSL_SEQ) rMsg(n > 0 ? `MSL of ${k} saved: ${nf(n)}.` : `MSL of ${k} removed.`);
+  } catch (err) {
+    if (was) MSL[k] = was; else delete MSL[k];
+    renderRepl();
+    rMsg('Could not save the MSL: ' + (err.message || err), true);
+  }
+}
+$('rTable').addEventListener('change', e => { const inp = e.target.closest('.mslin'); if (inp) mslSaveOne(inp); });
+/** Enter / Tab / ↓ go to the next row's MSL box, Shift+Tab / ↑ to the one above (the status button sits between two boxes, so a
+ *  plain Tab would stop there first). Leaving a box fires its change, which saves it. Escape puts the saved value back. */
+function mslStep(inp, by) {
+  const boxes = [...$('rTable').querySelectorAll('input.mslin')], i = boxes.indexOf(inp), next = boxes[i + by];
+  if (!next) { inp.blur(); return; }
+  next.focus(); next.select();
+}
+$('rTable').addEventListener('keydown', e => {
+  const inp = e.target.closest('.mslin'); if (!inp) return;
+  if (e.key === 'Escape') { inp.value = mslOf({ sku: inp.dataset.sku }) || ''; inp.blur(); return; }
+  if (e.key === 'Enter' || e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); mslStep(inp, 1); }
+  else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) { e.preventDefault(); mslStep(inp, -1); }
+});
+
+/* ---------- Excel: download what is on screen, upload it back ---------- */
+const MSL_XL_HEAD = ['SKU', 'Brand', 'ASIN', 'Colour', 'Size', 'Sub-Category', 'Fulfillable', 'L90', 'Avg/day', 'MSL'];
+function mslXlRows(rows) {
+  return [MSL_XL_HEAD].concat(rows.map(r => [String(r.sku || ''), (typeof BRAND_NAME !== 'undefined' && BRAND_NAME[r.brand]) || r.brand || '',
+    r.asin || '', r.color || '', r.size || '', r.subcat || '', Number(r.fulfillable) || 0, Number(r.last90) || 0,
+    Math.round((Number(r.avgSale) || 0) * 100) / 100, mslOf(r) || '']));
+}
+$('rMslOut').onclick = () => {
+  const rows = (typeof R_RENDER !== 'undefined' && R_RENDER.rows) || [];
+  if (!rows.length) { rMsg('There is nothing on screen to download.', true); return; }
+  const bytes = recipeXlsx(mslXlRows(rows), { name: 'MSL', freeze: 1, cols: {} });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = 'msl-' + ($('rBrand').value !== 'ALL' ? $('rBrand').value.toLowerCase() + '-' : '') + new Date().toISOString().slice(0, 10) + '.xlsx';
+  a.click(); URL.revokeObjectURL(a.href);
+  rMsg(`Downloaded ${nf(rows.length)} SKU(s) — the ones on screen. Fill the MSL column (an empty cell leaves a SKU as it is, 0 removes its MSL) and bring it back with Upload MSL Excel.`);
+};
+/** Every SKU the Replenishment snapshot knows, both brands, hidden ones too. */
+function mslKnown() {
+  const m = new Set();
+  ['SP', 'CPC'].forEach(b => ((REPL[b] && REPL[b].rows) || []).forEach(r => { const k = mslKey(r && r.sku); if (k) m.add(k); }));
+  return m;
+}
+/** An uploaded sheet (rows of cells) → what would change. { err } or { items, patch, n }. Nothing is saved here. */
+function mslPlan(rows, known) {
+  const norm = v => String(v == null ? '' : v).replace(/^﻿/, '').trim().toLowerCase();
+  let h = -1, cs = -1, cm = -1;
+  for (let i = 0; i < Math.min(rows.length, 15) && h < 0; i++) {
+    const r = rows[i] || [];
+    const s = r.findIndex(c => norm(c) === 'sku'), m = r.findIndex(c => /^(msl|min(imum)? stock( level)?)$/.test(norm(c)));
+    if (s >= 0 && m >= 0) { h = i; cs = s; cm = m; }
+  }
+  if (h < 0) return { err: 'This file has no header row with a "SKU" column and an "MSL" column. Use Download MSL Excel for the layout.' };
+  const items = [], seen = new Map();
+  rows.slice(h + 1).forEach((r, i) => {
+    const sku = mslKey(r[cs]), raw = String(r[cm] == null ? '' : r[cm]).replace(/[,\s]/g, '');
+    if (!sku || raw === '') return;                   // an empty line, or an empty MSL: no change
+    const it = { sku, line: r.r || h + 2 + i, raw, was: Number(MSL[sku]) || 0 }, n = Number(raw);
+    if (!known.has(sku)) { it.kind = 'skip'; it.why = 'No such SKU in Replenishment'; }
+    else if (!/^\d+(\.0+)?$/.test(raw) || !isFinite(n)) { it.kind = 'skip'; it.why = `"${raw}" is not a whole number of units`; }
+    else { it.now = Math.round(n); it.kind = it.now === it.was || (!it.now && !it.was) ? 'same' : !it.now ? 'remove' : it.was ? 'change' : 'new'; }
+    if (it.kind !== 'skip') {
+      const prev = seen.get(sku);
+      if (prev && prev.now === it.now) return;          // the same number twice: once is enough
+      if (prev) {                                       // two different numbers for one SKU: neither is saved
+        const why = `In the file twice with different MSLs (lines ${prev.line} and ${it.line})`;
+        prev.kind = 'skip'; prev.why = why; it.kind = 'skip'; it.why = why;
+      } else seen.set(sku, it);
+    }
+    items.push(it);
+  });
+  const patch = {};
+  items.forEach(it => { if (it.kind === 'new' || it.kind === 'change') patch[it.sku] = it.now; else if (it.kind === 'remove') patch[it.sku] = null; });
+  const n = { new: 0, change: 0, remove: 0, same: 0, skip: 0 };
+  items.forEach(it => { n[it.kind]++; });
+  return { items, patch, n };
+}
+const MSL_KIND = { skip: ['Skipped', 'var(--bad)', 0], new: ['New', '#166534', 1], change: ['Changed', '#1d4ed8', 2], remove: ['Removed', '#b45309', 3] };
+function mslPlanHtml(plan) {
+  const list = plan.items.filter(it => it.kind !== 'same').sort((a, b) => MSL_KIND[a.kind][2] - MSL_KIND[b.kind][2] || a.line - b.line);
+  if (!list.length) return '<div class="muted" style="padding:8px 0">Nothing in this file would change an MSL.</div>';
+  const CAP = 400;
+  const rows = list.slice(0, CAP).map(it => `<tr><td class="num">${nf(it.line)}</td><th scope="row" style="text-align:left">${esc(it.sku)}</th>`
+    + `<td style="color:${MSL_KIND[it.kind][1]};font-weight:600">${MSL_KIND[it.kind][0]}</td>`
+    + `<td class="num">${it.was ? nf(it.was) : '—'}</td>`
+    + `<td class="num">${it.kind === 'skip' ? esc(it.raw) : it.kind === 'remove' ? '0 (remove)' : nf(it.now)}</td>`
+    + `<td>${it.why ? esc(it.why) : ''}</td></tr>`).join('');
+  return '<div class="xlwrap" style="max-height:52vh;border:1px solid var(--line);border-radius:10px"><table class="xl"><thead><tr>'
+    + '<th scope="col" class="num">Line</th><th scope="col">SKU</th><th scope="col">What</th><th scope="col" class="num">MSL now</th>'
+    + '<th scope="col" class="num">In the file</th><th scope="col">Why skipped</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    + (list.length > CAP ? `<div class="muted" style="margin-top:6px">…and ${nf(list.length - CAP)} more line(s), saved the same way.</div>` : '');
+}
+async function mslSavePlan(plan) {
+  if (!mslCan()) return 'MSL needs the right to change the monthly projections — ask an admin.';
+  const keys = Object.keys(plan.patch);
+  let done = 0;
+  try {
+    for (let i = 0; i < keys.length; i += MSL_CHUNK) {
+      const part = {}, ks = keys.slice(i, i + MSL_CHUNK);
+      ks.forEach(k => { part[k] = plan.patch[k]; });
+      await fsSetDoc(doc(db, 'repl', 'prodstatus'), { msl: part }, { merge: true });
+      ks.forEach(k => { const v = plan.patch[k]; if (v > 0) MSL[k] = v; else delete MSL[k]; });
+      done += ks.length;
+    }
+  } catch (e) {
+    renderRepl();
+    return `Saved ${nf(done)} of ${nf(keys.length)}, then the save failed: ${e.message || e}. Upload the same file again to finish.`;
+  }
+  renderRepl();
+  rMsg(`Saved ${nf(keys.length)} MSL change(s) from the Excel.`);
+  return '';
+}
+async function mslXlFile(file) {
+  if (!file) return;
+  let rows;
+  try {
+    rows = /\.xlsx$/i.test(file.name) ? await pkReadXlsx(new Uint8Array(await file.arrayBuffer()))
+      : (t => parseCsv(t, /\t/.test(t.split('\n').slice(0, 12).join('\n')) ? '\t' : undefined))(await file.text());
+  } catch (e) { rMsg('Could not read that file: ' + (e.message || e), true); return; }
+  const plan = mslPlan(rows, mslKnown());
+  if (plan.err) { rMsg(plan.err, true); return; }
+  const N = plan.n, writes = N.new + N.change + N.remove;
+  ptOpenDialog({
+    title: 'Upload MSL — check before saving',
+    subtitle: `${file.name} · ${nf(N.new)} new · ${nf(N.change)} changed · ${nf(N.remove)} removed · ${nf(N.same)} unchanged · ${nf(N.skip)} skipped`,
+    wide: true,
+    note: 'Empty MSL cells were left as they are, and 0 removes a SKU\'s MSL. Skipped lines are not saved: put them right in the file and upload it again.',
+    html: mslPlanHtml(plan),
+    saveLabel: writes ? `Save ${nf(writes)} MSL change(s)` : undefined,
+    onSave: writes ? () => mslSavePlan(plan) : undefined,
+  });
+}
+$('rMslIn').onclick = () => {
+  if (!mslCan()) { rMsg('MSL needs the right to change the monthly projections — ask an admin.', true); return; }
+  if (!mslLoaded()) { rMsg('Still reading the saved MSLs — try again in a moment.', true); return; }
+  $('rMslFile').value = ''; $('rMslFile').click();
+};
+$('rMslFile').addEventListener('change', () => mslXlFile($('rMslFile').files[0]));
+/* ============================== FILE: src/app/replenishment/range-gaps.js ============================== */
+/* ================= RANGE GAPS — colour × shape (Ravi, 12 Dec 2026) =================
+ * "mujhe 1 aisa option or chahiye man lo koi color h jisme rectangle tablecloth achcha chal rha h but usme round nahi h to wo data
+ * dekh kar me action le saku": the colours that sell well in one shape (or style) of a product group and have no SKU in another.
+ * Agreed design: the 12 Dec canvas, boards "Range gaps · A · colour × shape grid" and "B · list to act on" — both, in one window
+ * that the Range gaps button on Replenishment opens; "ok deploy everything".
+ *
+ *   Sales     = L90 units (and L90 $) from the Replenishment snapshot, per brand + colour + sub-category (the master's subtype).
+ *   A gap     = no SKU of that colour in that shape in the snapshot, while another shape of the same colour sold at least `min` pcs.
+ *   Not made  = the Master Database has no SKU of that brand, colour and shape either. "In master, not on Amazon" = it has one.
+ *   Plan it / Not now are kept in repl/prodstatus.gapPlan { key: { st: 'plan'|'no', brand, colour, sub, note, by, at } } so the
+ *   open list shrinks as things are decided. Planning makes no SKU and no order: it says somebody is on it, with the sizes that
+ *   sell best in that shape as a starting point. Who may decide: whoever may change MSLs and projections (ME.projEdit).
+ * Tested by tests/msl-test.js. */
+var GAP_PLAN = {};               // filled from repl/prodstatus.gapPlan by fetchProd (top-asin.js)
+const RG = { group: 'tc', brand: 'ALL', min: 20, onlyGap: false, tab: 'grid', ltab: 'open', miss: '', planning: '', mset: null, msrc: null, mwait: false, last: null };
+const RG_CAP = 150;              // colours drawn in the grid
+/* The product groups and their shapes / styles: [the master's subtype, the column's name]. */
+const RG_GROUPS = [
+  { key: 'tc', name: 'Tablecloths & runners', cols: [['Rectangular Tablecloth', 'Rectangular'], ['Round Tablecloth', 'Round'], ['Square Tablecloth', 'Square'], ['Table Runner', 'Runner']] },
+  { key: 'rtc', name: 'Ruffle tablecloths', cols: [['Ruffle Rectangular Tablecloth', 'Rectangular'], ['Ruffle Round Tablecloth', 'Round'], ['Ruffle Square Tablecloth', 'Square']] },
+  { key: 'pm', name: 'Embroidery placemats', cols: [['Rectangle Embroidery Placemat', 'Rectangle'], ['Round Embroidery Placemat', 'Round'], ['Square Embroidery Placemat', 'Square']] },
+  { key: 'pc', name: 'Pillow covers', cols: [['Ruffle Pillow Cover', 'Ruffle'], ['Piping Pillow Cover', 'Piping'], ['Piping Flap Pillow Cover', 'Piping flap'], ['Scallop Pillow Cover', 'Scallop']] },
+  { key: 'np', name: 'Napkins', cols: [['Embroidery Napkin', 'Embroidery'], ['Border Napkin', 'Border'], ['Plain Napkin', 'Plain']] },
+  { key: 'qt', name: 'Quilts', cols: [['Twin Quilt', 'Twin'], ['Queen Quilt', 'Queen'], ['King Quilt', 'King']] },
+  { key: 'ct', name: 'Curtains', cols: [['Window Curtains', 'Window'], ['French Door Curtains', 'French door'], ['Café & Kitchen Curtains', 'Café & kitchen'],
+    ['Window Valances', 'Valance'], ['Sink & Cabinet Curtains', 'Sink & cabinet'], ['Room Divider Curtains', 'Room divider'], ['Shower Curtains', 'Shower']] },
+];
+const rgNorm = s => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase();
+/** A decision's key: brand | colour | subtype, with the characters a saved field name cannot carry made safe. */
+const rgKey = (brand, cn, sub) => [brand, cn, rgNorm(sub)].map(x => String(x).replace(/[^a-z0-9 &|_-]/gi, '_')).join('|');
+const rgBrandName = b => (typeof BRAND_NAME !== 'undefined' && BRAND_NAME[b]) || b;
+const rgWho = e => String(e || '').split('@')[0];
+
+/** What repl/prodstatus holds, as fetchProd read it. */
+function rgTake(x) {
+  const m = (x && x.gapPlan) || {}, out = {};
+  Object.keys(m).forEach(k => { const v = m[k]; if (v && (v.st === 'plan' || v.st === 'no')) out[k] = v; });
+  GAP_PLAN = out;
+}
+
+/** Brand of a master row: CPC, Ridhi (= SP); blank → by the SKU. */
+function rgMasterBrand(m) {
+  const b = rgNorm(m && m.brand);
+  if (b === 'cpc') return 'CPC';
+  if (b === 'ridhi') return 'SP';
+  if (!b) return /^CPC/i.test(String(m && m.sku || '')) ? 'CPC' : 'SP';
+  return '';
+}
+/** brand|colour|subtype of every real (not custom) SKU in the Master Database; null while it is not loaded. */
+function rgMasterSet() {
+  const src = typeof replMaster === 'function' ? replMaster() : null;
+  if (!src || !src.length) return null;
+  if (RG.mset && RG.msrc === src) return RG.mset;
+  const s = new Set();
+  src.forEach(m => {
+    if (!m || !m.sku || /^(yes|true|1)$/i.test(String(m.isCustom == null ? '' : m.isCustom).trim()) || /-CUST-/i.test(m.sku)) return;
+    const b = rgMasterBrand(m); if (!b) return;
+    s.add(b + '|' + rgNorm(m.color) + '|' + rgNorm(m.subtype));
+  });
+  RG.mset = s; RG.msrc = src;
+  return s;
+}
+
+/** Every snapshot row of the chosen brand(s) the main table would count (hidden and non-US SKUs left out), as fn(row, brand). */
+function rgEach(brand, fn) {
+  ['SP', 'CPC'].filter(b => brand === 'ALL' || b === brand).forEach(b => ((REPL[b] && REPL[b].rows) || []).forEach(r => {
+    if (!r || !r.sku) return;
+    if (typeof skuOutOfScope === 'function' && skuOutOfScope(r)) return;
+    fn(r, b);
+  }));
+}
+
+/** The grid and the gaps for one group: { group, colours, gaps, colTotals, sizes, master }. */
+function rgBuild(group, brand, min, rowsOf) {
+  const each = rowsOf || rgEach;
+  const colIx = new Map(group.cols.map((c, i) => [rgNorm(c[0]), i]));
+  const by = new Map(), colTotals = group.cols.map(() => 0), sizes = new Map();
+  each(brand, (r, b) => {
+    const ci = colIx.get(rgNorm(r.subcat)); if (ci == null) return;
+    const cn = rgNorm(r.color); if (!cn) return;
+    const u = Number(r.last90) || 0, a = Number(r.l90amt) || 0;
+    let x = by.get(b + '|' + cn);
+    if (!x) by.set(b + '|' + cn, x = { brand: b, cn, colour: String(r.color).trim(), cells: group.cols.map(() => ({ units: 0, amt: 0, skus: 0 })), units: 0, amt: 0, gaps: [] });
+    const c = x.cells[ci];
+    c.units += u; c.amt += a; c.skus++; x.units += u; x.amt += a; colTotals[ci] += u;
+    /* the sizes that sell in this shape, per brand — the starting point offered when a gap is planned */
+    const sk = b + '|' + ci, sz = String(r.size || '').trim() || '(no size)';
+    if (!sizes.has(sk)) sizes.set(sk, new Map());
+    const m = sizes.get(sk), y = m.get(sz) || { size: sz, units: 0, skus: 0 };
+    y.units += u; y.skus++; m.set(sz, y);
+  });
+  const master = rgMasterSet();
+  const gaps = [];
+  const colours = [...by.values()].sort((p, q) => q.units - p.units || q.amt - p.amt || p.colour.localeCompare(q.colour));
+  colours.forEach(x => {
+    x.best = Math.max(0, ...x.cells.map(c => c.units));
+    x.cells.forEach((c, ci) => {
+      if (c.skus) return;
+      const other = Math.max(0, ...x.cells.map((o, oi) => (oi === ci ? 0 : o.units)));
+      if (other < min) return;
+      const sub = group.cols[ci][0];
+      const state = !master ? 'unknown' : master.has(x.brand + '|' + x.cn + '|' + rgNorm(sub)) ? 'nolist' : 'none';
+      const g = { key: rgKey(x.brand, x.cn, sub), brand: x.brand, colour: x.colour, cn: x.cn, ci, sub, label: group.cols[ci][1], state,
+        units: x.units, amt: x.amt,
+        sells: x.cells.map((o, oi) => ({ label: group.cols[oi][1], units: o.units, skus: o.skus })).filter(o => o.skus).sort((p, q) => q.units - p.units) };
+      c.gap = g; x.gaps.push(g); gaps.push(g);
+    });
+  });
+  const sizeList = (b, ci) => [...((sizes.get(b + '|' + ci)) || new Map()).values()].sort((p, q) => q.units - p.units || q.skus - p.skus).slice(0, 6);
+  return { group, colours, gaps, colTotals, sizeList, master: !!master };
+}
+
+/* ---------- the window ---------- */
+const RG_STATE = { none: ['Not made', 'No SKU of this colour and shape in the Master Database'],
+  nolist: ['Not on Amazon', 'A SKU exists in the Master Database, but it is not in the Replenishment snapshot (not listed / no FBA stock)'],
+  unknown: ['No SKU', 'The Master Database is still loading, so made-or-not cannot be told yet'] };
+const rgSay = (t, bad) => { if (typeof ptDlgMsg === 'function') ptDlgMsg(t, bad); };
+const rgDecision = g => GAP_PLAN[g.key] || null;
+function rgCellHtml(c, max) {
+  if (c.skus) {
+    const a = max > 0 ? Math.round((0.06 + 0.42 * c.units / max) * 100) / 100 : 0.06;
+    return `<td class="num rg-has" style="background:rgba(22,163,74,${a})">${nf(c.units)}<small>${nf(c.skus)} SKU${c.skus === 1 ? '' : 's'}</small></td>`;
+  }
+  if (!c.gap) return '<td class="num"><span class="muted">—</span></td>';
+  const d = rgDecision(c.gap), st = RG_STATE[c.gap.state];
+  const tag = d ? `<small>${d.st === 'plan' ? 'Planned' : 'Not now'}</small>` : '';
+  return `<td class="rg-gap${d ? ' rg-done' : ''}" title="${esc(st[1])}"><b>${esc(st[0])}</b>${tag}`
+    + (d ? '' : `<button type="button" class="ghost" data-rgplan="${esc(c.gap.key)}">Plan</button>`) + '</td>';
+}
+function rgGridHtml(B) {
+  const shown = B.colours.filter(x => x.best >= RG.min && (!RG.onlyGap || x.gaps.length));
+  const max = Math.max(0, ...shown.flatMap(x => x.cells.map(c => c.units)));
+  const head = '<tr><th scope="col" style="width:22%">Colour</th>' + B.group.cols.map((c, i) => `<th scope="col" class="num">${esc(c[1])}`
+    + `<small>${nf(B.colTotals[i])} pcs</small></th>`).join('') + '<th scope="col" class="num">All shapes</th></tr>';
+  const body = shown.slice(0, RG_CAP).map(x => `<tr><th scope="row">${esc(x.colour)}<small>${esc(rgBrandName(x.brand))}</small></th>`
+    + x.cells.map(c => rgCellHtml(c, max)).join('') + `<td class="num"><b>${nf(x.units)}</b><small>$${nf(Math.round(x.amt))}</small></td></tr>`).join('');
+  return `<div class="muted rg-sum">${nf(shown.length)} colour(s) sell at least ${nf(RG.min)} pcs in one shape · ${nf(shown.filter(x => x.gaps.length).length)} have a gap.`
+    + ' Figures = pieces sold in the last 90 days (L90). Amber = no SKU in that shape while another shape sells.</div>'
+    + (shown.length ? `<div class="xlwrap rg-wrap"><table class="xl rg-t"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
+      + (shown.length > RG_CAP ? `<div class="muted" style="margin-top:6px">The first ${RG_CAP} colours are drawn — raise the pcs above to narrow it.</div>` : '')
+      : '<div class="muted" style="padding:10px 0">No colour sells that much in this group.</div>');
+}
+function rgFormHtml(B, g) {
+  const sz = B.sizeList(g.brand, g.ci);
+  return `<tr class="rg-form"><td colspan="5"><div style="font-weight:700;margin-bottom:4px">Plan ${esc(rgBrandName(g.brand))} · ${esc(g.colour)} · ${esc(g.sub)}</div>`
+    + `<div class="muted" style="margin-bottom:6px">Sizes that sell best in ${esc(g.sub)} (${esc(rgBrandName(g.brand))}, last 90 days): `
+    + (sz.length ? sz.map(s => `<b>${esc(s.size)}</b> ${nf(s.units)} pcs (${nf(s.skus)} SKU${s.skus === 1 ? '' : 's'})`).join(' · ') : 'none sold yet') + '</div>'
+    + `<textarea id="rgNote" maxlength="300" placeholder="Note (optional): sizes to make, who is on it…" aria-label="Note"></textarea>`
+    + `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button type="button" data-rgsave="${esc(g.key)}">Save as planned</button>`
+    + '<button type="button" class="ghost" data-rgcancel="1">Cancel</button>'
+    + '<span class="muted" style="font-size:12px">Planning makes no SKU and no order — it marks that somebody is on it.</span></div></td></tr>';
+}
+function rgListHtml(B) {
+  const pick = B.gaps.filter(g => RG.miss === '' || String(g.ci) === RG.miss);
+  const part = { open: pick.filter(g => !rgDecision(g)), plan: pick.filter(g => (rgDecision(g) || {}).st === 'plan'), no: pick.filter(g => (rgDecision(g) || {}).st === 'no') };
+  const tabs = [['open', 'Open'], ['plan', 'Planned'], ['no', 'Not now']].map(([k, t]) =>
+    `<button type="button" class="segbtn${RG.ltab === k ? ' on' : ''}" data-rgltab="${k}">${t} · ${nf(part[k].length)}</button>`).join('');
+  const can = typeof mslCan === 'function' && mslCan();
+  const rows = part[RG.ltab].map(g => {
+    const d = rgDecision(g), st = RG_STATE[g.state];
+    const sells = g.sells.map(o => `${esc(o.label)} <b>${nf(o.units)}</b> pcs (${nf(o.skus)} SKU${o.skus === 1 ? '' : 's'})`).join(' · ');
+    const act = !can ? '' : d ? `<button type="button" class="ghost" data-rgopen="${esc(g.key)}">Back to open</button>`
+      : `<button type="button" data-rgplan="${esc(g.key)}">Plan it</button> <button type="button" class="ghost" data-rgno="${esc(g.key)}">Not now</button>`;
+    const said = d ? `<small>${d.st === 'plan' ? 'Planned' : 'Not now'} by ${esc(rgWho(d.by))}${d.at ? ' · ' + esc(String(d.at).slice(0, 10)) : ''}${d.note ? ' — ' + esc(d.note) : ''}</small>` : '';
+    return `<tr><th scope="row">${esc(g.colour)}<small>${esc(rgBrandName(g.brand))}</small></th>`
+      + `<td><b>No ${esc(g.sub)}</b><small title="${esc(st[1])}">${esc(st[0])}</small>${said}</td><td>${sells}</td>`
+      + `<td class="num">$${nf(Math.round(g.amt))}<small>${nf(g.units)} pcs</small></td><td class="rg-acts">${act}</td></tr>`
+      + (RG.planning === g.key && !d ? rgFormHtml(B, g) : '');
+  }).join('');
+  const missOpts = '<option value="">Missing: any shape</option>' + B.group.cols.map((c, i) => `<option value="${i}"${RG.miss === String(i) ? ' selected' : ''}>Missing: ${esc(c[1])}</option>`).join('');
+  return `<div class="rg-bar"><div class="seg">${tabs}</div><select id="rgMiss" aria-label="Missing shape" style="width:auto">${missOpts}</select>`
+    + '<span class="muted" style="font-size:12px">Biggest sellers first. Sales = the colour\'s L90 in this group.</span></div>'
+    + (rows ? '<div class="xlwrap rg-wrap"><table class="xl rg-t"><thead><tr><th scope="col" style="width:18%">Colour</th><th scope="col" style="width:20%">Missing</th>'
+      + '<th scope="col">Sells in</th><th scope="col" class="num" style="width:11%">L90 $</th><th scope="col" style="width:16%"></th></tr></thead><tbody>'
+      + rows + '</tbody></table></div>'
+      : `<div class="muted" style="padding:10px 0">${RG.ltab === 'open' ? 'No open gaps here.' : 'Nothing here yet.'}</div>`);
+}
+function rgDraw() {
+  const box = $('rgOut'); if (!box) return;
+  const group = RG_GROUPS.find(g => g.key === RG.group) || RG_GROUPS[0];
+  const B = rgBuild(group, RG.brand, RG.min);
+  RG.last = B;
+  const open = B.gaps.filter(g => !rgDecision(g)).length;
+  const tabs = $('rgTabs');
+  if (tabs) tabs.innerHTML = `<button type="button" class="segbtn${RG.tab === 'grid' ? ' on' : ''}" data-rgtab="grid">Colour × shape</button>`
+    + `<button type="button" class="segbtn${RG.tab === 'list' ? ' on' : ''}" data-rgtab="list">Gaps to act on · ${nf(open)}</button>`;
+  const og = $('rgOnlyGapWrap'); if (og) og.classList.toggle('hide', RG.tab !== 'grid');
+  box.innerHTML = (B.master ? '' : '<div class="muted" style="margin-bottom:6px">The Master Database is still loading — "Not made" and "Not on Amazon" cannot be told apart yet.</div>')
+    + (RG.tab === 'grid' ? rgGridHtml(B) : rgListHtml(B));
+  /* The master still loading: ask for it once, and redraw when it is there (replMasterLoad answers at once while another read of
+   * it is under way, so its own answer cannot be what triggers the redraw). */
+  if (!B.master && !RG.mwait) {
+    RG.mwait = true;
+    if (typeof replMasterLoad === 'function') { try { Promise.resolve(replMasterLoad()).catch(() => {}); } catch (e) { /* read on its own later */ } }
+    let n = 0;
+    const t = setInterval(() => {
+      n++;
+      const ready = !!rgMasterSet();
+      if (ready || n > 40) { clearInterval(t); RG.mwait = false; if (ready && $('rgOut')) rgDraw(); }
+    }, 1500);
+  }
+}
+async function rgDecide(key, st, note) {
+  if (!(typeof mslCan === 'function' && mslCan())) { rgSay('Deciding a gap needs the right to change the monthly projections — ask an admin.', true); return; }
+  const find = B => ((B && B.gaps) || []).find(x => x.key === key);
+  const g = find(RG.last) || find(rgBuild(RG_GROUPS.find(x => x.key === RG.group) || RG_GROUPS[0], RG.brand, RG.min));
+  const was = GAP_PLAN[key];
+  const val = st ? { st, brand: g ? g.brand : '', colour: g ? g.colour : '', sub: g ? g.sub : '', note: String(note || '').trim().slice(0, 300),
+    by: (typeof ME !== 'undefined' && ME.email) || '', at: new Date().toISOString() } : null;
+  if (val) GAP_PLAN[key] = val; else delete GAP_PLAN[key];
+  RG.planning = '';
+  rgDraw();
+  try {
+    await fsSetDoc(doc(db, 'repl', 'prodstatus'), { gapPlan: { [key]: val } }, { merge: true });
+    rgSay(!val ? 'Moved back to the open list.' : st === 'plan' ? 'Saved as planned.' : 'Saved as not now.');
+  } catch (e) {
+    if (was) GAP_PLAN[key] = was; else delete GAP_PLAN[key];
+    rgDraw();
+    rgSay('Not saved: ' + (e.message || e), true);
+  }
+}
+function rgOpen() {
+  if (!REPL.SP && !REPL.CPC) { rMsg('The Replenishment snapshot is not loaded yet.', true); return; }
+  if (!RG_GROUPS.some(g => g.key === RG.group)) RG.group = RG_GROUPS[0].key;
+  if ($('rBrand') && ['SP', 'CPC'].includes($('rBrand').value)) RG.brand = $('rBrand').value;
+  RG.planning = '';
+  const groups = RG_GROUPS.map(g => `<option value="${g.key}"${g.key === RG.group ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
+  const brands = [['ALL', 'Both brands'], ['SP', rgBrandName('SP')], ['CPC', rgBrandName('CPC')]].map(([v, t]) => `<option value="${v}"${v === RG.brand ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  ptOpenDialog({
+    title: 'Range gaps — colour × shape',
+    subtitle: 'Colours that sell well in one shape but have no SKU in another',
+    wide: true,
+    html: '<div id="rgBox"><div class="rg-bar">'
+      + `<select id="rgGroup" aria-label="Product group" style="width:auto">${groups}</select>`
+      + `<select id="rgBrand" aria-label="Brand" style="width:auto">${brands}</select>`
+      + `<label class="rg-min">A gap when another shape sold at least <input id="rgMin" type="number" min="1" step="1" value="${RG.min}" aria-label="Least pieces sold"> pcs in 90 days</label>`
+      + `<label id="rgOnlyGapWrap"><input type="checkbox" id="rgOnlyGap"${RG.onlyGap ? ' checked' : ''}> Only colours with a gap</label>`
+      + '</div><div class="seg" id="rgTabs" style="margin-bottom:10px"></div><div id="rgOut"></div></div>',
+  });
+  const box = $('rgBox');
+  box.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'rgGroup') { RG.group = t.value; RG.miss = ''; RG.planning = ''; }
+    else if (t.id === 'rgBrand') { RG.brand = t.value; RG.planning = ''; }
+    else if (t.id === 'rgMin') { const n = Math.round(Number(t.value)); RG.min = n >= 1 ? n : 20; t.value = RG.min; }
+    else if (t.id === 'rgOnlyGap') RG.onlyGap = t.checked;
+    else if (t.id === 'rgMiss') RG.miss = t.value;
+    else return;
+    rgSay('');
+    rgDraw();
+  });
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const ds = b.dataset;
+    if (ds.rgtab) { RG.tab = ds.rgtab; RG.planning = ''; rgDraw(); return; }
+    if (ds.rgltab) { RG.ltab = ds.rgltab; RG.planning = ''; rgDraw(); return; }
+    if (ds.rgplan) {
+      if (!(typeof mslCan === 'function' && mslCan())) { rgSay('Deciding a gap needs the right to change the monthly projections — ask an admin.', true); return; }
+      RG.tab = 'list'; RG.ltab = 'open'; RG.planning = ds.rgplan;
+      const g = ((RG.last && RG.last.gaps) || []).find(x => x.key === ds.rgplan);
+      if (g && RG.miss !== '' && String(g.ci) !== RG.miss) RG.miss = '';
+      rgDraw();
+      const f = $('rgNote'); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); }
+      return;
+    }
+    if (ds.rgcancel) { RG.planning = ''; rgDraw(); return; }
+    if (ds.rgsave) { rgDecide(ds.rgsave, 'plan', ($('rgNote') || {}).value || ''); return; }
+    if (ds.rgno) { rgDecide(ds.rgno, 'no', ''); return; }
+    if (ds.rgopen) { rgDecide(ds.rgopen, '', ''); }
+  });
+  rgDraw();
+}
+$('rGaps').onclick = () => rgOpen();
 /* ============================== FILE: src/app/replenishment/new-launch.js ============================== */
 /* ================= NEW LAUNCH — a size set for a new colour, from what the same colour family sells =================
  *
@@ -11912,6 +12488,8 @@ async function fetchProd() {
     PRIO_OVR = x.prioOverride || {};
     MOM = x.momlog || {};
     REQ_QTY = x.reqQty || {};
+    if (typeof mslTake === 'function') mslTake(x);      // MSL per SKU (msl.js)
+    if (typeof rgTake === 'function') rgTake(x);        // range-gap decisions (range-gaps.js)
     // Projections live in their OWN doc so the rules can gate who may change them. Read that, layered
     // over the legacy prodstatus.projOverride field for anything written before the move.
     PROJ_OVR = x.projOverride || {};
