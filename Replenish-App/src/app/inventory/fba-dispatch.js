@@ -198,6 +198,8 @@ function fbaDrawRows(rows, view) {
 
 function renderFba() {
   if (typeof fblvRender === 'function') fblvRender();
+  /* The tabs and the "Amazon orders to send" tab (fba-amazon-orders.js), whose sales orders are read the first time it shows. */
+  if (typeof fbaoRender === 'function') { fbaoRender(); if (FBAO.tab === 'orders') fbaoLoad(false); }
   if (typeof fbvToolbar === 'function') fbvToolbar();
   if (FBA.busy || FGI.busy) { $('fbaMsg').className = 'muted'; $('fbaMsg').textContent = 'Reading what the store has sent to FBA…'; ptEmpty('fbaTable', 'Loading…'); return; }
   if (FGI.err) { $('fbaMsg').className = 'err'; $('fbaMsg').textContent = 'Could not read it: ' + FGI.err; ptEmpty('fbaTable', 'Nothing to show.'); $('fbaKpis').innerHTML = ''; return; }

@@ -139,7 +139,10 @@ function fblNewList(v) {
   if (!store) return { err: 'Pick the FBA account — ' + Object.keys(FGA_STORE_OF).join(' or ') + '.' };
   if (!FBL_LANES.includes(v.lane)) return { err: 'Pick the lane — Air, Sea or AWD.' };
   const { lines, err } = fblLines(v.lines);
-  return err ? { err } : { rec: { account: v.account, store, lane: v.lane, status: 'open', by: ME.email, at: new Date().toISOString(), lines } };
+  if (err) return { err };
+  const rec = { account: v.account, store, lane: v.lane, status: 'open', by: ME.email, at: new Date().toISOString(), lines };
+  if (v.orderNo) rec.orderNo = obUC(v.orderNo);   // made for one sales order (FBA Dispatch → Amazon orders to send)
+  return { rec };
 }
 const fblAsked = rec => [rec.account, rec.lane, Object.keys(rec.lines).sort().map(k => [k, rec.lines[k].qty])];
 
@@ -331,7 +334,9 @@ function fblShipRows(id, list, qty, head) {
   return Object.keys(list.lines).sort().map((key, n) => {
     const line = list.lines[key];
     if (!(qty[key] > 0)) return null;
-    const { orders } = fgiOutAlloc(line.sku, qty[key], 'FBA', '');
+    /* A list made for one sales order ships against that order first, while it has pieces of the SKU in the store; else Auto. */
+    const mine = list.orderNo && !fgiOutAlloc(line.sku, qty[key], 'FBA', list.orderNo).err ? list.orderNo : '';
+    const { orders } = fgiOutAlloc(line.sku, qty[key], 'FBA', mine);
     return Object.assign({ _id: `FBA-${id}-${n + 1}`, txnType: 'FBA', sku: line.sku, qty: qty[key], date: fgiDmy(dTodayIndia()),
       issuedFor: list.account, reason: '', remarks: FBL_SOURCE, createdAt: head.at, createdBy: ME.email,
       fbaAcceptedAt: head.at, fbaAcceptedBy: ME.email, fbaShippedAt: head.at, fbaShippedBy: ME.email,

@@ -94,45 +94,58 @@ function fblvMakeHtml(skus) {
     }).join('');
 }
 
-/** Put each SKU's most for the picked account and lane into its box. */
-function fblvFillCaps(skus) {
+/** Put each SKU's most for the picked account and lane into its box. want: { SKU: pieces } — a list made for one sales order
+ *  (fba-amazon-orders.js) starts each box at what that order still needs, if the store can give that much. */
+function fblvFillCaps(skus, want) {
   const book = fgaBook();
   skus.forEach((sku, i) => {
     const cap = fblvCap(sku, $('fblvAccount').value, $('fblvLane').value, book);
-    $('fblvQty' + i).value = String(cap);
+    $('fblvQty' + i).value = String(want && want[sku] != null ? Math.min(cap, want[sku]) : cap);
     $('fblvQty' + i).max = String(cap);
     $('fblvMax' + i).textContent = `(up to ${nf(cap)})`;
   });
 }
 
-async function fblvMakeOpen() {
-  const skus = [...FGI_PICK.stock].sort();
+/** The box. With no order: the SKUs ticked on Finished Goods. order (FBA Dispatch → Amazon orders to send, 12 Dec):
+ *  { orderNo, skus, lane, want: { SKU: pieces still to send } } — the list opens on that order's lane, each box at what the
+ *  order still needs (never more than the store can give), and the list carries the order number. */
+async function fblvMakeOpen(order) {
+  const skus = order ? order.skus.slice().sort() : [...FGI_PICK.stock].sort();
+  const line = order ? 'fbaMsg' : 'fgMsg';
   if (!fblvMayList() || !skus.length) return;
   const unread = await fblvReread();
-  if (unread) return fblvSay('fgMsg', unread, true);
+  if (unread) return fblvSay(line, unread, true);
   const id = fgiNewId('FBL');   // once per form, so a second press saves nothing new
   const start = fblvStart(skus, fgaBook());
+  if (order && order.lane) start.lane = order.lane;
   ptOpenDialog({
-    title: 'Make FBA list',
+    title: order ? `Make FBA list · ${order.orderNo}` : 'Make FBA list',
     subtitle: `${nf(skus.length)} SKU(s)`,
-    note: 'The pieces are kept for this list. Nothing leaves the store until it is shipped on FBA Dispatch. Put 0 to leave a SKU off.' + fblvStartNote(start),
+    note: 'The pieces are kept for this list. Nothing leaves the store until it is shipped on FBA Dispatch. Put 0 to leave a SKU off.'
+      + (order ? ' Each box starts at what this order still needs, or what the store can give if that is less.' : fblvStartNote(start)),
     html: fblvMakeHtml(skus),
     msg: fgiFbaAgeWhy(),
     saveLabel: 'Make the list',
-    onSave: () => fblvMakeSave(id, skus),
+    onSave: () => fblvMakeSave(id, skus, order),
   });
   $('fblvAccount').value = start.account;
   $('fblvLane').value = start.lane;
-  ['fblvAccount', 'fblvLane'].forEach(box => { $(box).onchange = () => fblvFillCaps(skus); });
-  fblvFillCaps(skus);
+  const want = order ? order.want : null;
+  ['fblvAccount', 'fblvLane'].forEach(box => { $(box).onchange = () => fblvFillCaps(skus, want); });
+  fblvFillCaps(skus, want);
 }
 
-async function fblvMakeSave(id, skus) {
+async function fblvMakeSave(id, skus, order) {
   const lines = skus.map((sku, i) => ({ sku, qty: String($('fblvQty' + i).value).trim() }))
     .filter(l => l.qty !== '' && Number(l.qty) !== 0);
   if (!lines.length) return 'Put in the pieces for at least one SKU.';
-  const refused = await fblMake({ id, account: $('fblvAccount').value, lane: $('fblvLane').value, lines });
+  const refused = await fblMake({ id, account: $('fblvAccount').value, lane: $('fblvLane').value, lines, orderNo: order ? order.orderNo : '' });
   if (refused) return refused;
+  if (order) {
+    renderFba();
+    fblvSay('fbaMsg', `FBA list made for ${order.orderNo}: ${nf(lines.length)} SKU(s). Pack and ship it under FBA lists waiting.`);
+    return '';
+  }
   FGI_PICK.stock = new Set();
   renderFgi();
   fblvSay('fgMsg', `FBA list made: ${nf(lines.length)} SKU(s). Pack and ship it on FBA Dispatch.`);

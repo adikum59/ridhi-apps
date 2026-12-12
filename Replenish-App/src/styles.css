@@ -2689,3 +2689,21 @@ html.mob #paneFgi .fgt-panel{position:fixed;inset:0;z-index:940;margin:0;border-
 html.mob .fgt-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 html.mob .fgt-tab{flex:0 0 auto;min-height:44px}
 html.mob .fgt-p-acts button,html.mob .fgt-views button{flex:1 1 calc(50% - 8px);min-height:44px}
+/* FBA Dispatch tabs + "Amazon orders to send" (fba-amazon-orders.js, 12 Dec) */
+.fbt-off{display:none!important}
+.fbt-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.fbt-tabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--muted);padding:10px 14px;font-size:14px;width:auto}
+.fbt-tabs button.on{border-bottom-color:var(--accent);color:var(--ink,inherit);font-weight:700}
+.fbao-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;font-size:12.5px}
+.fbao-chip{width:auto;border-radius:999px;padding:5px 14px;font-size:13px}
+.fbao-t th[scope=row]{text-align:left;white-space:nowrap}
+.fbao-t .num{text-align:right}
+.fbao-t small{display:block;font-size:11.5px;color:var(--muted)}
+.fbao-pend{color:#b45309}
+.fbao-ok,.fbao-done b{color:#15803d}
+.fbao-done{display:flex;flex-direction:column;gap:4px;min-width:120px}
+.fbao-bar{display:flex;height:7px;background:var(--line);border-radius:99px;overflow:hidden}
+.fbao-bar i{display:block;background:#15803d}
+.fbao-bar i.fbao-ready{background:#93c5a8}
+.fbao-acts{white-space:nowrap}
+.fbao-acts button{width:auto;padding:5px 10px;font-size:12.5px;margin-left:6px}
