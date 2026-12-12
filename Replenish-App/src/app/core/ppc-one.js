@@ -202,7 +202,8 @@ function p1FgWaits(x) {
  *   - BACK in the days: printed cloth received on the challans, and standing cloth the printer sent back to the store unprinted.
  *   - STILL WITH THE PRINTER now, per order line: what the challans sent, less the more of what we received and what the printer has
  *     entered as sent on its portal (vpSentKept: its batches, less what we turned away). A challan closed short is not waited for.
- *     Cloth moved off its line and not settled is still with them ("standing").
+ *     Cloth moved off its line and not settled is still with them ("standing"). A held challan (the printer uses fabric it
+ *     already holds) is still with them too, though it was never given.
  *   - SENT BY THE PRINTER, NOT RECEIVED YET: said beside it, never counted as with them.
  *   - FINISHED ON THE VENDOR ORDER (Ravi, 26 Nov): when every vendor order line this printer has for the order line is marked
  *     Received or has reached us in full, none of its cloth is with them. What the challan still shows with no receipt
@@ -303,12 +304,15 @@ function p1PrinterWork(from, to) {
   const lines = new Map(), onChallans = new Map();
   Object.values(FLOW.ch || {}).forEach(c => {
     if (!c || c.cancelled) return;
-    if (!flowChFromShelf(c)) return;   // a held challan only tells the printer to use fabric it already holds: no cloth given, none on the way, none unbooked
+    /* A HELD CHALLAN ("use the fabric you already hold", 3 Dec) gives no cloth from our store, but the work is with the printer
+     * until it comes back printed, like any other challan (Ravi, 12 Dec: RBP-Bagru had 1,215 pcs on held challans that Production
+     * showed as "Nothing waiting" while the PPC report had them at the printer). */
+    const givesCloth = flowChFromShelf(c) && !c.standing;
     const v = c.vendor || {}, e = party(v.code, v.name), d = day(c.date, c.at), recv = flowChRecv(c), seen = new Set();
     (c.lines || []).forEach(l => {
       if (!l) return;
       const u = flowChUnit(l), q = flowChSent(l);
-      if (!c.standing && inP(d)) { put(e, u, q, 'given'); if (q > 0) e.skus.add(obUC(l.sku)); }
+      if (givesCloth && inP(d)) { put(e, u, q, 'given'); if (q > 0) e.skus.add(obUC(l.sku)); }
       if (flowChMoved(c, l)) return;
       const id = String(v.code || '') + '|' + l.key + (l.ruffleOnly ? FLOW_RUF : '') + '|' + u;
       const got = seen.has(l.key + u) ? 0 : +recv[l.key] || 0; seen.add(l.key + u);   // a challan's receipts name the line once
