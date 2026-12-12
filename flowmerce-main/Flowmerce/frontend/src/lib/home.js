@@ -37,12 +37,16 @@ export const HOME_PERIODS = [
 ];
 
 /** Sales and the store figures for a period, one brand or both added together (`h`), and the top strip's days by day,
- *  week or month ending today (`strip`, GET /api/cro/home-strip), in one request (GET /api/batch, the "Light pages" rule). */
-export function useHomePeriod(brand, period, unit = 'day', picked = null) {
+ *  week or month ending today (`strip`, GET /api/cro/home-strip), in one request (GET /api/batch, the "Light pages" rule).
+ *  `open: false` (a person without the CRO section) asks for nothing: the server would refuse it. */
+export function useHomePeriod(brand, period, { unit = 'day', picked = null, open = true } = {}) {
     const b = brand === 'all' ? undefined : brand;
     // `picked` ({ from, to }): a day, week or month clicked on the strip; every tile below then shows those days.
     const when = picked ? { period: 'custom', from: picked.from, to: picked.to } : { period };
-    return useBatch({ h: `/cro/home-period${qs({ brand: b, ...when })}`, strip: `/cro/home-strip${qs({ brand: b, unit })}` });
+    return useBatch({
+        h: open ? `/cro/home-period${qs({ brand: b, ...when })}` : null,
+        strip: open ? `/cro/home-strip${qs({ brand: b, unit })}` : null,
+    });
 }
 
 /**
@@ -66,10 +70,10 @@ export function companyFromOverview(brand, o) {
 
 /** Ad spend and its return for the same days as the sales (`from`..`to`, YYYY-MM-DD) against the days before: both
  *  brands on All, else the one brand. Nothing is asked until the days are known. */
-export function useHomeAds(brand, from, to) {
+export function useHomeAds(brand, { from, to, open = true }) {
     const one = brand !== 'all';
     const range = { from: from ?? undefined, to: to ?? undefined };
-    const q = useApi(!from ? null : one ? `/ads/overview${qs({ brand, platform: 'all', ...range })}` : `/ads/company${qs(range)}`);
+    const q = useApi(!from || !open ? null : one ? `/ads/overview${qs({ brand, platform: 'all', ...range })}` : `/ads/company${qs(range)}`);
     // While a switch between All and one brand loads, the hook still holds the other address's answer: use an answer
     // only when its shape matches the address (the company answer lists brands, a brand's overview has a gate).
     const data = useMemo(() => {
