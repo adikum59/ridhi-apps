@@ -243,6 +243,14 @@ function vprSheet(rows, f) {
   }).join('');
   return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '') + vpSheetTable(VPR_GRID_COLS.concat(may ? ['Receive'] : []), body);
 }
+/* EDIT AND DELETE, RIGHT HERE (Ravi, 7 Dec: "mujhe vendor order screen me hi ye action chahiye alag se nahi") — the "Edit order" link
+ * under an order's number (vprGridLine) opens the same dialog the Vendor Orders tab opens (voOpen: change qty, cancel a line, delete). */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
+  const t = e.target && e.target.closest && e.target.closest('[data-vpeditorder]'); if (!t) return;
+  e.preventDefault();
+  if (VO.rows === null) await ensureVo();
+  voOpen(t.getAttribute('data-vpeditorder'));
+});
 
 /* ---- taking it in ---- */
 /** Take in q on one portal line, shared over its flow lines; '' when saved, else what is wrong (nothing is saved then). One save at a time:
@@ -336,12 +344,22 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 });
 
 /* ---- extra pieces to approve, for the printer on screen (admins) ---- */
-/** The PRINTER'S VIEW bar, filled on every draw: how many extras this printer is waiting on (admins). */
+/** The PRINTER'S VIEW bar, filled on every draw: how many extras this printer is waiting on (admins), and "+ New order" to place an
+ * order with this printer without leaving the screen (Ravi, 7 Dec) — for whoever may place vendor orders at all (admin, or the
+ * Vendor Orders tab 'vord'), so the view-only box still sees nothing here. */
 function vprBarSync() {
   const slot = $('flVpX'); if (!slot) return;
   const n = vprOn() && ME.admin && vprReady() ? flowExtraAsks(VP.code).length : 0;
-  slot.innerHTML = (n ? `<button type="button" data-vprxopen="1" style="width:auto;padding:6px 12px;font-size:12.5px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(n)}</span></button>` : '');
+  const extra = n ? `<button type="button" data-vprxopen="1" style="width:auto;padding:6px 12px;font-size:12.5px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(n)}</span></button>` : '';
+  const mayPlace = !!ME.admin || (ME.tabs || []).indexOf('vord') >= 0;
+  const neu = vprOn() && VP.code && mayPlace ? `<button type="button" data-vpneworder="1" style="width:auto;padding:6px 12px;font-size:12.5px;margin-left:8px">+ New order</button>` : '';
+  slot.innerHTML = extra + neu;
 }
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
+  if (!e.target || !e.target.closest || !e.target.closest('[data-vpneworder]')) return;
+  e.preventDefault();
+  if (typeof voFormOpen === 'function' && VP.code) voFormOpen(undefined, VP.code);
+});
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
   const t = e.target; if (!t || !t.closest || !t.closest('[data-vprxopen]')) return;
   e.preventDefault();

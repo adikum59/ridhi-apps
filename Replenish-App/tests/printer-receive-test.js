@@ -268,6 +268,12 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
     ok('…the challan person (not an admin) sees no approve button', !/data-vprxopen/.test(N.els.flVpX.innerHTML));
     const Vw = load({ vo: [], me: { tabs: ['vpview'] }, vp: { viewAs: true } }); Vw.vprBarSync();
     ok('…the view-only box sees none', Vw.els.flVpX.innerHTML === '');
+    /* + NEW ORDER AND EDIT ORDER (Ravi, 7 Dec; lost once on 11 Dec when this file was copied over from dev — 12 Dec "usko again lekar aao") */
+    ok('an admin on the printer’s view has "+ New order" on the bar', /data-vpneworder/.test(A.els.flVpX.innerHTML), A.els.flVpX.innerHTML);
+    ok('…so does someone with the Vendor Orders tab', (V => { V.vprBarSync(); return /data-vpneworder/.test(V.els.flVpX.innerHTML); })(load({ vo: [], me: { tabs: ['vord'] }, vp: { viewAs: true } })));
+    ok('…the challan person without Vendor Orders does not', !/data-vpneworder/.test(N.els.flVpX.innerHTML));
+    ok('"+ New order" opens the vendor-order form with this printer already picked', /closest\('\[data-vpneworder\]'\)[\s\S]{0,160}voFormOpen\(undefined, VP\.code\)/.test(PR));
+    ok('"Edit order" under an order number opens the same change/cancel/delete dialog as the Vendor Orders tab', /data-vpeditorder="/.test(PR) && /closest\('\[data-vpeditorder\]'\)[\s\S]{0,200}voOpen\(t\.getAttribute\('data-vpeditorder'\)\)/.test(PR));
   }
 
   /* ---- History in place of Completed on the office's view (20 Nov) ---- */
