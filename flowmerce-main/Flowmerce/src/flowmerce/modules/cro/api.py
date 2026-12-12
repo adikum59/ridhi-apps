@@ -255,7 +255,7 @@ def homepage_offers_view(request: Request, brand: str = "ridhi") -> dict[str, An
 def set_homepage_sites(
     request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
 ) -> dict[str, Any]:
-    """Save the brands watched for a store (websites, at most 6; an empty list watches none)."""
+    """Save the brands watched for a store (websites, at most 12; an empty list watches none)."""
     user = require_perm(request, "view")
     _known(brand)
     result = homepage_ideas.save_sites(brand, (body or {}).get("sites"), _who(user))
