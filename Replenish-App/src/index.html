@@ -1077,7 +1077,9 @@
 
     <!-- ============ FBA DISPATCH ============ -->
     <div id="paneFba" class="hide">
-      <div class="card" style="padding:12px 14px">
+      <div id="fbaTabs" class="fbt-tabs" role="tablist" aria-label="FBA Dispatch"></div>
+      <div id="fbaAmz" class="card fbt-off" style="padding:12px 14px"></div>
+      <div id="fbaTop" class="card" style="padding:12px 14px">
         <div class="toolbar">
           <select id="fbvView" class="hide" style="flex:0 0 180px" aria-label="View">
             <option value="article">By article</option>
@@ -1119,7 +1121,7 @@
         <div id="fbaKpis" class="kpis" style="margin-top:10px"></div>
       </div>
       <div id="fbaLists" class="card hide" style="margin-top:12px;padding:12px 14px"></div>
-      <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbaTable"></table></div>
+      <div id="fbaTableCard" class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbaTable"></table></div>
     </div>
 
     <!-- ============ REPORTS ============ -->
