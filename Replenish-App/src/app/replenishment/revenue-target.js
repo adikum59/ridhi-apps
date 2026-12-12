@@ -505,6 +505,8 @@ function renderRepl() {
       + nf(topSoon) + ' under 60 days of cover'
     : '';
   if (R_TOP_ONLY) rows = rows.filter(r => r._top);
+  /* All · Below MSL · No MSL yet (msl.js): counted over every SKU of the chosen brands, like the buckets above. */
+  if (typeof mslSeg === 'function') rows = mslSeg(rows);
   const COVER_NOTE = {
     outsell: 'Empty, and selling — every day costs a sale',
     outdead: 'Empty, and nothing sold in 90 days — a decision, not an emergency',
@@ -586,6 +588,8 @@ function renderRepl() {
     { k: 'warehouse', t: 'Warehouse', num: 1 },
     { k: 'fulfillable', t: 'Fulfillable', num: 1 },
   );
+  /* MINIMUM STOCK (msl.js, 12 Dec 2026): the MSL Ravi sets per SKU, and how far Fulfillable is from it. */
+  if (typeof mslDefs === 'function') defs.push(...mslDefs());
   recCols.forEach(rc => defs.push({ k: 'rec:' + rc, t: rc, num: 1, map: r => (r.rec && r.rec[rc]) || 0 }));
   defs.push(
     { k: 'inbReceiving', t: 'Inb-Recv', num: 1 },
@@ -777,8 +781,10 @@ function renderRepl() {
 
   const val = (r, d) => (d.map ? d.map(r) : r[d.k]);
   const sd = defs.find(d => d.k === R_SORT.k) || defs.find(d => d.k === 'avgSale') || defs[0];
+  /* a column may sort by its own key (sortv) — "Fulfillable vs MSL" puts SKUs without an MSL last both ways */
+  const sv = (r, d) => (d.sortv ? d.sortv(r) : val(r, d));
   rows.sort((a, b) => {
-    const x = val(a, sd), y = val(b, sd);
+    const x = sv(a, sd), y = sv(b, sd);
     const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x || '').localeCompare(String(y || ''));
     return c * R_SORT.dir;
   });

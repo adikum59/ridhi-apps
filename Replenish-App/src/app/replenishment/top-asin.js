@@ -34,6 +34,8 @@ async function fetchProd() {
     PRIO_OVR = x.prioOverride || {};
     MOM = x.momlog || {};
     REQ_QTY = x.reqQty || {};
+    if (typeof mslTake === 'function') mslTake(x);      // MSL per SKU (msl.js)
+    if (typeof rgTake === 'function') rgTake(x);        // range-gap decisions (range-gaps.js)
     // Projections live in their OWN doc so the rules can gate who may change them. Read that, layered
     // over the legacy prodstatus.projOverride field for anything written before the move.
     PROJ_OVR = x.projOverride || {};

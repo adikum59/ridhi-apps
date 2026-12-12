@@ -345,6 +345,21 @@
           </div>
           <span class="muted" id="rCoverNote" style="font-size:12px"></span>
         </div>
+        <!-- MINIMUM STOCK (MSL) AND RANGE GAPS (Ravi, 12 Dec 2026 — msl.js, range-gaps.js). The MSL is set per SKU in the table
+             or from Excel; it only warns. Range gaps: colours that sell in one shape but have no SKU in another. -->
+        <div class="toolbar" id="rMslBar" style="margin-top:8px;align-items:center">
+          <span class="muted" style="font-size:12.5px;flex:0 0 auto">Minimum stock</span>
+          <div class="seg" id="rMslSeg">
+            <button class="segbtn on" data-msl="">All</button>
+            <button class="segbtn" data-msl="below" title="Fulfillable is under the SKU's MSL">Below MSL</button>
+            <button class="segbtn" data-msl="none" title="No MSL set for the SKU yet">No MSL yet</button>
+          </div>
+          <button id="rMslOut" class="ghost" title="The SKUs on screen as Excel, with their MSL — fill the MSL column and bring it back with Upload MSL Excel">Download MSL Excel</button>
+          <button id="rMslIn" class="ghost hide" title="Set many MSLs at once from Excel (SKU + MSL columns). You see every change before it is saved. Empty cell = no change, 0 = remove.">Upload MSL Excel</button>
+          <input id="rMslFile" type="file" accept=".xlsx,.csv,.txt" class="hide">
+          <span class="muted" id="rMslNote" style="font-size:12px"></span>
+          <button id="rGaps" class="ghost" style="margin-left:auto" title="Colours that sell well in one shape (say rectangular tablecloths) but have no SKU in another (round) — to plan what to make">Range gaps</button>
+        </div>
         <!-- IT STILL CUTS ACROSS THE BUCKETS. Those partition the catalogue — every SKU in exactly
              one — while "Top seller" narrows whatever is already chosen, which is why it is a
              switch and not another bucket. It sits up beside Clear filters now; what it does has
