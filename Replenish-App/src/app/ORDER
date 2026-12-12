@@ -122,6 +122,7 @@ vendors/portal/printer-receive.js
 vendors/portal/daily-challan.js
 vendors/portal/printer-cloth.js
 vendors/portal/vendor-sent-excel.js
+vendors/portal/printer-report.js
 vendors/portal/vendor-master.js
 vendors/portal/phone-pin.js
 inventory/finished-goods.js
