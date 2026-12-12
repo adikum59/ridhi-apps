@@ -5,17 +5,18 @@
  * visitors go next and how homepage visits buy (GA4, US visitors) and how far they scroll (Clarity). One request when
  * the page opens: /api/cro/homepage-ideas (modules/cro/homepage_ideas.py), stored answers only. The words come from
  * lib/cro.js. Phone layout: one brand at a time, picked from a list (the computer layout shows them side by side).
- * The Offers calendar card (12 Dec 2026) asks for /api/cro/homepage-offers only when opened. */
+ * The Offers calendar card (12 Dec 2026) asks for /api/cro/homepage-offers only when opened. "They do it, we don't"
+ * (12 Dec 2026) comes in the same answer. */
 import { useState } from 'react';
 import { api, qs, useApi } from '../lib/api';
 import { fmtDate, fmtDay, fmtInt } from '../lib/format';
-import { HOMEPAGE_DEVICES, HOMEPAGE_STATUS, homepageFigures, offerLines, offersCompareText, offerTags, sectionName, shareText } from '../lib/cro';
+import { HOMEPAGE_DEVICES, HOMEPAGE_STATUS, gapCount, gapsText, homepageFigures, offerLines, offersCompareText, offerTags, sectionName, shareText, signalWhere } from '../lib/cro';
 import { CroEmpty, CroGate, Seg } from './cro';
 import { Notice } from './notices';
 import { useToast } from './overlays';
 import { Button, Card, Pill } from './ui';
 
-const NOTE_TITLE = { switch: 'Homepage read.', brands: 'No brands watched.', ga4: 'GA4 figures missing.', clarity: 'Clarity figures still few.' };
+const NOTE_TITLE = { switch: 'Homepage read.', brands: 'No brands watched.', ga4: 'GA4 figures missing.', clarity: 'Clarity figures still few.', gaps: 'Nothing to compare yet.' };
 const MARK = { new: { tone: 'accent', label: 'New' }, changed: { tone: 'info', label: 'Changed' } };
 const COLUMNS = { display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(230px, 1fr)', gap: 14, overflowX: 'auto', padding: '4px 2px 8px' };
 
@@ -25,12 +26,67 @@ export function HomepageIdeas({ brand }) {
     return (<CroGate query={q}>
       {(d) => (<>
         {Object.entries(d.notes ?? {}).map(([k, msg]) => <Notice key={k} tone="info" title={NOTE_TITLE[k] ?? 'Not shown.'}>{msg}</Notice>)}
+        <TheyDoWeDont gaps={d.gaps}/>
         <OurNumbers figures={d.figures}/>
         {d.sites.length ? <SideBySide sites={d.sites}/> : null}
         <OffersCalendar brand={brand}/>
         <WatchList brand={brand} watch={d.watch} onSaved={q.reload}/>
       </>)}
     </CroGate>);
+}
+
+/** "They do it, we don't" (owner, 12 Dec 2026): ten things a homepage can do to sell, ours against the brands read this
+ * week, what they show and we don't first. Every tick keeps the words it came from, under "See the words". */
+// Large, plain type on purpose (owner, 12 Dec 2026: the small 11-12 px text was too hard to read).
+const BIG = { h2: { fontSize: 21, fontWeight: 650, margin: 0 }, h3: { fontSize: 17, fontWeight: 650, margin: '22px 0 10px' },
+    lead: { fontSize: 16, lineHeight: 1.5, margin: '6px 0 0', color: 'var(--ink-2)' }, body: { fontSize: 15, lineHeight: 1.55 },
+    note: { fontSize: 14, lineHeight: 1.5, color: 'var(--muted)' } };
+const LIST = { listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 12 };
+
+/** What the watched brands' homepages do that ours doesn't, as ideas to try, then what we already do. */
+function TheyDoWeDont({ gaps }) {
+    if (!gaps || !gaps.read) return null;
+    const ideas = gaps.rows.filter((r) => r.gap);
+    const done = gaps.ours_read ? gaps.rows.filter((r) => r.ours) : [];
+    const nobody = gaps.ours_read ? gaps.rows.filter((r) => !r.ours && !r.brands.length) : [];
+    return (<Card>
+      <h2 style={BIG.h2}>What other brands do that we don&rsquo;t</h2>
+      <p style={BIG.lead}>{gapsText(gaps)}</p>
+      <p style={{ ...BIG.note, margin: '4px 0 0' }}>Checked every week from each brand&rsquo;s homepage. Open &ldquo;See what they wrote&rdquo; for the proof.</p>
+      {ideas.length ? (<>
+        <h3 style={BIG.h3}>Ideas to try ({ideas.length})</h3>
+        <ol style={LIST}>{ideas.map((r) => <IdeaRow key={r.key} r={r} read={gaps.read}/>)}</ol>
+      </>) : null}
+      {done.length ? (<>
+        <h3 style={BIG.h3}>We already do this ({done.length})</h3>
+        <ul style={LIST}>{done.map((r) => (<li key={r.key} style={{ ...BIG.body, background: 'var(--ok-soft)', borderRadius: 10, padding: '12px 14px' }}>
+          <b style={{ color: 'var(--ok)' }}>&#10003; {r.label}</b>
+          <span style={{ color: 'var(--ink-2)' }}> &middot; on our page {signalWhere(r.ours)}{r.brands.length ? ` · ${gapCount(r, gaps.read)} too` : ''}</span>
+        </li>))}</ul>
+      </>) : null}
+      {nobody.length ? <p style={{ ...BIG.note, margin: '18px 0 0' }}>No brand shows these yet: {nobody.map((r) => r.label).join(', ')}.</p> : null}
+    </Card>);
+}
+
+/** One idea: what it is, why it helps, what we can do, and the brands' own words. */
+function IdeaRow({ r, read }) {
+    return (<li style={{ border: '1px solid var(--line)', borderRadius: 12, padding: '14px 16px', background: 'var(--surface)' }}>
+      <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 18 }}>{r.label}</b>
+        <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--warn)', background: 'var(--warn-soft)', borderRadius: 999, padding: '3px 12px' }}>{gapCount(r, read)}</span>
+      </div>
+      <p style={{ ...BIG.body, margin: '6px 0 0', color: 'var(--ink-2)' }}>{r.hint}</p>
+      {r.todo ? <p style={{ ...BIG.body, margin: '10px 0 0', padding: '10px 14px', background: 'var(--surface-3)', borderRadius: 8 }}><b>What we can do:</b> {r.todo}</p> : null}
+      <details style={{ marginTop: 10 }}>
+        <summary style={{ fontSize: 15, cursor: 'pointer', color: 'var(--ink-2)' }}>See what they wrote</summary>
+        <ul style={{ ...LIST, gap: 8, marginTop: 10 }}>
+          {r.brands.map((b) => (<li key={b.site} style={{ ...BIG.body, borderLeft: '3px solid var(--line)', paddingLeft: 12 }}>
+            <b>{b.site}</b> <span style={{ color: 'var(--muted)' }}>({signalWhere(b)})</span>
+            <div style={{ color: 'var(--ink-2)' }}>&ldquo;{b.words}&rdquo;</div>
+          </li>))}
+        </ul>
+      </details>
+    </li>);
 }
 
 /** Our homepage's own figures for one device at a time. */

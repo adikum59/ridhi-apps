@@ -239,6 +239,16 @@ def test_the_newest_read_is_compared_with_the_last_good_one() -> None:
     assert got["compared_with"] == "2026-11-30"
 
 
+def test_a_read_site_carries_its_signals_and_an_unread_one_none() -> None:
+    top = {**s("bar"), "role": "top_bar", "text": "Order by Dec 14 for Christmas delivery"}
+    got = hi.site_view("a.example", False, [stored_read("2026-12-14", "read", top, s("hero"))])
+    assert got["signals"]["order_by"]["words"] == "Order by Dec 14 for Christmas delivery"
+    assert got["signals"]["gift_card"] is None
+    refused = hi.site_view("a.example", False, [stored_read("2026-12-14", "refused", top)])
+    assert refused["signals"] == {}
+    assert hi.site_view("a.example", False, [])["signals"] == {}
+
+
 def test_a_failed_newest_read_shows_its_status_and_no_marks() -> None:
     got = hi.site_view("a.example", True, [stored_read("2026-12-14", "refused")])
     assert (got["status"], got["is_ours"], got["sections"], got["compared_with"]) == (
@@ -403,8 +413,17 @@ def test_the_page_lists_ours_first_then_the_watched_brands_in_order(
     db.tables[hi.IDEA_TABLE] = [
         {"week_start": "2026-12-07", "figures": {"ga4": {}, "ga4_state": "ok", "clarity": None}}
     ]
-    monkeypatch.setattr(hi, "cro_client", lambda: SupabaseClient(CFG, httpx.MockTransport(db)))
+    asked: list[str] = []
+
+    def seen(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(hi.READ_TABLE):
+            asked.append(str(request.url.params.get("site")))
+        return db(request)
+
+    monkeypatch.setattr(hi, "cro_client", lambda: SupabaseClient(CFG, httpx.MockTransport(seen)))
     got = hi.for_tab("ridhi")
+    # only the sites on the page, so brands watched earlier cannot use up the row limit
+    assert asked == [f'in.("{OURS}","b.example","a.example")']
     assert [(x["site"], x["is_ours"], x["status"]) for x in got["sites"]] == [
         (OURS, True, "read"),
         ("b.example", False, "not_read_yet"),
@@ -412,8 +431,45 @@ def test_the_page_lists_ours_first_then_the_watched_brands_in_order(
     ]
     assert got["figures_week"] == "2026-12-07"
     assert got["notes"] == {"clarity": "Clarity has no stored figures for the homepage yet."}
+    assert got["gaps"]["read"] == 1 and got["gaps"]["ours_read"] is True  # b.example not read
     reads = [w for w in db.writes if w[0] != "GET"]
     assert reads == []  # the page writes nothing
+
+
+def test_the_page_counts_what_they_show_and_we_dont(
+    monkeypatch: pytest.MonkeyPatch, figures: list[str]
+) -> None:
+    hr.set_sites("ridhi", ["a.example"], frozenset(), "x")
+    gift = {**s("promo"), "text": "Too late to ship? Give a gift card."}
+    db = FakeDb()
+    db.tables[hi.READ_TABLE] = [
+        {**stored_read("2026-12-07", "read", s("hero"), gift), "site": "a.example"},
+        {**stored_read("2026-12-07", "read", s("hero")), "site": OURS},
+    ]
+    db.tables[hi.IDEA_TABLE] = []
+    monkeypatch.setattr(hi, "cro_client", lambda: SupabaseClient(CFG, httpx.MockTransport(db)))
+    got = hi.for_tab("ridhi")
+    assert "gaps" not in got["notes"]
+    assert got["gaps"]["gaps"] == 1
+    first = got["gaps"]["rows"][0]
+    assert first["key"] == "gift_card" and first["gap"] is True
+    assert first["brands"][0]["site"] == "a.example" and first["brands"][0]["at"] == 2
+
+
+def test_the_page_says_when_no_watched_brand_was_read(
+    monkeypatch: pytest.MonkeyPatch, figures: list[str]
+) -> None:
+    hr.set_sites("ridhi", ["a.example"], frozenset(), "x")
+    db = FakeDb()
+    db.tables[hi.READ_TABLE] = [
+        {**stored_read("2026-12-07", "refused"), "site": "a.example"},
+        {**stored_read("2026-12-07", "read", s("hero")), "site": OURS},
+    ]
+    db.tables[hi.IDEA_TABLE] = []
+    monkeypatch.setattr(hi, "cro_client", lambda: SupabaseClient(CFG, httpx.MockTransport(db)))
+    got = hi.for_tab("ridhi")
+    assert got["gaps"]["read"] == 0
+    assert "nothing to compare" in got["notes"]["gaps"]
 
 
 def test_the_page_explains_missing_tables(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -426,6 +482,7 @@ def test_the_page_explains_missing_tables(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(hi, "cro_client", lambda: SupabaseClient(CFG, httpx.MockTransport(missing)))
     got = hi.for_tab("ridhi")
     assert got["sites"] == []
+    assert got["gaps"] is None
     assert "could not be read" in got["notes"]["switch"]
 
 
