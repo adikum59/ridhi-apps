@@ -40,6 +40,7 @@ function load(o = {}) {
     localStorage: { getItem: () => o.savedTab || null, setItem: () => {} },
     ptOpenDialog: c => dialogs.push(c), fblvSay: (line, t, bad) => said.push({ line, t, bad }),
     fgiOf: sku => ({ current: (o.stock || {})[sku] || 0 }),
+    fgiStock: () => new Map(Object.entries(o.stock || {}).map(([k, v]) => [k, { current: v }])),
     fblvMakeOpen: async order => made.push(order),
     ptList: x => x, ptGet: async () => o.sales,
     fblLists: () => o.fbl || {}, FBL_ALLOTTING: ['open', 'packed', 'shipping'],
@@ -169,6 +170,21 @@ console.log('— See SKUs and Make FBA list');
     ok('…and to Auto for a SKU that order has no pieces of (never refused)', rows.find(r => r.sku === 'NOPE').orders[0].orderNo === 'AUTO');
     const plain = fblShipRows('L2', { account: 'Ridhi FBA', lane: 'sea', lines: { E: { sku: 'E', qty: 5 } } }, { E: 5 }, { at: 'now', shipment: 'FBA1', shipDate: 'd' });
     ok('a list with no order ships on Auto, as before', plain[0].orders[0].orderNo === 'AUTO');
+  }
+
+  console.log('— Ready in store is the real stock, whichever order it came in for (13 Dec: CPCC018-18 had 24, the bucket said 0)');
+  {
+    const sales = [so('AMZ-05122026-01-SEA', [{ sku: 'P', qty: 12 }, { sku: 'Q', qty: 12 }, { sku: 'R', qty: 12 }, { sku: 'S', qty: 12 }])];
+    const fg = { 'AMZ-05122026-01-SEA|S': { store: 5, fba: 0 } };   // S: 5 received for this order, 2 more are free stock
+    const A = load({ sales, fg, stock: { P: 24, Q: 900, R: 0, S: 7 } });
+    const o = A.fbaoOrders()[0], by = Object.fromEntries(o.skus.map(s => [s.sku, s]));
+    ok('free stock shows as ready (24 in store, nothing received for the order)', by.P.ready === 24 && by.P.readyOrder === 0);
+    ok('a SKU with more stock than ordered shows all of it', by.Q.ready === 900);
+    ok('no stock: 0', by.R.ready === 0);
+    ok('received for the order and free stock are not added twice (5 of the 7)', by.S.ready === 7 && by.S.readyOrder === 5);
+    ok('the order\'s own Ready adds what could go now: 12 + 12 + 0 + 7 = 31, not 943', o.ready === 31, String(o.ready));
+    ok('the SKU status says where the pieces are when no order received them', /24 in store \(not received for this order\)/.test(A.fbaoStatus('AMZ-05122026-01-SEA', by.P).text) && by.P.ready > 0);
+    ok('…and a SKU received for the order keeps the plain wording', A.fbaoStatus('AMZ-05122026-01-SEA', by.S).text === 'Ready in store — make an FBA list');
   }
 
   console.log('— wiring');
