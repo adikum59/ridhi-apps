@@ -8,7 +8,9 @@
  *
  * WHERE THE FIGURES COME FROM — nothing new is counted here:
  *   ordered        the sales order's own lines (pt_salesOrders), the same SKU on two lines added together;
- *   ready / sent   ordFgAt(order, SKU) (orders/vendor-holdings.js): .store (received against the order and still in the
+ *   ready          the SKU's real stock in the India store (fgiStock), whichever order it came in for (13 Dec, Ravi); the order's
+ *                  own Ready adds min(stock, pending) per SKU. Received-against-the-order is ordFgAt(..).store, kept as readyOrder.
+ *   sent           ordFgAt(order, SKU) (orders/vendor-holdings.js): .store (received against the order and still in the
  *                  India Store) and .fba (sent to FBA by name, returns taken off) — the Order Console reads the same.
  * Make FBA list opens the ordinary Make FBA list box (fba-lists-view.js) on the order's lane, each box at what the order still
  * needs, and the list carries the order number, so its shipment is booked to this order first (fblShipRows).
@@ -35,17 +37,25 @@ const fbaoDay = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d
 /** "0%", "<1%", "37%" — a sliver is never shown as 0. */
 const fbaoPct = (a, b) => { const p = b > 0 ? a / b * 100 : 0; return p <= 0 ? '0%' : p < 1 ? '<1%' : `${Math.min(100, Math.round(p))}%`; };
 
-/** One order's SKUs: [{ sku, ordered, ready, sent, pending }], the same SKU on two lines added together. */
-function fbaoSkus(o) {
+/** What each SKU has in the India store right now, whichever order it was received for (Ravi, 13 Dec: "ready in store me actual
+ *  inventory dikhani chahiye chahe kisi bhi order ke liye ho"). One pass over the ledger: Map SKU → pieces. */
+function fbaoStore() {
+  const m = new Map();
+  if (typeof fgiStock === 'function') fgiStock().forEach((b, sku) => m.set(sku, Math.max(0, Math.round(b.current || 0))));
+  return m;
+}
+/** One order's SKUs: [{ sku, ordered, ready, readyOrder, sent, pending }], the same SKU on two lines added together.
+ *  ready = the SKU's real stock in the store (any order); readyOrder = what was received against this order. */
+function fbaoSkus(o, store) {
   const by = new Map();
   (Array.isArray(o.lines) ? o.lines : Object.values(o.lines || {})).forEach(l => {
     const sku = obUC(l && l.sku), q = Number(l && l.qty) || 0;
     if (sku && q > 0) by.set(sku, (by.get(sku) || 0) + q);
   });
-  const no = fbaoNo(o);
+  const no = fbaoNo(o), st = store || fbaoStore();
   return [...by].map(([sku, ordered]) => {
     const fg = ordFgAt(no, sku) || {}, sent = Math.max(0, Math.min(ordered, fg.fba || 0));
-    return { sku, ordered, ready: Math.max(0, fg.store || 0), sent, pending: ordered - sent };
+    return { sku, ordered, ready: Math.max(Math.max(0, fg.store || 0), st.get(sku) || 0), readyOrder: Math.max(0, fg.store || 0), sent, pending: ordered - sent };
   }).sort((a, b) => b.pending - a.pending || a.sku.localeCompare(b.sku));
 }
 
@@ -66,7 +76,7 @@ function fbaoStatus(no, s) {
   if (s.pending <= 0) return { text: 'Sent — complete', tone: 'done', ships };
   if (s.sent > 0) return { text: `Part sent · ${nf(s.pending)} to go${onList ? ` · ${nf(onList)} on an FBA list` : ''}`, tone: 'part', ships };
   if (onList > 0) return { text: `On an FBA list · ${nf(onList)} pcs — waiting to ship`, tone: 'list', ships };
-  if (s.ready > 0) return { text: 'Ready in store — make an FBA list', tone: 'ready', ships };
+  if (s.ready > 0) return { text: s.readyOrder > 0 ? 'Ready in store — make an FBA list' : `${nf(s.ready)} in store (not received for this order) — make an FBA list`, tone: 'ready', ships };
   return { text: 'Not in store yet', tone: 'none', ships };
 }
 const FBAO_TONE = { done: 'color:#15803d;font-weight:700', part: 'color:#1d4ed8;font-weight:700', list: 'color:#1d4ed8;font-weight:600',
@@ -79,10 +89,13 @@ function fbaoStatusCell(no, s) {
 
 /** The approved Amazon orders with something still to send, AIR first, then the newest first. */
 function fbaoOrders() {
+  const store = fbaoStore();
   return (SOX.rows || []).filter(fbaoIsAmazon).map(o => {
-    const skus = fbaoSkus(o), sum = k => skus.reduce((t, s) => t + s[k], 0);
+    const skus = fbaoSkus(o, store), sum = k => skus.reduce((t, s) => t + s[k], 0);
+    /* the order's own Ready: what could go now, so a SKU with 900 in store and 12 ordered adds 12, not 900 */
+    const ready = skus.reduce((t, s) => t + Math.min(s.ready, s.pending), 0);
     return { no: fbaoNo(o), mode: soShipMode(o), month: fbaoMonth(o.saleMonth), by: fbaoDay(o.deliveryDate), date: o.orderDate || '',
-      skus, ordered: sum('ordered'), ready: sum('ready'), sent: sum('sent'), pending: sum('pending') };
+      skus, ordered: sum('ordered'), ready, sent: sum('sent'), pending: sum('pending') };
   }).filter(x => x.pending > 0)
     .sort((a, b) => (a.mode === 'AIR' ? 0 : 1) - (b.mode === 'AIR' ? 0 : 1) || String(b.date).localeCompare(String(a.date)) || b.no.localeCompare(a.no));
 }
@@ -179,7 +192,7 @@ function fbaoSkusOpen(no) {
       + '<th scope="col" class="num">Ready in store</th><th scope="col" class="num">Sent to FBA</th><th scope="col" class="num">Pending</th>'
       + `<th scope="col" class="num">Complete</th><th scope="col">Status · shipment</th></tr></thead><tbody>${rows}</tbody></table></div>`
       + '<div class="muted" style="font-size:12.5px;margin-top:8px">Nothing is ticked by hand: a SKU counts as sent when the FBA team presses Ship on its FBA list'
-      + ' (or the store sends it to FBA naming this order). Pieces must first be received in Finished Goods with this order number.</div>',
+      + ' (or the store sends it to FBA naming this order). Ready in store is what the India store really holds of the SKU, whichever order it was received for, so the same pieces can show on two orders.</div>',
   });
 }
 
