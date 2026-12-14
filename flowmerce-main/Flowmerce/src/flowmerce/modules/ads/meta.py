@@ -30,6 +30,8 @@ log = logging.getLogger(__name__)
 # Insights fields read per ad per day. Purchases are Meta's `purchase` action and add-to-cart /
 # checkout started its combined website + app counts (`omni_*`): these are the ones that reproduce
 # the Daily sheet (checked 2026-11-24).
+# ThruPlays (owner, 10 Dec 2026, for the media buyer's hold rate) are one more field of the same
+# request, not another request.
 # The ad's own name, ad set and campaign come along too: Meta's lists of campaigns, ad sets and ads
 # leave out archived and deleted ones, but their days still have figures. The new database keeps
 # figures only for ads it knows, so it makes a placeholder from these (ads_replace_daily).
@@ -37,7 +39,7 @@ INSIGHT_FIELDS = (
     "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,"
     "date_start,spend,impressions,inline_link_clicks,outbound_clicks,actions,action_values,"
     "video_play_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,"
-    "video_p95_watched_actions,video_avg_time_watched_actions"
+    "video_p95_watched_actions,video_avg_time_watched_actions,video_thruplay_watched_actions"
 )
 MIN_PAGE = 25
 # Seconds to wait before asking again after a network failure or a Meta server error (the last
@@ -410,6 +412,63 @@ class MetaClient:
                 )
         return out
 
+    def audience(self, since: date, until: date) -> list[dict[str, Any]]:
+        """Ads > Audiences (team feedback, 12 Dec 2026): each campaign's spend and purchases for
+        since..until by age and gender, and by platform, placement and device. One request per
+        split (rows of flowmerce.ads_audience, amounts in the account's currency)."""
+        span = json.dumps({"since": since.isoformat(), "until": until.isoformat()})
+        out: list[dict[str, Any]] = []
+        for split, breakdowns in AUDIENCE_SPLITS:
+            for r in self.rows(
+                f"{self.account.account_id}/insights",
+                {
+                    "level": "campaign",
+                    "time_range": span,
+                    "breakdowns": ",".join(breakdowns),
+                    "fields": AUDIENCE_FIELDS,
+                    "limit": 500,
+                },
+            ):
+                out.append(audience_row(split, breakdowns, r))
+        return out
+
+    def image_sizes(self, hashes: list[str]) -> dict[str, tuple[int, int]]:
+        """Ads > Checks (point 7, 12 Dec 2026): width and height of the account's images by hash,
+        IDS_PER_REQUEST at a time. A hash Meta does not return is left out."""
+        out: dict[str, tuple[int, int]] = {}
+        for i in range(0, len(hashes), IDS_PER_REQUEST):
+            got = self.get(
+                f"{self.account.account_id}/adimages",
+                {
+                    "hashes": json.dumps(hashes[i : i + IDS_PER_REQUEST]),
+                    "fields": "hash,width,height",
+                },
+            )
+            for im in got.get("data") or []:
+                if im.get("hash") and im.get("width") and im.get("height"):
+                    out[str(im["hash"])] = (int(im["width"]), int(im["height"]))
+        return out
+
+    def video_sizes(self, ids: set[str]) -> dict[str, tuple[int, int]]:
+        """Width and height of the given videos, from the ad account's video library, newest first,
+        stopping once all are found or after MEDIA_VIDEO_PAGES pages (live check, 12 Dec 2026:
+        Meta refuses a single video's details to this app and no longer takes a list of ids, but
+        the library gives each video's sizes). A video not found is left out."""
+        out: dict[str, tuple[int, int]] = {}
+        if not ids:
+            return out
+        seen = 0
+        for v in self.rows(
+            f"{self.account.account_id}/advideos",
+            {"fields": "id,format", "limit": VIDEOS_PER_PAGE},
+        ):
+            seen += 1
+            if str(v.get("id")) in ids and (size := video_size(v.get("format"))):
+                out[str(v["id"])] = size
+            if len(out) == len(ids) or seen >= MEDIA_VIDEO_PAGES * VIDEOS_PER_PAGE:
+                break
+        return out
+
     def learning(self) -> dict[str, str | None]:
         """{ad set id: LEARNING | SUCCESS | FAIL (learning limited) | None} for active ad sets."""
         return {
@@ -465,6 +524,72 @@ SNAPSHOT_FIELDS = (
     "impressions,reach,frequency,spend,inline_link_clicks,actions,video_thruplay_watched_actions"
 )
 RANKING_FIELDS = "quality_ranking,engagement_rate_ranking,conversion_rate_ranking"
+
+
+# Ads > Audiences: the two splits Meta reports purchases for (checked on Ridhi, 12 Dec 2026:
+# both add up to the same purchases). Meta gives no purchases by region or city, so states come
+# from Shopify's sales report instead.
+AUDIENCE_SPLITS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("age_gender", ("age", "gender")),
+    ("placement", ("publisher_platform", "platform_position", "impression_device")),
+)
+AUDIENCE_FIELDS = (
+    "campaign_id,campaign_name,spend,impressions,inline_link_clicks,actions,action_values"
+)
+
+
+# Ads > Checks (point 7): the video library is read newest first, at most this many pages a run.
+VIDEOS_PER_PAGE = 100
+MEDIA_VIDEO_PAGES = 5
+
+
+def media_of(creative: dict[str, Any] | None) -> list[tuple[str, str]]:
+    """The images (by hash) and videos (by id) an ad's creative uses, each once: ("image", hash) or
+    ("video", id). Empty for an ad shown from an existing post, whose pictures are in the post, and
+    for a carousel, whose cards are square by design (neither is judged for a vertical version)."""
+    cr = creative or {}
+    spec = cr.get("object_story_spec") or {}
+    link = spec.get("link_data") or {}
+    feed = cr.get("asset_feed_spec") or {}
+    video_data = spec.get("video_data") or {}
+    found = [
+        ("image", link.get("image_hash")),
+        ("image", (spec.get("photo_data") or {}).get("image_hash")),
+        *[("image", i.get("hash")) for i in feed.get("images") or []],
+        ("video", cr.get("video_id")),
+        ("video", video_data.get("video_id")),
+        *[("video", v.get("video_id")) for v in feed.get("videos") or []],
+    ]
+    # A video's cover picture (video_data.image_hash) is not a picture of its own on the placements.
+    out: list[tuple[str, str]] = []
+    for kind, key in found:
+        if key and (kind, str(key)) not in out:
+            out.append((kind, str(key)))
+    return out
+
+
+def video_size(formats: Any) -> tuple[int, int] | None:
+    """A video's width and height from Meta's list of its renditions (the largest)."""
+    sized = [f for f in formats or [] if isinstance(f, dict) and f.get("width") and f.get("height")]
+    if not sized:
+        return None
+    best = max(sized, key=lambda f: int(f["width"]) * int(f["height"]))
+    return int(best["width"]), int(best["height"])
+
+
+def audience_row(split: str, breakdowns: tuple[str, ...], r: dict[str, Any]) -> dict[str, Any]:
+    """One campaign's figures for one segment ('65+|female', 'instagram|feed|iphone')."""
+    return {
+        "campaign_id": str(r.get("campaign_id") or ""),
+        "campaign_name": str(r.get("campaign_name") or ""),
+        "split": split,
+        "segment": "|".join(str(r.get(b) or "unknown") for b in breakdowns),
+        "spend": round(_num(r.get("spend")), 4),
+        "impressions": int(_num(r.get("impressions"))),
+        "link_clicks": int(_num(r.get("inline_link_clicks"))),
+        "purchases": round(_by_type(r.get("actions")).get("purchase", 0.0), 2),
+        "purchase_value": round(_by_type(r.get("action_values")).get("purchase", 0.0), 4),
+    }
 
 
 def _ranking(v: Any) -> str | None:
@@ -539,6 +664,7 @@ def daily_row(r: dict[str, Any]) -> dict[str, Any]:
         "p95": video("video_p95_watched_actions"),
         "plays": int(plays),
         "watch_s": round(avg_watch * plays, 1),
+        "thruplays": video("video_thruplay_watched_actions"),
     }
 
 

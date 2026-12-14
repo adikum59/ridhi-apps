@@ -2,9 +2,10 @@
 // The Ads sample data (src/demo/modules/ads.js) and the page helpers (src/lib/ads.js): every screen's answer has the
 // fields the page reads, the figures agree with each other, and the Rules tab really changes them.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { demoRequest, resetDemo } from '../src/demo/index.js';
-import { DEFAULT_RANGE, filterAds, filterCampaigns, platformFor, ratioTone, sortRows, tabsFor } from '../src/lib/ads.js';
+import { CAMPAIGN_COLUMNS, DEFAULT_RANGE, filterAds, filterCampaigns, platformFor, ratioTone, sortRows, tabsFor, writeEach } from '../src/lib/ads.js';
 import { groupStrip, presetRange, stripFrom } from '../src/lib/cro.js';
 
 const get = (p) => demoRequest('GET', p);
@@ -13,9 +14,9 @@ const close = (a, b, tol = 0.02) => Math.abs(a - b) <= tol * Math.max(1, Math.ab
 test('every Ads endpoint answers for both brands and every platform', async () => {
     resetDemo();
     for (const brand of ['ridhi', 'cpc']) {
-        for (const p of ['/ads/settings', '/ads/gap', '/ads/rules', '/ads/creatives', '/ads/search-terms']) assert.ok(await get(`${p}?brand=${brand}`), `${p} ${brand}`);
+        for (const p of ['/ads/settings', '/ads/gap', '/ads/rules', '/ads/creatives', '/ads/today']) assert.ok(await get(`${p}?brand=${brand}`), `${p} ${brand}`);
         for (const platform of ['all', 'meta', 'google'])
-            for (const p of ['/ads/overview', '/ads/campaigns', '/ads/funnel', '/ads/actions']) assert.ok(await get(`${p}?brand=${brand}&platform=${platform}`), `${p} ${brand} ${platform}`);
+            for (const p of ['/ads/overview', '/ads/campaigns', '/ads/funnel']) assert.ok(await get(`${p}?brand=${brand}&platform=${platform}`), `${p} ${brand} ${platform}`);
     }
 });
 
@@ -123,45 +124,65 @@ test('CBO health and budget calls follow the rules; ABO campaigns have no single
     assert.ok(g.campaigns.some((c) => c.is_brand));
 });
 
-test('gap: an ad marked "add" passes the proven rule and is not already in the scaling campaign', async () => {
+test('ABO to CBO: only live test ads, "add" means 8+ purchases and ROAS above 1.9 (team feedback, 12 Dec 2026)', async () => {
     resetDemo();
     const g = await get('/ads/gap?brand=ridhi');
+    assert.deepEqual([g.rule.purchases, g.rule.roas], [8, 1.9]);
     assert.equal(g.missing, g.pairs.reduce((s, p) => s + p.rows.filter((r) => r.verdict === 'add').length, 0));
+    for (const p of g.pairs) for (const r of p.rows) assert.equal(r.status, 'ACTIVE', r.name);
     for (const p of g.pairs) for (const r of p.rows.filter((x) => x.verdict === 'add')) {
         assert.ok(p.scale_campaign);
-        assert.ok(r.roas >= g.rule.roas && r.purchases >= g.rule.purchases && r.spend >= g.rule.spend, r.name);
+        assert.ok(r.roas > g.rule.roas && r.purchases >= g.rule.purchases, r.name);
     }
-    assert.ok(g.pairs.some((p) => p.rows.some((r) => r.verdict === 'already')));
+    assert.ok(g.pairs.some((p) => p.rows.some((r) => r.verdict === 'already')), 'ads are matched by their post');
 });
 
-test('actions can be marked done, skipped and reopened, and each change is in the history', async () => {
+test('ABO to CBO: a scaling campaign already past its most ads is named even with nothing to add', async () => {
     resetDemo();
-    const d = await get('/ads/actions?brand=cpc');
-    assert.ok(d.actions.length > 0 && d.actions.every((a) => a.status === 'open'));
-    const a = d.actions[0];
-    await demoRequest('PATCH', `/ads/actions/${encodeURIComponent(a.id)}?brand=cpc`, { status: 'done' });
-    let now = await get('/ads/actions?brand=cpc');
-    assert.equal(now.actions.find((x) => x.id === a.id).status, 'done');
-    assert.equal(now.open, d.open - 1);
-    assert.equal(now.history[0].status, 'done');
-    await demoRequest('PATCH', `/ads/actions/${encodeURIComponent(a.id)}?brand=cpc`, { status: 'open' });
-    now = await get('/ads/actions?brand=cpc');
-    assert.equal(now.actions.find((x) => x.id === a.id).status, 'open');
-    assert.equal(now.history.length, 2);
-    await assert.rejects(demoRequest('PATCH', `/ads/actions/${encodeURIComponent(a.id)}?brand=cpc`, { status: 'maybe' }), (e) => e.status === 400);
-    await assert.rejects(demoRequest('PATCH', '/ads/actions/nope?brand=cpc', { status: 'done' }), (e) => e.status === 404);
-    assert.equal((await get('/ads/actions?brand=cpc&platform=google')).actions.length, 0, 'no Google rules are agreed yet');
+    // No winner can qualify, so the case holds whatever the day's sample figures are (failed on 14 Dec 2026).
+    await demoRequest('PATCH', '/ads/rules?brand=ridhi', { cbo_max_ads: 2, cbo_min_ads: 1, move_cbo_purchases: 1000 });
+    const g = await get('/ads/gap?brand=ridhi');
+    const full = g.moves.filter((m) => !m.add.length);
+    assert.ok(full.length, 'some scaling campaign delivers more than 2 ads with no winner to add');
+    for (const m of full) assert.equal(m.pause.length, m.delivering - 2, m.campaign);
     resetDemo();
 });
 
-test('funnel and search terms: Google has the short funnel, brand searches are marked', async () => {
+test('ABO to CBO: every winner is in its campaign\'s changes, which pause only what passes the most ads', async () => {
+    resetDemo();
+    const g = await get('/ads/gap?brand=ridhi');
+    assert.equal(g.moves.reduce((s, m) => s + m.add.length, 0), g.missing);
+    for (const m of g.moves) {
+        assert.equal(m.pause.length, Math.max(0, m.delivering + m.add.length - m.max_ads), m.campaign);
+        if (m.add.length && m.budget) assert.equal(m.budget.to, Math.round(m.budget.now * 1.2 * 100) / 100);
+    }
+});
+
+test('the funnel Home shows: Google has the short funnel', async () => {
     const f = await get('/ads/funnel?brand=ridhi&platform=all');
     assert.equal(f.meta.steps.length, 6);
     assert.deepEqual(f.google.steps.map((s) => s.key), ['impressions', 'clicks', 'purchases']);
     assert.equal((await get('/ads/funnel?brand=ridhi&platform=google')).meta, null);
-    const s = await get('/ads/search-terms?brand=ridhi');
-    assert.ok(s.keywords.some((k) => k.is_brand) && s.terms.some((t) => !t.is_brand) && s.products.length);
-    assert.ok(s.brand_share.value <= s.brand_share.total_value);
+});
+
+test('the live offer is set and cleared on Rules, and refused when too long (owner, 11 Dec 2026)', async () => {
+    resetDemo();
+    assert.equal((await get('/ads/rules?brand=ridhi')).offer.live_offer, null, 'empty until someone saves it');
+    await demoRequest('PATCH', '/ads/rules/offer?brand=ridhi', { live_offer: '  30% off sitewide ' });
+    const { offer } = await get('/ads/rules?brand=ridhi');
+    assert.equal(offer.live_offer, '30% off sitewide');
+    assert.ok(offer.updated_by && offer.updated_at);
+    assert.equal((await get('/ads/rules?brand=cpc')).offer.live_offer, null, 'each brand has its own offer');
+    await demoRequest('PATCH', '/ads/rules/offer?brand=ridhi', { live_offer: ' ' });
+    assert.equal((await get('/ads/rules?brand=ridhi')).offer.live_offer, null, 'an empty offer clears it');
+    await assert.rejects(demoRequest('PATCH', '/ads/rules/offer?brand=ridhi', { live_offer: 'x'.repeat(201) }), (e) => e.status === 400);
+    await assert.rejects(demoRequest('PATCH', '/ads/rules/offer?brand=ridhi', { old_codes: 'BLACK20' }), (e) => e.status === 400);
+    resetDemo();
+});
+
+test('the pages Today replaced have no demo answer (owner, 11 Dec 2026)', async () => {
+    for (const p of ['/ads/actions', '/ads/search-terms', '/ads/tests', '/ads/plan', '/ads/plan/tests'])
+        await assert.rejects(get(`${p}?brand=ridhi`), (e) => e.status === 404, p);
 });
 
 test('the same day always shows the same figures', async () => {
@@ -175,9 +196,9 @@ test('the same day always shows the same figures', async () => {
 /* ------------------------------------------------------------------ page helpers */
 test('a one-platform tab is hidden while the other platform is chosen, and forces its own platform', () => {
     const keys = (p) => tabsFor(p).map((t) => t.key);
-    assert.ok(keys('all').includes('creatives') && keys('all').includes('search'));
+    assert.ok(keys('all').includes('creatives') && keys('all').includes('gap'));
     assert.ok(!keys('google').includes('creatives') && !keys('google').includes('gap'));
-    assert.ok(!keys('meta').includes('search'));
+    assert.ok(keys('google').includes('campaigns'), 'a tab for both platforms stays');
     assert.equal(platformFor('creatives', 'google'), 'meta');
     assert.equal(platformFor('creatives', 'all'), 'all');
     assert.equal(platformFor('overview', 'nonsense'), 'all');
@@ -262,7 +283,7 @@ test('diagnosis answers with the journey, what moved ROAS and leaks that can be 
     const now = await get('/ads/diagnosis?brand=ridhi');
     assert.equal(now.findings.find((x) => x.id === f.id).status, 'done');
     assert.equal(now.counts.act, d.counts.act - 1);
-    assert.equal((await get('/ads/actions?brand=ridhi')).history[0].group, 'diagnosis');
+    assert.equal((await get('/ads/today?brand=ridhi')).history[0].group, 'diagnosis', 'Today shows the mark in its history');
     const st = await get('/ads/diagnosis/store?brand=ridhi');
     assert.equal(st.to, d.to);
     assert.ok(st.fits.F1.actions[0].includes('free shipping'));
@@ -279,5 +300,161 @@ test('the Month strip has 12 months of sample days, for one brand and for both',
         const { trend } = await get(path);
         assert.equal(trend[0].date, from, path);
         assert.equal(groupStrip(trend, 'month', today, 12, { field: 'sales_ex_bulk', sums: ['spend'] }).length, 12, path);
+    }
+});
+
+// "Write all empty texts" on the media buyer's plan (owner, 10 Dec 2026).
+test('write all writes the rows one at a time, in order, and reports progress', async () => {
+    const order = [];
+    const steps = [];
+    let running = 0;
+    const n = await writeEach(['a', 'b', 'c'], async (id) => {
+        running += 1;
+        assert.equal(running, 1, 'never two Claude calls at once');
+        await Promise.resolve();
+        order.push(id);
+        running -= 1;
+    }, (done, total) => steps.push(`${done}/${total}`));
+    assert.equal(n, 3);
+    assert.deepEqual(order, ['a', 'b', 'c']);
+    assert.deepEqual(steps, ['0/3', '1/3', '2/3', '3/3']);
+});
+
+test('write all stops at the first failure and keeps the rows written before it', async () => {
+    const written = [];
+    await assert.rejects(writeEach(['a', 'b', 'c'], async (id) => {
+        if (id === 'b') throw new Error("This week's Claude allowance is used up");
+        written.push(id);
+    }), /allowance/);
+    assert.deepEqual(written, ['a']);
+});
+
+test('write all with nothing empty writes nothing', async () => {
+    assert.equal(await writeEach([], async () => assert.fail('no call')), 0);
+});
+
+test('every Campaigns column has a figure on campaigns and ad sets, Google without funnel steps (team feedback, 12 Dec 2026)', async () => {
+    resetDemo();
+    const keys = Object.values(CAMPAIGN_COLUMNS).flat().map((c) => c.key);
+    const { campaigns } = await get('/ads/campaigns?brand=ridhi');
+    const meta = campaigns.find((c) => c.platform === 'meta' && c.groups.length);
+    for (const row of [meta, meta.groups[0]]) for (const k of [...keys, 'spend', 'roas']) assert.ok(k in row, k);
+    assert.ok(meta.ctr > 0 && meta.atc_rate > 0, 'Meta has delivery and funnel figures');
+    assert.ok(Math.abs(meta.groups.reduce((t, g) => t + g.spend, 0) - meta.spend) < 0.05, 'ad sets add up to their campaign');
+    assert.ok(meta.prev && meta.groups[0].prev, 'the comparison figures come with a comparison');
+    const google = campaigns.find((c) => c.platform === 'google');
+    assert.equal(google.atc, null);
+    assert.equal(google.atc_rate, null);
+    assert.ok(google.clicks > 0);
+    const none = await get('/ads/campaigns?brand=ridhi&compare=none');
+    assert.equal(none.campaigns[0].prev, null, 'no comparison, no comparison figures');
+});
+
+test('a rising cost is shown as bad and spend as neither (team feedback, 12 Dec 2026)', () => {
+    const cols = Object.values(CAMPAIGN_COLUMNS).flat();
+    for (const key of ['cpa', 'cpm', 'cpc', 'cost_per_atc']) assert.equal(cols.find((c) => c.key === key)?.good, 'down', key);
+    for (const c of cols.filter((x) => x.good)) assert.ok(['cpa', 'cpm', 'cpc', 'cost_per_atc'].includes(c.key), `${c.key} is not a cost`);
+});
+
+test('Ads > Checks (team feedback, 12 Dec 2026): its own page under Today, Meta only, every check named on its pill', async () => {
+    const { TABS, CHECK_KIND, CHECK_TONE } = await import('../src/lib/ads.js');
+    const tab = TABS.find((t) => t.key === 'checks');
+    assert.equal(tab.only, 'meta');
+    assert.ok(!tab.range, 'no range bar: the checks read the live ads now');
+    const view = readFileSync(new URL('../src/views/Ads.jsx', import.meta.url), 'utf8');
+    assert.match(view, /tab === 'checks' \? <AdsChecksTab brand=\{brand\}\/>/);
+    for (const k of ['page', 'offer', 'budget', 'vertical', 'mix', 'few_ads', 'fresh', 'page_load']) assert.ok(CHECK_KIND[k], k);
+    assert.deepEqual(Object.keys(CHECK_TONE), ['fix', 'look']);
+});
+
+test('the demo Checks list has one of each check, wrong ones first, and no ad both wrong and clear', async () => {
+    const d = await get('/ads/checks?brand=ridhi');
+    assert.deepEqual(new Set(d.problems.map((p) => p.check)),
+        new Set(['page', 'offer', 'budget', 'vertical', 'page_load', 'few_ads', 'mix', 'fresh']));
+    assert.equal(d.problems.at(-1).severity, 'look');
+    const wrong = new Set(d.problems.filter((p) => !p.planned).map((p) => p.ad_id).filter(Boolean));
+    assert.ok(d.clear.every((a) => !wrong.has(a.id)));
+    assert.equal(d.checked_ads, d.clear.length + wrong.size);
+});
+
+test('Checks point 7 (12 Dec 2026): a not-live-yet ad is listed but never clear, every level is named, the rules are editable', async () => {
+    const { CHECK_LEVEL, RULE_GROUPS } = await import('../src/lib/ads.js');
+    const d = await get('/ads/checks?brand=ridhi');
+    const planned = d.problems.filter((p) => p.planned);
+    assert.equal(planned.length, d.planned_ads);
+    assert.ok(planned.every((p) => p.spend_7d === 0 && !d.clear.some((a) => a.id === p.ad_id)));
+    for (const p of d.problems) assert.ok(p.level === 'ad' || p.level in CHECK_LEVEL, p.level);
+    const keys = RULE_GROUPS.flatMap((g) => g.fields.map((f) => f.key));
+    for (const k of ['scale_set_min_ads', 'fresh_ad_days', 'page_load_min_clicks', 'page_load_min_pct']) {
+        assert.ok(keys.includes(k), `${k} on Rules`);
+        assert.ok(d.rule[k] > 0, `${k} in the answer`);
+    }
+    await assert.rejects(demoRequest('PATCH', '/ads/rules?brand=ridhi', { page_load_min_pct: 101 }), (e) => e.status === 400);
+    const view = readFileSync(new URL('../src/components/adsChecks.jsx', import.meta.url), 'utf8');
+    assert.match(view, /p\.planned \? .*Not live yet/);
+});
+
+test('Audiences: a segment is flagged only after 1.5× the line\'s cost per purchase, for no sale or ROAS under half (team feedback, 12 Dec 2026)', async () => {
+    resetDemo();
+    const a = await get('/ads/audiences?brand=ridhi');
+    assert.deepEqual(a.rule, { spend_x: 1.5, weak_pct: 50 });
+    assert.ok(a.lines.length && a.lines.every((l) => l.key !== 'all'), 'no "all products" line');
+    for (const line of a.lines) {
+        for (const v of line.who) {
+            const cost = v.spend / v.purchases;
+            for (const s of v.segments) {
+                const judged = s.spend >= 1.5 * cost;
+                if (Math.abs(s.roas - v.roas * 0.5) < 0.01) continue; // rounded figures sit on the line
+                const bad = !(s.purchases > 0) || s.roas < v.roas * 0.5;
+                assert.equal(Boolean(s.flag), judged && bad, `${line.key} ${s.segment}`);
+            }
+        }
+        assert.ok(line.look_at.every((s) => s.flag), 'only flagged segments to look at');
+        assert.ok(line.states.length <= 15 && line.look_at.length <= 15);
+    }
+});
+
+test('Audiences: remakes come only from related lines, are proven, and never reuse a post the line already runs', async () => {
+    resetDemo();
+    const related = { rectangle: ['round', 'stripe', 'runner'], round: ['rectangle', 'stripe', 'runner'], stripe: ['rectangle', 'round', 'runner'], quilt: ['pillow'], skirt: [] };
+    const a = await get('/ads/audiences?brand=ridhi');
+    const c = await get('/ads/creatives?brand=ridhi&platform=meta&range=30');
+    const posts = (line) => new Set(c.ads.filter((x) => x.product_line === line).map((x) => x.post_id));
+    let seen = 0;
+    for (const line of a.lines) {
+        assert.deepEqual(line.remake.related.map((r) => r.key), related[line.key]);
+        assert.ok(line.remake.winners.length <= 3);
+        for (const w of line.remake.winners) {
+            seen += 1;
+            assert.ok(w.spend >= 220 && w.roas >= 2.2 && w.purchases >= 3, w.name);
+            assert.ok(!posts(line.key).has(w.post_id), `${w.name} already runs for ${line.key}`);
+        }
+    }
+    assert.ok(seen > 0, 'the demo shows at least one remake');
+});
+
+test('Audiences: the whole account has device, placement, combination and age lists, tablets flagged against the account', async () => {
+    resetDemo();
+    const { account } = await get('/ads/audiences?brand=ridhi');
+    assert.deepEqual(account.who.map((v) => v.split), ['device', 'position', 'placement', 'age_gender']);
+    const devices = account.who[0].segments.map((s) => s.segment);
+    assert.ok(devices.includes('tablet') && !devices.includes('ipad'), 'iPads count as tablets');
+    const tablet = account.who[0].segments.find((s) => s.segment === 'tablet');
+    assert.equal(tablet.label, 'Tablets');
+    assert.equal(tablet.flag?.kind, 'weak');
+    assert.match(tablet.flag.why, /for the whole account\.$/);
+    assert.ok(account.look_at.every((s) => s.flag) && account.look_at.length <= 15);
+});
+
+test('Today: placement or audience cards come only from device, placement and age rows and open Audiences', async () => {
+    resetDemo();
+    const t = await get('/ads/today?brand=ridhi');
+    const cards = t.cards.filter((x) => x.group === 'audience');
+    assert.ok(cards.length > 0, 'the demo shows a placement or audience card');
+    assert.equal(t.groups.audience, 'Placement or audience');
+    for (const x of cards) {
+        assert.match(x.id, /^audience:(device|position|age_gender):/);
+        assert.equal(x.tab, 'audiences');
+        assert.equal(x.confidence, 'Medium');
     }
 });

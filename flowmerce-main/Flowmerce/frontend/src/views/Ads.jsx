@@ -9,18 +9,21 @@ import { api, qs, useApi, useBatch } from '../lib/api';
 import { useApp, useBrandParam } from '../lib/app';
 import { useSearchParams } from '../lib/nav';
 import { tabLabel } from '../lib/routes.mjs';
-import { fmtDate, fmtDateTime, fmtDay, fmtInt } from '../lib/format';
+import { fmtDate, fmtDay, fmtInt } from '../lib/format';
 import {
-    ACTION_GROUPS, ACTION_STATUS, AD_STATUS, BRANDS, CAMPAIGN_TYPES, DEFAULT_RANGE, PLATFORMS, PLATFORM_LABEL, RULE_GROUPS, TABS, VERDICTS, VERDICT_ORDER,
+    AD_STATUS, BRANDS, CAMPAIGN_COLUMNS, CAMPAIGN_COLUMN_SETS, CAMPAIGN_TYPES, DEFAULT_RANGE, PLATFORMS, PLATFORM_LABEL, RULE_GROUPS, TABS, VERDICTS, VERDICT_ORDER,
     changeOf, filterAds, filterCampaigns, pct1, platformFor, ratioTone, usd, x2,
 } from '../lib/ads';
 import { effectiveCompare, fmtSpan, isRangeKey, presetRange, stripFrom, stripUnit, todayIn } from '../lib/cro';
 import { LineChart } from '../components/charts';
 import { Seg } from '../components/cro';
 import {
-    AdStatus, AdsError, AdsGate, AdsRangeBar, DropOff, FunnelSteps, GapPill, Pick, PlatformTag, Ratio, SearchBox, Tag,
+    AdStatus, AdsError, AdsGate, AdsRangeBar, DropOff, GapPill, Pick, PlatformTag, Ratio, SearchBox,
     VerdictPill, useSort,
 } from '../components/ads';
+import { AdsTodayTab } from '../components/adsToday';
+import { AdsChecksTab } from '../components/adsChecks';
+import { AdsAudiencesTab } from '../components/adsAudiences';
 import { AdsDayStrip, AdsPeriodStrip, BrandCard, ChangeChip, GoalCard, KpiTile, MiniStats, TodayPlan } from '../components/adsOverview';
 import { BRAND_COLOR } from '../components/metrics';
 import { Icon } from '../components/Icon';
@@ -92,18 +95,18 @@ function AdsPage({ globalBrand, tab }) {
     const setPlatform = (p) => update({ platform: p === 'all' ? null : p, ...(tabDef.only && p !== 'all' && p !== tabDef.only ? { tab: null, campaign: null } : {}) });
     return (<>
       <PageHead title={tab === 'overview' ? 'Ads' : tabLabel('/ads', tab)} crumbs={tab === 'overview' ? null : 'Ads'}
-        actions={company ? null : <Seg label="Platform" size="" options={PLATFORMS} value={platform} onChange={setPlatform}/>}/>
+        actions={company || tabDef.platforms === false ? null : <Seg label="Platform" size="" options={PLATFORMS} value={platform} onChange={setPlatform}/>}/>
       {settings.error ? <AdsError error={settings.error} onRetry={settings.reload}/> : (<>
         <div className="mt-16 col" style={{ gap: 16 }} key={company ? 'company' : brand}>
           {company ? null : <AccountsLine settings={settings.data} platform={rq.platform}/>}
-          {tabDef.range ? <AdsRangeBar key={`${range.from}-${range.to}`} value={range} today={today} onChange={setRange} compare={tab !== 'search'}/> : null}
-          {tab === 'campaigns' ? <CampaignsTab rq={rq} lines={lines} onAds={(id) => goTab('creatives', { campaign: id })}/>
+          {tabDef.range ? <AdsRangeBar key={`${range.from}-${range.to}`} value={range} today={today} onChange={setRange} /> : null}
+          {tab === 'today' ? <AdsTodayTab brand={brand} onTab={goTab}/>
+              : tab === 'checks' ? <AdsChecksTab brand={brand}/>
+              : tab === 'campaigns' ? <CampaignsTab rq={rq} lines={lines} onAds={(id) => goTab('creatives', { campaign: id })}/>
               : tab === 'creatives' ? <CreativesTab rq={rq} lines={lines} campaign={sp.get('campaign')} onCampaign={(id) => update({ campaign: id })}/>
-              : tab === 'funnel' ? <FunnelTab rq={rq}/>
               : tab === 'diagnosis' ? <DiagnosisTab brand={brand} days={['14', '28'].includes(sp.get('dw')) ? sp.get('dw') : '7'} onDays={(v) => update({ dw: v === '7' ? null : v })}/>
-              : tab === 'search' ? <SearchTab rq={rq}/>
               : tab === 'gap' ? <GapTab brand={brand}/>
-              : tab === 'actions' ? <ActionsTab brand={brand} platform={platform}/>
+              : tab === 'audiences' ? <AdsAudiencesTab brand={brand}/>
               : tab === 'rules' ? <RulesTab brand={brand} onSaved={settings.reload}/>
               : company ? <CompanyOverview rq={rq} onOpen={(b) => { setBrand(b); update({ campaign: null }); }} today={today} unit={stripUnit(rKey, sp.get('g'))}
                   onUnit={(g) => update({ g })} onPickDay={(day, last = day, g = null) => setRange({ r: 'custom', from: day, to: last, g })}/>
@@ -152,9 +155,9 @@ function CompanyOverview({ rq, onOpen, today, unit, onUnit, onPickDay }) {
               <KpiTile label="Company ad spend" block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
                 help="Meta and Google ad spend of both brands in these days, in dollars."/>
               <KpiTile label="Store sales" block={m.sales_ex_bulk} format={usd} spark={spark('sales_ex_bulk')}
-                help="Both stores' orders as placed, bulk orders left out (as in MER)."/>
-              <KpiTile label="Company MER" block={m.mer_ex_bulk} format={x2} spark={spark('mer_ex_bulk')} sparkColor={SERIES.mer}
-                help="Both stores' sales for every $1 of both brands' ad spend, bulk orders left out."/>
+                help="Both stores' orders as placed, bulk orders left out (as in ROAS)."/>
+              <KpiTile label="Company ROAS" block={m.mer_ex_bulk} format={x2} spark={spark('mer_ex_bulk')} sparkColor={SERIES.mer}
+                help="Both stores' sales for every $1 of both brands' ad spend, bulk orders left out; also called MER."/>
               <KpiTile label="Ad cost per order" block={m.cost_per_order} format={(v) => usd(v, 2)} good="down"
                 help="All ad spend divided by all store orders of both brands."/>
             </div>
@@ -167,8 +170,8 @@ function CompanyOverview({ rq, onOpen, today, unit, onUnit, onPickDay }) {
                   <LineChart ariaLabel="Both brands' store sales and ad spend by day" height={200} yFormat={usd} area
                     series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
                         { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
-                <div><div className="muted small mb-8">MER a day, by brand · {span}</div>
-                  <LineChart ariaLabel="Each brand's MER by day" height={200} yFormat={x2}
+                <div><div className="muted small mb-8">ROAS a day (store sales ÷ all ad spend), by brand · {span}</div>
+                  <LineChart ariaLabel="Each brand's ROAS by day" height={200} yFormat={x2}
                     series={ready.map((b) => ({ key: b.brand, label: b.label, color: BRAND_COLOR[b.brand] ?? 'var(--accent)',
                         points: shown.map((r) => ({ x: r.date, y: r[`${b.brand}_mer_ex_bulk`] ?? null })) }))}/></div>
               </div>
@@ -196,7 +199,7 @@ function AccountsLine({ settings, platform }) {
 function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
     // One request (GET /api/batch, the "Light pages" rule); saving the goal reads both again. By week or month the strip
     // reads its own days (up to a year, ending today) in the same request.
-    const { q, acts, strip } = useBatch({ q: `/ads/overview${qs(rq)}`, acts: `/ads/actions${qs({ brand: rq.brand, platform: rq.platform })}`,
+    const { q, todo, strip } = useBatch({ q: `/ads/overview${qs(rq)}`, todo: `/ads/today${qs({ brand: rq.brand })}`,
         strip: unit === 'day' ? null : `/ads/days${qs({ brand: rq.brand, platform: rq.platform, from: stripFrom(unit, today), to: today })}` });
     const toast = useToast();
     const saveGoal = async (n) => {
@@ -222,33 +225,42 @@ function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
               : null;
           const roas = one ? m.roas : { value: meta?.roas ?? null, baseline_value: meta?.prev_roas ?? null, change_pct: changeOf(meta?.roas, meta?.prev_roas) };
           const vs = d.compare ? `vs ${d.compare.label}` : null;
-          return (<>
+          // Shared layout grid (owner, 9 Dec 2026): the strip and the plan lead, then the two answers (MER, store sales)
+          // as large boxes, ad spend and Meta ROAS as small boxes beside the four supporting figures, then the goal
+          // beside the platforms, then the charts full width.
+          return (<div className="layout-grid ads-grid">
             {/* The Day / Week / Month strip leads the page, as on Home and CRO (owner, 7 Dec 2026); the charts below follow it. */}
-            <section className="card ov-card ads-strip" aria-label="Store sales by day, week or month">
+            <div className="span-12"><section className="card ov-card ads-strip" aria-label="Store sales by day, week or month">
               {unit === 'day' ? <AdsDayStrip days={last14} onPick={onPickDay} onUnit={onUnit}/>
                   : <AdsPeriodStrip q={strip} unit={unit} today={today} from={rq.from} to={rq.to} onPick={onPickDay} onUnit={onUnit}/>}
-            </section>
-            <TodayPlan gate={d.gate} lines={d.gate_lines} targets={d.targets} actions={acts.data} onAllActions={() => onTab('actions')} warning={incomplete}/>
-            <div className="ads-kpi-row">
-              <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ad spend` : 'Ad spend'} block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
-                help={`Total ad spend in these days${one ? '' : ' (Meta + Google)'}, ${vs ?? ''}.`}/>
+            </section></div>
+            <div className="span-12"><TodayPlan gate={d.gate} lines={d.gate_lines} targets={d.targets} today={todo.data} onToday={() => onTab('today')} warning={incomplete}/></div>
+            <div className="span-6 is-large">
+              <KpiTile label="ROAS" block={m.mer_ex_bulk} format={x2} spark={spark('mer_ex_bulk')} sparkColor={SERIES.mer} tone={ratioTone(m.mer_ex_bulk.value, d.targets.mer_floor)}
+                help={`Store sales for every $1 of all ad spend (Meta + Google), bulk orders left out; also called MER. Target ${x2(d.targets.mer)}.`}/>
+            </div>
+            <div className="span-6 is-large">
               <KpiTile label="Store sales" block={m.sales} format={usd} spark={spark('sales_ex_bulk')}
                 help={`Orders as placed in the store, all channels${d.bulk.orders ? `; includes ${d.bulk.orders} bulk order${d.bulk.orders === 1 ? '' : 's'} (${usd(d.bulk.amount)})` : ''}.`}/>
-              <KpiTile label="MER" block={m.mer_ex_bulk} format={x2} spark={spark('mer_ex_bulk')} sparkColor={SERIES.mer} tone={ratioTone(m.mer_ex_bulk.value, d.targets.mer_floor)}
-                help={`Store sales for every $1 of all ad spend, bulk orders left out. Target ${x2(d.targets.mer)}.`}/>
+            </div>
+            <div className="span-3">
+              <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ad spend` : 'Ad spend'} block={m.spend} format={usd} good="none" spark={spark('spend')} sparkColor="var(--ink-2)"
+                help={`Total ad spend in these days${one ? '' : ' (Meta + Google)'}, ${vs ?? ''}.`}/>
+            </div>
+            <div className="span-3">
               <KpiTile label={one ? `${PLATFORM_LABEL[d.platform]} ROAS` : 'Meta ROAS'} block={roas} format={x2} spark={spark(d.platform === 'google' ? 'google_roas' : 'meta_roas')}
                 sparkColor={SERIES.mer} tone={d.platform === 'google' ? undefined : ratioTone(roas.value, d.targets.roas)}
-                help={`Sales the platform claims for every $1 spent on it. Target ${x2(d.targets.roas)}. Platforms can claim the same order, so this is higher than MER.`}/>
+                help={`Sales the platform claims for every $1 spent on it. Target ${x2(d.targets.roas)}. Platforms can claim the same order, so this is higher than the store's ROAS.`}/>
             </div>
-            <MiniStats items={[
+            <div className="span-6 ads-half ads-stats-box"><MiniStats items={[
                 { label: 'Store orders', block: m.orders, format: fmtInt, help: 'All store orders in these days.' },
                 { label: 'Average order', block: m.aov, format: (v) => usd(v, 2), help: 'Store sales per order, bulk orders left out.' },
                 { label: 'Ad cost per order', block: m.cost_per_order, format: (v) => usd(v, 2), good: 'down', help: 'All ad spend divided by all store orders: each order counted once.' },
                 one ? { label: `${PLATFORM_LABEL[d.platform]} purchases`, block: m.purchases, format: fmtInt, help: 'Purchases the platform claims.' }
                     : { label: 'Meta purchases', block: { value: meta?.purchases ?? null }, format: fmtInt, help: 'Purchases Meta claims.' },
-            ]}/>
-            <div className="grid ads-pair">
-              <GoalCard goal={d.goal} days={d.trend.filter((r) => r.date <= d.to).slice(-7)} onSave={saveGoal}/>
+            ]}/></div>
+            <div className="span-6 ads-half"><GoalCard goal={d.goal} days={d.trend.filter((r) => r.date <= d.to).slice(-7)} onSave={saveGoal}/></div>
+            <div className="span-6 ads-half ads-plat-box">
               <section className="card ov-card" aria-labelledby="ads-platforms">
                 <div className="ov-card-head"><h2 id="ads-platforms" className="serif ov-serif">Meta and Google</h2>
                   <span className="muted xs" title={`${d.notes.join(' ')} Each platform counts the sales it claims; the store's own sales are the total.`}>{vs} <Icon name="info" size="sm"/></span></div>
@@ -271,18 +283,20 @@ function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
                 </div>
               </section>
             </div>
-            <section className="card ov-card" aria-label="Store sales, ad spend and MER by day">
-              <div className="grid cols-2">
-                <div><div className="muted small mb-8">Store sales and ad spend a day · {span}</div>
-                  <LineChart ariaLabel="Store sales and ad spend by day" height={200} yFormat={usd} area
-                    series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
-                        { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
-                <div><div className="muted small mb-8">MER a day, against the target · {span}</div>
-                  <LineChart ariaLabel="MER by day" height={200} yFormat={x2} refLine={{ y: d.targets.mer, label: `Target ${x2(d.targets.mer)}` }} extremes="high"
-                    series={[{ key: 'mer', label: 'MER', color: SERIES.mer, points: shown.map((r) => ({ x: r.date, y: r.mer_ex_bulk })) }]}/></div>
-              </div>
-            </section>
-          </>);
+            <div className="span-12">
+              <section className="card ov-card" aria-label="Store sales, ad spend and ROAS by day">
+                <div className="grid cols-2">
+                  <div><div className="muted small mb-8">Store sales and ad spend a day · {span}</div>
+                    <LineChart ariaLabel="Store sales and ad spend by day" height={200} yFormat={usd} area
+                      series={[{ key: 'sales', label: 'Store sales', color: SERIES.sales, points: shown.map((r) => ({ x: r.date, y: r.sales_ex_bulk })) },
+                          { key: 'spend', label: 'Ad spend', color: SERIES.spend, dashed: true, points: shown.map((r) => ({ x: r.date, y: r.spend })) }]}/></div>
+                  <div><div className="muted small mb-8">ROAS a day (store sales ÷ all ad spend), against the target · {span}</div>
+                    <LineChart ariaLabel="ROAS by day" height={200} yFormat={x2} refLine={{ y: d.targets.mer, label: `Target ${x2(d.targets.mer)}` }} extremes="high"
+                      series={[{ key: 'mer', label: 'ROAS', color: SERIES.mer, points: shown.map((r) => ({ x: r.date, y: r.mer_ex_bulk })) }]}/></div>
+                </div>
+              </section>
+            </div>
+          </div>);
       }}
     </AdsGate>);
 }
@@ -291,6 +305,7 @@ function OverviewTab({ rq, onPickDay, onTab, today, unit, onUnit }) {
 function CampaignsTab({ rq, lines, onAds }) {
     const q = useApi(`/ads/campaigns${qs(rq)}`);
     const [f, setF] = useState({ q: '', type: null, line: null, status: null });
+    const [cols, setCols] = useState('money');
     const set = (patch) => setF((old) => ({ ...old, ...patch }));
     return (<AdsGate query={q}>
       {(d) => {
@@ -336,48 +351,64 @@ function CampaignsTab({ rq, lines, onAds }) {
                 <Pick label="Type" value={f.type} onChange={(v) => set({ type: v })} options={types}/>
                 <Pick label="Product" value={f.line} onChange={(v) => set({ line: v })} options={lines}/>
                 <Pick label="Status" value={f.status} onChange={(v) => set({ status: v })} options={STATUS_OPTIONS}/>
+                <Seg label="Columns" options={CAMPAIGN_COLUMN_SETS} value={cols} onChange={setCols}/>
                 <span className="spacer"/><span className="muted small num">{shown.length} of {d.campaigns.length}</span>
               </div>
-              {shown.length ? <CampaignTable campaigns={shown} target={d.targets.roas} lines={lines} onAds={onAds} resetKey={JSON.stringify(f)}/> : <Note>No campaign matches these filters.</Note>}
+              {shown.length ? <CampaignTable campaigns={shown} cols={CAMPAIGN_COLUMNS[cols]} target={d.targets.roas} lines={lines} onAds={onAds} resetKey={JSON.stringify(f)}/> : <Note>No campaign matches these filters.</Note>}
             </Card>
           </>);
       }}
     </AdsGate>);
 }
 
-function CampaignTable({ campaigns, target, lines, onAds, resetKey }) {
+function CampaignTable({ campaigns, cols, target, lines, onAds, resetKey }) {
     const { rows, th } = useSort(campaigns, 'spend');
     const [open, setOpen] = useState(null);
     const line = (key) => lines.find((l) => l.key === key)?.label ?? key;
     const multi = new Set(campaigns.map((c) => c.platform)).size > 1;
+    const width = 6 + cols.length;
     return (<Paged rows={rows} size={15} resetKey={resetKey}>
       {(page) => (<div className="table-wrap"><table className="t compact sticky-first">
-        <thead><tr>{th('name', 'Campaign', { right: false })}<th>Kind</th><th>Status</th>{th('daily_budget', 'Budget/day')}{th('spend', 'Spend')}{th('purchases', 'Purch.')}{th('roas', 'ROAS')}
-          {th('roas_3d', '3-day', { className: 'hide-sm', title: 'ROAS of the last 3 days' })}{th('cpa', 'CPA')}{th('ctr', 'CTR', { className: 'hide-sm' })}</tr></thead>
+        <thead><tr>{th('name', 'Campaign', { right: false })}<th className="hide-sm">Kind</th><th className="hide-sm">Status</th>{th('daily_budget', 'Budget/day', { className: 'hide-sm' })}{th('spend', 'Spend')}{th('roas', 'ROAS')}
+          {cols.map((col) => th(col.key, col.label, { className: col.hide ? 'hide-sm' : '', title: col.title }))}</tr></thead>
         <tbody>{page.map((c) => (<Fragment key={c.id}>
           <tr className="clickable" onClick={() => setOpen(open === c.id ? null : c.id)} aria-expanded={open === c.id}>
             <td className="title-cell" style={nameCell(280)} title="Click for its ad sets or groups"><span className="ttl" title={c.name}><Icon name={open === c.id ? 'chevronDown' : 'chevronRight'} size="sm"/> {c.name}</span></td>
-            <td className="nowrap small muted" style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>{multi ? <><PlatformTag platform={c.platform}/> </> : null}{c.type_label} · {line(c.product_line)}
-              {c.is_brand ? <> · <span title="People searching for the brand by name. Its ROAS is not comparable with other campaigns.">brand search</span></> : null}</td>
-            <td><AdStatus status={c.status}/></td>
-            <td className="r">{c.daily_budget === null ? <span className="muted xs">per ad set</span> : usd(c.daily_budget)}</td>
-            <td className="r">{usd(c.spend)}</td><td className="r">{fmtInt(c.purchases)}</td>
-            <td className="r" title={`Before: ${x2(c.prev_roas)}`}><Ratio value={c.roas} target={c.is_brand ? null : target} strong/></td>
-            <td className="r hide-sm"><Ratio value={c.roas_3d} target={c.is_brand ? null : target}/></td>
-            <td className="r">{usd(c.cpa, 2)}</td><td className="r hide-sm">{pct1(c.ctr)}</td>
+            {/* A table cell ignores max-width, so the long kind ran under the Status pill (8 Dec 2026): the clip sits on a block inside it. */}
+            <td className="small muted hide-sm"><div className="ellipsis" style={{ maxWidth: 160 }} title={`${c.type_label} · ${line(c.product_line)}${c.is_brand ? ' · brand search' : ''}`}>{multi ? <><PlatformTag platform={c.platform}/> </> : null}{c.type_label} · {line(c.product_line)}
+              {c.is_brand ? <> · <span title="People searching for the brand by name. Its ROAS is not comparable with other campaigns.">brand search</span></> : null}</div></td>
+            <td className="hide-sm"><AdStatus status={c.status}/></td>
+            <td className="r hide-sm">{c.daily_budget === null ? <span className="muted xs">per ad set</span> : usd(c.daily_budget)}</td>
+            <FigureCells row={c} cols={cols} target={c.is_brand ? null : target}/>
           </tr>
           {open === c.id ? (c.groups.length ? (<>
             {c.groups.map((g) => (<tr key={g.name} style={{ background: 'var(--surface-2)' }}>
               <td style={{ paddingLeft: 36 }}><span className="small">{g.name}</span> <span className="muted xs">· {GROUP_KIND[g.kind] ?? 'group'}{g.ads === null ? '' : ` · ${g.active_ads} of ${g.ads} ads active`}</span></td>
-              <td/><td/><td/><td className="r">{usd(g.spend)}</td><td className="r">{fmtInt(g.purchases)}</td><td className="r"><Ratio value={g.roas} target={target}/></td><td className="hide-sm"/><td/><td className="hide-sm"/>
+              <td className="hide-sm"/><td className="hide-sm"/><td className="hide-sm"/>
+              <FigureCells row={g} cols={cols} target={target}/>
             </tr>))}
-            {c.platform === 'meta' ? (<tr style={{ background: 'var(--surface-2)' }}><td colSpan={10} style={{ paddingLeft: 36 }}>
+            {c.platform === 'meta' ? (<tr style={{ background: 'var(--surface-2)' }}><td colSpan={width} style={{ paddingLeft: 36 }}>
               <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); onAds(c.id); }}>See this campaign&rsquo;s {c.ads} ads <Icon name="arrowRight" size="sm"/></Button></td></tr>) : null}
-          </>) : (<tr style={{ background: 'var(--surface-2)' }}><td colSpan={10} style={{ paddingLeft: 36 }} className="muted small">
+          </>) : (<tr style={{ background: 'var(--surface-2)' }}><td colSpan={width} style={{ paddingLeft: 36 }} className="muted small">
             {c.platform === 'google' ? 'No ad groups or asset groups with spend in these days.' : 'No ad sets with spend in these days.'}</td></tr>)) : null}
         </Fragment>))}</tbody>
       </table></div>)}
     </Paged>);
+}
+
+const FIGURE_FORMAT = { usd: (v) => usd(v), usd2: (v) => usd(v, 2), int: (v) => (v === null || v === undefined ? '—' : fmtInt(v)), x2, pct: pct1 };
+
+/** Spend, ROAS and the chosen set's figures of one campaign or ad set, each with its change against the comparison days. */
+function FigureCells({ row, cols, target }) {
+    const change = (key, good) => (row.prev ? <div><ChangeChip value={changeOf(row[key], row.prev[key])} good={good}/></div> : null);
+    return (<>
+      <td className="r">{usd(row.spend)}{change('spend', 'none')}</td>
+      <td className="r"><Ratio value={row.roas} target={target} strong/>{change('roas', 'up')}</td>
+      {cols.map((col) => (<td key={col.key} className={`r${col.hide ? ' hide-sm' : ''}`}>
+        {col.format === 'x2' ? <Ratio value={row[col.key]} target={target}/> : FIGURE_FORMAT[col.format](row[col.key])}
+        {col.noChange ? null : change(col.key, col.good ?? 'up')}
+      </td>))}
+    </>);
 }
 
 /* ------------------------------------------------------------------ Creatives (Meta) */
@@ -476,90 +507,36 @@ function AdsTable({ ads, d, resetKey }) {
     </Paged>);
 }
 
-/* ------------------------------------------------------------------ Funnel */
-function FunnelTab({ rq }) {
-    const q = useApi(`/ads/funnel${qs(rq)}`);
-    return (<AdsGate query={q}>
-      {(d) => {
-          const s = d.store;
-          const cmp = d.compare ? `vs ${d.compare.label}` : null;
-          // A store figure as a chip with its change; one with no value is left out instead of showing a dash.
-          const storeFig = (label, b, format, good = 'up') => (b?.value === null || b?.value === undefined ? null
-              : <DxFig value={format(b.value)} label={label}
-                  tone={b.change_pct === null || b.change_pct === undefined || Math.abs(b.change_pct) < 0.05 ? undefined : (b.change_pct > 0) === (good === 'up') ? 'ok' : 'crit'}
-                  extra={b.change_pct === null || b.change_pct === undefined ? null : `${b.change_pct > 0 ? '+' : ''}${b.change_pct.toFixed(1)}% · was ${format(b.baseline_value)}`}/>);
-          const store = (<Card title="On the store" sub="all visitors, not only from ads">
-            <div className="dx-figs" title="If clicks hold but these fall, the page or the offer is the problem, not the ad.">
-              {storeFig('sessions', s.sessions, fmtInt)}
-              {storeFig('orders', s.orders, fmtInt)}
-              {storeFig('conversion', s.conversion_rate, (v) => `${Number(v).toFixed(2)}%`)}
-              {storeFig('average order', s.aov, (v) => usd(v, 2))}
-            </div>
-          </Card>);
-          const tip = 'Each step and the share that came through from the step before. A step in red lost more people than before.';
-          return (d.meta && d.google ? (<div className="grid cols-2" style={{ alignItems: 'start' }}>
-            <Card title="Meta funnel" sub={cmp}><div title={tip}><FunnelSteps steps={d.meta.steps}/></div></Card>
-            <div className="col" style={{ gap: 16 }}>
-              <Card title="Google funnel" sub={cmp}><div title={d.google.note}><FunnelSteps steps={d.google.steps}/></div></Card>
-              {store}
-            </div>
-          </div>) : (<>
-            {d.meta ? <Card title="Meta funnel" sub={cmp}><div title={tip}><FunnelSteps steps={d.meta.steps}/></div></Card> : null}
-            {d.google ? <Card title="Google funnel" sub={cmp}><div title={d.google.note}><FunnelSteps steps={d.google.steps}/></div></Card> : null}
-            {store}
-          </>));
-      }}
-    </AdsGate>);
-}
-
-/* ------------------------------------------------------------------ Search terms (Google) */
-function SearchTab({ rq }) {
-    const q = useApi(`/ads/search-terms${qs({ brand: rq.brand, from: rq.from, to: rq.to })}`);
-    return (<AdsGate query={q}>
-      {(d) => {
-          const b = d.brand_share;
-          const share = b.total_value ? Math.round(b.value / b.total_value * 100) : 0;
-          return (<>
-            <div className="callout info"><Icon name="info"/><div><b>{share}% of the sales Google claims came from people searching for the brand by name</b>, on {usd(b.spend)} of the {usd(b.total_spend)} spent.
-              Most of them would have found the store anyway, so judge Google on the other rows.</div></div>
-            <div className="grid cols-2">
-              <Card title="Keywords" sub="What the Search campaigns bid on." flush><TermTable rows={d.keywords} name="text" head="Keyword" extra={(r) => <span className="muted xs">{r.match_type.toLowerCase()}</span>}/></Card>
-              <Card title="Search terms" sub="What people actually typed." flush><TermTable rows={d.terms} name="term" head="Search term"/></Card>
-            </div>
-            <Card title="Products" sub="Shopping and Performance Max, by product." flush><TermTable rows={d.products} name="title" head="Product" size={10}/></Card>
-          </>);
-      }}
-    </AdsGate>);
-}
-
-function TermTable({ rows: all, name, head, extra, size = 8 }) {
-    const { rows, th } = useSort(all, 'spend');
-    if (!all.length) return <Note>Nothing with spend in these days.</Note>;
-    return (<Paged rows={rows} size={size}>
-      {(page) => (<div className="table-wrap"><table className="t compact">
-        <thead><tr>{th(name, head, { right: false })}{th('spend', 'Spend')}{th('clicks', 'Clicks')}{th('purchases', 'Purch.')}{th('value', 'Sales', { className: 'hide-sm' })}{th('roas', 'ROAS')}</tr></thead>
-        <tbody>{page.map((r) => (<tr key={r.id ?? `${r[name]}|${r.match_type ?? ''}`}>
-          <td>{r[name]} {extra ? extra(r) : null} {r.is_brand ? <Tag>Brand</Tag> : null}</td>
-          <td className="r">{usd(r.spend, 2)}</td><td className="r">{fmtInt(r.clicks)}</td><td className="r">{fmtInt(r.purchases)}</td><td className="r hide-sm">{usd(r.value)}</td><td className="r"><Ratio value={r.roas}/></td>
-        </tr>))}</tbody>
-      </table></div>)}
-    </Paged>);
-}
-
 /* ------------------------------------------------------------------ ABO to CBO gap (Meta) */
 function GapTab({ brand }) {
     const q = useApi(`/ads/gap${qs({ brand })}`);
     return (<AdsGate query={q}>
       {(d) => (<>
         <div className={`callout ${d.missing ? 'warn' : 'ok'}`}><Icon name={d.missing ? 'alert' : 'checkCircle'}/><div>
-          <b>{d.missing ? `${d.missing} proven ad${d.missing === 1 ? ' is' : 's are'} still only in testing.` : 'Every proven test ad is already in its scaling campaign.'}</b>{' '}
-          Proven means lifetime spend of {usd(d.rule.spend)} or more, ROAS {x2(d.rule.roas)} or better and at least {d.rule.purchases} purchases, up to {fmtDate(d.as_of)}. {d.note}</div></div>
+          <b>{d.missing ? `${d.missing} winning test ad${d.missing === 1 ? ' is' : 's are'} ready to move to a scaling campaign.` : 'No live test ad is waiting to move to its scaling campaign.'}</b>{' '}
+          Ready means still running in testing with at least {d.rule.purchases} purchases and a ROAS above {x2(d.rule.roas)} since the ad started, up to {fmtDate(d.as_of)}. {d.note}</div></div>
+        {d.moves.length ? <Card flush title="Changes to make" sub="In Ads Manager, in this order. Flowmerce changes nothing itself.">
+          {d.moves.map((m) => <CboMove key={m.campaign} move={m}/>)}
+        </Card> : null}
         {d.pairs.map((p) => (<Card key={p.test_campaign} flush title={p.scale_campaign ? `${p.test_campaign}  →  ${p.scale_campaign}` : p.test_campaign}
           sub={p.note ?? (p.missing ? `${p.missing} to add to the scaling campaign.` : 'Nothing to add.')}>
           <GapTable rows={p.rows} target={d.rule.roas}/>
         </Card>))}
       </>)}
     </AdsGate>);
+}
+
+// One scaling campaign's changes (team feedback, 12 Dec 2026): pause its weakest first when the winners would take it past
+// its most delivering ads, add each winner from its existing post, keep the test ad running, then one budget step.
+function CboMove({ move: m }) {
+    return (<div style={{ padding: '12px 16px', borderTop: '1px solid var(--line)' }}>
+      <div className="ttl" style={{ overflowWrap: 'anywhere' }}><b>{m.campaign}</b> <span className="muted small">· {m.delivering} of {m.max_ads} ads delivering</span></div>
+      <ol className="small" style={{ margin: '6px 0 0', paddingLeft: 20 }}>
+        {m.pause.length ? <li>Pause {m.pause.map((a) => `${a.name} (7-day ROAS ${a.roas_7d == null ? '—' : x2(a.roas_7d)})`).join(', ')}: the campaign may deliver {m.max_ads} ads at most.</li> : null}
+        {m.add.map((a) => <li key={a.id} style={{ overflowWrap: 'anywhere' }}>Add {a.name} as a new ad from post <span className="mono">{a.post_id ?? '(no post id saved)'}</span>, so its likes and comments come with it. Keep it running in {a.test_campaign}.</li>)}
+        {m.budget ? <li>Raise the daily budget by at most {m.budget.pct}%: {usd(m.budget.now)} to {usd(m.budget.to)}.</li> : null}
+      </ol>
+    </div>);
 }
 
 function GapTable({ rows, target }) {
@@ -576,68 +553,13 @@ function GapTable({ rows, target }) {
     </Paged>);
 }
 
-/* ------------------------------------------------------------------ Actions */
-function ActionsTab({ brand, platform }) {
-    const q = useApi(`/ads/actions${qs({ brand, platform })}`);
-    const [show, setShow] = useState('open');
-    const [busy, setBusy] = useState(null);
-    const toast = useToast();
-    const mark = async (a, status) => {
-        setBusy(a.id);
-        try {
-            await api.patch(`/ads/actions/${encodeURIComponent(a.id)}${qs({ brand })}`, { status });
-            q.reload();
-        } catch (e) {
-            toast.error(e);
-        } finally {
-            setBusy(null);
-        }
-    };
-    return (<AdsGate query={q}>
-      {(d) => {
-          const shown = d.actions.filter((a) => show === 'all' || a.status === show);
-          const count = (s) => d.actions.filter((a) => a.status === s).length;
-          return (<>
-            <Notice tone="info" icon="lock" title="Suggestions only.">{d.read_only}{platform === 'meta' ? '' : ` ${d.google_note}`}</Notice>
-            <Card flush title="What the rules suggest" sub={`From the last 7 days up to ${fmtDate(d.as_of)}. Open suggestions would change the daily budget by ${d.daily_impact > 0 ? '+' : ''}${usd(d.daily_impact)}.`}
-              actions={<Seg label="Show" options={[...ACTION_STATUS.map((s) => ({ key: s.key, label: `${s.label} ${count(s.key)}` })), { key: 'all', label: `All ${d.actions.length}` }]} value={show} onChange={setShow}/>}>
-              {shown.length ? (<div className="table-wrap"><table className="t">
-                <thead><tr><th className="r">#</th><th>Do</th><th>What and where</th><th>Now → proposed</th><th>Evidence</th><th className="r">Daily budget</th><th>Status</th></tr></thead>
-                <tbody>{shown.map((a) => (<tr key={a.id} className={a.status === 'open' ? '' : 'fade'}>
-                  <td className="r muted">{a.n}</td>
-                  <td><Pill tone={ACTION_GROUPS[a.group]?.tone ?? 'neutral'}>{ACTION_GROUPS[a.group]?.label ?? a.group}</Pill></td>
-                  <td className="title-cell" style={nameCell(300)}><span className="ttl" title={a.title}>{a.title}</span><span className="sub" title={a.where}>{a.where}</span></td>
-                  <td className="small">{a.current} <span className="muted">→</span> <b>{a.proposed}</b></td>
-                  <td className="small" style={{ minWidth: 200 }}>{a.evidence} <span className="muted">Confidence: {a.confidence.toLowerCase()}.</span></td>
-                  <td className="r">{a.daily_impact ? <span style={{ color: a.daily_impact < 0 ? 'var(--crit)' : 'var(--ok)', fontWeight: 650 }}>{a.daily_impact > 0 ? '+' : ''}{usd(a.daily_impact)}</span> : <span className="faint">—</span>}</td>
-                  <td className="nowrap">{a.status === 'open' ? (<span className="row" style={{ gap: 4 }}>
-                    <Button size="sm" icon="check" loading={busy === a.id} onClick={() => mark(a, 'done')}>Done</Button>
-                    <Button size="sm" variant="ghost" disabled={busy === a.id} onClick={() => mark(a, 'skipped')}>Skip</Button></span>)
-                    : (<span className="row" style={{ gap: 6 }}><Pill tone={a.status === 'done' ? 'ok' : 'neutral'}>{a.status === 'done' ? 'Done' : 'Skipped'}</Pill>
-                      <Button size="sm" variant="ghost" disabled={busy === a.id} onClick={() => mark(a, 'open')}>Reopen</Button></span>)}</td>
-                </tr>))}</tbody>
-              </table></div>) : <Note>{d.actions.length ? 'Nothing with this status.' : platform === 'google' ? d.google_note : 'The rules suggest nothing right now.'}</Note>}
-            </Card>
-            <Card flush title="History" sub="Who marked what, newest first.">
-              {d.history.length ? (<div className="table-wrap"><table className="t compact">
-                <thead><tr><th>When</th><th>Who</th><th>Marked</th><th>Suggestion</th></tr></thead>
-                <tbody>{d.history.map((h) => (<tr key={h.id}><td className="nowrap">{fmtDateTime(h.at)}</td><td>{h.by}</td>
-                  <td><Pill tone={h.status === 'done' ? 'ok' : 'neutral'}>{ACTION_STATUS.find((s) => s.key === h.status)?.label ?? h.status}</Pill></td>
-                  <td><span className="muted">{ACTION_GROUPS[h.group]?.label}:</span> {h.title}</td></tr>))}</tbody>
-              </table></div>) : <Note>Nothing has been marked done or skipped yet.</Note>}
-            </Card>
-          </>);
-      }}
-    </AdsGate>);
-}
-
 /* ------------------------------------------------------------------ Diagnosis (Meta) */
 /**
  * Why the Meta ads lose money (docs/plans/ads-root-cause.md): each step of the buying journey against its own 28 days
  * before, what moved ROAS, and every leak with its cause, what to do, who does it and the money at stake. Two requests
  * at the same time: /ads/diagnosis (the leaks) and /ads/diagnosis/store (the same days' store figures that fit each
  * leak's advice to this store: payments, order values, codes, products, speed, ad landing pages; ads/store_fit.py).
- * Marking a leak done or skipped shares the Actions history. Its window is 7, 14 or 28 days ending
+ * Marking a leak done or skipped is kept in the history Today shows. Its window is 7, 14 or 28 days ending
  * three days ago (Meta still attributes the newest days), so it has its own switch instead of the range bar.
  */
 const DX_WINDOWS = [{ key: '7', label: '7 days' }, { key: '14', label: '14 days' }, { key: '28', label: '28 days' }];
@@ -823,6 +745,7 @@ function RulesTab({ brand, onSaved }) {
                   {d.meta_currency === 'INR' && d.rules.fx_from ? <div className="muted small">The current rupee rate has applied since {fmtDay(d.rules.fx_from)}.</div> : null}
                 </div>
               </Card>
+              <LiveOfferCard brand={brand} offer={d.offer} onSaved={q.reload}/>
             </div>
             <div className="col" style={{ gap: 16 }}>
               <Card title="Words used on this page">
@@ -832,5 +755,43 @@ function RulesTab({ brand, onSaved }) {
           </div>);
       }}
     </AdsGate>);
+}
+
+/**
+ * The live offer (owner, 10 Dec 2026; on Rules since 11 Dec 2026, when the Start here page it lived on was deleted):
+ * Creative's version briefs write it into every new version, so no new ad repeats a sale that is over. It saves on its
+ * own, apart from the thresholds. Errors: a save that fails says why and keeps the typed words; an offer that could not
+ * be read says so, and nothing can be saved over it.
+ */
+function LiveOfferCard({ brand, offer, onSaved }) {
+    const [text, setText] = useState(null);   // null: not edited
+    const [saving, setSaving] = useState(false);
+    const toast = useToast();
+    useEffect(() => { setText(null); }, [brand]);
+    if (!offer) return <Card title="Live offer"><Note>The live offer could not be read just now: reload the page in a minute.</Note></Card>;
+    const value = text ?? offer.live_offer ?? '';
+    const changed = value.trim() !== (offer.live_offer ?? '');
+    const save = async () => {
+        setSaving(true);
+        try {
+            await api.patch(`/ads/rules/offer${qs({ brand })}`, { live_offer: value });
+            toast.ok(value.trim() ? 'Live offer saved. New version briefs use it.' : 'Live offer cleared. New version briefs name no offer.');
+            setText(null);
+            onSaved();
+        } catch (e) {
+            toast.error(e);
+        } finally {
+            setSaving(false);
+        }
+    };
+    return (<Card title="Live offer" sub="Creative's version briefs write it into every new version. While it is empty, no offer is written."
+      actions={<Button size="sm" variant="primary" icon="check" loading={saving} disabled={!changed} onClick={save}>Save offer</Button>}
+      foot={offer.updated_at ? <span className="muted small">Last changed {fmtDate(offer.updated_at)} by {offer.updated_by ?? 'the team'}.</span> : null}>
+      <div className="field">
+        <label htmlFor={`live-offer-${brand}`}>The live offer, in the words to use</label>
+        <input id={`live-offer-${brand}`} className="input" maxLength={200} placeholder="30% off sitewide" value={value}
+          disabled={saving} onChange={(e) => setText(e.target.value)}/>
+      </div>
+    </Card>);
 }
 
