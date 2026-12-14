@@ -6,6 +6,7 @@ a bad value raises InputError with a message the page can show.
 
 from __future__ import annotations
 
+import functools
 import logging
 import time
 from collections.abc import Callable
@@ -13,33 +14,51 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from ..shipping.supabase import SupabaseError
 from . import (
     ads_landing,
     alarms,
+    attention,
+    baskets,
     brief,
     conversion,
     data,
+    drop_cards,
+    drop_funnel,
     experiments,
+    goal_pace,
+    goals,
+    journey,
     landing,
     landing_detail,
     metrics,
     payments,
     playbook,
+    promo_codes,
     recommendations,
+    search_pages,
     shopify,
+    speed_tests,
+    task_data,
+    tasks,
     traffic,
 )
 from . import customers as customers_mod
+from . import drop_points as drop_rules
 from . import products as products_mod
 from . import site_health as site_health_mod
 from .config import (
+    BRAND_STORE,
     MIN_ORDERS_FOR_COMPARISON,
     MIN_SESSIONS_FOR_COMPARISON,
+    cro_client,
+    cro_config,
     free_shipping_threshold,
+    is_new_db,
     store_for,
+    team_tasks_on,
 )
 from .metrics import SalesReport
 from .periods import (
@@ -54,9 +73,10 @@ from .periods import (
 from .shopify import AnalyticsError
 
 log = logging.getLogger(__name__)
-# Reads one answer needs are made at the same time. Tasks here may use data's own pools, never
-# this one, so nothing waits on a task queued behind itself. A page asks ~17 answers at once, so the
-# pool is large enough that one answer's reads never queue behind another's.
+# Reads one answer needs are made at the same time. Some tasks here wait on more reads from this
+# same pool (Home's per-store read, Drop points' stored behaviour); _together keeps that from
+# freezing it. A page asks ~17 answers at once, so the pool is large enough that one answer's reads
+# rarely queue behind another's.
 _pool = ThreadPoolExecutor(max_workers=24, thread_name_prefix="cro-read")
 # Shopify reads started early so a later call finds them cached or in flight (conversion.run shares
 # one read between callers). Tasks here never use _pool.
@@ -76,9 +96,15 @@ def _prefetch(fn: Callable[[], Any]) -> None:
 
 
 def _together(*calls: Callable[[], Any]) -> list[Any]:
-    """Run the calls at the same time; results in order (the first error is raised)."""
+    """Run the calls at the same time; results in order (the first error is raised).
+
+    A call no worker has started yet is taken back and run by the thread that waits for it, so a
+    call on the pool that waits on other calls (Home's per-store read, Drop points' stored
+    behaviour) never waits on one queued behind it. Waiting with `f.result()` alone could freeze
+    every CRO page and Home: with 16 people opening Home on All at once, all 24 workers waited on
+    reads none of them could start (shown with the tests' fake reads, 11 Dec 2026)."""
     futures = [_pool.submit(f) for f in calls]
-    return [f.result() for f in futures]
+    return [f() if fut.cancel() else fut.result() for fut, f in zip(futures, calls, strict=True)]
 
 
 # Page reads, kept for data.READ_CACHE_SECONDS and forgotten on every write (see data.recent).
@@ -107,22 +133,8 @@ class InputError(ValueError):
 
 
 def store_timezone(store: str) -> ZoneInfo:
-    """The store's timezone as Shopify reports it.
-
-    When Shopify cannot be asked: the database's store timezone (ops.stores, or flowmerce.store on
-    the new database), then UTC (both said in the logs, because local days then may not match
-    Shopify's)."""
-    try:
-        return ZoneInfo(shopify.shop_info(store)["timezone"])
-    except Exception:  # noqa: BLE001 - a missing timezone must not break the page
-        log.warning(
-            "CRO: could not read the timezone of %s from Shopify; using the database", store
-        )
-    try:
-        return ZoneInfo(data.db_timezone(store))
-    except SupabaseError, IndexError, KeyError, ZoneInfoNotFoundError:
-        log.warning("CRO: no timezone for %s in the database either; using UTC", store)
-        return ZoneInfo("UTC")
+    """The store's timezone, from the database (`flowmerce.store`); UTC when it cannot be read."""
+    return data.store_zone(store)
 
 
 def today_for(store: str) -> date:
@@ -136,6 +148,24 @@ def _ctx(brand: str) -> tuple[str, ZoneInfo, datetime]:
     except ValueError as e:
         raise InputError(str(e)) from None
     return store, store_timezone(store), datetime.now(UTC)
+
+
+ANSWER_SECONDS = 300.0  # a page answer is kept 5 minutes; every CRO write and every sync forget it
+
+
+def _kept[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    """Keep a page answer for ANSWER_SECONDS per store and arguments (data.recent): on the hosted
+    server each answer is rebuilt from the order copy and Shopify in 1-3 s (2 Dec 2026), and pages,
+    Home, the brief and the AI advice ask for the same ones. Callers only read the answer (checked
+    2 Dec 2026: no caller changes it), so one copy is shared."""
+
+    @functools.wraps(fn)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        store = _ctx(str(args[0]) if args else str(kwargs["brand"]))[0]
+        key = ("answer", store, fn.__name__, repr(args[1:]), repr(sorted(kwargs.items())))
+        return data.recent(key, lambda: fn(*args, **kwargs), ANSWER_SECONDS)
+
+    return run
 
 
 def _today(tz: ZoneInfo, now: datetime) -> date:
@@ -307,6 +337,7 @@ def _visit_blocks(kpis: dict[str, Any], p: Plan) -> None:
     kpis["revenue_per_session"] = metric_block(value, before, early, p.baseline_label)
 
 
+@_kept
 def overview(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """KPI cards: orders, revenue, AOV and conversion rate for the chosen range, each against its
     comparison."""
@@ -353,6 +384,7 @@ def overview(brand: str, rq: RangeQuery) -> dict[str, Any]:
     }
 
 
+@_kept
 def sales_breakdown(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Gross to total sales for the chosen range."""
     store, tz, now, p = _plan(brand, rq)
@@ -365,6 +397,7 @@ def sales_breakdown(brand: str, rq: RangeQuery) -> dict[str, Any]:
     }
 
 
+@_kept
 def sales_trend(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Daily orders, total and net sales of the range and of its comparison period."""
     store, tz, now, p = _plan(brand, rq)
@@ -377,6 +410,7 @@ def sales_trend(brand: str, rq: RangeQuery) -> dict[str, Any]:
     }
 
 
+@_kept
 def order_health(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Paid / refunded / cancelled / pending orders placed in the range."""
     store, _, _, p = _plan(brand, rq)
@@ -388,6 +422,7 @@ def order_health(brand: str, rq: RangeQuery) -> dict[str, Any]:
     }
 
 
+@_kept
 def products(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Every product sold in the range with its performance group."""
     store, _, _, p = _plan(brand, rq)
@@ -402,6 +437,7 @@ def products(brand: str, rq: RangeQuery) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------------------
 # conversion
+@_kept
 def conversion_trend(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Daily funnel of the range's complete days, the range's totals and its comparison's totals."""
     store, tz, now, p = _plan(brand, rq)
@@ -462,6 +498,7 @@ def funnel(brand: str) -> dict[str, Any]:
     return {"brand": brand, **(rows[-1] if rows else conversion.funnel_row("", {}))}
 
 
+@_kept
 def segments(brand: str, dimension: str, rq: RangeQuery) -> dict[str, Any]:
     """Device or channel split of the range against its comparison (complete days only)."""
     store, tz, now, p = _plan(brand, rq)
@@ -514,26 +551,81 @@ def _session_report(
     return {"brand": brand, **_range_info(p), **_window_info(cur, base), **read(store, cur, base)}
 
 
+@_kept
 def product_insights(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """The Products tab: Shopify's sales and refunds per product, GA4 product views and the product
-    groups, price bands and products bought together, for the range's complete days."""
+    groups, price bands and products bought together, for the range's complete days; with
+    CRO_BUNDLES on, also the basket analysis and bundle ideas, from the same orders."""
     store, tz, now, p = _plan(brand, rq)
     cur, base = _windows(p, _today(tz, now))
     snap = _orders_for(store, p)
-    return {
+    out = {
         "brand": brand,
         **_range_info(p),
         **_window_info(cur, base),
         **products_mod.insights(store, tz, cur, snap),
         "order_data": _order_data(store),
     }
+    if cro_config().bundles:
+        window = days_window(cur[0], cur[1], tz)
+        out["baskets"] = baskets.analysis(snap, window, products_mod.category)
+    return out
 
 
+# ------------------------------------------------------------------------------------------
+# goal pace (managers, 10 Dec 2026; CRO_GOAL_PACE)
+PACE_HISTORY_SECONDS = 6 * 3600.0  # one year of daily totals (~400 numbers), kept per store-day
+PACE_UNREADABLE = "Shopify's daily sales could not be read just now, so there is no weekly pace."
+
+
+def goal_pace_page(brand: str) -> dict[str, Any]:
+    """This week's and this month's pace against the monthly goal. Quiet fallback: switched off,
+    no goal set, or the sales report unreadable (logged) each answer without a pace, and the plain
+    month bar stays as it is today."""
+    if not cro_config().goal_pace:
+        return {"on": False}
+    store, tz, now = _ctx(brand)
+    today = _today(tz, now)
+    goal = float(goals.goal(brand)["monthly_revenue"])
+    out: dict[str, Any] = {"on": True, "brand": brand, "today": today.isoformat(), "goal": goal}
+    if not goal:
+        return out
+    try:
+        sales = _daily_totals(store, goal_pace.history_start(today), today - timedelta(days=1))
+    except Exception as e:  # noqa: BLE001 - any failure: the card says so, the month bar stays
+        log.warning("CRO goal pace: no sales report for %s: %s", store, getattr(e, "message", e))
+        return {**out, "error": PACE_UNREADABLE}
+    return {**out, **goal_pace.pace(round(goal * 100), sales, today)}
+
+
+def _daily_totals(store: str, first: date, last: date) -> dict[date, int]:
+    """Shopify's total sales per store-local day, in cents; kept for the rest of the store's day
+    (the days are complete, so they do not change)."""
+    key = ("goal_pace", store, first.isoformat(), last.isoformat())
+
+    def read() -> dict[date, int]:
+        report = conversion.sales_daily(store, first, last)
+        return {date.fromisoformat(d): round(r["total"] * 100) for d, r in report.items()}
+
+    return data.recent(key, read, PACE_HISTORY_SECONDS)
+
+
+def _live_codes(store: str) -> promo_codes.LiveCodes:
+    """The store's live campaign codes, their start days in the store's own time zone."""
+    return promo_codes.read_live(store, data.store_zone(store))
+
+
+@_kept
 def discount_codes(brand: str, rq: RangeQuery) -> dict[str, Any]:
-    """Orders with vs without a discount code, and per code (Shopify), for the range."""
-    return _session_report(brand, rq, products_mod.discount_codes)
+    """Orders with vs without a discount code, and per code (Shopify), for the range; with
+    CRO_CODE_HEALTH on, also each code's revenue and trend and the codes to check."""
+    live = _live_codes if cro_config().code_health else None
+    return _session_report(
+        brand, rq, lambda store, cur, base: products_mod.discount_codes(store, cur, base, live=live)
+    )
 
 
+@_kept
 def landing_pages(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Landing pages, page types and bounce by source and device for the range."""
     return _session_report(brand, rq, landing.landing_pages)
@@ -585,11 +677,13 @@ def landing_page(brand: str, path: str) -> dict[str, Any]:
     return {"brand": brand, **landing_detail.page_detail(store, clean, yesterday)}
 
 
+@_kept
 def landing_grids(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Top landing pages x traffic source and page types x device."""
     return _session_report(brand, rq, lambda store, cur, _base: landing.grids(store, cur))
 
 
+@_kept
 def traffic_changes(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Device and channel changes against the comparison (the period just before when the range
     has none), with revenue per visit by channel and the top movers."""
@@ -601,16 +695,39 @@ def traffic_changes(brand: str, rq: RangeQuery) -> dict[str, Any]:
     return _session_report(brand, rq, read)
 
 
+@_kept
 def geo(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Conversion by country and US state."""
     return _session_report(brand, rq, traffic.geo)
 
 
+@_kept
 def site_health(brand: str, rq: RangeQuery) -> dict[str, Any]:
-    """Page speed and site search."""
-    return _session_report(brand, rq, site_health_mod.site_health)
+    """Page speed and site search for the range (Shopify), with Google's stored lab tests and
+    visitor report (speed_tests.py, read from the database at the same time; never from Google)."""
+    store, tz, now = _ctx(brand)
+    shopify_part, stored = _together(
+        lambda: _session_report(brand, rq, site_health_mod.site_health),
+        lambda: speed_tests.for_tab(store, _today(tz, now)),
+    )
+    return {**shopify_part, **stored}
 
 
+def page_attention(brand: str) -> dict[str, Any]:
+    """Landing pages > Page attention: Clarity's stored figures per page and device over the last
+    week, worst first, with the Open in Clarity links (attention.py; no call to Clarity)."""
+    store, tz, now = _ctx(brand)
+    return {"brand": brand, **attention.for_tab(brand, store, _today(tz, now))}
+
+
+def visitor_journey(brand: str) -> dict[str, Any]:
+    """Landing pages > Visitor journey: the newest stored daily read (journey.py; never asks GA4
+    or Shopify when the page opens)."""
+    store, _tz, _now = _ctx(brand)
+    return {"brand": brand, **journey.for_tab(store)}
+
+
+@_kept
 def overview_trends(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Average order value by day and sales by sales channel."""
     return _session_report(brand, rq, traffic.trends)
@@ -626,6 +743,7 @@ def free_shipping_amount(store: str) -> tuple[float | None, str | None]:
     return (env, "env") if env else (None, None)
 
 
+@_kept
 def checkout_extras(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """Payment methods and success rate (Shopify), and order values and items per order (order
     copy). A Shopify failure leaves `payments` None with its reason; the order figures still
@@ -655,6 +773,7 @@ def checkout_extras(brand: str, rq: RangeQuery) -> dict[str, Any]:
     }
 
 
+@_kept
 def buy_heatmap(brand: str, days: int) -> dict[str, Any]:
     """Conversion by weekday x hour over the last `days` complete days. When Shopify's hourly
     visits cannot be read, the order copy's orders by hour are shown instead (and say so)."""
@@ -818,6 +937,7 @@ def _ad_spend(brand: str, cur: Days) -> tuple[dict[str, Any] | None, str | None]
         return None, str(getattr(e, "message", "") or e)[:200] or type(e).__name__
 
 
+@_kept
 def ads_landing_report(brand: str) -> dict[str, Any]:
     """Meta ad spend per landing page for the last REC_DAYS complete days, joined with how each
     page converts in Shopify (ads_landing.join)."""
@@ -846,6 +966,401 @@ def ads_landing_report(brand: str) -> dict[str, Any]:
     }
 
 
+# ----------------------------------------------------------------------------- drop points
+# The Drop points funnel (drop_funnel.py has the rules and the error strategy). Shopify not
+# answering for the range fails the page; every other source falls back to "no figure", is listed
+# under `missing` and logged here.
+SeenByPeriod = dict[str, dict[str, dict[str, Any]] | None]
+
+
+@dataclass(frozen=True)
+class _DropRun:
+    """One Drop points read: its answer and the raw figures the Why of a page is judged on."""
+
+    answer: dict[str, Any]
+    rows: dict[str, list[dict[str, Any]] | None]
+    src: drop_funnel.Sources
+    w: drop_funnel.Windows
+    cur: Days
+    store: str
+    tz: ZoneInfo
+
+
+def drop_points(brand: str, rq: RangeQuery, device: str) -> dict[str, Any]:
+    """The store's funnel and every landing page with enough visits for one device ('all' for
+    every device), against our usual and the same days last year, worst page first."""
+    return _drop_run(brand, rq, device).answer
+
+
+@_kept
+def _drop_run(brand: str, rq: RangeQuery, device: str) -> _DropRun:
+    """One Drop points read, kept like a page answer (the Why of a page asks for the same one)."""
+    if device not in drop_funnel.DEVICES:
+        raise InputError(f"device must be one of: {', '.join(drop_funnel.DEVICES)}.")
+    store, tz, now, p = _plan(brand, rq)
+    today = _today(tz, now)
+    cur, _ = _windows(p, today)
+    w = drop_funnel.windows(cur)
+    seen = _seen_by_period if device == "all" else _no_seen  # impressions are not split by device
+    (rows, errors), (ads, ads_why), (search, search_why), reaches = _together(
+        lambda: drop_funnel.read_shopify(store, w),
+        lambda: seen(brand, w, _ad_impressions),
+        lambda: seen(brand, w, _search_impressions),
+        lambda: _search_reaches(store, today),
+    )
+    for name in ("pages_now", "store_now"):
+        traffic.required(rows, errors, name)
+    src = drop_funnel.Sources(
+        pages={
+            x: drop_funnel.page_counts(rows.get(f"pages_{x}"), device) for x in drop_funnel.PERIODS
+        },
+        store={
+            x: drop_funnel.store_counts(rows.get(f"store_{x}"), device) for x in drop_funnel.PERIODS
+        },
+        search=search,
+        ads=ads,
+    )
+    answer = {
+        "brand": brand,
+        **_window_info(cur, None),
+        **drop_funnel.build(src, w, device),
+        "cut_off": any(
+            len(rows.get(f"pages_{x}") or []) >= drop_funnel.ROW_LIMIT for x in drop_funnel.PERIODS
+        ),
+        "missing": {
+            **_drop_missing(brand, errors, {"ads": ads_why, "search": search_why}),
+            **_search_late(cur, reaches, device),
+        },
+        "search_pages": "all" if cro_config().gsc_page_read else "blogs",
+        **attention.link_info(brand),  # the Why card's Open in Clarity links
+    }
+    return _DropRun(answer, rows, src, w, cur, store, tz)
+
+
+def drop_points_page(brand: str, rq: RangeQuery, device: str, offset: int) -> dict[str, Any]:
+    """drop_points with GRID_ROWS landing pages from `offset`, each with GA4's behaviour figures and
+    its Why (verdict, votes, money at stake, likely cause); both are read only for the pages
+    shown. Errors: Shopify not answering fails loudly (drop_points); GA4, Clarity and the money
+    figure fall back quietly, each named under `missing`."""
+    run = _drop_run(brand, rq, device)
+    shown = run.answer["pages"][offset : offset + drop_funnel.GRID_ROWS]
+    behaviour, (average, money_why) = _together(
+        lambda: _page_behaviour(run, [r["path"] for r in shown], device),
+        lambda: _average_order(run),
+    )
+    ga4 = drop_funnel.ga4_figures(behaviour.ga4, run.cur)
+    whys = _judge_pages(run, shown, behaviour, average, device)
+    return {
+        **run.answer,
+        "pages": [{**r, "ga4": ga4.get(r["path"]), "why": whys[r["path"]]} for r in shown],
+        "offset": offset,
+        "page_size": drop_funnel.GRID_ROWS,
+        "total_pages": len(run.answer["pages"]),
+        "missing": {
+            **run.answer["missing"],
+            **_unread(behaviour, money_why, None),
+            **_clarity_votes_note(whys, behaviour),
+        },
+    }
+
+
+def drop_point_why(brand: str, rq: RangeQuery, device: str, path: str) -> dict[str, Any]:
+    """The Why of one landing page, with its mobile speed (one more Shopify report, so only for the
+    page whose card is open). The speed is the evidence for the 'too slow on phones' cause."""
+    run = _drop_run(brand, rq, device)
+    row = next((r for r in run.answer["pages"] if r["path"] == path), None)
+    if row is None:
+        raise InputError(f"{path} is not one of this store's landing pages for these days.")
+    behaviour, (average, money_why), (speed, speed_why) = _together(
+        lambda: _page_behaviour(run, [path], device),
+        lambda: _average_order(run),
+        lambda: _page_speed(run, path),
+    )
+    whys = _judge_pages(run, [row], behaviour, average, device, speed)
+    return {
+        "path": path,
+        "why": whys[path],
+        "missing": {
+            **_unread(behaviour, money_why, speed_why),
+            **_clarity_votes_note(whys, behaviour),
+        },
+    }
+
+
+def _seen_by_period(
+    brand: str, w: drop_funnel.Windows, read: Callable[[str, Days], dict[str, dict[str, Any]]]
+) -> tuple[SeenByPeriod, str | None]:
+    """One Seen source per period ({path: figures}); a period it cannot answer is None, with the
+    first reason given."""
+    out: SeenByPeriod = {}
+    why = None
+    for period in drop_funnel.PERIODS:
+        try:
+            out[period] = read(brand, getattr(w, period))
+        except Exception as e:  # noqa: BLE001 - another module's read only hides this figure
+            log.info("CRO drop points: %s for %s %s not read: %s", read.__name__, brand, period, e)
+            out[period] = None
+            why = why or str(getattr(e, "message", "") or e)[:200] or type(e).__name__
+    return out, why
+
+
+def _no_seen(
+    brand: str, w: drop_funnel.Windows, read: Callable[[str, Days], dict[str, dict[str, Any]]]
+) -> tuple[SeenByPeriod, str | None]:
+    """No Seen read for one device: its figures are not split by device, so the page has none."""
+    return dict.fromkeys(drop_funnel.PERIODS), None
+
+
+def _ad_impressions(brand: str, w: Days) -> dict[str, dict[str, Any]]:
+    """Meta ad impressions and landing page views per landing path (the Ads module's figures)."""
+    from ..ads import service as ads_service
+
+    spend = ads_service.ad_spend_with_links(brand, w[0].isoformat(), w[1].isoformat())
+    return ads_landing.by_page(spend["ads"])
+
+
+def _search_impressions(brand: str, w: Days) -> dict[str, dict[str, Any]]:
+    """Google search clicks and impressions per path: every page from the stored Search Console
+    rows (search_pages.py) when CRO_GSC_PAGE_READ is on; otherwise the SEO module's blog pages,
+    as before 8 Dec 2026."""
+    if cro_config().gsc_page_read:
+        return search_pages.stored_by_page(store_for(brand), w)
+    from ..seo.services import analytics
+
+    out: dict[str, dict[str, Any]] = {}
+    for url, figs in analytics.search_pages(brand, w[0].isoformat(), w[1].isoformat()).items():
+        page = out.setdefault(landing.norm_path(url), {"clicks": 0, "impressions": 0})
+        page["clicks"] += figs["clicks"]
+        page["impressions"] += figs["impressions"]
+    return out
+
+
+@dataclass(frozen=True)
+class GoogleReach:
+    """The newest day Google's search figures cover; `known` when it is the newest stored day,
+    otherwise Search Console's usual delay (an estimate)."""
+
+    day: date
+    known: bool
+
+
+def _search_reaches(store: str, today: date) -> GoogleReach:
+    """How far Google's search figures reach: the newest stored Search Console day when every page
+    is read (CRO_GSC_PAGE_READ), otherwise an estimate from Search Console's usual delay (the SEO
+    module's blog figures come from the same reports). A failed read falls back to the estimate,
+    logged: only the note depends on it."""
+    estimate = GoogleReach(today - timedelta(days=search_pages.SETTLE_DAYS), known=False)
+    if not cro_config().gsc_page_read:
+        return estimate
+    try:
+        newest = search_pages.stored_newest_day(store)
+    except Exception as e:  # noqa: BLE001 - only the note falls back
+        log.info("CRO drop points: newest Google search day for %s not read: %s", store, e)
+        return estimate
+    return GoogleReach(newest, known=True) if newest else estimate
+
+
+def _search_late(cur: Days, reach: GoogleReach, device: str) -> dict[str, str]:
+    """A note for the Updates drawer when the range ends after the day Google's search figures
+    reach, so the Google search line counts fewer showings than there were, or none (owner, 8 Dec
+    2026). One device has no Google line, so no note."""
+    if device != "all" or cur[1] <= reach.day:
+        return {}
+    if not reach.known:
+        return {
+            "search_late": "Google sends its search figures 2-3 days late, so the last days of "
+            "this range may have none yet and the Google search line may count too few showings."
+        }
+    return {
+        "search_late": f"Google sends its search figures 2-3 days late. They reach "
+        f"{reach.day.day} {reach.day:%b}, so the Google search line has nothing for the days "
+        "after that. For a full count, pick a range that ends on or before that day."
+    }
+
+
+DROP_MISSING = {
+    "usual": "Shopify did not answer for our usual 28 days, so there is no usual to compare with.",
+    "last_year": "Shopify did not answer for the same days last year.",
+    "ads": "Meta ad impressions could not be read",
+    "search": "Google search impressions could not be read",
+}
+CLARITY_VOTES_NOTE = (
+    "Clarity has {days} of the {need} days of its own figures it needs to vote, so until it does a "
+    "page is a drop point only when Shopify and GA4 both say it is worse."
+)
+
+
+def _drop_missing(
+    brand: str, errors: dict[str, str], seen_why: dict[str, str | None]
+) -> dict[str, str]:
+    """What the page could not show and why, for its Updates drawer; each one is logged."""
+    out: dict[str, str] = {}
+    for period in ("usual", "last_year"):
+        failed = [errors[k] for k in (f"pages_{period}", f"store_{period}") if k in errors]
+        if failed:
+            log.info("CRO drop points: %s %s not read: %s", brand, period, failed[0])
+            out[period] = DROP_MISSING[period]
+    for source, why in seen_why.items():
+        if why:
+            out[source] = f"{DROP_MISSING[source]}: {why}"
+    return out
+
+
+@dataclass(frozen=True)
+class PageBehaviour:
+    """The stored GA4 and Clarity rows of the pages shown, from the start of the usual days to the
+    end of the range, and why one of them could not be read (None: it was read)."""
+
+    ga4: list[dict[str, Any]]
+    clarity: list[dict[str, Any]]
+    ga4_why: str | None = None
+    clarity_why: str | None = None
+
+
+def _page_behaviour(run: _DropRun, paths: list[str], device: str) -> PageBehaviour:
+    """GA4's rows for the device and Clarity's rows for every device, read for the pages shown."""
+    if not paths:
+        return PageBehaviour([], [])
+    try:
+        c = cro_client()
+        if not is_new_db(c):
+            return PageBehaviour(
+                [], [], "GA4 page figures need the new database.", "Clarity needs the new database."
+            )
+        window = (run.w.usual[0], run.cur[1])
+        ask = drop_funnel.Ga4Ask(data.store_row(run.store, c)["id"], paths, window, device)
+    except SupabaseError as e:
+        log.warning("CRO drop points: stored behaviour for %s not read: %s", run.store, e.message)
+        why = f"could not be read: {e.message[:200]}"
+        return PageBehaviour([], [], f"GA4 page figures {why}", f"Clarity figures {why}")
+    (ga4, ga4_why), (clarity, clarity_why) = _together(
+        lambda: _stored_rows(c, drop_funnel.read_ga4, ask, "GA4 page figures"),
+        lambda: _stored_rows(c, drop_funnel.read_clarity, ask, "Clarity figures"),
+    )
+    return PageBehaviour(ga4, clarity, ga4_why, clarity_why)
+
+
+def _stored_rows(
+    c: Any, read: Callable[[Any, drop_funnel.Ga4Ask], list[dict[str, Any]]], ask: Any, label: str
+) -> tuple[list[dict[str, Any]], str | None]:
+    """One source's stored rows, or ([], why) when the database cannot give them (logged)."""
+    try:
+        return read(c, ask), None
+    except SupabaseError as e:
+        log.warning("CRO drop points: %s for %s not read: %s", label, ask.store_id, e.message)
+        return [], f"{label} could not be read: {e.message[:200]}"
+
+
+def _average_order(run: _DropRun) -> tuple[drop_cards.AverageOrder | None, str | None]:
+    """The store's orders and what they came to over the usual days, from the order copy (no
+    Shopify report): the average order the money at stake is worked out with. None when there were
+    no orders then (not an error) or the copy could not be read (with the reason)."""
+    first, last = run.w.usual
+    window = days_window(first, last, run.tz)
+    try:
+        orders = data.snapshot_since(run.store, window.start).orders
+    except Exception as e:  # noqa: BLE001 - only the money figure is lost
+        log.warning("CRO drop points: order copy for %s not read: %s", run.store, e)
+        return None, "The money at stake could not be worked out: the order copy could not be read."
+    stats = metrics.order_stats(orders, window)
+    if not stats["orders"]:
+        return None, None
+    return drop_cards.AverageOrder(round(stats["revenue"] * 100), int(stats["orders"])), None
+
+
+def _page_speed(run: _DropRun, path: str) -> tuple[str | None, str | None]:
+    """The page's mobile speed ('poor', 'good' or None) from one Shopify report, and why it is
+    missing when Shopify could not answer."""
+    try:
+        return site_health_mod.page_speed(run.store, path, run.cur), None
+    except AnalyticsError as e:
+        log.info(
+            "CRO drop points: page speed of %s for %s not read: %s", path, run.store, e.message
+        )
+        return None, f"The page's mobile speed could not be read: {e.message[:200]}"
+
+
+def _judge_pages(
+    run: _DropRun,
+    shown: list[dict[str, Any]],
+    behaviour: PageBehaviour,
+    average: drop_cards.AverageOrder | None,
+    device: str,
+    speed: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    """The Why of each page shown (drop_cards.judge), by path."""
+    devices = (drop_cards.ALL, *drop_cards.DEVICES)
+    counts = {
+        d: (
+            drop_funnel.page_counts(run.rows.get("pages_now"), d) or {},
+            drop_funnel.page_counts(run.rows.get("pages_usual"), d),
+        )
+        for d in devices
+    }
+    ga4, clarity = _by_path(behaviour.ga4), _by_path(behaviour.clarity)
+    out = {}
+    for row in shown:
+        path = row["path"]
+        shopify = {
+            d: (now.get(path), None if usual is None else usual.get(path) or drop_cards.NO_COUNTS)
+            for d, (now, usual) in counts.items()
+        }
+        page = drop_cards.PageInputs(
+            device=device,
+            shopify=shopify,
+            ga4=ga4.get(path, []),
+            clarity=clarity.get(path, []),
+            steps={s["key"]: s["state"] for s in row["steps"]},
+            top_ad_visits=_top_ad_visits(run, path, device),
+            orders_lost=row["orders_lost"],
+            speed=speed,
+        )
+        out[path] = drop_cards.judge(page, run.cur, run.w.usual, average)
+    return out
+
+
+def _by_path(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        out.setdefault(str(r["page_path"]), []).append(r)
+    return out
+
+
+def _top_ad_visits(run: _DropRun, path: str, device: str) -> int | None:
+    """Landing-page views of the page's biggest single ad (all devices only: ad figures are not
+    split by device); None when the ads could not be read."""
+    ads = run.src.ads["now"]
+    if device != drop_cards.ALL or ads is None:
+        return None
+    return max((int(a.get("lpv") or 0) for a in (ads.get(path) or {}).get("ads", [])), default=0)
+
+
+def _unread(
+    behaviour: PageBehaviour, money_why: str | None, speed_why: str | None
+) -> dict[str, str]:
+    """What the Why could not use and why, for the Updates drawer."""
+    named = {
+        "ga4": behaviour.ga4_why,
+        "clarity": behaviour.clarity_why,
+        "money": money_why,
+        "speed": speed_why,
+    }
+    return {k: v for k, v in named.items() if v}
+
+
+def _clarity_votes_note(
+    whys: dict[str, dict[str, Any]], behaviour: PageBehaviour
+) -> dict[str, str]:
+    """Says why Clarity cannot vote yet: it needs MIN_HISTORY_DAYS days of its own figures in the
+    usual days. Nothing when it can vote or when no page is shown."""
+    if not whys or behaviour.clarity_why:  # not read is not the same as no days: say that instead
+        return {}
+    days = max(w["votes"]["clarity"]["days"] for w in whys.values())
+    if days >= drop_rules.MIN_HISTORY_DAYS:
+        return {}
+    return {"clarity_votes": CLARITY_VOTES_NOTE.format(days=days, need=drop_rules.MIN_HISTORY_DAYS)}
+
+
 def _store_rates(
     land: dict[str, Any] | None, report: dict[str, Any] | None
 ) -> tuple[float | None, float | None]:
@@ -864,7 +1379,25 @@ def _store_rates(
 
 # ------------------------------------------------------------------------------------------
 # recommendations
+REC_KEEP_SECONDS = 900.0  # the answer is kept 15 minutes; every CRO write and every sync forgets it
+
+
 def recommendation_list(brand: str) -> dict[str, Any]:
+    """The recommendations (_build_recommendations), kept for REC_KEEP_SECONDS. Building them reads
+    about 13 sources (Shopify, GA4, Supabase, Ads) and took up to 21 s on the hosted server
+    (2 Dec 2026), and the Overview, the Recommendations tab, the brief and the AI advice all ask
+    for them. They read complete days only; a status change, any other CRO write and every sync
+    clear the kept answer at once (data.forget_reads). Callers only read the answer. While
+    CRO_TEAM_TASKS is on, each card also carries its team task (`_with_tasks`), read apart from the
+    kept answer so giving a card to someone never rebuilds the plan."""
+    store, tz, now = _ctx(brand)
+    base = data.recent(
+        ("recommendations", store), lambda: _build_recommendations(brand), REC_KEEP_SECONDS
+    )
+    return _with_tasks(brand, base, _today(tz, now)) if team_tasks_on() else base
+
+
+def _build_recommendations(brand: str) -> dict[str, Any]:
     """Recommendations the current figures support, ranked by estimated impact, with the team's
     status. The impact-ranked checks read the last 28 complete days (landing pages, devices, traffic
     sources, payments) against the 28 before; the order-based checks read the order copy. Sources
@@ -1153,6 +1686,332 @@ def _track_done(
 
 
 # ------------------------------------------------------------------------------------------
+# team tasks (cro/tasks.py has the rules and the feature's error strategy; task_data.py the tables)
+TASKS_MISSING = (
+    "Team tasks cannot be saved yet: run new-database-sql/team_tasks.sql in Supabase once."
+)
+
+
+def _tasks_on() -> None:
+    if not team_tasks_on():
+        raise InputError("Team tasks are switched off (CRO_TEAM_TASKS).")
+
+
+def _tasks_read(store: str, today: date) -> tuple[list[dict[str, Any]], str | None]:
+    """The store's tasks for the board and the cards, or ([], why) when they cannot be read: the
+    Action plan then works as before (quiet fallback, said in the log and on the page)."""
+    since = (today - timedelta(days=tasks.DONE_SHOWN_DAYS)).isoformat()
+    try:
+        return task_data.tasks(store, since), None
+    except SupabaseError as e:
+        log.warning("CRO: team tasks for %s cannot be read (%s): %s", store, e.state, e.message)
+        return [], TASKS_MISSING if e.state == "schema_missing" else e.message
+
+
+def _task_view(row: dict[str, Any], brand: str, today: date) -> dict[str, Any]:
+    """A task as the pages show it: its brand, whether it is late and the role's name."""
+    return {
+        **row,
+        "brand": brand,
+        "overdue": tasks.overdue(row, today),
+        "role_label": tasks.ROLES.get(str(row.get("role")), "Other"),
+    }
+
+
+def _with_tasks(brand: str, base: dict[str, Any], today: date) -> dict[str, Any]:
+    """The kept recommendations answer with each card's task and the team list for the Assign
+    box, as a new answer (the kept one is shared and never changed)."""
+    store = store_for(brand)
+    rows, error = _tasks_read(store, today)
+    by_key = {str(t["source_key"]): _task_view(t, brand, today) for t in rows}
+    return {
+        **base,
+        "recommendations": [{**r, "task": by_key.get(r["key"])} for r in base["recommendations"]],
+        "tasks_available": error is None,
+        "tasks_error": error,
+        "people": _people_read(store) if error is None else [],
+    }
+
+
+def _people_read(store: str) -> list[dict[str, Any]]:
+    """The team list, or [] when it cannot be read (said in the log; Assign then offers no
+    names)."""
+    try:
+        return task_data.people(store)
+    except SupabaseError as e:
+        log.warning("CRO: the team list cannot be read (%s): %s", e.state, e.message)
+        return []
+
+
+def team_board(brand: str) -> dict[str, Any]:
+    """The Team tasks page in one answer: the tasks of one brand or, for 'all', of both (each
+    marked with its brand and late in its own store's time zone), and the team list."""
+    _tasks_on()
+    brands = list(BRAND_STORE) if brand == "all" else [brand]
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    today: dict[str, str] = {}
+    for b in brands:
+        store, tz, now = _ctx(b)
+        day = _today(tz, now)
+        today[b] = day.isoformat()
+        got, error = _tasks_read(store, day)
+        rows += [_task_view(t, b, day) for t in got]
+        if error:
+            errors.append(error)
+    people: list[dict[str, Any]] = []
+    if not errors:
+        try:
+            people = task_data.people(_ctx(brands[0])[0])
+        except SupabaseError as e:
+            log.warning("CRO: the team list cannot be read (%s): %s", e.state, e.message)
+            errors.append(TASKS_MISSING if e.state == "schema_missing" else e.message)
+    return {
+        "brand": brand,
+        "tasks": tasks.board_order(rows),
+        "people": people,
+        "roles": [{"key": k, "label": v} for k, v in tasks.ROLES.items()],
+        "statuses": [{"key": k, "label": v} for k, v in tasks.STATUSES.items()],
+        "today": today,
+        "available": not errors,
+        "error": errors[0] if errors else None,
+    }
+
+
+class _NotKeptError(Exception):
+    """Raised inside data.recent so nothing is kept: the plan is not built for a Done press."""
+
+
+def _kept_card(brand: str, key: str) -> dict[str, Any] | None:
+    """The card from the Action plan this server already keeps, or None: never builds the plan,
+    which can take 21 s (reviewer, 10 Dec 2026). The task's own copy is enough for the check."""
+
+    def not_kept() -> dict[str, Any]:
+        raise _NotKeptError
+
+    try:
+        base = data.recent(("recommendations", store_for(brand)), not_kept, REC_KEEP_SECONDS)
+    except _NotKeptError:
+        return None
+    return next((r for r in base["recommendations"] if r["key"] == key), None)
+
+
+def _card(brand: str, key: str) -> dict[str, Any] | None:
+    """The card with this key on the brand's current Action plan (the kept answer), or None."""
+    base = data.recent(
+        ("recommendations", store_for(brand)),
+        lambda: _build_recommendations(brand),
+        REC_KEEP_SECONDS,
+    )
+    return next((r for r in base["recommendations"] if r["key"] == key), None)
+
+
+def _task_key(body: dict[str, Any]) -> str:
+    key = str(body.get("key") or "").strip()
+    if not 1 <= len(key) <= 300:
+        raise InputError("Give the Action plan card's key.")
+    return key
+
+
+def assign_task(brand: str, body: dict[str, Any], by: str) -> dict[str, Any]:
+    """Give an Action plan card to someone (role, person, due date). The first time, the task
+    keeps a copy of the card; after that only who and when change. Assigning twice gives one
+    task."""
+    _tasks_on()
+    store, tz, now = _ctx(brand)
+    key = _task_key(body)
+    rec = _card(brand, key)
+    title = str(rec["title"]) if rec else key
+    try:
+        fields = tasks.assignment(body, title)
+    except ValueError as e:
+        raise InputError(str(e)) from None
+    if rec is None and task_data.task(store, key) is None:
+        raise InputError(
+            f"'{key}' is no longer on the Action plan: open the plan again and assign from its "
+            "card."
+        )
+    copy = tasks.task_copy(rec) if rec else {"title": title[: tasks.TITLE_MAX]}
+    row, created = task_data.assign(store, key, copy, fields, by)
+    return {**_task_view(row, brand, _today(tz, now)), "created": created}
+
+
+def set_task_status(
+    brand: str, key: str, body: dict[str, Any], by: str, now: datetime | None = None
+) -> dict[str, Any]:
+    """Move a task to To do, Doing or Done. The card's own status follows (Open, In progress,
+    Done). Done is dated on the store's own day at `now`; it writes the Change log line and starts
+    the before/after check once. A side step that fails keeps the Done and comes
+    back as a warning naming the card; pressing Done again retries it."""
+    _tasks_on()
+    store, tz, clock = _ctx(brand)
+    moment = now or clock
+    today = tasks.business_day(moment, tz)
+    try:
+        status = tasks.status(body.get("status"), key)
+    except ValueError as e:
+        raise InputError(str(e)) from None
+    if status != "done":
+        row = task_data.set_status(store, key, status, by)
+        if row is None:
+            raise InputError(f"No team task for '{key}': assign the card first.")
+        out = _task_view(row, brand, today)
+        return {**out, "warnings": _card_status(store, key, status, by, str(out["title"]))}
+    rec = _kept_card(brand, key)  # before the card's status changes, which forgets the plan
+    done, flipped = task_data.mark_done(store, key, today.isoformat(), by)
+    if done is None:
+        raise InputError(f"No team task for '{key}': assign the card first.")
+    day = date.fromisoformat(str(done["done_on"]))  # the first Done day, also on a retry
+    warnings = _card_status(store, key, "done", by, str(done["title"])) if flipped else []
+    warnings += _write_change_line(brand, store, day, done, (moment, by))
+    warnings += _start_check(store, day, done, rec, moment, by)
+    return {**_task_view(done, brand, today), "warnings": warnings}
+
+
+def _card_status(store: str, key: str, status: str, by: str, title: str) -> list[str]:
+    """Set the card's own status to follow its task; a warning naming the card when it fails."""
+    try:
+        data.set_rec_status(store, key, tasks.CARD_STATUS[status], by)
+        return []
+    except SupabaseError as e:
+        log.warning("CRO: card status of %s for %s not saved: %s", key, store, e.message)
+        return [f"The task for '{title}' is saved, but the card's status is not: {e.message}"]
+
+
+def _write_change_line(
+    brand: str, store: str, day: date, task: dict[str, Any], pressed: tuple[datetime, str]
+) -> list[str]:
+    """The Done task's Change log line, written once by the request that claims it. A line an
+    earlier request wrote but could not link is found again, never written twice. `pressed` is
+    when and by whom Done was pressed."""
+    moment, by = pressed
+    if tasks.is_finished(task.get("change_log_id")):
+        return []
+    key = str(task["source_key"])
+    try:
+        claimed = task_data.claim(store, key, "change_log_id", moment)
+    except SupabaseError as e:
+        log.warning("CRO: Change log claim for %s failed: %s", key, e.message)
+        return [_no_change_line(task)]
+    if claimed is None:
+        return [_busy(task, "Change log line")]  # another press is writing it now
+    try:
+        entry_id = _logged_line(store, day, task) or _add_change_line(brand, day, task, by)
+    except (SupabaseError, InputError) as e:
+        log.warning("CRO: Change log line for %s not written: %s", key, e)
+        _give_back(store, key, "change_log_id", claimed)
+        return [_no_change_line(task)]
+    try:
+        task_data.finish(store, key, "change_log_id", claimed, entry_id)
+    except SupabaseError as e:
+        # The line is written: keep the claim, so it goes stale and the next Done finds the line.
+        log.warning("CRO: Change log line %s not linked to %s: %s", entry_id, key, e.message)
+    return []
+
+
+def _logged_line(store: str, day: date, task: dict[str, Any]) -> str | None:
+    """The id of this task's Change log line on its Done day, when one is already written."""
+    line = tasks.change_line(task)
+    for entry in data.change_log(store, day.isoformat()):
+        same_day = str(entry.get("entry_date"))[:10] == day.isoformat()
+        if same_day and str(entry.get("change") or "").strip() == line.strip():
+            return str(entry.get("id"))
+    return None
+
+
+def _add_change_line(brand: str, day: date, task: dict[str, Any], by: str) -> str:
+    entry = add_change(
+        brand,
+        {
+            "entry_date": day.isoformat(),
+            "change": tasks.change_line(task),
+            "area": tasks.change_area(str(task.get("role"))),
+            "owner": task.get("person") or tasks.ROLES.get(str(task.get("role"))),
+        },
+        by,
+    )
+    return str(entry.get("id"))
+
+
+def _busy(task: dict[str, Any], step: str) -> str:
+    title = task.get("title")
+    return (
+        f"'{title}' is Done; its {step} is being saved by another press: look again in a few "
+        "minutes."
+    )
+
+
+def _no_change_line(task: dict[str, Any]) -> str:
+    title = task.get("title")
+    return f"'{title}' is Done, but its Change log line is not written: press Done again."
+
+
+def _give_back(store: str, key: str, step: task_data.SideStep, claimed: str) -> None:
+    try:
+        task_data.finish(store, key, step, claimed, None)
+    except SupabaseError as e:
+        # Left as it is, the claim goes stale and the next Done press takes it over.
+        log.warning("CRO: %s claim for %s not given back: %s", step, key, e.message)
+
+
+def _start_check(
+    store: str,
+    day: date,
+    task: dict[str, Any],
+    rec: dict[str, Any] | None,
+    moment: datetime,
+    by: str,
+) -> list[str]:
+    """The card's before/after check from the Done day, started once by the request that claims
+    it (never a second one for the same card: _track_done finds one already started)."""
+    if tasks.is_finished(task.get("experiment_id")):
+        return []
+    key = str(task["source_key"])
+    try:
+        claimed = task_data.claim(store, key, "experiment_id", moment)
+    except SupabaseError as e:
+        log.warning("CRO: check claim for %s failed: %s", key, e.message)
+        return [_no_check(task, e.message)]
+    if claimed is None:
+        return [_busy(task, "before/after check")]  # another press is starting it now
+    tracking = _track_done(store, day, key, tasks.track_of(task, rec), by)
+    exp_id = tracking.get("experiment_id") or _tracked_id(store, key, tracking)
+    if not exp_id:
+        _give_back(store, key, "experiment_id", claimed)
+        return [_no_check(task, str(tracking.get("message") or "no check was started"))]
+    try:
+        task_data.finish(store, key, "experiment_id", claimed, str(exp_id))
+    except SupabaseError as e:
+        log.warning("CRO: check id for %s not kept on the task: %s", key, e.message)
+    return []
+
+
+def _tracked_id(store: str, key: str, tracking: dict[str, Any]) -> str | None:
+    """The id of the check already following this card (started by an earlier press, or from the
+    card itself), so the task links to it instead of starting another."""
+    if tracking.get("state") != "already_tracked":
+        return None
+    known = [r for r in data.experiments(store) if str(r.get("rec_key") or "") == key[:300]]
+    return str(known[0]["id"]) if known and known[0].get("id") else None
+
+
+def _no_check(task: dict[str, Any], why: str) -> str:
+    title = task.get("title")
+    return f"'{title}' is Done, but its before/after check did not start: {why}. Press Done again."
+
+
+def set_team(brand: str, body: dict[str, Any], by: str) -> dict[str, Any]:
+    """Save the team list the Assign box offers (first names and roles)."""
+    _tasks_on()
+    store, _, _ = _ctx(brand)
+    try:
+        team = tasks.team(body)
+    except ValueError as e:
+        raise InputError(str(e)) from None
+    return {"people": task_data.set_people(store, team, by)}
+
+
+# ------------------------------------------------------------------------------------------
 # experiments
 def _with_result(row: dict[str, Any], today: date) -> dict[str, Any]:
     out = {
@@ -1343,6 +2202,7 @@ def settings(brand: str) -> dict[str, Any]:
     }
 
 
+@_kept
 def customers(brand: str, rq: RangeQuery) -> dict[str, Any]:
     """New vs returning customers (Shopify) for the range's complete days, with the comparison."""
     store, tz, now, p = _plan(brand, rq)
@@ -1445,6 +2305,9 @@ def delete_change(brand: str, entry_id: data.RowId) -> bool:
 # wait.
 WARM_PAUSE = 2.0
 WARM_CACHED = 0.3  # a read faster than this came from the cache
+# Report points the warm-up leaves for pages opened meanwhile: Drop points asks 6 reports of about
+# 34 points at once (measured 8 Dec 2026), with room to spare.
+WARM_RESERVE = 400
 
 
 def warm_views(brand: str, pause: float = WARM_PAUSE) -> dict[str, Any]:
@@ -1501,6 +2364,7 @@ def warm_views(brand: str, pause: float = WARM_PAUSE) -> dict[str, Any]:
     failed: list[str] = []
     fetched = 0
     for name, read in reads:
+        _leave_room_for_pages(store, brand)
         t0 = time.monotonic()
         try:
             read()
@@ -1516,3 +2380,12 @@ def warm_views(brand: str, pause: float = WARM_PAUSE) -> dict[str, Any]:
         "failed": failed,
         "seconds": round(time.monotonic() - started, 1),
     }
+
+
+def _leave_room_for_pages(store: str, brand: str) -> None:
+    """Wait, when Shopify's last report answer left less than WARM_RESERVE points, until its minute
+    resets, so a page opened meanwhile is not refused (owner, 8 Dec 2026)."""
+    wait = shopify.report_room_wait(store, WARM_RESERVE, datetime.now(UTC))
+    if wait > 0:
+        log.info("CRO warm-up for %s waits %.0f s for Shopify's report allowance", brand, wait)
+        time.sleep(wait)

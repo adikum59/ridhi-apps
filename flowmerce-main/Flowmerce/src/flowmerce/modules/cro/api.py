@@ -12,6 +12,7 @@ Errors the page can explain come back with a `code`:
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Body, Request
@@ -20,9 +21,22 @@ from ..seo.audit import audit
 from ..seo.auth import require_perm
 from ..seo.util import HttpError
 from ..shipping.supabase import SupabaseError
-from . import ai_advice, alarms, company, data, goals, scheduler, service, sync
+from . import (
+    ai_advice,
+    alarms,
+    company,
+    competitor_speed,
+    competitors,
+    data,
+    goals,
+    homepage_ideas,
+    homepage_offers,
+    scheduler,
+    service,
+    sync,
+)
 from .benchmarks import BENCHMARKS
-from .config import NEW_DB_SCHEMA, cro_schema, store_for
+from .config import NEW_DB_SCHEMA, competitors_on, cro_client, cro_schema, store_for
 from .shopify import AnalyticsError
 
 cro = APIRouter(prefix="/api/cro")
@@ -208,6 +222,91 @@ def landing_daily(
     return _call(lambda: service.landing_daily(brand, paths[:6000], _int(days, 60, 7, 60)))
 
 
+@cro.get("/page-attention")
+def page_attention(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """Clarity's stored figures per landing page and device over the last week, worst first."""
+    require_perm(request, "view")
+    return _call(lambda: service.page_attention(brand))
+
+
+@cro.get("/journey")
+def visitor_journey(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The stored visitor journey: GA4's product step and Shopify's cart to order, with times."""
+    require_perm(request, "view")
+    return _call(lambda: service.visitor_journey(brand))
+
+
+@cro.get("/homepage-ideas")
+def homepage_view(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """Our homepage and the watched brands' homepages as last read (once a week), with what changed
+    and our homepage's GA4 and Clarity figures; stored answers only."""
+    require_perm(request, "view")
+    _known(brand)
+    return homepage_ideas.for_tab(brand)
+
+
+@cro.post("/homepage-ideas/mark")
+def homepage_idea_mark(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """The team's mark on one homepage idea: "We did this" (with the day it went live; also a
+    change-log line and a 14-day check in Experiments), "Not for us", or undo."""
+    user = require_perm(request, "view")
+    _known(brand)
+    body = body or {}
+    try:
+        got = _call(lambda: homepage_ideas.mark(brand, body, _who(user), datetime.now(UTC)))
+    except homepage_ideas.MarkError as e:
+        raise HttpError(400, str(e), "bad_request") from None
+    what = {"done": "we did this", "not_for_us": "not for us", "undone": "mark undone"}
+    audit(
+        user,
+        "cro.homepage_idea_mark",
+        "cro_homepage_idea",
+        None,
+        brand,
+        f"CRO: homepage idea '{got['key']}' marked {what.get(str(body.get('state')), '?')}",
+    )
+    return got
+
+
+@cro.get("/homepage-offers")
+def homepage_offers_view(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The offers calendar: what each homepage offered in the last 12 weeks, from stored reads
+    only. Asked for only when the calendar card is opened."""
+    require_perm(request, "view")
+    _known(brand)
+    return homepage_offers.calendar(brand)
+
+
+@cro.get("/homepage-sites/suggest")
+def homepage_sites_suggest(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The direct competitors with a website, from CRO > Competitors' list, for the "Brands we
+    watch" editor. Asked for only when the team presses "From the competitor list"."""
+    require_perm(request, "view")
+    _known(brand)
+    return _call(lambda: homepage_ideas.suggested_sites(brand))
+
+
+@cro.put("/homepage-sites")
+def set_homepage_sites(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """Save the brands watched for a store (websites, at most 12; an empty list watches none)."""
+    user = require_perm(request, "view")
+    _known(brand)
+    result = homepage_ideas.save_sites(brand, (body or {}).get("sites"), _who(user))
+    audit(
+        user,
+        "cro.homepage_sites",
+        "cro_store",
+        None,
+        brand,
+        f"CRO: brands watched on Homepage ideas set to {', '.join(result['sites']) or 'none'}",
+    )
+    return result
+
+
 @cro.get("/landing-page")
 def landing_page(request: Request, brand: str = "ridhi", path: str = "") -> dict[str, Any]:
     """One landing page's deep dive (the last 60 complete days)."""
@@ -220,6 +319,29 @@ def landing_grids(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     """Top landing pages x traffic source and page types x device (default: last 28 days)."""
     require_perm(request, "view")
     return _call(lambda: service.landing_grids(brand, _rq(request, 28, today=False)))
+
+
+@cro.get("/drop-points")
+def drop_points(
+    request: Request, brand: str = "ridhi", device: str = "all", offset: str = "0"
+) -> dict[str, Any]:
+    """The Drop points funnel: the store's steps and GRID_ROWS landing pages from `offset`, worst
+    first, against our usual and last year (default: yesterday)."""
+    require_perm(request, "view")
+    rq = _rq(request)
+    at = _int(offset, 0, 0, 100_000)
+    return _call(lambda: service.drop_points_page(brand, rq, device[:10], at))
+
+
+@cro.get("/drop-points/why")
+def drop_point_why(
+    request: Request, path: str, brand: str = "ridhi", device: str = "all"
+) -> dict[str, Any]:
+    """The Why of one landing page: verdict, votes, money at stake, likely cause and its mobile
+    speed. Asked only when a page's card is opened."""
+    require_perm(request, "view")
+    rq = _rq(request)
+    return _call(lambda: service.drop_point_why(brand, rq, device[:10], path[:2000]))
 
 
 @cro.get("/traffic-changes")
@@ -276,7 +398,17 @@ def home_period(request: Request, brand: str = "", period: str = "") -> dict[str
     """Home's dashboard for one store, or both stores added together (no brand), for a period
     (today, yesterday, 7d, 30d or mtd; default yesterday) against the period before."""
     require_perm(request, "view")
-    return _call(lambda: company.home_period(brand or None, period[:10] or None))
+    frm = (request.query_params.get("from") or "")[:10] or None
+    to = (request.query_params.get("to") or "")[:10] or None
+    return _call(lambda: company.home_period(brand or None, period[:10] or None, frm, to))
+
+
+@cro.get("/home-strip")
+def home_strip(request: Request, brand: str = "", unit: str = "") -> dict[str, Any]:
+    """Home's strip: one store's days, or both stores added (no brand), for the last 14 days, 13
+    weeks or 12 months (unit day, week or month) ending today."""
+    require_perm(request, "view")
+    return _call(lambda: company.home_strip(brand or None, unit[:10] or None))
 
 
 @cro.get("/recommendations")
@@ -314,6 +446,14 @@ def goal(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     require_perm(request, "view")
     _known(brand)
     return goals.goal(brand)
+
+
+@cro.get("/goal-pace")
+def goal_pace(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """This week's and this month's pace against the monthly goal (CRO_GOAL_PACE; {"on": false}
+    when off)."""
+    require_perm(request, "view")
+    return _call(lambda: service.goal_pace_page(brand))
 
 
 @cro.put("/goal")
@@ -584,6 +724,67 @@ def set_rec_owner(
     return result
 
 
+# ------------------------------------------------------------------------------------------
+# team tasks (CRO_TEAM_TASKS, new-database-sql/team_tasks.sql; cro/tasks.py)
+@cro.get("/tasks")
+def team_tasks(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The Team tasks page: tasks of one brand or 'all', and the team list, in one answer."""
+    require_perm(request, "view")
+    return _call(lambda: service.team_board(brand))
+
+
+@cro.post("/tasks")
+def assign_task(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:  # noqa: B008
+    """Give an Action plan card to someone (role, person, due date); again = change it."""
+    user = require_perm(request, "view")
+    task = _call(lambda: service.assign_task(brand, body, _who(user)))
+    audit(
+        user,
+        "cro.task_assign",
+        "team_task",
+        task["source_key"],
+        brand,
+        summary=f"CRO: '{task['title']}' to {task['role_label']} {task.get('person') or ''}".strip()
+        + f", due {task.get('due_date') or '-'}",
+    )
+    return task
+
+
+@cro.post("/tasks/status")
+def set_task_status(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:  # noqa: B008
+    """Move a task to To do, Doing or Done (Done writes the Change log line and starts the
+    before/after check once)."""
+    user = require_perm(request, "view")
+    key = str(body.get("key") or "").strip()
+    if not 1 <= len(key) <= 300:
+        raise HttpError(400, "Give the Action plan card's key.", "bad_request")
+    task = _call(lambda: service.set_task_status(brand, key, body, _who(user)))
+    audit(
+        user,
+        "cro.task_status",
+        "team_task",
+        key,
+        brand,
+        summary=f"CRO: '{task['title']}' marked {task['status']}",
+    )
+    return task
+
+
+@cro.put("/team")
+def set_team(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:  # noqa: B008
+    """Save the team list the Assign box offers (first names and roles)."""
+    user = require_perm(request, "view")
+    result = _call(lambda: service.set_team(brand, body, _who(user)))
+    audit(user, "cro.team", "team_person", None, brand, summary="CRO: changed the team list")
+    return result
+
+
 @cro.get("/experiments")
 def experiment_list(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     """Every experiment with its result from Shopify."""
@@ -642,3 +843,66 @@ def delete_experiment(request: Request, exp_id: str, brand: str = "ridhi") -> di
         summary="CRO: removed an experiment",
     )
     return {"deleted": _row_id(exp_id)}
+
+
+# ------------------------------------------------------------------------------------------
+# competitors (CRO_COMPETITORS, new-database-sql/competitors.sql; cro/competitors.py,
+# cro/competitor_speed.py)
+def _competitors_on() -> None:
+    if not competitors_on():
+        raise HttpError(
+            404, "Competitors are switched off (CRO_COMPETITORS).", "switched_off"
+        )
+
+
+def _listed[T](fn: Callable[[], T]) -> T:
+    """A competitor call: a value that cannot be used is a 400 naming the brand."""
+    try:
+        return _call(fn)
+    except competitors.CompetitorError as e:
+        raise HttpError(400, str(e), "bad_request") from None
+
+
+@cro.get("/competitors")
+def competitor_speed_view(request: Request, brand: str = "all") -> dict[str, Any]:
+    """CRO > Competitors in one answer: our store(s) and the competitors compared on speed."""
+    require_perm(request, "view")
+    _competitors_on()
+    if brand != "all":
+        _known(brand)
+    return _call(lambda: competitor_speed.speed_view(brand, datetime.now(UTC)))
+
+
+@cro.get("/competitors/list")
+def competitor_list(request: Request) -> dict[str, Any]:
+    """The whole competitor list and its groups, for the Edit list drawer (loaded when opened)."""
+    require_perm(request, "view")
+    _competitors_on()
+    rows = _call(lambda: competitors.competitor_list(cro_client()))
+    return {"competitors": rows, "groups": competitors.GROUPS}
+
+
+@cro.post("/competitors")
+def add_competitor(request: Request, body: dict[str, Any] = _BODY) -> dict[str, Any]:  # noqa: B008
+    """Put a brand on the list."""
+    user = require_perm(request, "view")
+    _competitors_on()
+    row = _listed(lambda: competitors.add(body, _who(user), cro_client(), datetime.now(UTC)))
+    audit(user, "cro.competitor_add", "competitor", row.get("id"), "",
+          summary=f"Competitors: added {row.get('name')}")
+    return row
+
+
+@cro.patch("/competitors/{competitor_id}")
+def change_competitor(
+    request: Request, competitor_id: str, body: dict[str, Any] = _BODY
+) -> dict[str, Any]:  # noqa: B008
+    """Change one brand (website, group, kind, which brand it competes with, speed, tracking)."""
+    user = require_perm(request, "view")
+    _competitors_on()
+    row = _listed(
+        lambda: competitors.change(competitor_id, body, _who(user), cro_client(), datetime.now(UTC))
+    )
+    audit(user, "cro.competitor_change", "competitor", competitor_id, "",
+          summary=f"Competitors: changed {row.get('name')} ({', '.join(sorted(body))})")
+    return row

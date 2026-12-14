@@ -79,6 +79,11 @@ function mdbRecord(v, isCustom) {
      * here is a field every edit wipes. */
     asin: obUC(v.asin), parentAsin: obUC(v.parentAsin),
     listingStatus: mdbListing(v.listingStatus),
+    /* PRINTING: RUNNING OR CUT PIECE (Ravi, 10 Dec) — a plain reference field, kept apart from
+     * Cutting required on purpose: he asked for it separate, with no screen reading it yet. */
+    printMode: mdbPrintMode(v.printMode),
+    /* EMBROIDERY THREAD NUMBER (Ravi, 10 Dec) — a free code, stored as typed. */
+    embThreadNo: String(v.embThreadNo || '').trim(),
     isCustom: !!isCustom,
   };
 }
@@ -113,6 +118,11 @@ function mdbValidate(v, existingSku) {
 }
 
 const YESNO = ['yes', 'no'];
+const MDB_PRINTMODE = [['', '—'], ['running', 'Running'], ['cutpiece', 'Cut Piece']];
+/** Whatever was stored — the raw key or the sheet's own label ("Cut Piece") — in one of the two real
+ * spellings, or '' for nothing said. */
+const mdbPrintMode = v => { const k = String(v || '').trim().toLowerCase().replace(/[^a-z]/g, '');
+  return k === 'running' ? 'running' : k === 'cutpiece' ? 'cutpiece' : ''; };
 /** The Fabric Type master, with whatever this row already says kept at the top of it. */
 const fabListOr = cur => [...new Set([String(cur || '').trim()].filter(Boolean).concat(cutFabrics()))];
 /** The dialog's fields, shared by add and edit so the two cannot drift. */
@@ -171,6 +181,10 @@ function mdbFields(r) {
     { key: 'fillerFabricRequired', label: 'Filler fabric', type: 'select', value: yn(m('fillerFabricRequired', false)), options: YESNO },
     { key: 'standardFillingQty', label: 'Standard filling qty', type: 'number', step: '0.01', value: m('standardFillingQty', '') },
     { key: 'inventoryValuationPrice', label: 'Valuation price', type: 'number', step: '0.01', value: m('inventoryValuationPrice', '') },
+    /* PRINTING: RUNNING OR CUT PIECE, and the embroidery thread number — both a plain reference on the
+     * SKU, kept apart from Cutting required on purpose (Ravi, 10 Dec). Nothing reads either one yet. */
+    { key: 'printMode', label: 'Printing', type: 'select', value: mdbPrintMode(m('printMode', '')), options: MDB_PRINTMODE },
+    { key: 'embThreadNo', label: 'Embroidery thread number', value: m('embThreadNo', '') },
     { key: 'imageUrl', label: 'Image link', value: m('imageUrl', ''), span: true },
   ];
 }
@@ -210,6 +224,8 @@ function mdbAddNew() {
        * kept; only the blanks are filled, and the screen says which. */
       const filled = recipeFill(mdbRecord(v, false));
       const rec = filled.rec;
+      /* The day a SKU is added starts its new-product shoot pieces (fg-photoshoot.js). */
+      rec.addedAt = new Date().toISOString();
       const key = 'mdb_' + Date.now();
       await ptPut('pt_masterDB/' + key, rec);
       PTG.mdb = (PTG.mdb || []).concat(Object.assign({ _key: key }, rec));
@@ -497,7 +513,7 @@ $('ptmImgs').onclick = () => mdbImgFill(true);
 const MDB_IMPORT_COLS = ['SKU', 'Brand', 'Article', 'Subtype', 'Color', 'Size', 'Fabric', 'Consumption',
   'Pack of', 'Cutting required', 'Zip', 'Zips per piece', 'Zip size', 'Ruffle', 'Ruffle metres',
   'Ruffle fabric', 'Piping dori', 'Piping dori metres', 'Filler fabric', 'Filling qty', 'Valuation price', 'Image', 'ASIN', 'Parent ASIN',
-  'Manufacturer', 'Piping fabric', 'Packing type', 'Packing material', 'Listing status'];
+  'Manufacturer', 'Piping fabric', 'Packing type', 'Packing material', 'Listing status', 'Printing', 'Embroidery thread number'];
 
 /** The recipe template: every combination, its recipe so far, and what its SKUs say. */
 function recipeTemplateDownload() {
@@ -574,12 +590,13 @@ $('ptmTemplate').onclick = () => {
   if (($('ptmView') || {}).value === 'skucode') return ptDownload('sku-base-codes-template', [SKC_COLS, ['Tablecloth', 'Square Tablecloth', '60x60', 'RTC-6060'],
     ['Home and Kitchen', 'Apron', 'Free', 'RKA-']].map(r => r.map(csvCell).join(',')));
   const ex = ['RPC123-1818', 'Ridhi', 'Pillow Cover', 'Piping Pillow Cover', 'Indigo Blue', '18X18',
-    'Sheeting 82', 0.28, '2', 'Yes', 'Yes', 1, 18, 'No', '', '', 'Yes', 2.1, 'No', '', '', '', '', '', 'Ridhi', 'Sheeting 82', 'Polythene', '12x16 polythene'];
+    'Sheeting 82', 0.28, '2', 'Yes', 'Yes', 1, 18, 'No', '', '', 'Yes', 2.1, 'No', '', '', '', '', '', 'Ridhi', 'Sheeting 82', 'Polythene', '12x16 polythene', '', 'Running', ''];
   /* AN EXCEL SHEET, with Yes/No and the cloth as dropdowns, so a spelling nobody agreed to cannot be
    * typed into it. Import reads .xlsx and .csv alike. */
   const ix = h => MDB_IMPORT_COLS.indexOf(h);
   const bytes = recipeXlsx([MDB_IMPORT_COLS, ex], { name: 'SKUs', freeze: 1,
-    cols: { yn: ['Cutting required', 'Zip', 'Ruffle', 'Piping dori', 'Filler fabric'].map(ix), fab: ['Fabric', 'Ruffle fabric', 'Piping fabric'].map(ix) } });
+    cols: { yn: ['Cutting required', 'Zip', 'Ruffle', 'Piping dori', 'Filler fabric'].map(ix), fab: ['Fabric', 'Ruffle fabric', 'Piping fabric'].map(ix) },
+    list: { name: 'Printing', values: ['', 'Running', 'Cut Piece'], cols: ['Printing'].map(ix) } });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   a.download = `master-database-template-${dToday()}.xlsx`;

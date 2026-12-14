@@ -151,8 +151,8 @@ const fetch = async (url, opts) => {
    * re-render costs it. */
   if (NET.after && method === 'PUT') NET.after(p);
   if (method === 'GET' && p && Object.prototype.hasOwnProperty.call(NET.store, p))
-    return { ok: true, status: 200, statusText: 'OK', json: async () => NET.store[p] };
-  return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) };
+    return { ok: true, status: 200, statusText: 'OK', headers: { get: () => 'stub-etag' }, json: async () => NET.store[p] };   // a compare-and-set (ptCas) reads the ETag
+  return { ok: true, status: 200, statusText: 'OK', headers: { get: () => 'stub-etag' }, json: async () => ({}) };
 };
 const AbortController = class { constructor() { this.signal = null; } abort() {} };
 const WINOPEN = [];
@@ -4188,13 +4188,15 @@ console.log('\n== customer orders: where each line comes from ==');
   ok('a line bigger than the store is refused',
     /store has 5 piece/.test(await A.cxFromIndia('c')) === false || /store has/.test(await A.cxFromIndia('c')));
   A.setCX(Object.assign(A.CX(), { rows: A.CX().rows.concat([line('d', SKU2, 5)]) }));
+  NET.store['pt_cxOrders/d'] = line('d', SKU2, 5);   // the line as the database holds it: still Open
   NET.calls = [];
   ok('a line the store can cover goes through', (await A.cxFromIndia('d')) === '');
   const patch = NET.calls.find(c => c.method === 'PATCH').body;
-  /* Both in one write: a fulfilled line whose pieces never left is worse than nothing happening. */
-  ok('the issue and the line go up in ONE write',
-    Object.keys(patch).some(x => /^pt_fgiLedger\//.test(x))
-    && Object.keys(patch).some(x => /^pt_cxOrders\//.test(x)), Object.keys(patch).join(', '));
+  /* The issue goes first; the line is claimed only if the database still has it Open (two admins cannot both issue it). */
+  const claim = NET.calls.find(c => c.method === 'PUT' && /pt_cxOrders\/d/.test(c.url));
+  ok('the issue goes up, then the line is claimed as Fulfilled-India',
+    Object.keys(patch).some(x => /^pt_fgiLedger\//.test(x)) && !!claim && claim.body.status === 'Fulfilled-India' && /^CXO-/.test(claim.body.fgiIssueId),
+    Object.keys(patch).join(', '));
   const iss = Object.values(patch).find(v => v && v.txnType === 'ISSUE');
   ok('the issue names the order it went to', /SHOP-d/.test(iss.issuedFor) && iss.qty === 5);
   ok('it is dated day-first, like every other row in that ledger', /^\d{2}\/\d{2}\/\d{4}$/.test(iss.date));

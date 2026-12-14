@@ -53,7 +53,7 @@
 <div id="loginView" class="login">
   <div class="card">
     <div class="signin">
-      <img src="/r-one-wordmark.png" alt="Ridhi Operations" width="230" height="76"
+      <img src="/ridhi-wordmark.svg" alt="Ridhi Operations" width="230" height="76"
         style="width:230px;height:auto;margin:0 auto 4px">
     </div>
     <div id="loginErr" class="err hide"></div>
@@ -98,7 +98,7 @@
   <div id="ptStuckCover" aria-live="polite"><div class="ptLoading"><img src="/loading-print.svg" alt="" width="108" height="110"><span id="ptStuckWords">Still working…</span></div></div>
   <aside class="side">
     <div class="brand">
-      <span class="brandname r1-brand"><img src="/r-one-wordmark.png" alt="Ridhi Operations"></span>
+      <span class="brandname r1-brand"><img src="/ridhi-wordmark.svg" alt="Ridhi Operations"></span>
       <button id="navClose" class="navclose" type="button" aria-label="Hide menu">&#8249;</button>
     </div>
 
@@ -136,7 +136,7 @@
 
     <!-- The shop floor, in the order work moves through it: the order, the cut, the karigar, the
          press, the check, the stock — and the masters everything is keyed on, last. -->
-    <div class="navwrap"><button class="navgrp" id="grpProd" type="button" data-grp="prod" data-tabs="so,ord,pcut,pbase,ppress,qc,fgi,fba,fab,acc,gdesk,pmdb,mst,cx,flow,flppc,fldem,flacc,flchl,flcut,flraw,flwip">
+    <div class="navwrap"><button class="navgrp" id="grpProd" type="button" data-grp="prod" data-tabs="so,ord,pcut,pbase,ppress,qc,fgi,fba,fab,acc,gdesk,pled,pmdb,mst,cx,flow,flppc,fldem,flacc,flchl,flcut,flraw,flwip">
       <span class="caret">&#9656;</span> Production</button>
     <!-- A MEGA MENU (Ravi, 2026-09-24: "2 — Mega menu"). Five columns in the order work moves; every
          count carries the words for what it counts (data-what), because "26" alone told nobody. -->
@@ -165,6 +165,7 @@
         <a id="tabFab" class="nav" href="#fab"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/><path d="M4 6c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span><span class="nav-t">Store Desk</span></a>
         <a id="tabAcc" class="nav" href="#acc"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.3 3.3 0 0 1 4.7 4.7L10.2 17a1.7 1.7 0 0 1-2.4-2.4L15.5 7"/></svg></span><span class="nav-t">Accessories</span></a>
         <a id="tabGdesk" class="nav" href="#gdesk" style="display:none"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/><path d="M7 4v16"/></svg></span><span class="nav-t">Greige Desk</span></a>
+        <a id="tabPled" class="nav" href="#pled" style="display:none"><span class="nav-ic"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/><path d="m17 16 3 3 3-3" transform="translate(-2 -2)"/></svg></span><span class="nav-t">Printer Ledger</span></a>
       </div>
       <div class="mg-col">
         <div class="mg-h">Setup</div>
@@ -274,6 +275,8 @@
           <button id="rProj" class="ghost" title="Upload a month's projection from Excel (SKU + QTY)">Projection</button>
           <button id="rCsv" class="ghost">Export</button>
           <button id="rPo" class="ghost">Create PO from view</button>
+          <select id="rSoMonth" title="The month to raise the sales order for — the same months as the Reorder summary's columns"></select>
+          <button id="rSo" class="ghost" title="Open an Amazon sales order for this month's Projection in this view, netted off India stock and goods in production the same way Create PO is — pick Air or Sea on the form, then adjust quantities and save or place it.">Sales order from Projection</button>
           <button id="rHide" class="ghost" title="Show the hidden SKUs in this table, with their real stock and sales — press again for all SKUs">Hidden SKUs</button>
           <button id="rHideEdit" class="ghost" style="padding:4px 10px;font-size:12px" title="SKUs kept out of this tool — parents, placeholders, dead codes. Add or unhide them here.">Edit hidden list</button>
           <button id="rGo" title="The table updates by itself from FabriCrush Inventory every three hours; this asks for a fresh round now">Refresh</button>
@@ -341,6 +344,21 @@
             <button class="segbtn" data-cover="ok" title="More than 60 days of cover, or no cover figure. Nothing to do.">60 d+</button>
           </div>
           <span class="muted" id="rCoverNote" style="font-size:12px"></span>
+        </div>
+        <!-- MINIMUM STOCK (MSL) AND RANGE GAPS (Ravi, 12 Dec 2026 — msl.js, range-gaps.js). The MSL is set per SKU in the table
+             or from Excel; it only warns. Range gaps: colours that sell in one shape but have no SKU in another. -->
+        <div class="toolbar" id="rMslBar" style="margin-top:8px;align-items:center">
+          <span class="muted" style="font-size:12.5px;flex:0 0 auto">Minimum stock</span>
+          <div class="seg" id="rMslSeg">
+            <button class="segbtn on" data-msl="">All</button>
+            <button class="segbtn" data-msl="below" title="Fulfillable is under the SKU's MSL">Below MSL</button>
+            <button class="segbtn" data-msl="none" title="No MSL set for the SKU yet">No MSL yet</button>
+          </div>
+          <button id="rMslOut" class="ghost" title="The SKUs on screen as Excel, with their MSL — fill the MSL column and bring it back with Upload MSL Excel">Download MSL Excel</button>
+          <button id="rMslIn" class="ghost hide" title="Set many MSLs at once from Excel (SKU + MSL columns). You see every change before it is saved. Empty cell = no change, 0 = remove.">Upload MSL Excel</button>
+          <input id="rMslFile" type="file" accept=".xlsx,.csv,.txt" class="hide">
+          <span class="muted" id="rMslNote" style="font-size:12px"></span>
+          <button id="rGaps" class="ghost" style="margin-left:auto" title="Colours that sell well in one shape (say rectangular tablecloths) but have no SKU in another (round) — to plan what to make">Range gaps</button>
         </div>
         <!-- IT STILL CUTS ACROSS THE BUCKETS. Those partition the catalogue — every SKU in exactly
              one — while "Top seller" narrows whatever is already chosen, which is why it is a
@@ -727,8 +745,8 @@
         </div>
         <div class="toolbar" id="vpBar1">
           <select id="vpView" style="flex:0 0 210px" title="One table puts every order's lines together, with nothing to scroll inside. By order gives each one its own card.">
-            <option value="sheet" selected>Order sheet &mdash; one row a line</option>
-            <option value="product">By product &mdash; one card per SKU</option>
+            <option value="product" selected>By product &mdash; one card per SKU, grouped by fabric</option>
+            <option value="sheet">Order sheet &mdash; one row a line</option>
             <option value="board">Colour board &mdash; one card per colour</option>
             <option value="lines">Every line &mdash; one table</option>
             <option value="orders">By order &mdash; one card each</option>
@@ -745,6 +763,8 @@
           <label class="muted" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;flex:0 0 auto">To <input id="vpTo" type="date" style="width:140px"></label>
           <button id="vpPinBtn" class="ghost">Change my PIN</button>
           <button id="vpExport" class="ghost">Download Excel</button>
+          <!-- PRINTER REPORT (12 Dec): the office's sheet of one printer's open lines — vendors/portal/printer-report.js -->
+          <button id="vpPrintRep" class="ghost hide" title="This printer's open lines, one row a sales order, as an Excel file">Printer report (Excel)</button>
           <!-- VENDOR SENT FROM EXCEL (12 Nov): the printer's own sign-in only — vendors/portal/vendor-sent-excel.js -->
           <button id="vpVsxDl" class="ghost hide" title="Every open line, to type what you are sending">Sent sheet (Excel)</button>
           <button id="vpVsxUp" class="ghost hide" title="Upload the filled sheet — you see the list before anything is saved">Upload sent sheet</button>
@@ -960,6 +980,7 @@
             <option value="pending" id="fgPendOpt">Waiting to be counted in</option>
             <option value="alerts">Needs listing on Amazon</option>
             <option value="corr">Correction requests</option>
+            <option value="shoot" id="shrOpt" hidden disabled>Photoshoot</option>
             <option value="over">Received more than ordered</option>
             <option value="ledger">Every movement</option>
           </select>
@@ -1003,6 +1024,9 @@
           <button id="fgEntry">+ Stock entry</button>
           <!-- Receive / Issue from Excel taken off (Ravi, 2026-09-29: "excel se remove kro bas excel me export kar pay"). -->
           <button id="fgOpening" class="ghost">Opening stock</button>
+          <button id="fgShootIssue" class="ghost" title="Give pieces kept for the photo shoot to the person who takes them">Issue to photoshoot</button>
+                    <button id="fgShootAllot" class="ghost" title="Keep fewer pieces of a SKU for the photo shoot than its cap, or none">Allot to photoshoot</button>
+          <button id="fgShoot" class="ghost" title="The SKUs kept for the photo shoot and how many pieces each (admin)">Photoshoot list</button>
           <button id="fgExport" class="ghost">Export</button>
           <button id="fgRefresh" class="ghost" title="Read the stock again: shows what other computers have saved">Refresh</button>
           <button id="fgLstRefresh" class="ghost hide" title="Ask Amazon for every listing of both brands — takes several minutes">Refresh Amazon listings</button>
@@ -1013,11 +1037,13 @@
           <button type="button" id="fgiLstBadge" class="navbadge hide" data-fgview="alerts" data-what="not on Amazon" title="SKUs received into Finished Goods that Amazon does not list — open the list"></button>
           <button type="button" id="fgiCorrBadge" class="navbadge hide" data-fgview="corr" data-what="to approve" title="Correction requests waiting for approval — open them" style="background:#b45309"></button>
           <button type="button" id="fapBadge" class="navbadge hide" data-fgview="fbarep" data-what="repeat FBA" title="Repeat FBA requests — open them" style="background:#0369a1"></button>
+          <button type="button" id="shrBadge" class="navbadge hide" data-fgview="shoot" data-what="photoshoot" title="Photoshoot requests waiting for approval — open them"></button>
           <button type="button" id="fgiOverBadge" class="navbadge hide" data-fgview="over" data-what="over order" title="Receipts with more pieces than the order, not yet reviewed — open them" style="background:#7c3aed"></button>
         </div>
         <div id="fgMsg" class="muted" style="margin-top:8px;font-size:12.5px"></div>
         <div id="fgKpis" class="kpis" style="margin-top:10px"></div>
         <div id="fgtTiles" class="fgt-tiles hide"></div>
+        <div id="shrIssueStrip" class="hide" style="margin-top:10px;font-size:13px"></div>
       </div>
       <div class="fgt-split">
         <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fgTable"></table></div>
@@ -1066,7 +1092,9 @@
 
     <!-- ============ FBA DISPATCH ============ -->
     <div id="paneFba" class="hide">
-      <div class="card" style="padding:12px 14px">
+      <div id="fbaTabs" class="fbt-tabs" role="tablist" aria-label="FBA Dispatch"></div>
+      <div id="fbaAmz" class="card fbt-off" style="padding:12px 14px"></div>
+      <div id="fbaTop" class="card" style="padding:12px 14px">
         <div class="toolbar">
           <select id="fbvView" class="hide" style="flex:0 0 180px" aria-label="View">
             <option value="article">By article</option>
@@ -1108,7 +1136,7 @@
         <div id="fbaKpis" class="kpis" style="margin-top:10px"></div>
       </div>
       <div id="fbaLists" class="card hide" style="margin-top:12px;padding:12px 14px"></div>
-      <div class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbaTable"></table></div>
+      <div id="fbaTableCard" class="card xlwrap" style="margin-top:12px"><table class="xl" id="fbaTable"></table></div>
     </div>
 
     <!-- ============ REPORTS ============ -->
@@ -1472,6 +1500,8 @@
     <!-- ============ PRODUCTION FLOW (test view, 2026-10-10) ============ -->
     <!-- GREIGE DESK (test): its own screen, sealed in a shadow root (flow/greige-desk.js). -->
     <div id="paneGdesk" class="hide"></div>
+    <!-- PRINTER LEDGER: what stands with each printer (inventory/printer-ledger.js); drawn only while its switch is on. -->
+    <div id="panePled" class="hide"></div>
 
     <div id="paneFlow" class="hide">
       <div class="card" style="padding:12px 14px">

@@ -224,6 +224,7 @@ onAuthStateChanged(auth, async user => {
   /* One button, three grants — any of them opens it, and the picker inside decides what it holds. */
   if ($('tabQc')) $('tabQc').style.display = qcViewsAllowed().length ? '' : 'none';
   flowNavShow();
+  if (typeof plgNavShow === 'function') plgNavShow();   // the Printer Ledger link: its switch, then its right
 
   /* THE VENDOR PORTAL IS THE VENDOR'S OWN SCREEN. To anybody else it can only say "you are not
    * linked to a vendor", which is the broken-button problem the note above this map describes.
@@ -275,8 +276,12 @@ onAuthStateChanged(auth, async user => {
     'vlog', 'cx', ...FLOW_TABS,
     /* The Greige Desk's four rights (2026-10-13) are factory screens too. */
     'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr',
+    /* The Printer Ledger's three rights (3 Dec) are factory screens too. */
+    'pled', 'pledadd', 'pledfix',
     /* Approving a change of printer on an RFD challan is a factory right too (Vishesh, 23 Nov). */
-    'flprn'];
+    'flprn', 'flppccancel',
+    /* Asking for photoshoot pieces in Finished Goods (Ravi, 11 Dec) is a factory right too. */
+    'fgshootreq'];
   const FACTORY_ONLY = ME.tabs.every(t => FACTORY_TABS.includes(t));
   /* DATA METER (Step 0): remember what kind of user this is, ask the Firestore flag config/flags.dataMeter in the
    * background and keep its answer for the NEXT page load. Never waits, never blocks sign-in; a missing document or a
@@ -311,8 +316,14 @@ onAuthStateChanged(auth, async user => {
         if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(!(d && (d.printerHold === false || d.printerHold === 0 || d.printerHold === '0' || d.printerHold === 'off')));   // on unless switched off (24 Nov)
         /* ...and the new Finished Goods page with its stock rules (inventory/fg-shop-hold.js), also from the next page load. */
         if (typeof fgNewPageSaveFlag === 'function') fgNewPageSaveFlag(!(d && (d.fgNewPage === false || d.fgNewPage === 0 || d.fgNewPage === '0' || d.fgNewPage === 'off')));   // on unless switched off (1 Dec)
+        /* ...and the Printer Ledger screen's switch (inventory/printer-ledger.js), also from the next page load; on unless config/flags.printerLedger is explicitly false (Ravi, 3 Dec). */
+        if (typeof plgSaveFlag === 'function') plgSaveFlag(!(d && d.printerLedger === false));
+        if (typeof plcSaveFlag === 'function') plcSaveFlag(!(d && d.printerLedgerCard === false));   // on unless explicitly false (Ravi, 3 Dec)
+        if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(!(d && d.printerLedgerOrders === false));   // on unless explicitly false (Ravi, 5 Dec)
+        if (typeof pslSaveFlag === 'function') pslSaveFlag(!(d && d.printerLedgerLines === false));   // on unless explicitly false (Ravi, 5 Dec)
+        if (typeof psaSaveFlag === 'function') psaSaveFlag(!(d && d.printerStockAlloc === false));   // Inventory counts cloth at printers: on unless explicitly false (Ravi, 7 Dec)
       })
-        .catch(() => { dmSaveFlag(false, dmKind); if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(true); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); if (typeof smmSaveFlag === 'function') smmSaveFlag(false); if (typeof smlSaveFlag === 'function') smlSaveFlag(false); });
+        .catch(() => { dmSaveFlag(false, dmKind); if (typeof flowHoldSaveFlag === 'function') flowHoldSaveFlag(true); if (typeof fgLiteSaveFlag === 'function') fgLiteSaveFlag(false); if (typeof pbSaveFlag === 'function') pbSaveFlag(false); if (typeof otkSaveFlag === 'function') otkSaveFlag(false); if (typeof prSaveFlag === 'function') prSaveFlag(false); if (typeof oalSaveFlag === 'function') oalSaveFlag(false); if (typeof otkListSaveFlag === 'function') otkListSaveFlag(false); if (typeof saSaveFlag === 'function') saSaveFlag(false); if (typeof deltaSaveFlag === 'function') deltaSaveFlag(false); if (typeof smmSaveFlag === 'function') smmSaveFlag(false); if (typeof smlSaveFlag === 'function') smlSaveFlag(false); if (typeof b2bpsSaveFlag === 'function') b2bpsSaveFlag(false); if (typeof pslSaveFlag === 'function') pslSaveFlag(false); });
     }
     if (typeof dmStart === 'function') dmStart();
   } catch (e) { console.warn('[data meter]', e); }

@@ -25,7 +25,7 @@ const CODE = [cut('core/history.js', /^function lineHoldOn\(/m),
   cut(F, /^function flowCountScrap\(/m), cut(F, /^function flowScrapRedo\(/m), cut(F, /^function flowReplaceCloth\(/m), cut(F, /^function flowStoreClothPcs\(/m), cut(F, /^function flowState\(/m),
   cut('flow/flow-entries.js', /^const flowIssuable/m, ';'), cut('reports/last-week.js', /^function repRecvDated\(/m),
   cut(O, /^function ordLinesBuild\(/m), cut(O, /^function pdIso\(/m), cut(S, /^function shpbScrapOf\(/m), cut(S, /^function shpbStages\(/m),
-  src('flow/flow-report.js'), src('core/ppc-one.js')].join('\n');
+  src('inventory/printer-ledger-core.js'), src('orders/printer-stock-lines.js'), src('flow/flow-report.js'), src('core/ppc-one.js')].join('\n');   // the PPC line draws the printers' stock slot (switch off here)
 
 const NO = 'OC-1', SKU = 'MADE-UP';
 const up = s => String(s || '').trim().toUpperCase();

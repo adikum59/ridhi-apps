@@ -533,6 +533,83 @@ MIGRATIONS: list[str] = [
     CREATE INDEX article_scenes_queue ON article_scenes(status, next_at);
     CREATE INDEX article_scenes_article ON article_scenes(article_id)
     """,
+    # 11: the picture studio (owner request 2026-12-02, services/picture_studio.py): one picture at a time, made again or
+    # changed by a person's words, kept as the article's history. slot: "featured" or "text:<heading>".
+    # mode: remake | change. status: working | ready | failed.
+    """
+    CREATE TABLE picture_studio (
+      id INTEGER PRIMARY KEY,
+      article_id INTEGER NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+      brand_id TEXT NOT NULL,
+      slot TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('remake','change')),
+      instruction TEXT NOT NULL DEFAULT '',
+      base_url TEXT NOT NULL DEFAULT '',
+      references_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'working' CHECK (status IN ('working','ready','failed')),
+      image_url TEXT NOT NULL DEFAULT '',
+      alt_text TEXT NOT NULL DEFAULT '',
+      error TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX picture_studio_article ON picture_studio(article_id, created_at)
+    """,
+    # 12: learning from the team (owner request 2026-12-05, services/learning.py). Once a week Claude reads what people
+    # approved, rejected, edited, remade and discarded, plus how live blogs did, and proposes short lessons. A person
+    # approves each one; only approved lessons go into the topic, draft and picture prompts.
+    # area: topics | writing | pictures. status: proposed | approved | rejected | retired.
+    """
+    CREATE TABLE learning_runs (
+      id INTEGER PRIMARY KEY,
+      brand_id TEXT NOT NULL,
+      trigger TEXT NOT NULL DEFAULT 'scheduler',
+      status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','done','failed','skipped')),
+      since TEXT NOT NULL,
+      signals_json TEXT NOT NULL DEFAULT '{}',
+      proposed INTEGER NOT NULL DEFAULT 0,
+      cost_usd REAL NOT NULL DEFAULT 0,
+      message TEXT NOT NULL DEFAULT '',
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+    CREATE INDEX learning_runs_brand ON learning_runs(brand_id, started_at);
+    CREATE TABLE learned_lessons (
+      id INTEGER PRIMARY KEY,
+      brand_id TEXT NOT NULL,
+      area TEXT NOT NULL CHECK (area IN ('topics','writing','pictures')),
+      lesson TEXT NOT NULL,
+      evidence TEXT NOT NULL DEFAULT '',
+      examples INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','approved','rejected','retired')),
+      run_id INTEGER REFERENCES learning_runs(id) ON DELETE SET NULL,
+      replaces_id INTEGER,
+      decided_by INTEGER,
+      decided_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX learned_lessons_brand ON learned_lessons(brand_id, status, area)
+    """,
+    # Blog revenue (owner, 7 Dec 2026; services/blog_orders.py): Shopify orders whose customer visited a blog article
+    # before buying. Only those orders are kept, and no customer details. order_day is the store's business date;
+    # amount_cents is Shopify's current total (after refunds) in the smallest unit. blog_path is the first blog page
+    # in the customer's journey; arrived_on_blog = 1 when that was also the first page of their first visit.
+    """
+    CREATE TABLE blog_orders (
+      brand_id TEXT NOT NULL,
+      order_id TEXT NOT NULL,
+      order_day TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      currency TEXT NOT NULL,
+      blog_path TEXT NOT NULL,
+      arrived_on_blog INTEGER NOT NULL DEFAULT 0,
+      synced_at TEXT NOT NULL,
+      PRIMARY KEY (brand_id, order_id)
+    );
+    CREATE INDEX blog_orders_day ON blog_orders(brand_id, order_day)
+    """,
 ]
 
 _conn: sqlite3.Connection | None = None
@@ -561,6 +638,18 @@ def open_db(file: str | None = None) -> sqlite3.Connection:
 #   auto_blogs.topic_id  a blog a person put on the calendar for a topic (services/auto_blog.schedule_topic), 2026-11-24.
 EXTRA_COLUMNS: list[tuple[str, str, str]] = [
     ("auto_blogs", "topic_id", "INTEGER REFERENCES topics(id) ON DELETE SET NULL"),
+    # article_scenes.products_json: the exact catalogue product titles a lifestyle picture shows (owner rule 2026-12-02:
+    # pictures show only our own products and prints), sent to the image API as reference photos.
+    ("article_scenes", "products_json", "TEXT NOT NULL DEFAULT '[]'"),
+    # shipping_order_marks.outcome_ref: the new tracking number of a "Reshipped" order, or the carrier's claim number
+    # of a "Claim filed" one (shipping audit, 2026-12-04).
+    ("shipping_order_marks", "outcome_ref", "TEXT"),
+    # shipping_order_marks.production_*: what the team recorded for an order not dispatched yet (Cancelled, Refunded,
+    # Moved to another process, On hold), with when, who and the reason or where it went (owner, 12 Dec 2026).
+    ("shipping_order_marks", "production_outcome", "TEXT"),
+    ("shipping_order_marks", "production_outcome_at", "TEXT"),
+    ("shipping_order_marks", "production_outcome_by", "TEXT"),
+    ("shipping_order_marks", "production_outcome_ref", "TEXT"),
 ]
 
 

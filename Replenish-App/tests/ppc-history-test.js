@@ -13,10 +13,10 @@ function load(events) {
   const ctx = {
     obUC, esc: s => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c])),
     flowKey: (o, s) => obUC(o) + '__' + obUC(s), ptIsoDate: v => String(v || '').slice(0, 10), ptDtMs: v => Date.parse(v) || 0,
-    FLOW: { ppc: {}, res: {} }, FLOW_ROUTES: [], flowRouteOf: () => 'inhouse', ME: { admin: true }, console, Date, Math, Set, Map, setTimeout: () => 0, document: { querySelector: () => null, addEventListener() {} }, $: () => null,
+    FLOW: { ppc: {}, res: {} }, FLOW_ROUTES: [], flowRouteOf: () => 'inhouse', flowCanCancel: () => true, ME: { admin: true }, console, Date, Math, Set, Map, setTimeout: () => 0, document: { querySelector: () => null, addEventListener() {} }, $: () => null,
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1History, p1HistNote, p1HistPlaces, p1HistPassed, p1StageCell, p1PendingOrder, p1Urgent };', ctx);
+  vm.runInContext(fs.readFileSync(FILE, 'utf8') + '\n;this.__t = { P1, p1History, p1HistNote, p1HistPlaces, p1HistPassed, p1StageCell, p1PendingOrder, p1Urgent, p1Chan };', ctx);
   ctx.p1Events = () => events || [];   // the registers are not read here: the card's events are given
   return ctx.__t;
 }
@@ -54,6 +54,11 @@ A.P1.hist = 'L1'; A.P1.histOrd = '';
   ok('…given to karigar 4 (10 Nov · 1, 17 Nov · 3); into Finished Goods 4 (13 Nov · 1, and 1 + 2 on 19 Nov made one: 19 Nov · 3)', by('ISS').n === 4 && by('ISS').days.length === 2 && by('FG').n === 4 && JSON.stringify(by('FG').days) === JSON.stringify([{ day: '2026-11-13', n: 1 }, { day: '2026-11-19', n: 3 }]));
   ok('a step on the way with no entry yet is listed ("Cut", none yet); rejected and shipping only when on record', by('CUT') && by('CUT').n === 0 && !by('REJ') && !by('SHIP'));
   ok('cloth sent in metres stays in metres', A.p1HistPassed([E('RFD', '2026-11-18', 71, { unit: 'm' })], { rfd: stage(0) })[0].unit === 'm'); }
+/* Ravi, 3 Dec: a held challan reads "Printer told to use fabric it holds", apart from cloth sent */
+{ const ps = A.p1HistPassed([E('HELD', '2026-11-18', 2000, { unit: 'm' })], { rfd: stage(0) }), held = ps.find(x => x.k === 'HELD'), sent = ps.find(x => x.k === 'RFD');
+  ok('a held challan is listed as "Printer told to use fabric it holds" (2000 m), not counted as cloth sent', held && held.label === 'Printer told to use fabric it holds' && held.n === 2000 && held.unit === 'm' && sent.n === 0, JSON.stringify(ps.map(x => [x.k, x.n])));
+  const sentToo = A.p1HistPassed([E('HELD', '2026-11-18', 2000, { unit: 'm' }), E('RFD', '2026-11-18', 71, { unit: 'm' })], { rfd: stage(0) });
+  ok('…and cloth sent on another challan stays its own step (71 m)', sentToo.find(x => x.k === 'RFD').n === 71 && sentToo.find(x => x.k === 'HELD').n === 2000); }
 { const h = A.p1History(R());
   ok('the card: "Where the 50 pieces are now", a bar, and every place in the list', /Where the 50 pieces are now/.test(h) && /class="hbar"/.test(h) && /<b>44<\/b><span class="hp-l">At RFD store, not sent to the printer yet<\/span><span class="hp-w">for SS Hand Block<\/span><span class="hp-d late">4[12] days<\/span>/.test(h) && /<b>2<\/b><span class="hp-l">To cut/.test(h) && /<b>4<\/b><span class="hp-l">In Finished Goods/.test(h));
   ok('…the bar\'s parts are shares of the order (44 of 50 = 88%)', /class="hb st" style="width:88.00%"/.test(h));
@@ -96,6 +101,19 @@ ok('a plan entry shows no voucher (its lot number)', A.p1HistNote({ k: 'PLAN', r
   const list = [L('A'), L('B', { stuck: 9 }), L('C', { over: 3 }), L('N', { lot: null }), L('D', { over: 8, stuck: 2 }), L('E', { stuck: 7 })].sort(A.p1PendingOrder).map(r => r.sku).join(' ');
   ok('Pending: late lots first (latest first), then stuck past 7 days, then not planned, then by lot', list === 'D C B N A E', list);
   ok('7 days at one place is not stuck yet; 8 is', !A.p1Urgent(L('x', { stuck: 7 })) && A.p1Urgent(L('x', { stuck: 8 }))); }
+
+/* Ravi, 10 Dec: the lot history's Cancel order button — one order, To plan only. */
+{ const lot = o => R({ orders: new Set(o), lines: o.map(n => line(n, way, { bucket: 'ppc' }).x) }), html = r => A.p1History(r);
+  ok('the card has Cancel order beside Download', /data-p1cancel="AMZ-1"[^>]*>Cancel order<\/button><button type="button" class="ghost" data-p1hdl>Download/.test(html(lot(['AMZ-1']))));
+  ok('a lot of several orders with none picked greys it and says to pick one', /data-p1cancel="" [^>]*disabled title="Pick one order in the Order box first"/.test(html(lot(['AMZ-1', 'AMZ-2']))));
+  ok('an order already planned greys it and says why', /disabled title="Only an order still To plan/.test(html(R({}))));
+}
+
+/* Ravi, 10 Dec: picking B2B in the filter listed SPY-08122026-02 — a Shopify bulk order put on the book from a Sales Order (src SO). */
+{ const chan = (orderNo, src) => A.p1Chan({ orderNo, src });
+  ok('a SPY order from a Sales Order is Shopify, not B2B', chan('SPY-08122026-02', 'SO') === 'Shopify');
+  ok('a real B2B order, from a Sales Order, still is B2B', chan('B2B-0101', 'SO') === 'B2B' && chan('SO-7', 'SO') === 'B2B');
+  ok('the other channels are as they were', chan('SHP-1', 'SHP') === 'Shopify' && chan('AMZ-24112026-01-AIR', 'SO') === 'Amazon' && chan('ETSY-5', 'SO') === 'Etsy' && chan('ONL-3', 'SO') === 'Online'); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

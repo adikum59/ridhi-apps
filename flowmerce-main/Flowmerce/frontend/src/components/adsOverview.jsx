@@ -12,8 +12,11 @@ import { useState } from 'react';
 import { Sparkline } from './charts';
 import { Icon } from './Icon';
 import { CountUp, ProgressRing } from './motion';
-import { Button, Pill } from './ui';
-import { ACTION_GROUPS, GATE, ratioTone, usd, x2 } from '../lib/ads';
+import { Button, Pill, Skeleton } from './ui';
+import { ExplainedError } from './cro';
+import { PeriodTiles, UnitSwitch, changeText, periodName } from './croOverview';
+import { conversionBand, conversionScale, groupStrip, stripReady } from '../lib/cro';
+import { GATE, TODAY_TONES, ratioTone, usd, x2 } from '../lib/ads';
 import { fmtDay } from '../lib/format';
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -108,13 +111,13 @@ export function MerMeter({ mer3, mer7, red, green, target }) {
 }
 
 /**
- * Today's plan: the spend call (verdict, why, today's budget against the suggested one, the meter) and the top
- * suggestions from the Actions tab. `actions` is the /ads/actions answer (or null while it loads).
+ * Today's plan: the spend call (verdict, why, today's budget against the suggested one, the meter) and the top cards
+ * of Ads > Today (owner, 11 Dec 2026). `today` is the /ads/today answer (or null while it loads).
  */
-export function TodayPlan({ gate, lines, targets, actions, onAllActions, warning }) {
+export function TodayPlan({ gate, lines, targets, today, onToday, warning }) {
     const g = GATE[gate.state] ?? GATE.amber;
     const v = verdict(gate);
-    const open = (actions?.actions ?? []).filter((a) => a.status === 'open');
+    const open = today?.cards ?? [];
     return (<div className="ov-halo">
       <section className={`card ads-plan s-${gate.state}`} aria-labelledby="ads-plan-title">
         <div className="ads-plan-call">
@@ -123,8 +126,7 @@ export function TodayPlan({ gate, lines, targets, actions, onAllActions, warning
           <div className="ads-verdict">
             <span className="ads-verdict-dot" style={{ background: g.color }} aria-hidden="true"/>
             <div>
-              <div className="ads-verdict-title">{v.title}</div>
-              <div className="ads-verdict-line">{v.line}</div>
+              <div className="ads-verdict-title" title={v.line}>{v.title}</div>
             </div>
           </div>
           <div className="ads-budget" title="Total ad spend a day: the average of the last 7 days, and what the rule suggests for the next 3 days">
@@ -142,16 +144,16 @@ export function TodayPlan({ gate, lines, targets, actions, onAllActions, warning
         </div>
         <div className="ads-plan-todo">
           <div className="row" style={{ justifyContent: 'space-between' }}><b>Do today</b>
-            {actions ? <span className="muted xs">{open.length} open</span> : null}</div>
-          {!actions ? <div className="muted small">Loading the suggestions…</div>
+            {today ? <span className="muted xs">{open.length} to do</span> : null}</div>
+          {!today ? <div className="muted small">Loading today&rsquo;s list…</div>
               : open.length ? (<ol className="ads-todo">
                 {open.slice(0, 4).map((a) => (<li key={a.id}>
-                  <Pill tone={ACTION_GROUPS[a.group]?.tone ?? 'neutral'}>{ACTION_GROUPS[a.group]?.label ?? a.group}</Pill>
+                  <Pill tone={TODAY_TONES[a.group] ?? 'neutral'}>{today.groups[a.group] ?? a.group}</Pill>
                   <div className="ads-todo-text"><span className="ellipsis" title={a.title}>{a.title}</span>
                     <span className="muted xs ellipsis" title={a.evidence}>{a.proposed}</span></div>
                 </li>))}
-              </ol>) : <div className="muted small">Nothing to change: the rules suggest nothing right now.</div>}
-          <Button size="sm" variant="ghost" onClick={onAllActions}>All suggestions <Icon name="arrowRight" size="sm"/></Button>
+              </ol>) : <div className="muted small">Nothing to change today.</div>}
+          <Button size="sm" variant="ghost" onClick={onToday}>All of Today <Icon name="arrowRight" size="sm"/></Button>
         </div>
       </section>
     </div>);
@@ -179,7 +181,7 @@ export function GoalCard({ goal, days, onSave }) {
         {editing ? null : <Button size="sm" variant="ghost" icon="edit" onClick={() => { setDraft(String(goal.daily_sales_goal)); setEditing(true); }}>Change goal</Button>}</div>
       <div className="ads-goal-body">
         <div className="ads-goal-ring">
-          <ProgressRing value={Math.min(pct, 100)} color={color} size={150} stroke={3.6} label={`${pct}%`} sub="of goal" title={`${pct}% of the daily goal`}/>
+          <ProgressRing value={Math.min(pct, 100)} color={color} size={120} stroke={3.6} label={`${pct}%`} sub="of goal" title={`${pct}% of the daily goal`}/>
         </div>
         <div className="ads-goal-main">
           <div className="ads-goal-now"><CountUp value={usd(goal.avg_sales_7d)}/><span>/day</span></div>
@@ -189,7 +191,7 @@ export function GoalCard({ goal, days, onSave }) {
               onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && ok) save(); if (e.key === 'Escape') setEditing(false); }}/>
             <Button size="sm" variant="primary" loading={saving} disabled={!ok} onClick={save}>Save</Button>
             <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
-          </div>) : <div className="muted">average store sales of the last 7 days, against a goal of <b className="ads-goal-target">{usd(goal.daily_sales_goal)}</b> a day</div>}
+          </div>) : <div className="muted small" title="Average store sales a day over the last 7 days, against the daily goal">7-day average · goal <b className="ads-goal-target">{usd(goal.daily_sales_goal)}</b></div>}
           <div className="ads-goal-bar" aria-hidden="true"><span style={{ width: `${Math.min(pct, 100)}%`, background: color }}/></div>
           <div className="ads-goal-facts">
             <div title="Daily store sales still missing to reach the goal"><span>Still to find</span><b>{usd(goal.gap)}</b></div>
@@ -227,28 +229,60 @@ function GoalDays({ days, goal }) {
 }
 
 /* ------------------------------------------------------------------ the last 14 days */
-/** One tile per day, as on the CRO page: weekday, date, store sales, and a bar coloured by that day's MER. */
-export function AdsDayStrip({ days, onPick }) {
+/** One tile per day, as on the CRO page: weekday, date, store sales, and a bar coloured by that day's MER. The
+ * tiles say "ROAS" for it (team feedback, 12 Dec 2026), as the Overview's big tile does. */
+const MER_LEGEND = (<div className="row" style={{ gap: 6 }}>
+  <span className="lane-chip lane-live">Grow</span><span className="lane-chip lane-event">Hold</span><span className="lane-chip lane-due">Cut back</span>
+</div>);
+
+/* Both brands together (the company view) have no single spend call, so a tile's bar there says how its MER compares
+ * with the other tiles shown instead. */
+const RELATIVE_LEGEND = (<div className="row" style={{ gap: 6 }} title="ROAS (store sales ÷ all ad spend) against the other tiles shown">
+  <span className="lane-chip lane-live">ROAS above usual</span><span className="lane-chip lane-event">Usual</span><span className="lane-chip lane-due">Below usual</span>
+</div>);
+const BAND = { green: 'z-high', amber: 'z-mid', red: 'z-low' };
+
+export function AdsDayStrip({ days, onPick, onUnit, relative = false }) {
+    const scale = relative ? conversionScale(days.map((d) => d.mer_ex_bulk)) : null;
+    const bar = (d) => (relative ? (conversionBand(d.mer_ex_bulk, scale) ? `z-${conversionBand(d.mer_ex_bulk, scale)}` : 'z-none') : BAND[d.colour] ?? 'z-none');
     return (<div className="ov-strip-wrap">
       <div className="ov-strip-head">
-        <b>Last 14 days</b>
-        <div className="row" style={{ gap: 6 }}>
-          <span className="lane-chip lane-live">Grow</span><span className="lane-chip lane-event">Hold</span><span className="lane-chip lane-due">Cut back</span>
-        </div>
+        <div className="row" style={{ gap: 12 }}><b>Last {days.length} days</b><UnitSwitch unit="day" onUnit={onUnit}/></div>
+        {relative ? RELATIVE_LEGEND : MER_LEGEND}
       </div>
       <div className="ov-strip" role="group" aria-label="Pick a day">
         {days.map((d) => (<button key={d.date} type="button" className={`ov-day${d.in_range ? ' in' : ''}`} onClick={() => onPick(d.date)}
-          title={`${weekday(d.date)} ${fmtDay(d.date)}: store sales ${usd(d.sales_ex_bulk)}, ad spend ${usd(d.spend)}, MER ${x2(d.mer_ex_bulk)}`}>
+          title={`${weekday(d.date)} ${fmtDay(d.date)}: store sales ${usd(d.sales_ex_bulk)}, ad spend ${usd(d.spend)}, ROAS ${x2(d.mer_ex_bulk)}`}>
           <span className="w">{weekday(d.date)}</span>
           <span className="n">{Number(d.date.slice(8))}</span>
           <span className="o">{usd(d.sales_ex_bulk)}</span>
-          <span className="o">MER {x2(d.mer_ex_bulk)}</span>
-          <span className={`ov-day-bar ${d.colour === 'green' ? 'z-high' : d.colour === 'amber' ? 'z-mid' : d.colour === 'red' ? 'z-low' : 'z-none'}`}/>
+          <span className="o">ROAS {x2(d.mer_ex_bulk)}</span>
+          <span className={`ov-day-bar ${bar(d)}`}/>
         </button>))}
       </div>
     </div>);
 }
 
+
+/**
+ * The strip by week or month (owner, 7 Dec 2026): store sales a week or month with the change against the one before
+ * (the unfinished one on its complete days against the same days before), ad spend, and MER, the bar coloured by MER
+ * against the spend call's lines, as the day tiles are. `q` is GET /api/ads/days for the weeks or months shown.
+ */
+export function AdsPeriodStrip({ q, unit, today, from, to, onPick, onUnit }) {
+    const word = unit === 'week' ? 'week' : 'month';
+    if (q.error) return <ExplainedError error={q.error} onRetry={q.reload}/>;
+    if (!q.data || !stripReady(q.data.from, unit, today)) return <Skeleton h={88} r={12}/>;
+    const lines = q.data.gate_lines;
+    const periods = groupStrip(q.data.trend, unit, today, 12, { field: 'sales_ex_bulk', sums: ['spend'] });
+    const mer = (p) => (p.totals.spend ? p.value / p.totals.spend : null);
+    // Without the spend call's lines (both brands together) the bar compares the tile's MER with the other tiles.
+    const scale = lines ? null : conversionScale(periods.map(mer));
+    return (<PeriodTiles title="store sales" legend={lines ? MER_LEGEND : RELATIVE_LEGEND} unit={unit} onUnit={onUnit} periods={periods} from={from} to={to} onPick={onPick}
+      lines={(p) => [usd(p.value), `ROAS ${x2(mer(p))}`]}
+      band={(p) => (!lines ? conversionBand(mer(p), scale) : mer(p) === null ? null : mer(p) >= lines.green ? 'high' : mer(p) >= lines.red ? 'mid' : 'low')}
+      tip={(p) => `${periodName(p, unit)} (${fmtDay(p.from)} – ${fmtDay(p.to)}${p.partial ? ', so far' : ''}): store sales ${usd(p.value)}${changeText(p, word, usd)}, ad spend ${usd(p.totals.spend)}, ROAS ${x2(mer(p))}`}/>);
+}
 
 /* ------------------------------------------------------------------ both brands (the company view) */
 /**
@@ -282,7 +316,7 @@ export function BrandCard({ b, onOpen }) {
       <div className="ads-brand-figs">
         <div><span>Ad spend</span><b>{usd(m.total_spend.value)}</b><ChangeChip value={m.total_spend.change_pct} good="none"/></div>
         <div><span>Store sales</span><b>{usd(m.sales_ex_bulk.value)}</b><ChangeChip value={m.sales_ex_bulk.change_pct}/></div>
-        <div><span>MER</span><b className={merTone ? `t-${merTone}` : ''}>{x2(m.mer_ex_bulk.value)}</b><ChangeChip value={m.mer_ex_bulk.change_pct}/></div>
+        <div><span>ROAS</span><b className={merTone ? `t-${merTone}` : ''}>{x2(m.mer_ex_bulk.value)}</b><ChangeChip value={m.mer_ex_bulk.change_pct}/></div>
         <div title="Average store sales a day over the last 7 days, against the brand's daily goal"><span>Daily goal</span><b>{b.goal.pct_of_goal}%</b>
           <span className="muted xs">of {usd(b.goal.daily_sales_goal)}</span></div>
       </div>

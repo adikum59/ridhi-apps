@@ -4,7 +4,9 @@
  * until Ship, on FBA Dispatch. Shipping fewer frees the rest, and gives back an admin's release those pieces had used.
  * A list may take the lane's share of the stock for that store (fg-store-alloc.js) plus any open release, never more than
  * the stock that no other list has. A SKU sent to FBA in the past 7 days (fg-fba-repeat.js) goes on a list only when the
- * FBA repeat approver or an admin makes it, which is their approval.
+ * FBA repeat approver or an admin makes it, which is their approval. Ship asks the same again (fblRepeatShip): two lists made
+ * for one SKU before either shipped both pass the check when made, so the one that ships second, inside the 7 days, is
+ * refused to anybody else.
  * A New development article Amazon does not list (fg-store-newdev.js) goes on a list only as far as Replenishment itself
  * asks for that lane, plus releases; Ship checks that again, so a list made before the listing was lost does not send them.
  * On the Finished Goods stock list a list's pieces stay In Stock, in the column of the list's lane, until the list is packed;
@@ -137,7 +139,10 @@ function fblNewList(v) {
   if (!store) return { err: 'Pick the FBA account — ' + Object.keys(FGA_STORE_OF).join(' or ') + '.' };
   if (!FBL_LANES.includes(v.lane)) return { err: 'Pick the lane — Air, Sea or AWD.' };
   const { lines, err } = fblLines(v.lines);
-  return err ? { err } : { rec: { account: v.account, store, lane: v.lane, status: 'open', by: ME.email, at: new Date().toISOString(), lines } };
+  if (err) return { err };
+  const rec = { account: v.account, store, lane: v.lane, status: 'open', by: ME.email, at: new Date().toISOString(), lines };
+  if (v.orderNo) rec.orderNo = obUC(v.orderNo);   // made for one sales order (FBA Dispatch → Amazon orders to send)
+  return { rec };
 }
 const fblAsked = rec => [rec.account, rec.lane, Object.keys(rec.lines).sort().map(k => [k, rec.lines[k].qty])];
 
@@ -309,12 +314,29 @@ function fblListingShipWhy(id, list, qty) {
       + 'out of the boxes in Pack, press Finish, then Ship.';
   }).filter(Boolean).join(' ');
 }
+/** The 7-day repeat rule (fg-fba-repeat.js) asked again as the list ships, on the ledger as read now: a SKU another list sent after
+ *  this one was made is a repeat, though it was not when this list was made. Only the FBA repeat approver or an admin may ship
+ *  it; a line already approved when the list was made (repeatBy) passes. Answers { err } or { list } with the shipper noted
+ *  on each repeat line, which fblShipRows puts on the movement. */
+function fblRepeatShip(id, list, qty) {
+  const lines = {};
+  const sentBefore = sku => fapRecent(sku).some(r => r.fbaListId !== id);   // this list's own movements are not "before"
+  for (const [key, line] of Object.entries(list.lines)) {
+    const repeat = qty[key] > 0 && !line.repeatBy && sentBefore(line.sku);
+    if (repeat && !fapMayApprove()) return { err: `${line.sku} went to FBA in the past ${FAP_DAYS} days (another list shipped it after this one was made): `
+      + 'the FBA repeat approver or an admin has to ship this list, or take that SKU out of the boxes in Pack and press Finish.' };
+    lines[key] = repeat ? Object.assign({}, line, { repeatBy: ME.email }) : line;
+  }
+  return { list: Object.assign({}, list, { lines }) };
+}
 /** The movements of a shipment, one per SKU that goes, already accepted and shipped. */
 function fblShipRows(id, list, qty, head) {
   return Object.keys(list.lines).sort().map((key, n) => {
     const line = list.lines[key];
     if (!(qty[key] > 0)) return null;
-    const { orders } = fgiOutAlloc(line.sku, qty[key], 'FBA', '');
+    /* A list made for one sales order ships against that order first, while it has pieces of the SKU in the store; else Auto. */
+    const mine = list.orderNo && !fgiOutAlloc(line.sku, qty[key], 'FBA', list.orderNo).err ? list.orderNo : '';
+    const { orders } = fgiOutAlloc(line.sku, qty[key], 'FBA', mine);
     return Object.assign({ _id: `FBA-${id}-${n + 1}`, txnType: 'FBA', sku: line.sku, qty: qty[key], date: fgiDmy(dTodayIndia()),
       issuedFor: list.account, reason: '', remarks: FBL_SOURCE, createdAt: head.at, createdBy: ME.email,
       fbaAcceptedAt: head.at, fbaAcceptedBy: ME.email, fbaShippedAt: head.at, fbaShippedBy: ME.email,
@@ -394,8 +416,10 @@ async function fblShipWrite(id, claim, qty, head) {
     if (short) return 'Not shipped — ' + short;
     const unlisted = fblListingShipWhy(id, claim, qty);
     if (unlisted) return 'Not shipped — ' + unlisted;
-    const rows = fblShipRows(id, claim, qty, head);
-    const done = fblShippedRec(claim, qty, head, fblReleaseSplit(claim, qty, fgiHoldNode().releases));
+    const repeat = fblRepeatShip(id, claim, qty);
+    if (repeat.err) return 'Not shipped — ' + repeat.err;
+    const rows = fblShipRows(id, repeat.list, qty, head);
+    const done = fblShippedRec(repeat.list, qty, head, fblReleaseSplit(claim, qty, fgiHoldNode().releases));
     const patch = { [FBL_PATH + '/' + id]: null, [FBL_DONE_PATH + '/' + id]: done };
     rows.forEach(r => { patch['pt_fgiLedger/' + r._id] = r; });
     const lost = await fblClaimLostWhy(FBL_PATH + '/' + id, claim);

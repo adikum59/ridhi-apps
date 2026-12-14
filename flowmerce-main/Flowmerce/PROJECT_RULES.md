@@ -53,7 +53,27 @@ Small changes get proportionate process. Do not redesign unrelated components.
 - **Logging:** use `logging.getLogger(__name__)`; consistent format; never log secrets, tokens, passwords or customer personal data.
 - **Configuration and secrets:** environment-based; no secrets in source code; `.env` is git-ignored and `.env.example` is kept current and safe.
 - **Dependencies:** avoid unnecessary packages; add one only with a stated reason recorded in `docs/development/setup.md` and declared in `pyproject.toml`.
+- **Error strategy per feature (owner, 7 Dec 2026):** each feature's header docstring or comment states what fails loudly to the user (saves, money, stock, shipping status), what falls back quietly to today's behaviour (switches, background checks) and what only goes to the log. A quiet fallback still logs why.
+- **Time and money (owner, 7 Dec 2026):** store moments in UTC; work out business dates (days waited, weeks, months) in the store's own time zone; store dates as YYYY-MM-DD. Money and quantities are whole numbers in the smallest unit, rounded once, at the edge.
+- **Outside calls (owner, 7 Dec 2026):** every call to an outside service (Shopify, DHL, FedEx, Amazon, Meta, Google, Gemini, Claude) goes through that integration's own helper, has a time limit, a few retries with growing waits only for failures worth retrying, and a clear message naming the record. Retries never use up a daily call limit (DHL: 250 a day).
+- **Risky changes behind a switch (owner, 7 Dec 2026):** because a push to `main` is live on Render at once, a change that could break a working screen or a background job ships behind a setting that is off by default, is switched on locally first, then on Render, and is removed once settled. The way back is written down before going live.
+- **Safe to repeat (owner, 7 Dec 2026):** a save, import, sync or retry that runs twice gives the same result. Before any bulk change to stored data, back up and do a dry run that shows counts.
 - **Testing:** new behaviour and bug fixes ship with tests (unit tests for isolated logic, integration tests for component interaction). Tests must not need the network or real credentials. Legacy-code lint and type exclusions are tracked in the roadmap and removed as files are cleaned up; new code must meet the standards in full.
+  - **Tests with teeth (owner, 7 Dec 2026):** a broken copy of the code must make the test fail. Test the edges: 0, empty, the last day of the month, a weekend, midnight, a time-zone change. The current time and time zone are passed in as test inputs, never read from the clock inside the rule. When a bug turns up, test its neighbours too. A screen change also gets a browser check.
+- **Light pages (owner rule, 2 Dec 2026):** every new page, and every change to an existing page, is built with the least code and the least server work its requirement needs, so the hosted app (Render free plan: about a tenth of one processor, 512 MB) does not slow down or crash as pages are added. Measured on 2 Dec 2026: requests sent together queue behind each other there, so calls that take 0.14 s alone took about 2 s on a page that sent five at once.
+  - **Few requests:** when a page opens it makes at most 3 requests of its own, besides the shared frame (`/api/auth/me`, `/api/shell`). Reads a page always needs together come from one combined route that calls the existing handlers, with `useApi(path, { parts })` filing each part under its own address (examples: `seo/bundles.py`, `/api/shipping/overview`). A tab, drawer or "Show more" section loads its data only when opened.
+  - **Read data once:** within one request, a source (database table, view, external API) is read once and shared, never once per figure. Lists are limited and paged on the server; a page never downloads a whole table to show part of it.
+  - **Least code:** reuse the shared components, hooks and helpers before writing new ones; no copy of logic that already exists; no new package for one page; nothing kept "for later". Remove code the change makes unused.
+  - **No new load on the hosted server without a check:** new background jobs, timers, warm-ups, polling or in-memory caches state their memory and processor cost and are off or small on Render (see the 512 MB limit) unless the owner approves.
+  - **Proof in the completion report:** state the page's request count when it opens and how long its slowest request takes, before and after the change. Aim for every request under 0.5 s on the local app; a slower one needs a stated reason.
+- **AI pictures show only our own products (owner hard rule, 2 Dec 2026):** every AI-made picture (blog featured banners, lifestyle pictures in articles, the picture studio and any future picture feature) is built only around real products from the Ridhi and Cotton Print Club catalogues. A shopper must be able to buy everything a picture shows. Enforced in code: `services/blog_scenes.py` (`references_for`, `strict_products_rule`, `REALISM`, `NO_PRODUCT`), `services/picture_studio.py`, `services/ai_images.py`, `services/image_prompts.py` and Claude's picture rules in `integrations/claude.py`. Never loosen these.
+  - **Real photos, copied exactly:** 1-3 catalogue products go to the image service as their real store photos, and each is reproduced exactly: print, pattern repeat, colours, borders, stripes, stitching, edges and proportions.
+  - **No other fabric:** every tablecloth, runner, napkin, placemat, cushion, stocking or throw in the picture is one of those products, from the same store. No other fabric at all, plain or patterned, and never an invented design. If no napkin product is chosen, the picture shows no napkins.
+  - **No added trims:** no tassels, fringe, pom-poms, lace, piping, ruffles or other trim that the product's photo does not show.
+  - **No product, no picture:** a picture that cannot be matched to a catalogue product is not made, and nothing is spent; the person is asked to choose a product.
+  - **Real photography:** every picture must look like a professional photograph of a real, lived-in home: one natural light source with uneven shadows, a slightly off-centre hand-held view, cotton with visible weave, creases and natural drape, small real-life imperfections, muted colour and fine grain; never glossy, plastic, evenly lit, perfectly symmetrical or render-like.
+  - **The image service is Google Gemini only** (`GEMINI_API_KEY`); OpenAI image generation was removed.
+- **Claude budget (owner, 2 Dec 2026):** at most $100 a month, split by week (Monday to Sunday, business time): each week may spend at most the budget × 7 ÷ days in the month (about $23), and never more than what is left of the month. There is no daily limit. Unused money does not carry over to the next week. Code: `services/ai_budget.py`.
 - Details and tool settings: [coding standards](docs/development/coding-standards.md).
 
 ## 5. Preservation
@@ -80,6 +100,7 @@ Documentation must describe what exists. Never document functionality that does 
 - Never say code, tests, integrations or features work unless evidence supports it. State what was actually run, the result, and what was **not** run or verified.
 - Never claim a test passed if it was not executed successfully. If checks from an earlier session were not re-run, say so.
 - For a bug: record the observed problem, the root cause where established, the fix and a regression test where appropriate. Label a hypothesis as a hypothesis; do not present it as a proven cause.
+- Find the cause before fixing: do not pile up conditions or flags until one case passes. A failure that happens now and then is real until proven otherwise; never rerun a check until it happens to pass.
 - Errors are handled by: identify the exact error and context, explain the likely cause in plain language, investigate before touching unrelated files, apply a targeted fix, verify it, document it.
 
 ## 8. Guided development (owner support)
@@ -91,7 +112,7 @@ Documentation must describe what exists. Never document functionality that does 
 
 ## 9. Completion report
 
-At the end of each meaningful task report: (1) what was completed, (2) files created, modified or deleted, (3) what each important file is responsible for, (4) tests and checks actually performed, (5) whether they passed or failed, (6) known limitations and unresolved issues, (7) the next recommended task and why.
+At the end of each meaningful task report: (1) what was completed, (2) files created, modified or deleted, (3) what each important file is responsible for, (4) tests and checks actually performed, (5) whether they passed or failed, (6) known limitations and unresolved issues, (7) the next recommended task and why, (8) how to undo the change (added 7 Dec 2026). Before the report, reread the diff and fix anything obvious, and have a change of more than a few lines read by the reviewer agent.
 
 ## 10. Handover
 

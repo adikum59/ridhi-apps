@@ -8,6 +8,7 @@ const APP = process.env.STOCK_APP || path.join(__dirname, '..', 'src', 'app');
 /* CUSTOM_MUT_FILE / CUSTOM_MUT_SRC: the teeth test swaps one file for a deliberately broken copy */
 const src = f => fs.readFileSync(process.env.CUSTOM_MUT_FILE === f ? process.env.CUSTOM_MUT_SRC : path.join(APP, f), 'utf8').replace(/\r\n/g, '\n');
 let pass = 0, fail = 0;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  PASS ' + name); } else { fail++; console.log('  FAIL ' + name + (extra ? ' - ' + extra : '')); } };
 
 /** One function, cut out of a file as it stands: from its first line to the closing brace at the margin. */
@@ -35,11 +36,16 @@ function screen(over) {
     ME: { get admin() { return w.admin; }, email: 'store@test' }, setTimeout: f => f(), flowKey: (no, sku) => no + '__' + sku,
     ptGetFresh: async p => { seen.reads.push(p); if (w.down) throw new Error('offline'); return w.cloth[p.split('/')[1].split('__')[0]] || null; },
     ptReadReg: async r => { seen.reads.push(r); },
-    fgiStockReread: async () => w.unread || '', fgiOutCheck: () => w.short || '', fgaIssueRefusal: wants => { seen.asked = wants; return w.kept || ''; },
+    fgiStockReread: async () => w.unread || '',
+    /* with the guard on, the "ledger without this issue" is judged by what it holds: another PC's issue leaves nothing */
+    fgiOutCheck: () => w.short || (w.lateLedger && ctx.FGI.rows.length && ctx.FGI.rows.reduce((n, r) => n + (r.txnType === 'OPENING' ? r.qty : -r.qty), 0) < 3 ? "You don't have enough stock" : ''),
+    ptGet: async () => w.lateLedger || [], ptList: v => v, fgiRowId: r => r._id, shpHoldPartsOf: r => [{ orderNo: r.shpOrderNo, qty: r.qty }],
+    fgaIssueRefusal: wants => { seen.asked = wants; return w.kept || ''; },
     document: { addEventListener: (type, f) => { seen.click = f; } },
     fgiNewId: p => p + '-new', FGI: { rows: [] }, ptPatch: async u => { if (w.patchDown) throw new Error('offline'); seen.patches.push(u); },
+    lineHoldOn: () => !!w.guardOn,   // the issue guard (fg-issue-guard.js) is exercised by its own suite
   };
-  vm.createContext(ctx); vm.runInContext(src('inventory/fg-custom-issue.js'), ctx);
+  vm.createContext(ctx); vm.runInContext(src('inventory/fg-issue-guard.js') + src('inventory/fg-custom-issue.js'), ctx);
   vm.runInContext(cutFn('orders/complete-from-stock.js', 'ordFromStockWrite'), ctx);
   return { ctx, seen, w };
 }
@@ -228,7 +234,15 @@ const row = (no, counted) => ({ no, counted });
     const { s, said } = await webSave({}, '3', 1);
     ok('more than counted for the order: refused', /Only 1 piece/.test(said) && !s.seen.patches.length, said);
     const none = await webSave({}, '0', 1);
-    ok('no pieces typed: refused, nothing saved', /Type how many pieces/.test(none.said) && !none.s.seen.patches.length, none.said);
+    ok('no pieces typed: refused, nothing saved', /how many pieces/.test(none.said) && !none.s.seen.patches.length, none.said);
+    const half = await webSave({}, '2.5', 3), junk = await webSave({}, '3abc', 3);
+    ok('2.5 or 3abc pieces are refused with a clear message, not read as 2 or 3', /whole number/.test(half.said) && /whole number/.test(junk.said) && !half.s.seen.patches.length && !junk.s.seen.patches.length, half.said + ' | ' + junk.said);
+  }
+  {
+    const wrote = [], other = { _id: 'X', txnType: 'ISSUE', sku: SKU, qty: 3 };
+    const { s, said } = await webSave({ guardOn: true, lateLedger: [{ _id: 'O', txnType: 'OPENING', sku: SKU, qty: 3 }, other] }, '3', 3);
+    ok('another PC issued the same pieces of this website order first: told so, only this row taken away again',
+      /Another PC issued the same pieces first/.test(said) && s.seen.patches.length === 2 && Object.values(s.seen.patches[1]).every(v => v === null) && !s.seen.redraws, JSON.stringify([said, s.seen.patches]));
   }
   {
     const s = screen({ lines: [], canEntry: false }); s.ctx.l = { orderNo: 'SHP-8123', sku: SKU, web: true };
@@ -266,25 +280,38 @@ const row = (no, counted) => ({ no, counted });
 
   console.log('== the write the Order Console and Finished Goods share ==');
   const world = over => {
-    const w = Object.assign({ owed: 2, row: { id: 'k1', orderNo: 'B2B-1', sku: SKU, stockDone: 1, stockLog: [] }, unread: '' }, over), patches = [];
+    const w = Object.assign({ owed: 2, row: { id: 'k1', orderNo: 'B2B-1', sku: SKU, stockDone: 1, stockLog: [] }, unread: '', casAnswers: [] }, over), patches = [], cas = [];
     const ctx = { console: { warn() {} }, nf: String, obUC: s => String(s).toUpperCase(), ME: { email: 'store@test', admin: true }, spIsVendor: () => false,
       ordIsMto: no => /^(SHP|ONL)-/.test(no), fgiStockReread: async () => w.unread, fgiOutCheck: () => '', fgaIssueRefusal: () => '', fgiNewId: p => p + '-new',
-      PTG: { ob: [w.row] }, ptPatch: async u => { patches.push(u); }, FGI: { rows: [] }, renderOrd: () => {} };
-    vm.createContext(ctx); vm.runInContext(src('orders/complete-from-stock.js'), ctx);
-    return { ctx, patches, w, line: (no = 'B2B-1') => ({ orderNo: no, sku: SKU, qty: w.owed + 1, made: 1, pressed: 0 }) };   // owes qty - made = w.owed
+      PTG: { ob: [w.row] }, ptPatch: async u => { patches.push(u); }, FGI: { rows: [] }, renderOrd: () => {}, lineHoldOn: () => false,
+      /* the line's own count in the database, and the compare-and-set that adds to it (answers: '' = written, 'changed' = somebody else added) */
+      ptGetFresh: async p => (/stockDone$/.test(p) ? w.row.stockDone : null), ptCas: async (p, expect, next) => { cas.push([p, expect, next]); return w.casAnswers.shift() || ''; } };
+    vm.createContext(ctx); vm.runInContext(src('inventory/fg-issue-guard.js') + src('orders/complete-from-stock.js'), ctx);
+    return { ctx, patches, cas, w, line: (no = 'B2B-1') => ({ orderNo: no, sku: SKU, qty: w.owed + 1, made: 1, pressed: 0 }) };   // owes qty - made = w.owed
   };
   {
     const W = world({ owed: 2 });
     const said = await W.ctx.ordStockWrite(W.line(), { pcs: 5, reason: 'why' });
     const issue = (W.patches[0] || {})['pt_fgiLedger/ISS-new'] || {};
     ok('the issue row carries every piece given', said === '' && issue.qty === 5 && issue.reason === 'why', JSON.stringify(W.patches));
-    ok('the line is credited only with what it still owed', W.patches[0]['pt_orderBook/k1/stockDone'] === 3, JSON.stringify(W.patches[0]));
-    ok('the issue and the credit are ONE write', W.patches.length === 1);
+    ok('the line is credited only with what it still owed, added where its count lives', same(W.cas, [['pt_orderBook/k1/stockDone', 1, 3]]), JSON.stringify(W.cas));
+    ok('the issue row is one write of its own', !!W.patches[0]['pt_fgiLedger/ISS-new'] && Object.keys(W.patches[0]).length === 1);
+  }
+  {
+    const W = world({ owed: 2, casAnswers: ['changed'] });
+    const said = await W.ctx.ordStockWrite(W.line(), { pcs: 2 });
+    ok('another PC added to the line at the same moment: the count is read again and added to, not overwritten', said === '' && W.cas.length === 2, JSON.stringify(W.cas));
+  }
+  {
+    const W = world({ owed: 2, casAnswers: ['changed', 'changed', 'changed', 'changed'] });
+    const said = await W.ctx.ordStockWrite(W.line(), { pcs: 2 });
+    ok('a line that keeps changing: the issue row is taken away again and the person told', /try again/.test(said) && /Nothing was issued/.test(said)
+      && W.patches.some(p => p['pt_fgiLedger/ISS-new'] === null), said);
   }
   {
     const W = world({ owed: 0 });
     const said = await W.ctx.ordStockWrite(W.line(), { pcs: 3 });
-    ok('a line that owes nothing: the pieces still leave, the order book is not touched', said === '' && Object.keys(W.patches[0]).length === 1 && !!W.patches[0]['pt_fgiLedger/ISS-new'], JSON.stringify(W.patches));
+    ok('a line that owes nothing: the pieces still leave, the order book is not touched', said === '' && Object.keys(W.patches[0]).length === 1 && !!W.patches[0]['pt_fgiLedger/ISS-new'] && !W.cas.length, JSON.stringify(W.patches));
   }
   {
     const W = world({ owed: 2 });
@@ -300,12 +327,14 @@ const row = (no, counted) => ({ no, counted });
   const board = over => {
     const w = Object.assign({ fresh: { stockQty: 2 }, down: false, handOver: '', stale: { stockQty: 0 } }, over), patches = [], failed = [];
     const ctx = { console: { warn() {} }, nf: String, obUC: s => String(s).toUpperCase(), ME: { email: 'store@test' }, fgiNewId: p => p + '-new', FGI: { rows: [] },
-      fgiStockReread: async () => '', fgiOutCheck: () => '', fgaIssueRefusal: () => '', ptPatch: async u => { patches.push(u); },
+      fgiStockReread: async () => '', fgiOutCheck: () => '', fgaIssueRefusal: () => '', ptPatch: async u => { patches.push(u); }, lineHoldOn: () => false,
+      shpCanReceive: () => true, shpbAfter: () => {},
       SHPB: { ready: { k: w.stale } }, SHPB_NODE: 'pt_board', shpbKey: () => 'k', spOf: () => null,
       ptGetFresh: async () => { if (w.down) throw new Error('offline'); return w.fresh; },
-      shpbStages: () => ({ stk: (ctx.SHPB.ready.k || {}).stockQty || 0, prsD: 0 }),   // what the board has counted from stock so far
+      shpbStages: () => ({ stk: (ctx.SHPB.ready.k || {}).stockQty || 0, prsD: w.pressed || 0 }),   // what the board has counted from stock so far
       shpReceiveWrite: async () => w.handOver, shpbHandOverFailed: (n, why) => failed.push([n, why]) };
-    vm.createContext(ctx); vm.runInContext(cutFn('orders/shp-board.js', 'shpbStockWrite'), ctx);
+    vm.createContext(ctx);
+    vm.runInContext(src('inventory/fg-issue-guard.js') + ['shpbStockSave', 'shpbStockLine', 'shpbStockWrite', 'shpbStockUndo'].map(f => cutFn('orders/shp-board.js', f)).join(''), ctx);
     return { ctx, patches, failed, r: { orderNo: 'SHP-1', sku: SKU, qty: 9 } };
   };
   {
@@ -329,8 +358,16 @@ const row = (no, counted) => ({ no, counted });
       said === '' && B.patches.length === 1 && B.failed.length === 1 && B.failed[0][0] === 3 && B.failed[0][1] === 'shipping refused', JSON.stringify([said, B.failed]));
   }
   {
-    const B = board(), said = await B.ctx.shpbStockWrite(B.r, { pcs: 10 });
-    ok('more than the line still has to make: refused, nothing written', /Only 7 piece/.test(said) && B.patches.length === 0, said);
+    const B = board(), said = await B.ctx.shpbStockSave(B.r, { pcs: 10 });
+    ok("the board's own button: more than the line still has to make is refused, nothing written", /Only 7 piece/.test(said) && B.patches.length === 0, said);
+  }
+  {
+    const B = board({ pressed: 9 }), said = await B.ctx.shpbStockWrite(B.r, { pcs: 3, reason: 'why' });
+    const w = B.patches[0] || {};
+    ok('Custom box, a line already pressed: the pieces are still issued, the line is not credited twice',
+      said === '' && !!w['pt_fgiLedger/ISS-new'] && !w['pt_board/k'] && w['pt_fgiLedger/ISS-new'].qty === 3, JSON.stringify([said, B.patches]));
+    const button = await board({ pressed: 9 }).ctx.shpbStockSave(B.r, { pcs: 3 });
+    ok('…while the board own button still says nothing more needs making', /Only 0 piece/.test(button), button);
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

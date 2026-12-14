@@ -15,7 +15,12 @@
  * (.nav-module[data-mod]).
  *
  * `perm` hides an item from roles that cannot use it. `badge: 'publishing'` shows the number of publish requests that
- * need attention next to the item.
+ * need attention next to the item; `badge: 'newAds'` the ads made in the last days that have no tags yet.
+ * `defaultTab: true` marks a page's default tab when an everyday item lists a later tab of that page first (owner, 10 Dec
+ * 2026: Article scorecard, /analytics?tab=articles, sits under Articles while Search Console stays the page's default;
+ * it comes with the SEO & Blog change).
+ * `switch` hides an item while the server lists that name in `pagesOff` (/api/auth/me): a page still behind a setting
+ * (owner, 7 Dec 2026: In production stays out of the sidebar until SHIPPING_PRODUCTION_PAGE is on).
  */
 export const NAV = [
     { id: 'home', kind: 'link', label: 'Home', to: '/', icon: 'home', end: true, blurb: 'Today across every module' },
@@ -25,16 +30,18 @@ export const NAV = [
         { to: '/calendar', label: 'Content calendar', icon: 'calendar' },
         { to: '/publishing', label: 'Publishing', icon: 'publish', badge: 'publishing' },
         { to: '/articles', label: 'Articles', icon: 'blogs' },
+        { to: '/analytics', tab: 'articles', label: 'Article scorecard', icon: 'trend' },
     ], advanced: [
         { to: '/topics', tab: 'topics', label: 'Topics', icon: 'topics' },
         { to: '/topics', tab: 'keywords', label: 'Keywords', icon: 'target' },
-        { to: '/analytics', tab: 'gsc', label: 'Search Console', icon: 'google' },
+        { to: '/analytics', tab: 'gsc', label: 'Search Console', icon: 'google', defaultTab: true },
         { to: '/analytics', tab: 'ga4', label: 'GA4 traffic', icon: 'analytics' },
-        { to: '/analytics', tab: 'articles', label: 'Traffic by article', icon: 'trend' },
         { to: '/automation', label: 'Automation', icon: 'automation' },
+        { to: '/learning', label: 'Learning', icon: 'sparkle' },
     ] },
     { id: 'shipping', kind: 'module', label: 'Shipping', to: '/shipping', icon: 'truck', blurb: 'Parcels on their way', items: [
         { to: '/shipping', tab: 'overview', label: 'Overview', icon: 'overview' },
+        { to: '/shipping', tab: 'production', label: 'In production', icon: 'clock', switch: 'shippingProduction' },
         { to: '/shipping', tab: 'shipments', label: 'Shipments', icon: 'truck' },
         { to: '/shipping', tab: 'checks', label: 'Hand checks', icon: 'alert' },
     ], advanced: [
@@ -42,47 +49,68 @@ export const NAV = [
     ] },
     { id: 'cro', kind: 'module', label: 'Conversion (CRO)', to: '/cro', icon: 'target', blurb: 'Visitors into orders', items: [
         { to: '/cro', tab: 'overview', label: 'Overview', icon: 'overview' },
+        // Page speed in plain words, next to the Overview (owner, 10 Dec 2026); it was under Advanced.
+        { to: '/cro', tab: 'site', label: 'Site health', icon: 'monitor' },
         // The action plan and its results first (2026-11-30): what Shopify's reports do not give.
         { to: '/cro', tab: 'recommendations', label: 'Action plan', icon: 'sparkle' },
+        { to: '/cro', tab: 'tasks', label: 'Team tasks', icon: 'users', switch: 'croTeamTasks' },
         { to: '/cro', tab: 'experiments', label: 'Experiments', icon: 'flag' },
+        { to: '/cro', tab: 'drop-points', label: 'Drop points', icon: 'filter' },
+        // Their own pages, next to Drop points (owner, 11 Dec 2026); they were views 7 and 8 of Landing pages.
+        { to: '/cro', tab: 'journey', label: 'Visitor journey', icon: 'users' },
+        { to: '/cro', tab: 'attention', label: 'Page attention', icon: 'eye' },
+        // Our homepage against the brands we watch, read once a week (owner, 11 Dec 2026).
+        { to: '/cro', tab: 'homepage', label: 'Homepage ideas', icon: 'home' },
         { to: '/cro', tab: 'conversion', label: 'Conversion', icon: 'target' },
         { to: '/cro', tab: 'landing', label: 'Landing pages', icon: 'link' },
         { to: '/cro', tab: 'checkout', label: 'Cart & checkout', icon: 'store' },
         { to: '/cro', tab: 'products', label: 'Products', icon: 'library' },
         { to: '/cro', tab: 'sales', label: 'Sales', icon: 'trend' },
+        // Our speed beside named competitors' (owner, 10 Dec 2026; docs/plans/competitors.md); hidden while CRO_COMPETITORS is off.
+        { to: '/cro', tab: 'competitors', label: 'Competitors', icon: 'flag', switch: 'croCompetitors' },
     ], advanced: [
-        { to: '/cro', tab: 'site', label: 'Site health', icon: 'monitor' },
         { to: '/cro', tab: 'alarms', label: 'Alarms', icon: 'clock' },
         { to: '/cro', tab: 'changes', label: 'Change log', icon: 'history' },
     ] },
     // Meta and Google Ads in one module (owner decision 2026-11-24); a tab for one platform only shows that platform.
+    // Today leads (owner, 11 Dec 2026, docs/plans/ads-today.md): it replaced Actions, Tests, Search terms, Funnel (now a
+    // box on Home, in the Home change) and the media buyer's numbered plan pages, which were deleted. Overview stays the page's default tab,
+    // so /ads opens as before.
     { id: 'ads', kind: 'module', label: 'Ads', to: '/ads', icon: 'trend', blurb: 'Meta and Google Ads', items: [
-        { to: '/ads', tab: 'overview', label: 'Overview', icon: 'overview' },
+        { to: '/ads', tab: 'today', label: 'Today', icon: 'tasks' },
+        // Set-up mistakes: wrong page, offer or code, a new ad set's budget (team feedback, 12 Dec 2026).
+        { to: '/ads', tab: 'checks', label: 'Checks', icon: 'alert' },
+        { to: '/ads', tab: 'overview', label: 'Overview', icon: 'overview', defaultTab: true },
         { to: '/ads', tab: 'campaigns', label: 'Campaigns', icon: 'list' },
         { to: '/ads', tab: 'creatives', label: 'Creatives', icon: 'image' },
-        { to: '/ads', tab: 'funnel', label: 'Funnel', icon: 'filter' },
-        { to: '/ads', tab: 'actions', label: 'Actions', icon: 'tasks' },
+        // Out of Advanced (team feedback, 12 Dec 2026): winners to move, with the changes to make.
+        { to: '/ads', tab: 'gap', label: 'ABO → CBO', icon: 'link' },
+        // Who buys each product and where (team feedback, 12 Dec 2026).
+        { to: '/ads', tab: 'audiences', label: 'Audiences', icon: 'users' },
     ], advanced: [
-        { to: '/ads', tab: 'search', label: 'Search terms', icon: 'search' },
-        { to: '/ads', tab: 'gap', label: 'ABO to CBO gap', icon: 'link' },
+        { to: '/ads', tab: 'diagnosis', label: 'Diagnosis', icon: 'target' },
         { to: '/ads', tab: 'rules', label: 'Rules', icon: 'settings' },
     ] },
     { id: 'creative', kind: 'module', label: 'Creative Strategist', to: '/creative', icon: 'sparkle', blurb: 'AI creative, from the ad figures', items: [
         { to: '/creative', tab: 'overview', label: 'Insights', icon: 'analytics' },
+        { to: '/creative', tab: 'week', label: 'This week', icon: 'tasks' },
         { to: '/creative', tab: 'concepts', label: 'Concepts', icon: 'star' },
+        { to: '/creative', tab: 'video', label: 'Video hooks', icon: 'video' },
         { to: '/creative', tab: 'pack', label: 'AI pack', icon: 'sparkle' },
-        { to: '/creative', tab: 'tags', label: 'Ad tags', icon: 'image' },
+        { to: '/creative', tab: 'tags', label: 'Ad tags', icon: 'image', badge: 'newAds' },
+        // Competitors' ads logged by hand beside our own tags (owner, 10 Dec 2026); hidden while CREATIVE_COMPETITOR_ADS is off.
+        { to: '/creative', tab: 'competitor-ads', label: 'Competitor ads', icon: 'eye', switch: 'creativeCompetitorAds' },
         { to: '/creative', tab: 'products', label: 'Product context', icon: 'sheet' },
+        // The media buyer's sheets, Phase 2 (owner, 9 Dec 2026): one row per new file to make.
+        { to: '/creative', tab: 'vbriefs', label: 'Video briefs', icon: 'video' },
+        { to: '/creative', tab: 'sbriefs', label: 'Static briefs', icon: 'image' },
     ] },
 ];
 
 /** A page's default tab: the first of its tabs listed in the menu (shown when the address has no ?tab=). */
 export function defaultTab(to) {
-    for (const e of NAV)
-        for (const i of e.kind === 'module' ? [...e.items, ...(e.advanced ?? [])] : [])
-            if (i.to === to && i.tab)
-                return i.tab;
-    return 'overview';
+    const tabs = NAV.flatMap((e) => (e.kind === 'module' ? [...e.items, ...(e.advanced ?? [])] : [])).filter((i) => i.to === to && i.tab);
+    return (tabs.find((i) => i.defaultTab) ?? tabs[0])?.tab ?? 'overview';
 }
 
 /** Where a menu item goes: its page, plus `?tab=` for a tab other than the page's first one. */
@@ -93,6 +121,22 @@ export function itemActive(item, pathname, tab, end = false) {
     if (!pathMatches(pathname, item.to, end))
         return false;
     return item.tab ? (tab || defaultTab(item.to)) === item.tab : true;
+}
+
+/**
+ * Whether the sidebar shows a menu item: the role may use it (`perm`) and no setting has switched it off (`switch`
+ * named in `pagesOff`). `can` is the frame's permission check; `pagesOff` the names from /api/auth/me.
+ */
+export function navItemShown(item, can, pagesOff = []) {
+    const allowed = !item.perm || can(item.perm);
+    const switchedOn = !item.switch || !pagesOff.includes(item.switch);
+    return allowed && switchedOn;
+}
+
+/** A module's pages as the sidebar lists them: `items` and `advanced`, each only what navItemShown allows. */
+export function moduleLists(entry, can, pagesOff) {
+    const shown = (list) => (list ?? []).filter((i) => navItemShown(i, can, pagesOff ?? []));
+    return { items: shown(entry.items), advanced: shown(entry.advanced) };
 }
 
 /** The menu's name for a page's tab, so a page can say where you are now that it has no tab strip of its own. */
@@ -114,7 +158,11 @@ export const SETTINGS = {
     items: [
         { to: '/settings/integrations', label: 'Integrations', icon: 'plug' },
         { to: '/settings/brands', label: 'Brands', icon: 'store' },
-        { to: '/settings/data', label: 'Data management', icon: 'sheet' },
+        // `module`: the page reads that module's addresses (here /api/data, SEO & Blog), so people who sign in with
+        // their own account see it when they may open that module. Every other Settings page is for owners and admins there.
+        { to: '/settings/data', label: 'Data management', icon: 'sheet', module: 'seo' },
+        // `hosted`: shown only in the online workspace, where people sign in. Not on your own computer or in the demo.
+        { to: '/settings/team', label: 'Team', icon: 'users', perm: 'users:manage', hosted: true },
         { to: '/settings/audit', label: 'Audit log', icon: 'audit', perm: 'audit:view' },
     ],
 };
@@ -141,6 +189,53 @@ export function moduleOf(pathname) {
             return e.id;
     }
     return null;
+}
+/**
+ * Whether a person may open a module. `sections` is the list of sections they may open (view or full) in the online
+ * workspace (/api/auth/me `access.sections`); without one (your own computer, the demo) everything is open. Each
+ * module is its own section, Home included (owner, 11 Dec 2026); Settings is not one (see settingsItems). The server is the lock (backend seo/section_access.py); this only shapes the menu.
+ */
+const SECTION_OF = { home: 'home', seo: 'seo', shipping: 'shipping', cro: 'cro', ads: 'ads', creative: 'creative' };
+export const SECTION_MODULES = Object.keys(SECTION_OF);
+export function moduleAllowed(moduleId, sections) {
+    return !Array.isArray(sections) || !SECTION_OF[moduleId] || sections.includes(SECTION_OF[moduleId]);
+}
+/** Whether a person may change things in a module: its level is "full", or there are no levels (own computer, demo). */
+export function moduleChangeable(moduleId, levels) {
+    return !levels || !SECTION_OF[moduleId] || levels[SECTION_OF[moduleId]] === 'full';
+}
+/**
+ * The Settings pages a person sees, in menu order; the Settings link opens the first. `signIn`: the online workspace,
+ * where people sign in (Team exists only there). `access`: their access from /api/auth/me, or null (your own
+ * computer, local sign-in, the demo). With it, Settings pages are for owners and admins, as the server rules
+ * (backend seo/section_access.py); a page with a `module` follows that module instead. Before this, everyone saw
+ * every Settings page and the server refused them (owner, 11 Dec 2026).
+ */
+export function settingsItems(can, { signIn, access }) {
+    return SETTINGS.items.filter((i) => navItemShown(i, can) && (!i.hosted || signIn) && settingsItemOpen(i, access));
+}
+const SETTINGS_ROLES = ['owner', 'admin'];
+function settingsItemOpen(item, access) {
+    if (!access || SETTINGS_ROLES.includes(access.role))
+        return true;   // owners and admins open everything, as on the server
+    return Boolean(item.module) && moduleAllowed(item.module, access.sections);
+}
+/**
+ * Whether the page at `pathname` opens, or the frame shows its "not given" note instead. A module page opens when its
+ * section is the person's. With per-person sign-in (`access`) a Settings page opens only when it is one of
+ * `settingsPages` (settingsItems), because the server refuses the others' addresses; without it, Settings pages keep
+ * their own permission checks.
+ */
+export function pageAllowed(pathname, { access, settingsPages }) {
+    const settingsPage = SETTINGS.items.find((i) => pathMatches(pathname, i.to));   // none: a mistyped address, "not found"
+    if (access && settingsPage)
+        return settingsPages.includes(settingsPage);
+    return moduleAllowed(moduleOf(pathname), access?.sections);
+}
+/** Where a person lands when they may not open Home: the first module of the menu they may open, or null. */
+export function firstAllowedPath(sections) {
+    const entry = NAV.find((e) => e.id !== 'home' && moduleAllowed(e.id, sections));
+    return entry ? entry.to : null;
 }
 export const usesRange = (pathname) => RANGE_PATHS.some((p) => (p.endsWith('/') ? pathname.startsWith(p) : pathMatches(pathname, p)));
 export const showsSearch = (pathname) => !NO_SEARCH_PATHS.some((p) => pathMatches(pathname, p));

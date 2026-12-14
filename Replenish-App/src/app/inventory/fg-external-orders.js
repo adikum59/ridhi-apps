@@ -29,3 +29,12 @@ function fgiExtNewNo(iso) {
   return base + p(i);
 }
 
+/** The same number, but worked out from the ledger as it is in the database right now. Two PCs that made a number from
+ *  their own page copy got the same EXT-DDMMYYYY-NN and the two orders merged (Ravi's rule: one order, one number).
+ *  A failed read falls back to the page copy and says so in the console: a number is never refused. */
+async function fgiExtNewNoFresh(iso) {
+  try { FGI.rows = ptList(await ptGet('pt_fgiLedger')); }
+  catch (e) { console.warn('[finished goods] external order number: the ledger could not be read again, numbered from this page\'s copy:', e); }
+  return fgiExtNewNo(iso);
+}
+

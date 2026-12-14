@@ -90,6 +90,7 @@ async function ordQtyApprove(orderNo, logId) {
   const bp = 'pt_orderBook/' + soBookId(o._id, a.sku) + '/qty';
   if (patch[bp] !== undefined) PTG.ob = (PTG.ob || []).map(r =>
     (r && r.id === soBookId(o._id, a.sku) ? Object.assign({}, r, { qty: patch[bp] }) : r));
+  await b2bpsReleaseOnChange({ orderNo: o._id, sku: a.sku, from: plan.from, to: plan.to });
   ordQtyBadge();
   return '';
 }

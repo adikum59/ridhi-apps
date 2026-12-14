@@ -407,6 +407,12 @@ function renderRepl() {
   INPROD_READY = inProdReadyMap();
   // Forecast months (+ which "Rec." column feeds each) — built once per render, before the row walk.
   FC_PLAN = buildFcPlan([...new Set(brands.flatMap(b => (REPL[b] && REPL[b].recCols) || []))]);
+  // The sales-order month box follows the same horizon — kept filled in, the ticked value kept if it still exists.
+  if ($('rSoMonth')) {
+    const cur = $('rSoMonth').value;
+    $('rSoMonth').innerHTML = FC_PLAN.map(p => `<option value="${p.key}">${esc(p.label)}</option>`).join('');
+    if (cur && FC_PLAN.some(p => p.key === cur)) $('rSoMonth').value = cur;
+  }
   // Drop the forecast cache only when something it actually depends on changed: the horizon, a manual
   // projection, or the snapshot itself (row count + its timestamp identify a refresh).
   const fcSig = fcMonths() + '|' + PROJ_VER + '|' + (FC_SEASON ? 's' : 'f') + (FC_HAND ? 'h' : 'n') + (typeof FC_ARTCOL !== 'undefined' && FC_ARTCOL ? 'a' : '') + (typeof NL_TPL !== 'undefined' && NL_TPL ? 't' : '') + (typeof GROWTH !== 'undefined' ? 'g' + GROWTH.CPC + '/' + GROWTH.SP : '') + 'xm1' + '|' + brands.map(b =>
@@ -499,6 +505,8 @@ function renderRepl() {
       + nf(topSoon) + ' under 60 days of cover'
     : '';
   if (R_TOP_ONLY) rows = rows.filter(r => r._top);
+  /* All · Below MSL · No MSL yet (msl.js): counted over every SKU of the chosen brands, like the buckets above. */
+  if (typeof mslSeg === 'function') rows = mslSeg(rows);
   const COVER_NOTE = {
     outsell: 'Empty, and selling — every day costs a sale',
     outdead: 'Empty, and nothing sold in 90 days — a decision, not an emergency',
@@ -580,6 +588,8 @@ function renderRepl() {
     { k: 'warehouse', t: 'Warehouse', num: 1 },
     { k: 'fulfillable', t: 'Fulfillable', num: 1 },
   );
+  /* MINIMUM STOCK (msl.js, 12 Dec 2026): the MSL Ravi sets per SKU, and how far Fulfillable is from it. */
+  if (typeof mslDefs === 'function') defs.push(...mslDefs());
   recCols.forEach(rc => defs.push({ k: 'rec:' + rc, t: rc, num: 1, map: r => (r.rec && r.rec[rc]) || 0 }));
   defs.push(
     { k: 'inbReceiving', t: 'Inb-Recv', num: 1 },
@@ -771,8 +781,10 @@ function renderRepl() {
 
   const val = (r, d) => (d.map ? d.map(r) : r[d.k]);
   const sd = defs.find(d => d.k === R_SORT.k) || defs.find(d => d.k === 'avgSale') || defs[0];
+  /* a column may sort by its own key (sortv) — "Fulfillable vs MSL" puts SKUs without an MSL last both ways */
+  const sv = (r, d) => (d.sortv ? d.sortv(r) : val(r, d));
   rows.sort((a, b) => {
-    const x = val(a, sd), y = val(b, sd);
+    const x = sv(a, sd), y = sv(b, sd);
     const c = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x || '').localeCompare(String(y || ''));
     return c * R_SORT.dir;
   });
@@ -972,4 +984,62 @@ $('rPo').onclick = () => {
     + nf(cutProd) + ' already in production were taken off'
     + (dropped ? ', and ' + dropped + ' SKU(s) needed nothing at all' : '') + '.');
 };
+
+/* Open an Amazon sales order, one window, for the Projection's own month (Ravi, 8 Dec: "shopify par already h
+ * amazon replenish par chahiye", then "sales order ko 1 hi window me karo and mere projection ke according sale
+ * month wise sales order open kar saku" — shopify-stock.js's shOpenSo, mirrored, but reading the Reorder
+ * summary's own month-by-month Projection instead of the Air/Sea stock-gap figure, and in one button, not two).
+ * $('rSoMonth') picks the month (the same horizon as the "Oct '26 / Nov '26 / Dec '26" columns); the qty per SKU
+ * is supplyPlan's "needProd" figure for that month — the customer-facing Projection shortfall after India stock
+ * (real, physical goods) is carried forward and used up, same as Create PO does for its own PO. Unlike Create PO
+ * it is NOT also netted off what is already in production — that is a production-facing number, a different thing
+ * from what Amazon's customers need, and reconciling the two is Ravi's own call, not this tool's to assume (8 Dec:
+ * "qty in production me show hoti h wo production hoti h or jo projection me qty hoti h wo customer facing hoti
+ * h" — his own April example: ~17,000 customer-facing across both brands fell to ~3,000 once production was
+ * netted off too). AIR or SEA is picked on the form itself, which is why only one window opens now. */
+async function rSoOpen() {
+  if (!apxOn('so.dlg.form')) { rMsg(SO_NOT_OPEN, true); return; }
+  const plan = FC_PLAN.find(p => p.key === ($('rSoMonth') || {}).value);
+  if (!plan) { rMsg('Pick a month first.', true); return; }
+  const idx = FC_PLAN.indexOf(plan);
+  // Unlike Create PO (one vendor's factory per PO, so it always narrows to one brand), a sales order answers
+  // Amazon and can carry SKUs from both brands in one order — so this keeps whatever the view is already
+  // filtered to (R_RENDER.rows), with no extra brand restriction of its own.
+  const use = R_RENDER.rows;
+
+  let dropped = 0;
+  const lines = use.map(r => {
+    // supplyPlan's needProd, NOT fresh (Ravi, 8 Dec: "jo qty in production me show hoti h wo production hoti h
+    // or jo projection me qty hoti h wo customer facing hoti h" — a sales order states the customer-facing
+    // requirement, netted off India stock like any on-hand goods, but NOT off what is already in production;
+    // whether an existing batch can cover part of it is a production-side decision, not this tool's to assume).
+    const qty = (supplyPlan(r).m[idx] || {}).needProd || 0;
+    if (!(qty > 0)) { dropped++; return null; }
+    return { sku: String(r.sku || '').toUpperCase(), qty, deliveryDate: '', orderTypeKey: 'regular', priority: '' };
+  }).filter(Boolean);
+
+  if (!lines.length) {
+    rMsg(`Nothing left to raise for ${plan.label}: every SKU in this view is already covered by India stock `
+      + 'for that month.', true);
+    return;
+  }
+  await ptNeed(PTG_ALL, { why: 'amazon replenishment', has: ['masters', 'mdb'] });
+  if (SOX.rows === null) { try { SOX.rows = ptList(await ptGet('pt_salesOrders')); } catch (e) { SOX.rows = SOX.rows || []; } }
+  soFormOpen();
+  const ch = soChannels().find(c => c.code === 'AMZ');
+  if (ch && $('sof_channel')) $('sof_channel').value = ch.code;
+  if ($('sof_modeL') && $('sof_modeL').style) $('sof_modeL').style.display = '';
+  if ($('sof_smonth')) $('sof_smonth').value = plan.key;
+  // A default mode so Delivery is already filled in when the dialog opens (Ravi, 8 Dec: "sale month se delivery
+  // date bhi auto set ho jaye") — Sea, the usual lane for a month this far out; switching to Air re-fills it,
+  // the same soAutoDelivery() a hand-typed order already uses.
+  if ($('sof_mode')) $('sof_mode').value = 'SEA';
+  soAutoDelivery();
+  SOF.lines = lines;
+  soFormLines(); soIdPreview();
+  ptDlgMsg(`${nf(lines.length)} SKU(s) brought over from this view's ${plan.label} projection`
+    + (dropped ? ` · ${nf(dropped)} SKU(s) need nothing that month and were left out` : '')
+    + ' — Sea is picked and Delivery filled in by default; switch to Air if needed, check the quantities, then save or place it.');
+}
+if ($('rSo')) $('rSo').onclick = () => rSoOpen();
 

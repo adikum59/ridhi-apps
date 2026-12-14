@@ -47,6 +47,43 @@ def test_local_client_needs_no_login(app, users):
     assert c.get("/api/home").status_code == 200
 
 
+@pytest.mark.parametrize(("setting", "pages_off"), [("", ["shippingProduction"]), ("off", ["shippingProduction"]),
+                                                    ("on", [])])
+def test_the_sidebar_is_told_which_pages_are_switched_off(app, monkeypatch, setting, pages_off):
+    # Owner, 7 Dec 2026: In production stays out of the sidebar until SHIPPING_PRODUCTION_PAGE is on.
+    monkeypatch.setenv("SHIPPING_PRODUCTION_PAGE", setting)
+    monkeypatch.setenv("CRO_TEAM_TASKS", "on")
+    monkeypatch.setenv("CRO_COMPETITORS", "on")
+    monkeypatch.setenv("SHIPPING_ORDER_JOURNEY", "on")
+    monkeypatch.setenv("CREATIVE_COMPETITOR_ADS", "on")
+    assert local_client(app).get("/api/auth/me").json()["pagesOff"] == pages_off
+
+
+@pytest.mark.parametrize(("setting", "journey_off"), [("", True), ("off", True), ("on", False)])
+def test_the_screen_is_told_whether_the_order_desk_is_on(app, monkeypatch, setting, journey_off):
+    # Owner, 12 Dec 2026: the order panel for unsent orders, Delivered and the order search wait for SHIPPING_ORDER_JOURNEY.
+    monkeypatch.setenv("SHIPPING_ORDER_JOURNEY", setting)
+    pages_off = local_client(app).get("/api/auth/me").json()["pagesOff"]
+    assert ("shippingJourney" in pages_off) is journey_off
+
+
+@pytest.mark.parametrize("setting", ["", "on", "off"])
+def test_no_ads_page_is_switched_off_whatever_the_old_settings_say(app, monkeypatch, setting):
+    # Owner, 11 Dec 2026: Today replaced the pages ADS_BUYER_PLAN, ADS_TODAY and ADS_ACTION_CHECKS used to
+    # switch, and those settings now do nothing, even if one is left in an .env.
+    for name in ("ADS_BUYER_PLAN", "ADS_TODAY", "ADS_ACTION_CHECKS"):
+        monkeypatch.setenv(name, setting)
+    pages_off = local_client(app).get("/api/auth/me").json()["pagesOff"]
+    assert not [n for n in pages_off if n.startswith("ads")]
+
+
+@pytest.mark.parametrize(("setting", "tasks_off"), [("", True), ("off", True), ("on", False)])
+def test_the_sidebar_is_told_whether_cro_team_tasks_are_on(app, monkeypatch, setting, tasks_off):
+    # Managers' request, 10 Dec 2026: the Team tasks page stays out of the sidebar until CRO_TEAM_TASKS is on.
+    monkeypatch.setenv("CRO_TEAM_TASKS", setting)
+    assert ("croTeamTasks" in local_client(app).get("/api/auth/me").json()["pagesOff"]) is tasks_off
+
+
 def test_permission_checks_still_run_for_the_operator(app, monkeypatch):
     monkeypatch.setitem(permissions.ROLE_PERMS, "admin", ["audit:view"])
     assert local_client(app).get("/api/articles").status_code == 403
@@ -253,3 +290,20 @@ def test_bootstrap_does_not_touch_an_existing_record_that_holds_the_default_emai
             run("DELETE FROM users WHERE id = ?", created["id"])
         run("DELETE FROM users WHERE id = ?", taken)
         run("UPDATE users SET active = 1 WHERE id = ?", users["admin"]["id"])
+
+
+# ---------------- article scorecard (owner, 10 Dec 2026) ----------------
+
+def test_the_scorecard_routes_answer_locally_and_refuse_other_computers(app, users):
+    c = local_client(app)
+    listing = c.get("/api/analytics/scorecards?brand=ridhi&from=2026-11-01&to=2026-11-30")
+    assert listing.status_code == 200
+    assert [b["brand"] for b in listing.json()["brands"]] == ["ridhi"] and "salesOn" in listing.json()["brands"][0]
+    draft = c.post("/api/articles", json={"brand_id": "ridhi", "title": "Scorecard route draft"}, headers=H).json()
+    try:
+        r = c.get(f"/api/articles/{draft['id']}/scorecard")
+        assert r.status_code == 404 and "not published" in r.json()["error"]
+    finally:
+        run("DELETE FROM article_revisions WHERE article_id = ?", draft["id"])
+        run("DELETE FROM articles WHERE id = ?", draft["id"])
+    assert remote_client(app).get("/api/analytics/scorecards").status_code == 403

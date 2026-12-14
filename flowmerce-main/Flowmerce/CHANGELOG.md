@@ -2,6 +2,2878 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-14 (the `cryptography` dependency removed)
+
+### Removed
+- `cryptography` from the `seo` extra in `pyproject.toml` (owner, 14 Dec 2026: "remove the unused cryptography
+  package too"). It sealed each person's Supabase tokens in `identity.py`, which was removed with the old Supabase
+  sign-in the same day; no Flowmerce code imports it any more. It stays installed because `google-auth` needs it,
+  so the image and memory use do not change. Way back: add the line again.
+
+## 2026-12-14 (Ads > Checks and CRO promo codes: no wait for Shopify's code list)
+
+### Fixed
+- **Ads > Checks took 4.3 s on the first open each hour** (owner asked, 14 Dec 2026). Shopify's list of live discount
+  codes (872 for Ridhi, 652 for CPC) takes 3-4 s to read and was kept an hour, so the first person each hour waited.
+  Now, once the hour is up, the last list is answered at once while a fresh one is read in the background; a list
+  older than 3 hours is not used, and the page waits for Shopify as before. A failed background read keeps the last
+  list, goes to the log and is tried again after 10 minutes. CRO's Discount codes card uses the same reader. Measured
+  locally: 4.26 s before, 0.00 s after the hour. `cro/shopify.py`, tests in `tests/unit/cro/test_promo_codes.py`.
+  Undo: revert this change; no setting or stored data is involved.
+
+## 2026-12-14 (CRO Homepage ideas: "Did it work?")
+
+### Added
+- CRO › Homepage ideas › **"We did this" / "Not for us"** on each idea of "What other brands do that we don't", and a
+  **"Changes we made"** card (owner's "Haan, banao", 14 Dec 2026; `docs/plans/cro-homepage-ideas.md` section 16).
+  "We did this" asks the day the change went live, writes one CRO change-log line and starts one 14-day check of the
+  homepage's order rate in CRO › Experiments; the card shows how far the check is ("Checking: day 5 of 14"), links to
+  the result, and GA4's weekly homepage order rate before and after. `POST /api/cro/homepage-ideas/mark`.
+- Tests in `tests/unit/cro/test_homepage_ideas.py` and `frontend/tests/cro-homepage.test.mjs`; 30 deliberately broken
+  copies of the code each made a test fail (35 after the reviewer's fixes).
+- Reviewer fixes before commit: the day box uses the store's own day (it refused saves made in India before 10:30
+  in the morning), each new week's row starts with the current marks so they never age out, a retry with the note
+  changed reuses the change-log line, and a store row without a usable time zone counts days in UTC instead of failing.
+
+### Changed
+- The Homepage ideas answer reads up to 14 stored weeks of our figures (was 1), for the marks and before / after.
+
+### Known limits
+- A before and after is not a fair test, least of all over Christmas; Shopify's check covers all devices together; the
+  weekly "after" figure comes about 4 weeks after the change.
+
+## 2026-12-12 (Ads: Checks covers planned ads, vertical versions, scaling ad sets, fresh creative and page loads)
+
+### Added
+- **Ads > Checks, point 7 of the team's feedback** ("every running and planned campaign has the right landing page and
+  the creatives it needs"; owner chose each part, no switch):
+  - **Planned ads:** ads built in Meta and never spent (paused, or in review), made in the last 30 days, get the same
+    checks as live ads (landing page, offer and codes, a vertical version, a new ABO ad set's budget), marked
+    "Not live yet". An ad with any saved spend is never planned, even before its lifetime total is refreshed.
+  - **Vertical version:** an ad whose images and videos have no 9:16 one (Meta crops it for Stories and Reels). Ads
+    shown from an existing post and carousels are not judged.
+  - **Video and still mix:** a CBO scaling campaign whose live ads are all videos or all stills.
+  - **Ads per scaling ad set:** a live CBO ad set with fewer than 3 live ads (ABO test ad sets are left alone).
+  - **Fresh creative:** a product line still spending with no new ad made in 30 days.
+  - **Page loads:** an ad with 30+ clicks to the site in 7 days where under 70% reach the page (to look at; a rule of
+    thumb, Meta sets none). From figures already saved.
+  - The four numbers are on Ads > Rules ("Set-up checks").
+- **Ads > Today:** page, budget, ads-per-ad-set, fresh-creative and page-load problems become "Set-up check" cards
+  (page loads at Medium confidence); a planned ad's card says "Not live yet". The vertical and mix checks stay on
+  Checks, as nearly every square picture would otherwise fill Today.
+- **The Ads sync's picture step** (once per ad): which images and videos each live or planned ad uses and their size,
+  read from Meta's image library and the ad account's video library (Meta refuses a single video's details to this
+  app), at most 100 ads a run, into the new table `flowmerce.ads_ad_media` (`new-database-sql/ads_media.sql`, not run
+  yet). Until it is run the vertical check waits and the page says so, as it does for ads whose pictures are not
+  read yet or that Meta gave no size for. A problem is logged and never fails the sync.
+
+### Undo
+- Restore the code saved in `backups/ads-campaign-checks-2026-12-12/` (`meta.py`, `data.py`, `sync.py`,
+  `setup_checks.py`, `service.py`, `metrics.py`, `today.py`, `adsChecks.jsx`, `lib/ads.js`, the demo, the four test
+  files there), delete `tests/unit/ads/test_ad_media.py`, and run `new-database-sql/ads_media_rollback.sql` if
+  `ads_media.sql` was run. For the docs, delete this entry and the point-7 words in `docs/FILE_REGISTRY.md` and
+  `docs/plans/ads-module.md`.
+
+## 2026-12-12 (Ads: whole-account device, placement and age suggestions, on Audiences and Today)
+
+### Added
+- **Ads > Audiences, "Whole account"** (team feedback, 12 Dec 2026, point 6: change suggestions strictly from data;
+  owner approved, no switch). The first choice of the product picker judges every campaign together, in four lists:
+  device (tablets = iPad and Android tablets together), platform and placement, the full combination, and age and
+  gender. Same rule as the product lines, against the whole account: spent 1.5× the account's cost per purchase and
+  sold nothing, or ROAS under 50% of the account's (both on Ads > Rules). From Meta's saved 30-day read: no new Meta
+  calls, no Claude.
+- **Ads > Today, "Placement or audience" cards** for the flagged device, placement and age rows (not the full
+  combinations, which overlap them and are thin). Money at stake per day: all of a no-sale row's spend; for a low-ROAS
+  row, the part that missed the account's ROAS. Medium confidence (Meta's estimates). Done / Later / Dismiss as usual.
+  Today reads the saved figures once more (one small database read); until `ads_audience.sql` is run there are none.
+
+### Changed
+- A row Meta could not name (unknown placement or gender, devices other than phones, tablets and desktop) is shown but
+  never flagged, on product lines too: nobody can exclude "unknown" (live read, 12 Dec 2026: most of Ridhi's no-sale
+  rows were of this kind).
+
+### Undo
+- Restore the code saved in `backups/ads-account-audiences-2026-12-12/` (`audiences.py`, `service.py`, `today.py`,
+  `today_service.py`, `adsAudiences.jsx`, the demo, `test_audiences.py`, `demo-ads.test.mjs`), and remove the additions
+  at the end of `tests/unit/ads/test_today.py` and `test_today_service.py` (and the `no_audience_read` fixture there).
+  For the docs, delete this entry and the point-6 words in `docs/FILE_REGISTRY.md` and `docs/plans/ads-module.md`
+  instead of restoring their copies: other work has changed those files since. No SQL to undo.
+
+## 2026-12-12 (Ads: Audiences, who buys each product, where, and what to remake)
+
+### Added
+- **Ads > Audiences** (team feedback, 12 Dec 2026, point 5; owner approved, no switch). One product line at a time:
+  - **Who buys:** Meta's 30-day spend, purchases and ROAS by age and gender, and by platform, placement and device
+    (Meta's own estimates). Read once a day by the Ads sync, two Meta requests per brand, into the new table
+    `flowmerce.ads_audience` (`new-database-sql/ads_audience.sql`, not yet run; undo `ads_audience_rollback.sql`).
+    Until it is run the page says so and shows the rest.
+  - **To look at:** a segment that spent at least 1.5× the line's cost per purchase and sold nothing, or sold at under
+    50% of the line's ROAS, with what to do (a value rule, or excluding the placement). Both numbers are on Ads > Rules,
+    "Audiences". Suggestions only.
+  - **Where buyers live:** US states by items sold of that product, from Shopify's sales report for the same days
+    (counts and sales only, no customer detail; Meta gives no purchases by state or city), counted in the store's own
+    days. One report a day per brand; if it ever reaches its 5,000-row limit the page says counts may be low. A store
+    product joins a line by what it is (Shopify's product type, else whole words of its title: tablecloth, runner,
+    quilt, pillow or cushion, tree skirt), then a tablecloth by its shape, so napkins, placemats and a stripe table
+    runner never count as tablecloths (checked on both stores' real titles, 12 Dec 2026).
+  - Spend in campaigns whose name names no product is stated in the page's opening line, since it is in no line.
+  - **Remake for this product:** up to 3 proven ads (Creatives' proven rule) of a related line not yet shown in this
+    line's campaigns, and the line's best running ad to test them against. Related lines (owner): rectangle, round
+    and stripe tablecloths and table runners; quilts and pillow covers; tree skirts stand alone.
+- Read-only towards Meta and Shopify.
+
+### Undo
+- Delete `ads/audiences.py`, `frontend/src/components/adsAudiences.jsx` and `tests/unit/ads/test_audiences.py`; restore
+  the files saved in `backups/ads-audiences-2026-12-12/` (`meta.py`, `data.py`, `sync.py`, `service.py`, `api.py`,
+  `metrics.py`, `Ads.jsx`, `lib/ads.js`, `routes.mjs`, the demo, the two screen tests and the three docs) and remove
+  the `audience_saved` line from `tests/unit/ads/test_sync_service.py`. If the SQL was run, run
+  `ads_audience_rollback.sql`.
+
+## 2026-12-12 (Ads: ABO → CBO, winners to move with the changes to make)
+
+### Changed
+- **Ads > ABO → CBO** (was "ABO to CBO gap" under Advanced; team feedback, 12 Dec 2026, point 4; owner approved, no
+  switch). Now in the main Ads menu.
+  - **The rule:** a test ad still running in testing with at least 8 purchases and a ROAS above 1.9 since it started
+    (two new settings on Ads > Rules, "ABO → CBO"). Paused test ads are no longer listed. The old rule (ROAS 2.2,
+    3 purchases, $220) stays for Creatives' proven ads and Today's test results (owner).
+  - **Changes to make**, per scaling campaign, in order: pause its weakest delivering ads (lowest 7-day ROAS, the
+    biggest spender first among equals) when the winners would take it past its most delivering ads (Rules, 8); add
+    each winner as a new ad from its existing post so likes and comments come with it; keep the test ad running; raise
+    the daily budget by at most one budget step (20%). A scaling campaign already past its most ads is named even with
+    nothing to add. Delivering means running now and spent in the last 3 days. A test campaign whose name names no
+    product says there is nowhere to move its winners.
+  - **Today:** the "Scale a winner" cards name the post, what to pause first and the budget step, and open ABO → CBO.
+  - Read-only: Flowmerce changes nothing in Meta.
+
+### Undo
+- Delete `tests/unit/ads/test_graduation.py`; restore the files saved in `backups/ads-graduation-2026-12-12/`
+  (`metrics.py`, `service.py`, `today.py`, `Ads.jsx`, `lib/ads.js`, `routes.mjs`, the demo, `demo-ads.test.mjs`,
+  `routes.test.mjs` and the three docs), or remove by hand: `move_cbo_*` settings, `ready_for_cbo`, `cbo_move`,
+  `_gap_row`, `_cbo_moves`, `_move_steps`, `CboMove`. Saved `move_cbo_*` values on Ads > Rules are ignored once the
+  settings are gone. No database change.
+
+## 2026-12-12 (Ads: Checks, set-up mistakes on live ads)
+
+### Added
+- **Ads > Checks** (team feedback, 12 Dec 2026, point 3; owner approved, no switch): every live Meta ad (catalogue ads
+  left out) and every new ABO ad set, both brands, checked for set-up mistakes. Its own sidebar page under Today.
+  - **Landing page:** the product the ad set's name (else the campaign's) names, against the page the ad's link opens,
+    read from the store's saved products and collections. A quilt ad opening a tablecloth, a square tablecloth ad
+    opening a rectangle one, or a page no longer on sale is *to fix*; the home page, another page or a product
+    Flowmerce has not read is *to look at*. Ads with no saved link (made from an existing post) are counted in a note,
+    not judged.
+  - **Offer and code:** the ad's words against the live offer (Ads > Rules) and the store's live discount codes
+    (Shopify, read only, kept 1 hour): an ended sale, a bigger discount than the live one, or a code the store does not
+    have ("code", "promo code", "coupon code" or "discount code" followed by a code in capitals). Offers inside a
+    picture or video cannot be read. Shopify's reader keeps only the first code of each discount, so the second code
+    of a multi-code discount would be called not live.
+  - **Budget:** a new ABO ad set (oldest ad under 7 days old) above $20 a day.
+  - Wrong ones first, then by money spent in 7 days; a fixed ad moves to *Clear* on the next read. Nothing is saved.
+  - A name's "Round 2" is a test round, not a round tablecloth. A store reader that fails on the database is named
+    in a note and that check is skipped; any other error fails the page loudly.
+- **Today: "Set-up check" cards** for the clear landing-page and budget mistakes, linking to Checks. Today never waits
+  for Shopify's codes.
+
+### Changed
+- Today's *Old sale text* cards now compare the ad with the live offer: a discount the live offer gives is no longer
+  flagged, and with no live offer the 70% cap applies as before.
+
+### Undo
+- Delete `src/flowmerce/modules/ads/setup_checks.py`, `frontend/src/components/adsChecks.jsx`,
+  `tests/unit/ads/test_setup_checks.py` and `test_checks_service.py`; remove the Checks parts of `ads/service.py`
+  (`checks`, `setup_inputs`, `setup_problems` and helpers, `_old_offer_cards`' live offer), `ads/api.py` (`/checks`),
+  `ads/today.py` (`setup_cards`, the `setup` group), `ads/today_service.py` (the set-up source), `metrics.discounts_in`,
+  and the frontend lines in `lib/ads.js`, `lib/routes.mjs`, `views/Ads.jsx`, the demo and their tests. No database
+  change.
+
+## 2026-12-12 (Ads: the Overview's MER tile is called ROAS)
+
+### Changed
+- **Ads > Overview: the big "MER" tile and its daily chart are called "ROAS"** (team feedback, 12 Dec 2026; owner
+  chose plain "ROAS"). The figure is unchanged: store sales for every $1 of all ad spend, bulk orders left out; the
+  tile's help says it is also called MER. The daily and weekly sales strip, and the Company view (top bar on All:
+  "Company ROAS" tile, its chart, the brand cards and its note) say "ROAS" too. The smaller "Meta ROAS" tile (sales
+  Meta claims) stays. The Rules settings and Today's wording still say MER.
+  Undo: once committed, revert the commit; before that, copy `views/Ads.jsx`, `components/adsOverview.jsx`,
+  `demo/modules/ads.js`, `ads/service.py` and `tests/ads-layout.test.mjs` back
+  from `backups/ads-mer-to-roas-2026-12-12/` and remove this entry.
+
+## 2026-12-12 (Ads: more figures per campaign and ad set)
+
+### Added
+- **Ads > Campaigns: column sets Money, Delivery and Funnel** (team feedback, 12 Dec 2026: more data per campaign
+  and ad set to judge a campaign's health). Campaign, Spend and ROAS always show. Money: sales, purchases, cost per
+  purchase, average order, 3-day ROAS. Delivery: impressions, CPM, clicks, CTR, CPC, hook rate. Funnel: page views,
+  add to cart, checkouts, each step's rate and cost per add to cart. Every figure shows its change against the
+  comparison days. Ad set rows (and Google's ad groups) carry the same figures as their campaign. Figures come from
+  the rows Flowmerce already saves: no new Meta or Google call, still one request (`/api/ads/campaigns`, 1.07 s on a
+  first read of Ridhi's live data). Reach and frequency are left out (they would need their own Meta read), and
+  so is a click-to-page rate: Meta counts more page views than outbound clicks (108% on live data). Meta's "Clicks"
+  are outbound clicks (people who left Meta for the site); Google's are all clicks. "Checkout → buy" is purchases
+  of checkouts (`checkout_buy_rate`); an ad's own `purchase_rate` stays purchases of add to cart.
+  `metrics.row_figures`, `metrics.figures_without_funnel`, `metrics.add_up`; tests
+  `tests/unit/ads/test_campaign_figures.py`.
+  Undo: once committed, revert the Ads commit. Before that, copy back only the code and test files from
+  `backups/ads-columns-2026-12-12/` (metrics.py, service.py, lib/ads.js, views/Ads.jsx, demo/modules/ads.js,
+  test_google.py, demo-ads.test.mjs), delete `tests/unit/ads/test_campaign_figures.py`, remove these Ads lines
+  from the docs by hand and restart the app. No database change.
+
+### Removed
+- The campaign rows' `prev_spend` and `prev_roas` (and `service.camp_prev`): nothing read them once the comparison
+  figures moved under `prev`. An ad's own `prev_spend` and `prev_roas` stay (Creative's briefs read them).
+
+### Fixed
+- Meta campaigns' CTR showed "—" although the clicks were saved.
+
+## 2026-12-14 (Flowmerce's own sign-in, step 7: the Supabase sign-in code removed)
+
+### Removed
+- Owner, 14 Dec 2026 ("remove the old supabase sign-in code now"), after two days of the team on the own sign-in:
+  the Supabase Auth sign-in (ADR 0012's password check) is gone. Deleted `modules/seo/identity.py`,
+  `modules/seo/team_supabase.py`, `tests/integration/seo/test_supabase_identity.py`,
+  `tests/integration/seo/test_team_supabase.py` and `tests/fixtures/supabase.py`. The settings `FLOWMERCE_SIGN_IN`
+  and `FLOWMERCE_SUPABASE_KEY` are no longer read; the Droplet's two lines are harmless until the owner deletes them.
+- Settings → Team no longer sends `signIn` or `canAddPeople`; the screen's "needs the Supabase secret key" notes and
+  its Supabase wording are gone (`teamAccess.jsx`, `lib/team.mjs`, `lib/passwords.mjs`).
+
+### Changed
+- Flowmerce's own sign-in is on whenever the hosted copy has `FLOWMERCE_SUPABASE_URL` and
+  `FLOWMERCE_SUPABASE_SECRET_KEY` (`config.own_sign_in_on`). Without them the owner key and the server's local
+  accounts sign in, as before ADR 0012, and the server says so at start. So a lost key line re-opens the owner key
+  as a full admin even after an owner has a password (before, it fell back to the Supabase sign-in, where the owner
+  key signed nobody in).
+- What the own sign-in borrowed from `identity.py` moved into its own files: the HTTP client (with `set_transport` for
+  tests) into `accounts_store.py`; the local record each person mirrors, the store-to-brand map and the record's
+  password marker into `accounts.py`. The marker keeps its old value, `disabled$supabase`, because records hold it.
+- `team.py` calls `team_accounts.py` directly (no `backend()` choice); its errors are `team_accounts.TeamError`.
+- The tests of what each section allows moved to `tests/integration/seo/test_accounts_access.py`, and the Team rules
+  that were only tested against the Supabase stand-in were added to `test_team_accounts.py`.
+- ADR 0012 is marked superseded by ADR 0014; the hosting guide, setup guide, `.env.example`, roadmap (D10) and file
+  registry follow.
+
+### Not done
+- The owner's and admin's old logins in Supabase's shared `auth.users` are untouched (they no longer open Flowmerce);
+  deleting them is a live data change for its own yes. The local `identity_sessions` table is no longer used or
+  made; existing copies are left as they are. `cryptography` in `pyproject.toml` was only for `identity.py`; it is
+  left for a separate clean-up.
+
+### Way back
+- Revert this change and deploy again. There is no settings switch back any more.
+
+## 2026-12-12 (Ads: Checks covers planned ads, vertical versions, scaling ad sets, fresh creative and page loads)
+
+### Added
+- **Ads > Checks, point 7 of the team's feedback** ("every running and planned campaign has the right landing page and
+  the creatives it needs"; owner chose each part, no switch):
+  - **Planned ads:** ads built in Meta and never spent (paused, or in review), made in the last 30 days, get the same
+    checks as live ads (landing page, offer and codes, a vertical version, a new ABO ad set's budget), marked
+    "Not live yet". An ad with any saved spend is never planned, even before its lifetime total is refreshed.
+  - **Vertical version:** an ad whose images and videos have no 9:16 one (Meta crops it for Stories and Reels). Ads
+    shown from an existing post and carousels are not judged.
+  - **Video and still mix:** a CBO scaling campaign whose live ads are all videos or all stills.
+  - **Ads per scaling ad set:** a live CBO ad set with fewer than 3 live ads (ABO test ad sets are left alone).
+  - **Fresh creative:** a product line still spending with no new ad made in 30 days.
+  - **Page loads:** an ad with 30+ clicks to the site in 7 days where under 70% reach the page (to look at; a rule of
+    thumb, Meta sets none). From figures already saved.
+  - The four numbers are on Ads > Rules ("Set-up checks").
+- **Ads > Today:** page, budget, ads-per-ad-set, fresh-creative and page-load problems become "Set-up check" cards
+  (page loads at Medium confidence); a planned ad's card says "Not live yet". The vertical and mix checks stay on
+  Checks, as nearly every square picture would otherwise fill Today.
+- **The Ads sync's picture step** (once per ad): which images and videos each live or planned ad uses and their size,
+  read from Meta's image library and the ad account's video library (Meta refuses a single video's details to this
+  app), at most 100 ads a run, into the new table `flowmerce.ads_ad_media` (`new-database-sql/ads_media.sql`, not run
+  yet). Until it is run the vertical check waits and the page says so, as it does for ads whose pictures are not
+  read yet or that Meta gave no size for. A problem is logged and never fails the sync.
+
+### Undo
+- Restore the code saved in `backups/ads-campaign-checks-2026-12-12/` (`meta.py`, `data.py`, `sync.py`,
+  `setup_checks.py`, `service.py`, `metrics.py`, `today.py`, `adsChecks.jsx`, `lib/ads.js`, the demo, the four test
+  files there), delete `tests/unit/ads/test_ad_media.py`, and run `new-database-sql/ads_media_rollback.sql` if
+  `ads_media.sql` was run. For the docs, delete this entry and the point-7 words in `docs/FILE_REGISTRY.md` and
+  `docs/plans/ads-module.md`.
+
+## 2026-12-12 (CRO Homepage ideas: "Where our homepage visitors go")
+
+### Added
+- CRO › Homepage ideas › **Where our homepage visitors go** (owner's "Haan, phase 1 banao", 12 Dec 2026;
+  `docs/plans/cro-homepage-ideas.md` section 15): GA4's 8 most-opened pages after our homepage, each with the parts of
+  our homepage that link to it, the parts whose links lead to none of them, Clarity's average scroll in words, and
+  the links to Clarity's own heatmap. Phones and computers apart; large plain text. New `cro/homepage_attention.py`.
+- Tests: `tests/unit/cro/test_homepage_attention.py`, more in `test_homepage_read.py`, `test_homepage_ideas.py` and
+  `frontend/tests/cro-homepage.test.mjs`; 23 deliberately broken copies of the code each made a test fail.
+- Reviewer fixes before commit: GA4 paths are folded like the links (a product opened from a collection, a market's
+  language folder), our myshopify.com address counts as ours, an odd `%` in a page path no longer breaks the page,
+  an empty device's figures no longer raise, and the wording says only what the figures show.
+
+### Changed
+- The weekly homepage read keeps up to 20 link targets per part of the page, for our own homepage only (watched
+  brands are stored without them); the page's side-by-side view does not receive them.
+
+### Known limits
+- Fills in after the next weekly read of our homepage (older reads have no links). Only the 8 most-opened next pages
+  are known. A page linked from several parts is shown under each: GA4 says which page was opened, not which link was
+  pressed. The weekly reader was refused (403) by both our stores from the local computer on 12 Dec 2026.
+
+## 2026-12-12 (Flowmerce's own sign-in: nobody is made to change their password)
+
+### Changed
+- Owner, 12 Dec 2026, after the first sign-in on the Droplet: the password an owner or admin gives on Settings → Team
+  works straight away and stays until the person changes it themselves (account menu → Change password). The forced
+  "Choose your own password" box, and the server's hold on every other call until a password was chosen, are removed
+  (`accounts.py`, `app.py`, `api.py` no longer sends `mustChangePassword`, `Shell.jsx`). New people and resets save
+  `must_change_password = false`; the two people moved across on 12 Dec still carry `true`, which nothing reads now.
+  A reset is recorded in the table's history as "password_set", with the owner or admin who gave it as the actor.
+- The owner key still signs in as the owner only until an owner has a password; the owner sets one from the account
+  menu when they want.
+
+### Fixed
+- Typing in the forced password box pulled the cursor back to the first field on every key (the box was rebuilt with
+  a new close action each time, and the dialog re-focused on every rebuild). The box is gone, and `Dialog`
+  (`overlays.jsx`) now focuses once when it opens, whatever the screen around it passes.
+
+### Not checked
+- No browser check: the Change password box only shows in the hosted app with a real sign-in (the demo has no account
+  menu). To check after the deploy: open account menu → Change password and type in each box.
+
+### Way back
+- Revert this change; or, as before, unset `FLOWMERCE_SIGN_IN` on the Droplet and restart.
+## 2026-12-12 (CRO Homepage ideas: "They do it, we don't")
+
+**Live copy (ridhi-apps) only:** the "From the competitor list" button and `GET /api/cro/homepage-sites/suggest`
+are left out here, because CRO › Competitors (`cro/competitors.py`) is not on the live server yet (owner, 12 Dec 2026).
+They come with the Competitors module.
+
+### Added
+- CRO › Homepage ideas › **They do it, we don't** (owner's "Haan, phase A banao", 12 Dec 2026;
+  `docs/plans/cro-homepage-ideas.md` section 14), from the competitor research of the same day: ten things a homepage
+  can do to sell (order-by date for delivery, gift card, gift guide, shop the look, heading on the first screen, craft
+  near the top, store rating, loyalty, free gift over an amount, press), ours against the watched brands read this
+  week, what they show and we don't first. Each tick keeps the words it came from ("See the words"). Same answer as
+  the page, so still one request on open.
+- `cro/homepage_signals.py` (pure) and `GET /api/cro/homepage-sites/suggest`: "From the competitor list" in Brands we
+  watch offers the store's active direct competitors that have a website in CRO › Competitors' list, asked only when
+  pressed.
+- Tests: `tests/unit/cro/test_homepage_signals.py`, more in `test_homepage_ideas.py`, `test_homepage_read.py` and
+  `frontend/tests/cro-homepage.test.mjs`; 22 deliberately broken copies of the new code each made a test fail, and 16
+  more after the reviewer fixes.
+- Card made plain and readable (owner, 12 Dec 2026): "What other brands do that we don't", with "Ideas to try" (each with why it helps,
+  "What we can do" and the brands' own words), "We already do this" and one line for what nobody shows; text 14-21 px
+  instead of 11.5-12.5 px; each signal in `homepage_signals.py` now carries a plain `todo` line.
+- Reviewer fixes before commit: free shipping, delivery, gift wrapping or monogramming "with every order" is no free
+  gift; loyalty needs a programme word; "featured in our ..." is no press; a rating needs its number (and "175k+
+  reviews" counts); more order-by forms; "From the competitor list" reads nothing while `CRO_COMPETITORS` is off; the
+  page reads only the listed sites' rows; Updates says when no watched brand was read.
+
+### Changed
+- Brands we watch: at most 12 per store (was 6). Ridhi's suggested list is now the playbook's direct competitors this
+  reader can read (John Robshaw, Heather Taylor Home, Pomegranate, August Table, Juliska, Kim Seybert, Furbish Studio,
+  Maison d'Hermine, Amanda Lindroth, Block Shop) instead of the list with Brooklinen and Parachute. A saved list is
+  not changed.
+
+### Known limits
+- Only the headings, buttons and first 240 characters of each section's text are kept by the read, so words further
+  down are missed; "near the top" is by section order. Non-Shopify pages and pages built in the browser are not read.
+- On 12 Dec 2026 Cloudflare refused the reader on 11 of 15 sites from this computer; not yet checked from the Droplet.
+- None of the 16 direct competitors has a website in the competitor list yet, so "From the competitor list" offers
+  none until the team adds them (CRO › Competitors, Edit list; that page is behind `CRO_COMPETITORS`).
+
+## 2026-12-12 (Shipping: an Amazon hand-off's Journey follows the partner's parcel)
+
+### Fixed
+- **Order panel, Journey:** an Amazon MCF order Amazon handed to FedEx or UPS (#8268 CPC on the live site, 12 Dec
+  2026) listed Amazon's old number as a second "Parcel dispatched", Amazon's stale word as the latest scan and no
+  delivery, while the FedEx parcel below it said delivered. The Journey now takes its parcel lines from the panel's
+  own parcels (`production.with_parcels`), so it shows one dispatch, the newest scan the parcel lists and the delivery.
+  A sent parcel the panel does not list (dispatched before the tracking window) keeps its lines from the raw rows,
+  and a parcel's latest scan is the newest of its listed scans and its own last scan (# RBP8268: FedEx's stored list
+  stopped before the delivery). Only with `SHIPPING_ORDER_JOURNEY` on. Tests: `JourneyFromPanelParcelsTest` in `tests/unit/shipping/test_order_desk.py`.
+  Undo: revert this change (`api._with_story` back to `_order_story` alone).
+
+## 2026-12-12 (Flowmerce's own sign-in, steps 1-4: behind a switch, off)
+
+### Architecture
+- ADR 0014 (owner, 12 Dec 2026): Flowmerce's logins move out of Supabase's shared sign-in store into its own locked
+  table `flowmerce.auth` (`new-database-sql/flowmerce_auth.sql`, run 12 Dec 2026 on the ERP project).
+
+### Added
+- `seo/accounts.py` and `seo/accounts_store.py`: with `FLOWMERCE_SIGN_IN=flowmerce` (plus the Supabase URL and secret
+  key) on the hosted copy, Flowmerce checks passwords against that table. Eight wrong passwords in a row pause the
+  account for 15 minutes, kept in the table. A new or reset person must choose their own password before anything
+  else opens (the server refuses other calls; the Change password box opens by itself and cannot be closed). The
+  owner key signs in only until an owner has a password. Each session reads its person again once a minute.
+- `/api/auth/me` says `identity: "flowmerce"` and adds `mustChangePassword` and `hasPassword` to `access`.
+- Tests: `tests/unit/seo/test_accounts.py`, `tests/integration/seo/test_accounts_sign_in.py`, the stand-in table
+  `tests/fixtures/accounts.py`, and the current-password rule in `frontend/tests/session.test.mjs`.
+- Step 3, `seo/team_accounts.py`: with the own sign-in on, Settings → Team keeps people, their stores and the named
+  roles in the new tables. A person and their sign-in are one row, added in one step (no half-made person to undo);
+  a new or reset person must choose their own password at their next sign-in, and a reset signs them out everywhere
+  at once and clears any pause. Any person may be reset (every sign-in in the table is Flowmerce's own). A role or
+  access change applies at the person's next click. Every change names the owner or admin in the table's history.
+  The page still makes one request when it opens (four table reads behind it). The screen's wording follows the
+  sign-in (`teamWording`, `isOnlineTeam` in `frontend/src/lib/team.mjs`); with Supabase sign-in it is unchanged.
+  Tests: `tests/integration/seo/test_team_accounts.py`, `frontend/tests/team.test.mjs`.
+
+### Changed
+- `identity.enabled()` is off while the own sign-in is on, so only one of the two ever signs people in
+  (`config.own_sign_in_on`). The local people list cannot be changed under either online sign-in.
+
+- Step 4, `new-database-sql/flowmerce_auth_move_people.sql`: copies the active owners and admins from today's
+  Supabase people list into `flowmerce.auth` (same workspace, role and brands, no password, `moved_from_user_id`
+  kept). Dry run on 12 Dec 2026: 2 people (1 owner, 1 admin), no picked brands, nothing to refuse, no other members
+  on Supabase. Moved on 12 Dec 2026 at the owner's yes; the check showed 2 people (1 owner, 1 admin), none with a
+  password, 2 "added" history lines, and the Supabase people list unchanged.
+
+### Known limits
+- Off everywhere until step 4 (move the owner and admin across). With the switch on today only the owner key would
+  get in, until the owner adds people on Settings → Team.
+- A sign-in's own saves (time, wrong-password count, new password) are sent once, not retried, so a wrong password
+  is never counted twice; a brief Supabase error during a correct sign-in asks the person to try again.
+- Role changes and deletions name the admin's workspace as well as the role (the secret key passes the database's
+  row rules), so a role of another workspace cannot be changed from here (reviewer, 12 Dec).
+- If the stores picked for a new person cannot be saved, the person is added with no store and the message says so
+  (the Supabase path removes the half-made person instead; here the person and sign-in are one row already saved).
+- Not checked against the real table: the combined read of a person with their workspace, stores and access role
+  (`accounts_store.PERSON`, each link named by its constraint, checked in the database on 12 Dec). The tests use a
+  stand-in; the first real read is at step 4.
+- A wrong password for a real account also saves its count (one more database write), so close timing could tell
+  that an account exists; the pauses limit how often anyone can try.
+- Reviewer fixes before commit: a Supabase outage is tried once a minute with one 5-second try (it could have held
+  every page up); a person with no password yet costs the same check as a wrong password; a wrong password whose
+  count cannot be saved is still "wrong password" and still counted by the in-memory pauses; the Team and people-list
+  wording no longer says Supabase under the own sign-in.
+- No browser check yet: the forced Change password box and Settings → Team under the own sign-in need the hosted
+  frontend with a test table.
+
+### Way back
+- Leave `FLOWMERCE_SIGN_IN` unset (the default). Once set on the Droplet: remove it and recreate the container.
+
+## 2026-12-12 (Ads: whole-account device, placement and age suggestions, on Audiences and Today)
+
+### Added
+- **Ads > Audiences, "Whole account"** (team feedback, 12 Dec 2026, point 6: change suggestions strictly from data;
+  owner approved, no switch). The first choice of the product picker judges every campaign together, in four lists:
+  device (tablets = iPad and Android tablets together), platform and placement, the full combination, and age and
+  gender. Same rule as the product lines, against the whole account: spent 1.5× the account's cost per purchase and
+  sold nothing, or ROAS under 50% of the account's (both on Ads > Rules). From Meta's saved 30-day read: no new Meta
+  calls, no Claude.
+- **Ads > Today, "Placement or audience" cards** for the flagged device, placement and age rows (not the full
+  combinations, which overlap them and are thin). Money at stake per day: all of a no-sale row's spend; for a low-ROAS
+  row, the part that missed the account's ROAS. Medium confidence (Meta's estimates). Done / Later / Dismiss as usual.
+  Today reads the saved figures once more (one small database read); until `ads_audience.sql` is run there are none.
+
+### Changed
+- A row Meta could not name (unknown placement or gender, devices other than phones, tablets and desktop) is shown but
+  never flagged, on product lines too: nobody can exclude "unknown" (live read, 12 Dec 2026: most of Ridhi's no-sale
+  rows were of this kind).
+
+### Undo
+- Restore the code saved in `backups/ads-account-audiences-2026-12-12/` (`audiences.py`, `service.py`, `today.py`,
+  `today_service.py`, `adsAudiences.jsx`, the demo, `test_audiences.py`, `demo-ads.test.mjs`), and remove the additions
+  at the end of `tests/unit/ads/test_today.py` and `test_today_service.py` (and the `no_audience_read` fixture there).
+  For the docs, delete this entry and the point-6 words in `docs/FILE_REGISTRY.md` and `docs/plans/ads-module.md`
+  instead of restoring their copies: other work has changed those files since. No SQL to undo.
+
+## 2026-12-12 (Ads: Audiences, who buys each product, where, and what to remake)
+
+### Added
+- **Ads > Audiences** (team feedback, 12 Dec 2026, point 5; owner approved, no switch). One product line at a time:
+  - **Who buys:** Meta's 30-day spend, purchases and ROAS by age and gender, and by platform, placement and device
+    (Meta's own estimates). Read once a day by the Ads sync, two Meta requests per brand, into the new table
+    `flowmerce.ads_audience` (`new-database-sql/ads_audience.sql`, not yet run; undo `ads_audience_rollback.sql`).
+    Until it is run the page says so and shows the rest.
+  - **To look at:** a segment that spent at least 1.5× the line's cost per purchase and sold nothing, or sold at under
+    50% of the line's ROAS, with what to do (a value rule, or excluding the placement). Both numbers are on Ads > Rules,
+    "Audiences". Suggestions only.
+  - **Where buyers live:** US states by items sold of that product, from Shopify's sales report for the same days
+    (counts and sales only, no customer detail; Meta gives no purchases by state or city), counted in the store's own
+    days. One report a day per brand; if it ever reaches its 5,000-row limit the page says counts may be low. A store
+    product joins a line by what it is (Shopify's product type, else whole words of its title: tablecloth, runner,
+    quilt, pillow or cushion, tree skirt), then a tablecloth by its shape, so napkins, placemats and a stripe table
+    runner never count as tablecloths (checked on both stores' real titles, 12 Dec 2026).
+  - Spend in campaigns whose name names no product is stated in the page's opening line, since it is in no line.
+  - **Remake for this product:** up to 3 proven ads (Creatives' proven rule) of a related line not yet shown in this
+    line's campaigns, and the line's best running ad to test them against. Related lines (owner): rectangle, round
+    and stripe tablecloths and table runners; quilts and pillow covers; tree skirts stand alone.
+- Read-only towards Meta and Shopify.
+
+### Undo
+- Delete `ads/audiences.py`, `frontend/src/components/adsAudiences.jsx` and `tests/unit/ads/test_audiences.py`; restore
+  the files saved in `backups/ads-audiences-2026-12-12/` (`meta.py`, `data.py`, `sync.py`, `service.py`, `api.py`,
+  `metrics.py`, `Ads.jsx`, `lib/ads.js`, `routes.mjs`, the demo, the two screen tests and the three docs) and remove
+  the `audience_saved` line from `tests/unit/ads/test_sync_service.py`. If the SQL was run, run
+  `ads_audience_rollback.sql`.
+
+## 2026-12-12 (Ads: ABO → CBO, winners to move with the changes to make)
+
+### Changed
+- **Ads > ABO → CBO** (was "ABO to CBO gap" under Advanced; team feedback, 12 Dec 2026, point 4; owner approved, no
+  switch). Now in the main Ads menu.
+  - **The rule:** a test ad still running in testing with at least 8 purchases and a ROAS above 1.9 since it started
+    (two new settings on Ads > Rules, "ABO → CBO"). Paused test ads are no longer listed. The old rule (ROAS 2.2,
+    3 purchases, $220) stays for Creatives' proven ads and Today's test results (owner).
+  - **Changes to make**, per scaling campaign, in order: pause its weakest delivering ads (lowest 7-day ROAS, the
+    biggest spender first among equals) when the winners would take it past its most delivering ads (Rules, 8); add
+    each winner as a new ad from its existing post so likes and comments come with it; keep the test ad running; raise
+    the daily budget by at most one budget step (20%). A scaling campaign already past its most ads is named even with
+    nothing to add. Delivering means running now and spent in the last 3 days. A test campaign whose name names no
+    product says there is nowhere to move its winners.
+  - **Today:** the "Scale a winner" cards name the post, what to pause first and the budget step, and open ABO → CBO.
+  - Read-only: Flowmerce changes nothing in Meta.
+
+### Undo
+- Delete `tests/unit/ads/test_graduation.py`; restore the files saved in `backups/ads-graduation-2026-12-12/`
+  (`metrics.py`, `service.py`, `today.py`, `Ads.jsx`, `lib/ads.js`, `routes.mjs`, the demo, `demo-ads.test.mjs`,
+  `routes.test.mjs` and the three docs), or remove by hand: `move_cbo_*` settings, `ready_for_cbo`, `cbo_move`,
+  `_gap_row`, `_cbo_moves`, `_move_steps`, `CboMove`. Saved `move_cbo_*` values on Ads > Rules are ignored once the
+  settings are gone. No database change.
+
+## 2026-12-12 (Ads: Checks, set-up mistakes on live ads)
+
+### Added
+- **Ads > Checks** (team feedback, 12 Dec 2026, point 3; owner approved, no switch): every live Meta ad (catalogue ads
+  left out) and every new ABO ad set, both brands, checked for set-up mistakes. Its own sidebar page under Today.
+  - **Landing page:** the product the ad set's name (else the campaign's) names, against the page the ad's link opens,
+    read from the store's saved products and collections. A quilt ad opening a tablecloth, a square tablecloth ad
+    opening a rectangle one, or a page no longer on sale is *to fix*; the home page, another page or a product
+    Flowmerce has not read is *to look at*. Ads with no saved link (made from an existing post) are counted in a note,
+    not judged.
+  - **Offer and code:** the ad's words against the live offer (Ads > Rules) and the store's live discount codes
+    (Shopify, read only, kept 1 hour): an ended sale, a bigger discount than the live one, or a code the store does not
+    have ("code", "promo code", "coupon code" or "discount code" followed by a code in capitals). Offers inside a
+    picture or video cannot be read. Shopify's reader keeps only the first code of each discount, so the second code
+    of a multi-code discount would be called not live.
+  - **Budget:** a new ABO ad set (oldest ad under 7 days old) above $20 a day.
+  - Wrong ones first, then by money spent in 7 days; a fixed ad moves to *Clear* on the next read. Nothing is saved.
+  - A name's "Round 2" is a test round, not a round tablecloth. A store reader that fails on the database is named
+    in a note and that check is skipped; any other error fails the page loudly.
+- **Today: "Set-up check" cards** for the clear landing-page and budget mistakes, linking to Checks. Today never waits
+  for Shopify's codes.
+
+### Changed
+- Today's *Old sale text* cards now compare the ad with the live offer: a discount the live offer gives is no longer
+  flagged, and with no live offer the 70% cap applies as before.
+
+### Undo
+- Delete `src/flowmerce/modules/ads/setup_checks.py`, `frontend/src/components/adsChecks.jsx`,
+  `tests/unit/ads/test_setup_checks.py` and `test_checks_service.py`; remove the Checks parts of `ads/service.py`
+  (`checks`, `setup_inputs`, `setup_problems` and helpers, `_old_offer_cards`' live offer), `ads/api.py` (`/checks`),
+  `ads/today.py` (`setup_cards`, the `setup` group), `ads/today_service.py` (the set-up source), `metrics.discounts_in`,
+  and the frontend lines in `lib/ads.js`, `lib/routes.mjs`, `views/Ads.jsx`, the demo and their tests. No database
+  change.
+
+## 2026-12-12 (Ads: the Overview's MER tile is called ROAS)
+
+### Changed
+- **Ads > Overview: the big "MER" tile and its daily chart are called "ROAS"** (team feedback, 12 Dec 2026; owner
+  chose plain "ROAS"). The figure is unchanged: store sales for every $1 of all ad spend, bulk orders left out; the
+  tile's help says it is also called MER. The daily and weekly sales strip, and the Company view (top bar on All:
+  "Company ROAS" tile, its chart, the brand cards and its note) say "ROAS" too. The smaller "Meta ROAS" tile (sales
+  Meta claims) stays. The Rules settings and Today's wording still say MER.
+  Undo: once committed, revert the commit; before that, copy `views/Ads.jsx`, `components/adsOverview.jsx`,
+  `demo/modules/ads.js`, `ads/service.py` and `tests/ads-layout.test.mjs` back
+  from `backups/ads-mer-to-roas-2026-12-12/` and remove this entry.
+
+## 2026-12-12 (Shipping: Amazon-shipped website orders follow Amazon's tracking)
+
+### Changed
+- **Shipping: AFTN orders without a TikTok id follow Amazon's tracking** (owner, 12 Dec 2026). Website and other
+  sales-app orders the team sent with Amazon shipping (AFTN number) are now linked to their Amazon MCF order by brand
+  + Shopify order number, if Amazon received that MCF order from the day before the order up to 60 days after it
+  (`AFTN_ORDER_MATCH_DAYS`). Until now only TikTok orders were linked (by TikTok order id, which still wins); the
+  rest counted as delivered without proof. Live data: all 27 such orders link (17 delivered by Amazon, 10 from
+  May-June with no Amazon status keep the 2 Dec fallback), so nothing reopens today; new ones show in transit,
+  delayed or "Waiting for Amazon tracking". `board.link_aftn`, `_in_order_window`, `_package_to_follow`; tests in
+  `tests/unit/shipping/test_board.py`. Undo: drop the order-number branch in `link_aftn` and its six tests.
+
+## 2026-12-12 (Ads: more figures per campaign and ad set)
+
+### Added
+- **Ads > Campaigns: column sets Money, Delivery and Funnel** (team feedback, 12 Dec 2026: more data per campaign
+  and ad set to judge a campaign's health). Campaign, Spend and ROAS always show. Money: sales, purchases, cost per
+  purchase, average order, 3-day ROAS. Delivery: impressions, CPM, clicks, CTR, CPC, hook rate. Funnel: page views,
+  add to cart, checkouts, each step's rate and cost per add to cart. Every figure shows its change against the
+  comparison days. Ad set rows (and Google's ad groups) carry the same figures as their campaign. Figures come from
+  the rows Flowmerce already saves: no new Meta or Google call, still one request (`/api/ads/campaigns`, 1.07 s on a
+  first read of Ridhi's live data). Reach and frequency are left out (they would need their own Meta read), and
+  so is a click-to-page rate: Meta counts more page views than outbound clicks (108% on live data). Meta's "Clicks"
+  are outbound clicks (people who left Meta for the site); Google's are all clicks. "Checkout → buy" is purchases
+  of checkouts (`checkout_buy_rate`); an ad's own `purchase_rate` stays purchases of add to cart.
+  `metrics.row_figures`, `metrics.figures_without_funnel`, `metrics.add_up`; tests
+  `tests/unit/ads/test_campaign_figures.py`.
+  Undo: once committed, revert the Ads commit. Before that, copy back only the code and test files from
+  `backups/ads-columns-2026-12-12/` (metrics.py, service.py, lib/ads.js, views/Ads.jsx, demo/modules/ads.js,
+  test_google.py, demo-ads.test.mjs), delete `tests/unit/ads/test_campaign_figures.py`, remove these Ads lines
+  from the docs by hand and restart the app. No database change.
+
+### Removed
+- The campaign rows' `prev_spend` and `prev_roas` (and `service.camp_prev`): nothing read them once the comparison
+  figures moved under `prev`. An ad's own `prev_spend` and `prev_roas` stay (Creative's briefs read them).
+
+### Fixed
+- Meta campaigns' CTR showed "—" although the clicks were saved.
+
+## 2026-12-12 (Shipping: the order desk, behind SHIPPING_ORDER_JOURNEY)
+
+The owner asked, as a shipping and production head would, for In production to work like the shipped orders, for a
+Delivered section and for one search that opens any order's whole journey. Everything is behind the new setting
+`SHIPPING_ORDER_JOURNEY` (off by default); while it is off every page is as before.
+
+### Added
+- **In production, order panel:** an order opens the same panel as a shipped order (journey, team actions, notes, order
+  check). New buttons for an order not dispatched yet: **Cancelled**, **Refunded**, **Moved to another process** (says
+  where it went) and **On hold** (says why). They are saved in Flowmerce only (`shipping_order_marks.production_*`,
+  four new columns added on start); Shopify is never changed. Cancelled, Refunded and Moved take the order off the
+  list into "closed before dispatch"; On hold keeps it listed with its reason. Each can be undone.
+- **In production, stage filters** with counts: Not started, Fabric ready, Cutting, Stitching, QC, Press, Ready, Ready
+  2+ days not sent, With Amazon, Waiting for printer, Out of stock, On hold. **"Received, not started"** (not in the
+  ERP yet, or only planned) is its own figure beside the age groups. An order Ready in the ERP for 2+ calendar days
+  (India time) and not dispatched gets a red "Ready, not sent" pill.
+- **Shipments > Delivered:** parcels delivered in the last 60 calendar days in India time (today included), newest
+  first, with the delivery date. Shown only there and in the order search, never in the active lists or figures
+  (owner, 12 Dec 2026). The window is set once on the server (`DELIVERED_SHOWN_DAYS`); the screen shows its number.
+- **Overview > Find an order:** an order or tracking number (3+ letters or digits) finds the order wherever it is (not
+  dispatched, closed before dispatch, a shipping section, delivered, resolved, cancelled), the order with that number
+  first, at most 5 results (owner); opening it shows its whole journey (placed, production step, Amazon, each parcel's dispatch, scans, delivery).
+  An order dispatched longer ago than the board follows (120 days, Amazon 45) says "Dispatched, older than the tracking
+  window", never "not dispatched". `GET /api/shipping/find`.
+
+### Changed
+- The order panel's save answers with the journey too, so it stays on screen after a save.
+- `/api/auth/me` lists `shippingJourney` in `pagesOff` while the setting is off.
+- With the setting off the server answers as before too: the save route refuses the production actions ("Unknown
+  action.") and notes on orders the board does not track (404), and Delivered and its export list nothing.
+- A failed save in the order panel keeps the reason the person typed.
+- Order search: an order with one parcel delivered and another still open says "Shipping: <section> · 1 of 2
+  parcels delivered", not "Delivered" (owner spotted #RBP8727, 12 Dec; it stays open by the 4 Dec rule).
+- Order panel (owner, 12 Dec): the Stock card shows only for an order accepted but not in production yet (not in the
+  ERP, or only planned) and not closed by the team; other orders send no stock read. A dispatched order's journey has
+  no production step any more, and the line under "Journey" gives its carriers' word instead. A parcel's tracking
+  history shows its 5 newest scans with "Show all N scans" for the rest. Order search shows at most 5 results.
+- Amazon (MCF) hand-offs as one parcel, behind the new setting `SHIPPING_MCF_ONE_TRACKING` (off): when Amazon's record
+  says Amazon Logistics and Shopify names the delivery partner (or the other way round) for the same box, shipped
+  within a day from Amazon's location, the board shows one parcel with the partner's number, and that number's
+  history; Amazon's number stays as a reference line. Never paired: two different partners, a blank or "Other"
+  carrier, or a parcel sent from India (the hub puts the order's Amazon link on every parcel, so that link alone is
+  not proof; reviewer). On the 12 Dec data: 4 doubled parcels become one, all delivered; no order changes list. With
+  the ERP's production steps unreadable, no order shows the Stock card (each would look not started), and the log
+  says why.
+
+- **Stock on the order journey:** the order panel lists each item with its stock in India and at Amazon (FBA), each
+  figure with its date. Tables chosen by the owner 12 Dec: `planning.india_stock` (one row per SKU; a one-time copy
+  from the ERP of 14 Nov 2026, shown "as of 14 Nov" by the owner's choice) and `flowmerce.fba_stock` (the order's own
+  store). A SKU a list does not hold says "not found", never 0. Read from a new read-only view
+  `flowmerce.order_stock`, one small request per panel; `new-database-sql/shipping_order_stock.sql` was **run by
+  the owner on 12 Dec** (undo: `shipping_order_stock_rollback.sql`): of the last 60 days' order items, India stock was
+  found for 73% (CPC) and 57% (Ridhi), Amazon stock for 79% and 65%, every Amazon match in the order's own store. The
+  stock read takes about 0.05 s per panel once warm.
+
+### Not done yet
+- India stock is not kept up to date: the copy into `planning.india_stock` belongs to the ERP project, not Flowmerce.
+- Unsent orders older than 60 days are still not read (the database view stops there).
+
+Undo: remove `SHIPPING_ORDER_JOURNEY` (every page as before; saved marks stay unused). To remove the code, revert this
+change; the four `production_*` columns can stay, nothing else reads them.
+## 2026-12-12 (CRO Homepage ideas: "They do it, we don't")
+
+### Added
+- CRO › Homepage ideas › **They do it, we don't** (owner's "Haan, phase A banao", 12 Dec 2026;
+  `docs/plans/cro-homepage-ideas.md` section 14), from the competitor research of the same day: ten things a homepage
+  can do to sell (order-by date for delivery, gift card, gift guide, shop the look, heading on the first screen, craft
+  near the top, store rating, loyalty, free gift over an amount, press), ours against the watched brands read this
+  week, what they show and we don't first. Each tick keeps the words it came from ("See the words"). Same answer as
+  the page, so still one request on open.
+- `cro/homepage_signals.py` (pure) and `GET /api/cro/homepage-sites/suggest`: "From the competitor list" in Brands we
+  watch offers the store's active direct competitors that have a website in CRO › Competitors' list, asked only when
+  pressed.
+- Tests: `tests/unit/cro/test_homepage_signals.py`, more in `test_homepage_ideas.py`, `test_homepage_read.py` and
+  `frontend/tests/cro-homepage.test.mjs`; 22 deliberately broken copies of the new code each made a test fail, and 16
+  more after the reviewer fixes.
+- Card made plain and readable (owner, 12 Dec 2026): "What other brands do that we don't", with "Ideas to try" (each with why it helps,
+  "What we can do" and the brands' own words), "We already do this" and one line for what nobody shows; text 14-21 px
+  instead of 11.5-12.5 px; each signal in `homepage_signals.py` now carries a plain `todo` line.
+- Reviewer fixes before commit: free shipping, delivery, gift wrapping or monogramming "with every order" is no free
+  gift; loyalty needs a programme word; "featured in our ..." is no press; a rating needs its number (and "175k+
+  reviews" counts); more order-by forms; "From the competitor list" reads nothing while `CRO_COMPETITORS` is off; the
+  page reads only the listed sites' rows; Updates says when no watched brand was read.
+
+### Changed
+- Brands we watch: at most 12 per store (was 6). Ridhi's suggested list is now the playbook's direct competitors this
+  reader can read (John Robshaw, Heather Taylor Home, Pomegranate, August Table, Juliska, Kim Seybert, Furbish Studio,
+  Maison d'Hermine, Amanda Lindroth, Block Shop) instead of the list with Brooklinen and Parachute. A saved list is
+  not changed.
+
+### Known limits
+- Only the headings, buttons and first 240 characters of each section's text are kept by the read, so words further
+  down are missed; "near the top" is by section order. Non-Shopify pages and pages built in the browser are not read.
+- On 12 Dec 2026 Cloudflare refused the reader on 11 of 15 sites from this computer; not yet checked from the Droplet.
+- None of the 16 direct competitors has a website in the competitor list yet, so "From the competitor list" offers
+  none until the team adds them (CRO › Competitors, Edit list; that page is behind `CRO_COMPETITORS`).
+
+## 2026-12-12 (CRO Offers calendar, phase 1; committed 12 Dec 2026)
+
+### Added
+- CRO › Homepage ideas › **Offers calendar** (owner, 12 Dec 2026; `docs/plans/cro-offers-calendar.md`): what each
+  homepage offered week by week for the last 12 weeks, newest first, ours first. Each cell shows the biggest store-wide
+  discount, the free-shipping threshold, events, a deadline and codes. Above it, one line compares ours with the
+  watched brands (biggest discount; free shipping: ours, and how many of theirs offer it with their lowest
+  and highest minimum order). Loaded only when the card is opened, so the page still makes
+  one request on open. Phones show one brand at a time.
+- `cro/homepage_offers.py`: reads the offers from the sections the weekly read already stores (no new outside
+  request). A discount on product cards is kept apart from a store-wide one. `GET /api/cro/homepage-offers`.
+- The weekly read saves each homepage's offers (`cro_homepage_read.offers`), once `new-database-sql/cro_offers.sql`
+  has added that column (undo: `cro_offers_rollback.sql`); until then reads are saved as before. Reads stored earlier
+  get their offers from their own sections, up to 100 per run (the whole 12-week calendar in one run).
+- Reviewer fixes before commit: the calendar reads only the watched sites, newest week first (brands watched
+  earlier could push this week past the row limit); free shipping takes a threshold only from "over / of / on /
+  spend $N" or "$N+" (not "free shipping + $25 off"), rounds $49.99 up to $50 and reads "$1,200"; capital words
+  ("NO CODE NEEDED") are not codes; "save 30-70%" and "buy one, get one" are read; a product grid's badges and
+  product names are no longer store-wide offers; the comparison skips a failed week and brands not yet filled.
+- Tests: `tests/unit/cro/test_homepage_offers.py`, more in `frontend/tests/cro-homepage.test.mjs`.
+
+### Done after building
+- 12 Dec 2026: the owner ran `cro_offers.sql` in Supabase; the 8 stored reads (7 Ridhi, 1 CPC) were
+  filled after a dry run (a second run filled 0).
+
+### Known limits
+- Only what the homepage shows: offers in the cart, by email or in a pop-up are not seen. A section's text is kept up
+  to 240 characters, so an offer far down a long section can be missed.
+
+## 2026-12-12 (Team sign-in comes to main; live on the Droplet)
+
+Owner, 12 Dec 2026: per-person sign-in with Hidden / View only / Full per section (built on the team-logins branch,
+24-25 Nov and 11 Dec 2026) comes to main through a pull request, with GitHub main (ceb1e7d8) brought into the branch first. The same
+work reached the Droplet copy through ravikumar7357/ridhi-apps PR #309 (deployed 12 Dec 2026), and the owner switched
+it on there the same day by adding `FLOWMERCE_SUPABASE_URL`, `FLOWMERCE_SUPABASE_KEY` and
+`FLOWMERCE_SUPABASE_SECRET_KEY` to the Droplet's `.env`. The local app is unchanged: on this computer it still opens
+without signing in.
+
+### Fixed
+- `tests/fixtures/seo.py` also blanks `FLOWMERCE_SUPABASE_URL`, `FLOWMERCE_SUPABASE_KEY` and
+  `FLOWMERCE_SUPABASE_SECRET_KEY`: with them in a developer's `.env`, 29 hosted sign-in tests went to the live ERP
+  project and the network guard turned the run red.
+
+### Changed
+- `tests/conftest.py`: main's network guard kept, plus the Supabase test fixtures (`tests.fixtures.supabase`).
+- Status lines now say the sign-in is live on the Droplet: `docs/FILE_REGISTRY.md`, ADR 0012
+  (`docs/decisions/0012-supabase-sign-in.md`), `docs/operations/hosting-digitalocean.md`, and the 11 Dec entries below.
+
+### Way back
+- On the Droplet: restore `/opt/flowmerce/.env.before-team-sign-in` and recreate the container on the image it already
+  runs (a plain restart keeps the old settings; see `docs/operations/hosting-digitalocean.md`); the one shared sign-in
+  works again. Full undo: revert the pull request's merge commit on main (and PR #309 in ravikumar7357/ridhi-apps).
+
+### Not done yet
+- Ads, CRO and Creative Strategist still show change buttons to a person with View only; the server refuses the change.
+- ADR numbers 0011 and 0012 are each used twice; `teamAccess.jsx` and `lib/team.mjs` read `NEXT_PUBLIC_BASE_PATH`
+  directly; no test yet for Home skipping the CRO and Ads reads; `cryptography` is not listed in
+  `docs/development/setup.md`; the hosting doc and `lib/clientIp.mjs` still describe the old wrong-password pause.
+
+## 2026-12-11 (Team sign-in: hide what a person cannot use)
+
+Owner, 11 Dec 2026: step 6. Built on the team-logins branch. Apart from the audit export below, the server
+already refused all of this, so the change is what people see, not what they may do.
+
+- **Fixed** (security) The audit log could be downloaded by a team member with SEO & Blog at Full: Data management's
+  "Export a report" offered it through `/api/data/export/audit`, which the server counted as SEO & Blog's, while
+  `/api/audit` was refused. That address is now a Settings address (owners and admins only,
+  `section_access.py`), and the list leaves the Audit log out for anyone who does not see that Settings page. Found
+  by the reviewer; the gap came with step 3 of this branch and was never live.
+
+- **Changed** Settings follows the server's rule for people who sign in through Supabase: owners and admins see every
+  Settings page; everyone else sees only Data management, and only when they may open SEO & Blog (its addresses are
+  SEO & Blog's). Someone with no Settings page left gets no Settings link (the Shipping team, the Meta ads team).
+  Your own computer, local sign-in and the demo are unchanged (`lib/routes.mjs` `settingsItems`). A Settings address
+  typed by hand shows "This Settings page is not part of your access" instead of a failed load (`pageAllowed`).
+- **Changed** Shipping at "view" (for example the Meta ads team): Refresh now, Sync MCF sheet now, Check FedEx now,
+  Check DHL now, the tracking-sheet check and the team-mark picker are left out, and the order drawer shows what the
+  team recorded (checked, flagged, outcome, notes) without buttons. Texts that name those buttons ("then Check
+  FedEx now", "Refresh now does it at once") leave that part out too. People at "full" see Shipping as before.
+- **Added** `useChangeable(module)` and `useSettingsPages()` in `lib/app.jsx`, so a screen asks the shared rules;
+  `frontend/tests/access-on-screen.test.mjs` pins the frame, Data management and the Shipping controls behind them.
+- Not done: Ads, CRO and Creative Strategist still show their change buttons at "view" (the server refuses them with
+  a message). Their screens have unsaved work in the main folder, so changing them on this branch would clash; each
+  is a few lines with `useChangeable` once that work is committed. SEO & Blog hides its buttons through its existing
+  permission checks (a person with SEO & Blog at "view" is a Viewer); not re-checked page by page in this step.
+  Three links still point non-admins at Settings pages they cannot open: Home's "Data as of" (to Data management,
+  for someone without SEO & Blog; Home has unsaved work in the main folder too), and the "set it up under
+  Integrations" links on SEO & Blog's figures and Automation. Following one now shows the note above.
+- Checks: frontend tests 274 passed; pytest 2,308 passed (30 subtests); ruff and mypy (155 files) clean; deliberate
+  breaks of each new rule and guard were all caught (21 on the screens, 1 on the server); reviewer PASS after one
+  SEND BACK.
+- **Checked in the browser** (2026-12-11, at 1440 and 390 px; two temporary previews of the branch and one test
+  sign-in on the ERP project with SEO & Blog and Ads at "full" and Shipping at "view", all removed afterwards; the
+  owner set the test password). The menu showed SEO & Blog, Shipping and Ads only; Settings led straight to Data
+  management, with no Audit log in its report list, and the server refused the audit workbook (403). Typed
+  addresses to Team, Integrations and Audit log showed the lock note; `/settings/xyz` showed "Page not found".
+  Shipping had no Refresh now, no Sync, no Check FedEx/DHL and no sheet check; the order drawer showed the
+  read-only "Team actions" card with no team-mark picker. Ads > Actions kept its Done and Skip buttons. No
+  sideways scroll at 390 px.
+
+## 2026-12-11 (Team sign-in: checked with test sign-ins on the ERP project)
+
+Owner, 11 Dec 2026: step 5. Three test sign-ins (an Ads team person, a Shipping team person, a test admin) and two
+test roles were made on the ERP project by SQL, used, and removed the same day; the project is back to 1 member and
+no roles. Flowmerce's audit log keeps the history lines of the test changes.
+
+- **Checked against the real Supabase** (branch server code): each person's levels and the server lock per section
+  (Ads team: Ads full, Shipping view only, the rest hidden; Shipping team: Shipping only; neither opens Team);
+  the Team page (one request, 0.27-0.37 s); a role change reaching its person at their next click; one store only;
+  switching off signs out at once; own access refused; Add person and Reset password say the secret key is
+  missing; a viewer's own token cannot make itself admin in Supabase (0 rows changed).
+- **Checked in the browser** (two temporary previews of the branch, removed afterwards with their 131 MB build
+  folder): sign-in as each person, desktop and 390 px; menus show only the person's sections; Home hidden sends
+  them to their first section; the Team page's edit, new-role and save; a name-only edit keeps the role.
+- **Changed** People table on Settings → Team: role and status sit under each name, and the row buttons show icons
+  only on phones (with their full names for screen readers), so the table fits 390 px without scrolling sideways.
+- Found, not changed: a person who is not an admin still sees the Settings link (Integrations, Brands, Data
+  management), which the server refuses (to be fixed in step 6 with the View only buttons).
+- **Owner row set** (owner, 11 Dec 2026): the workspace had no "owner", only an admin. An owner sign-in was made
+  on the ERP project for the owner's own email, with every section and all stores; the password was generated
+  inside Postgres and never seen, so the owner sets it in Supabase. The earlier member stays an admin.
+
+## 2026-12-11 (Team sign-in: Settings → Team)
+
+Owner, 11 Dec 2026: step 4 of per-person sign-in. Built on the team-logins branch; nothing was written to
+the ERP project by this step.
+
+- **Added** Settings → Team for the online workspace with Supabase sign-in (`modules/seo/team.py`, its Supabase calls
+  in `team_supabase.py`, screen `components/teamAccess.jsx`). Roles: a name and Hidden / View only / Full for each of
+  Home, SEO & Blog, Shipping, CRO, Ads, Creative Strategist; editing a role changes it for its people at their next
+  click. People: add (own sign-in, generated password shown once), give a role or Admin, choose stores, switch off
+  and on, reset a password. One request when the page opens (`GET /api/users/team`).
+- **Rules on the server**: owners and admins only; the owner's row is changed in Supabase only; nobody changes their
+  own access or switches themself off; one active owner or admin always remains; a role still given to someone
+  cannot be deleted; a named role makes the person "viewer" in the database (choice A).
+- **Added** setting `FLOWMERCE_SUPABASE_SECRET_KEY` (host only), needed to add people and reset passwords. Without it
+  the page still edits roles and access, and says why the two buttons are off.
+- **Changed** `/api/users` no longer returns the read-only Supabase people list (the Team page reads
+  `/api/users/team`); `identity.list_members` and `identity.ROLE_NOTES` removed.
+- **Changed** The stand-in Supabase used by tests moved to `tests/fixtures/supabase.py` and learned roles, stores and
+  the secret-key sign-in calls.
+- **Shared sign-ins are never taken over** (the ERP project's sign-ins also open other apps): an email that already
+  has a sign-in is refused, not added; a password is reset only for sign-ins Flowmerce made (marked in Supabase
+  when made), others in Supabase; only the owner resets an admin's password; every read asks for the admin's own
+  workspace only. A reset password is still that person's password for every app on the shared project.
+- **Editing someone keeps their role unless you pick another**: a person with no role yet shows "Choose a role"
+  and keeps having none when only their name or stores change. The handover's sign-in address keeps the app's
+  folder (`/flowmerce/login`). Row buttons wrap on a phone.
+- **Half-made changes say so**: a half-added person has their workspace rows and sign-in removed; when Supabase
+  does not answer while making a sign-in, the message says to check before adding again; a run-out sign-in is
+  told to sign in again. Not built: buttons in View only sections still show (the server refuses them).
+- Tests: `tests/integration/seo/test_team_supabase.py` (38), `tests/unit/seo/test_team_rules.py` (9) and
+  `frontend/tests/team.test.mjs` (5). Eighteen deliberate breaks of the rules (last admin, own access, owner row,
+  undoing a half-made person, the next-click re-read, sign-out after a reset, unknown stores, choice A, the secret
+  key, resetting a sign-in made elsewhere, admins resetting admins, the Flowmerce mark, the workspace filter, a
+  run-out sign-in, an edit sending an unpicked role, the sign-in address) each made tests fail. Not run: a browser
+  check (the branch folder has no installed packages; planned for step 5 with test sign-ins), `next build`, the
+  real ERP project.
+
+## 2026-12-11 (Team sign-in: the server lock per section)
+
+Owner, 11 Dec 2026: step 3 of per-person sign-in, with choice A (team members are "viewer" in the database; Flowmerce
+checks the levels). Built on the team-logins branch.
+
+- **Added** `modules/seo/section_access.py`: every `/api` address belongs to one section (Home, SEO & Blog, Shipping,
+  CRO, Ads, Creative Strategist), Settings or "open". Hidden refuses reading, View only refuses every change, Full
+  allows (route permissions still apply). Settings and addresses in no section: owners and admins only.
+- **Changed** Sign-in reads each person's levels from `my_access.section_levels` (before that column existed: their
+  sections at full). The Flowmerce role follows the SEO & Blog level: full = SEO Manager, else Viewer; owners and
+  admins = Admin. `/api/auth/me` returns the levels and the named role.
+- **Changed** Creative Strategist is its own section (it used to open with Ads); Home is a section.
+- **Changed** Home's server reads (`/api/home`, `/api/home/page`) leave out SEO & Blog figures and article counts and
+  the Shipping summary for people who cannot open them; Home's sales tiles need CRO, its ad tile needs Ads, and are
+  not asked for otherwise. The frame asks for SEO tasks and shows the article search only for people with SEO & Blog,
+  and asks for the tagging list only for people with Creative at full. A person without Home lands on their first
+  section (the address is replaced, so Back does not bounce).
+- **Changed** Non-admins get "Only owners and admins can open Settings" for Team, Audit and Integrations (they used to
+  get an empty Team list).
+- **Added** `new-database-sql/access_roles_named_role_wins.sql` (+ rollback), run on the ERP project on 2026-12-11 at
+  the owner's request (view's grants, settings and 12 columns unchanged; 1 member, no roles): a named role's levels
+  apply as they are (the first file capped a viewer at view, which choice A rules out).
+- Tests: `tests/unit/seo/test_section_access.py` (new; one fails when any API address has no section) and new cases in
+  `test_supabase_identity.py` for the Ads team, the Shipping team, SEO full vs view, admins, Home without SEO.
+  Five deliberate breaks of the code (view letting changes through, an address left out, an unknown level trusted,
+  Home keeping SEO figures, Settings open to all) each made tests fail. Checks: pytest 2,259 passed, ruff (the two new files also linted and type-checked on their own with `--strict`, as
+  `modules/seo` is left out of the project-wide lint), mypy,
+  frontend tests 256, compile check of the frame. Not run: a browser check (no installed packages in the branch
+  folder), `next build`, signing in against the real project.
+- Not yet: buttons in View only sections still show (the server refuses them with a message); CRO's sales chart
+  loses its calendar shading for people without SEO & Blog (the calendar is an SEO & Blog address); switching
+  Creative's weekly agent needs SEO & Blog at full (owner to decide).
+
+## 2026-12-11 (Team sign-in: access roles in the database)
+
+Owner, 11 Dec 2026: step 2 of per-person sign-in, Hidden / View only / Full per section for named roles.
+
+- **Added** `new-database-sql/access_roles.sql` (+ `access_roles_rollback.sql`), written against the structure read from
+  the ERP project that day, and **run there the same day at the owner's request** (in one transaction; afterwards
+  `my_access` has 12 columns, no roles yet, the one member unchanged). Adds `flowmerce.access_role` (a named role and its level per section),
+  an optional `member.access_role_id`, the section list in one place (`access_sections()`), and three columns at
+  the end of `my_access` (`access_role_id`, `access_role_name`, `section_levels`). Owners and admins always get
+  every section (owner's answer that day), also an admin whose `member.sections` were trimmed; a viewer is capped
+  at "view"; everyone else without a named role keeps today's access (`member.sections` at full, Creative with Ads).
+  Same read and write rules as `member`; changes go to the existing `audit_log`.
+- **Added** ADR 0012: the approved design for named roles (2026-12-11 addition).
+- Checked without changing anything: the level rules and the allowed-values check against made-up rows, and the
+  view's query planned (EXPLAIN) against the real tables with a stand-in for `access_role`, which does not exist yet.
+  Not checked: running the file itself (no test copy of the database).
+
+## 2026-12-11 (Team sign-in branch brought up to date with main, again)
+
+Owner request 2026-12-11: step 1 of per-person sign-in with Hidden / View only / Full per section. Main (5c79e76b, which
+includes the CRO Drop points, Site health and Visitor journey work) merged into the team-logins branch.
+Checks are listed in the completion report of that day.
+
+- **Changed** The sidebar keeps main's switched-off pages (`pagesOff`) and menu badges, and still shows only the
+  modules a person was given. Settings items follow main's `navItemShown` and the branch's hosted-only rule.
+- **Changed** `/api/auth/me` returns main's `pagesOff` beside the person's access.
+- **Changed** `docs/operations/hosting-digitalocean.md` lists the two Supabase sign-in settings as "leave out for now".
+
+## 2026-12-11 (Shipping: Invalid tracking says which parcel needs the check)
+
+The owner saw numbers that scan under "Invalid tracking". An order is listed in its worst parcel's section with all its
+parcels, so a parcel moving fine appeared there beside its sister parcel that has no carrier word.
+
+### Changed
+- **Shipments list:** a parcel listed only because of its order shows its own state ("On track 0-3 days") and "Listed with
+  its order: another parcel is in Invalid tracking" (the same for Tracking missing, Needs checks and the late lists). In
+  an order of several parcels, the one in a hand-check section says "This parcel needs the check". `parcelStatus` in
+  `frontend/src/lib/shipping.js`; tests in `frontend/tests/shipping-parcel-status.test.mjs`.
+
+### Fixed
+- **"· 2 parcels" counts one brand's order only.** Ridhi and Cotton Print Club share order numbers; the parcel count (list
+  and order panel) now keys on brand and order number (`_packages`, `_order_key` in `shipping/board.py`), so an order is
+  never given the other brand's parcels. No count changed on 11 Dec (no active number shared by both brands).
+- **An order number both brands use is never opened as one order.** On both brands together, the order panel and its
+  notes and marks refuse such a number with "Order … exists in both Ridhi Block Print and Cotton Print Club. Pick one brand at the
+  top, then open the order again." (409), instead of listing both brands' parcels together and saving a note to the
+  first one's store. The screen already opens every order with its own brand (5 Dec), so this guards links and calls
+  made without one (`_find` in `shipping/board.py`).
+- Undo: revert `parcelStatus` and its use in `ShipmentsTable` (`frontend/src/components/shipping.jsx`), delete the test
+  file, and revert `_packages` / `_order_key` / `public_row` / the order panel's `counts` / `_find` in
+  `shipping/board.py` with the three tests in `test_board.py`.
+
+## 2026-12-11 (CRO Homepage ideas, phase 1; committed 11 Dec 2026, not pushed)
+
+### Added
+- CRO › **Homepage ideas**, its own sidebar page after Page attention (owner, 11 Dec 2026;
+  `docs/plans/cro-homepage-ideas.md`). Nobody can see another brand's clicks, so the page shows what each watched brand
+  puts on its homepage, top to bottom (sections, headings, buttons, prices, marked New or Changed since the week before,
+  and what is gone), next to our own homepage's figures per device: how often visits that start on the homepage order
+  against the whole store, where visitors go next (GA4, US visitors, 28 days), and scroll, quick-backs and script errors
+  (stored Clarity rows). One request when the page opens. On phones one brand is shown at a time, picked from a list.
+- Watched brands per store (`app_settings` `cro_homepage_sites:{brand}`), at most 6, edited on the page
+  (`PUT /api/cro/homepage-sites`, audited). Ridhi starts from a suggested list; CPC from none.
+- Weekly read behind `CRO_HOMEPAGE_READ` (off by default), on its own background thread (`cro-homepage`): plain web
+  requests named `FlowmerceHomepageCheck/1.0` that obey `robots.txt` and stop at a refusal; no browser, no sign-in, no
+  Shopify write. Only public websites: a saved address must be a website name (no IP address, localhost or .local
+  name), and every host reached, redirects included, must resolve to public addresses. The read waits until Tuesday
+  noon store time so Sunday's GA4 and Clarity figures are in; the figures cover the four whole weeks before. Stored in `flowmerce.cro_homepage_read` and `flowmerce.cro_homepage_idea` (kept 400 days); needs
+  `new-database-sql/cro_homepage.sql` (undo: `cro_homepage_rollback.sql`). No Claude in phase 1.
+- Tests: `tests/unit/cro/test_homepage_read.py`, `tests/unit/cro/test_homepage_ideas.py`,
+  `frontend/tests/cro-homepage.test.mjs`.
+- `cro_homepage.sql` run in Supabase and switched on locally 11 Dec 2026; the first read saved all 8 homepages and both stores' figures (switch off on the Droplet).
+
+### Known limits
+- Sections a homepage fills in with JavaScript after it loads (for example Brooklinen's product rows) are not in the
+  read. Sites that are not built on Shopify sections show "could not be read".
+
+## 2026-12-11 (CRO screens easier to read on phones; pushed 11 Dec 2026)
+
+### Changed
+- Phones (640 px and narrower, the whole app): text a size bigger with more room (body 15 px, small text 14 px, the
+  smallest 13 px, tables 14 px, wider letter, word and line spacing; owner, 11 Dec 2026). The phone body text was 13.5 px.
+  Computers keep their sizes.
+- CRO Site health on phones: Google's names (LCP, "lab only"), the long shopper explanations and the typical-visit line
+  are left out; Google's lab test rows show the page, its phone score and the biggest fix, with the computer score in
+  the opened page; the speed tables leave out page loads. Shorter card notes on every width.
+- CRO Overview's Site health tile and the speed tables say "Page shows", "Reacts to a tap" and "Page jumps" instead of
+  LCP, INP and CLS (Google's names stay in the hover text); a tap's time is in seconds and a page's jumps are a word
+  (Hardly, A bit, A lot) from Google's rating (`lib/speed.js` `plainVital`). The search line reads "Shoppers who
+  searched: x% bought · others y%".
+- CRO Landing pages › Ads × landing pages on phones: one card per page with ad spend, conversion, what is left per ad
+  visit and the verdict; the full table stays on computers.
+- Visitor journey and Page attention are their own pages in the sidebar, right after Drop points; Landing pages keeps
+  views 1-6.
+- CRO Sales: Discount codes first, then the sales breakdown and order health.
+
+## 2026-12-11 (CRO pages and Home no longer freeze when many people open them at once)
+
+### Fixed
+- **Every CRO page and Home's figures could hang for good when many people opened them at the same moment.** CRO
+  reads through one shared set of 24 background workers (`cro/service.py` `_together`). Three requests hand a step
+  to a worker that then waits on more reads from the same 24: Home's period tiles (`GET /api/cro/home-period`,
+  each store's read, so 2 workers per visitor on All and 1 for one brand), and Drop points' grid and one page's
+  Why (the stored GA4 and Clarity read, 1 worker each). Once about 24 of these ran at once, every worker waited on
+  reads none of them could start and nothing answered again until the app restarted. Shown with the test's fake
+  reads, 4 runs each: Home on All froze with 16 people every time (12 people: once), Home for one brand and the
+  Why with 24, the Drop points grid with 32 (24 people: twice). Ads Diagnosis reads CRO's site health on this pool
+  too, so it would have stopped with it. Found while checking CRO for the Ads freeze fixed today; the same fix.
+  - Now a read that no worker has started yet is run by the thread that is waiting for it, so nobody ever waits
+    on a read stuck in the queue. With free workers the reads still run at the same time, so pages are not
+    slower. The note above the pool, which said its jobs never use it, is corrected.
+  - Tests: `tests/unit/cro/test_read_pool.py` (17 tests, about 3 s: answer order, reads still side by side, one
+    worker, the first error, each of the 4 requests on a one-worker pool, and the crowds above). Today's code
+    failed 10 of them; with the fix all pass.
+  - Undo: revert this change. By hand: in `src/flowmerce/modules/cro/service.py`, `_together`, put back
+    `return [f.result() for f in futures]` and its old one-line docstring, put back the old comment above
+    `_pool`, and delete `tests/unit/cro/test_read_pool.py`.
+
+## 2026-12-11 (Ads pages no longer freeze when a few people open them at once)
+
+### Fixed
+- **Every Ads page could hang for good when a few people opened Ads pages at the same moment.** The Ads pages
+  read the database through one shared set of 8 background workers (`service._together`). Some pages hand a step
+  to a worker that then waits on more reads from the same 8: Company (Home and Ads Overview on All) and Actions
+  (also loaded by Ads Overview for one brand) tie up 2 workers per visitor, Campaigns 1-2, Creatives and CRO's
+  "Ads x landing pages" 1. With four people opening Company at once, all 8 workers waited on reads none of them
+  could start, and every Ads page stopped answering (shown with the test's fake data, 4 runs out of 4; found by
+  the Ads > Today review, 11 Dec 2026).
+  - Now a read that no worker has started yet is run by the thread that is waiting for it, so nobody ever waits
+    on a read stuck in the queue. With free workers the reads still run at the same time, so pages are not
+    slower. This also covers pages added later that nest the same way.
+  - Tests: `tests/unit/ads/test_read_pool.py` (8 tests: answer order, reads still side by side, one worker,
+    the first error, and 4 to 8 people opening Company, Actions and Campaigns at once).
+  - Undo: revert this change. By hand: in `src/flowmerce/modules/ads/service.py`, `_together`, put back
+    `return [f.result() for f in futures]` and its old two-line docstring, and delete
+    `tests/unit/ads/test_read_pool.py`.
+
+## 2026-12-11 (Tests stay off the network)
+
+### Fixed
+- **Tests no longer read the live database on a developer's computer** (owner, 11 Dec 2026). The app loads the local
+  `.env` when it is imported, so every test got the live Supabase address and key and the Google service account.
+  26 tests (24 CRO, 1 Ads, 1 SEO Home, some of them from background read pools) made 285 reads of the live database
+  on every local run; with the uncommitted work of that day it was 43 tests and one Google sign-in. Nothing was
+  written. GitHub's test run has no `.env` and was never affected.
+  - `tests/fixtures/seo.py` now blanks `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `GOOGLE_SERVICE_ACCOUNT_FILE`
+    for every test, next to the picture and Dropbox keys it already blanked. Tests see no database and no Google
+    service account set up, as on GitHub. Other keys in `.env` (Google Ads, Meta, Shopify) still reach the test
+    process; no test used them, and the guard below refuses any call they would make.
+  - New guard in `tests/conftest.py`: every real HTTP request and every connection or name lookup for another
+    computer is refused with `NetworkInTestError`. Refusals made before the summary, including reads a test left
+    queued on a background pool (finished before the list is printed), are listed under "network calls refused"
+    and turn the run red even when every test passed. The last line can still read "N passed": the red section
+    and the exit code are the signal.
+  - Timed with the network blocked: the full suite took 151 s before and 85 s after (the old run waited on retries
+    of refused reads). A normal local run before the fix was not timed.
+  - Only test files and these notes changed; no app code.
+  - Undo: take the three names out of the list in `tests/fixtures/seo.py` and restore `tests/conftest.py` to its
+    previous version (a docstring and the `pytest_plugins` line), for example with
+    `git checkout df2a3e91 -- tests/conftest.py` from `Flowmerce/` (unchanged since the first commit).
+
+## 2026-12-11 (CRO Drop points: GA4 page figures count US visitors only; pushed 11 Dec 2026)
+
+### Changed
+- The daily GA4 page report behind Drop points' GA4 votes (`cro/behaviour.py`, `GA4_COUNTRY`) asks for visitors in
+  the United States only (owner, 11 Dec 2026), as the Visitor journey already does: GA4 kept bot visits from abroad
+  that Shopify leaves out. GA4 rows stored before the change still count every country; removing and reading them
+  again waits for the live server to run this code (`docs/plans/cro-drop-points.md` section 7).
+
+### Fixed
+- Drop points read stored GA4 and Clarity rows 1,000 at a time ordered by day alone, so past 1,000 rows a row could
+  repeat or go missing between pages. The order is now unique (day, page address, device; `drop_funnel.STORED_ORDER`).
+
+## 2026-12-11 (CRO Visitor journey: GA4 counts US visitors only; pushed 11 Dec 2026)
+
+### Changed
+- The Visitor journey's "viewed a product" step (GA4) counts visitors in the United States only (owner, 11 Dec 2026;
+  `cro/journey.py` `GA4_COUNTRY`). CPC's GA4 counted about 20,000 bot visits from Singapore, Brazil and other countries
+  that Shopify leaves out, so it showed 27,678 computer visitors against Shopify's 7,894; with the filter it is 8,558
+  against 7,686. The screen says "US people". Findings in `docs/plans/cro-journey.md` section 5.
+
+## 2026-12-11 (Ads: the pages Today replaced are deleted)
+
+### Removed
+- **Ads > Actions, Search terms, Funnel, Tests and the media buyer's plan pages** (Start here and steps 1 to 6), with
+  their routes (`/api/ads/actions`, `/search-terms`, `/tests`, `/plan`, `/plan/tests`, `/plan/items/...`,
+  `/plan/facts`), demo answers and tests (owner, 11 Dec 2026: "Yes, delete them"; `docs/plans/ads-today.md`, step 2).
+  Deleted files: `modules/ads/buyer_service.py`, `frontend/src/components/adsPlan.jsx`, `adsTests.jsx`,
+  `tests/unit/ads/test_buyer_copy_tests.py`. Every changed file was first copied to
+  `backups/ads-old-pages-2026-12-11/` (local only), which is the way back.
+- **The switches `ADS_TODAY`, `ADS_ACTION_CHECKS` and `ADS_BUYER_PLAN`.** Left in an `.env` they do nothing.
+
+### Changed
+- Ads > Today, its old-sale-text and fair-test cards and Home's Ad funnel box (in the Home change) are always on. The Ads menu is Today,
+  Overview, Campaigns, Creatives, and under Advanced Diagnosis, ABO to CBO gap and Rules.
+- Overview's "Today's plan" box lists Today's top 4 cards, and its button opens Today.
+- The live offer is edited on Ads > Rules (`PATCH /api/ads/rules/offer`, at most 200 characters, audit entry
+  `ads.live_offer_saved`); Rules still opens if the offer cannot be read.
+- Where a product's winners move to is no longer picked by hand: the ABO to CBO gap and Creative's briefs (in the Creative change) use the
+  product's scaling campaign that spent the most (`service.launch_map`). `buyer_plan.py` keeps only the losing-ads
+  rule; `ad_tests.py` only what Today and the briefs use. No database change.
+
+## 2026-12-11 (Ads > Today: one list of what to change, ranked by money)
+
+### Added
+- **Ads > Today** (owner, 11 Dec 2026; `docs/plans/ads-today.md`), behind `ADS_TODAY` (off; on in the local `.env`).
+  The media buyer's one list a day for the brand in the top bar: first the store's sales per $1 of all ads above, at
+  or below the break-even (new Rules setting "Break-even MER", 3.0), with Meta's and Google's claims shown apart,
+  then every change the existing rules call for (stop,
+  budget, scale a winner, new version, old sale text, fair test, losing ads, ad sets not spending for 3 days, test
+  results, next tests, Diagnosis's "act" findings, Google negative and own keywords), ranked by money per day, at
+  most 6 of a kind, 15 a page. Ads younger than 3 full days, ads in their test and running tests wait under "Not
+  today" with the day to look again.
+  - **Stalled tests** (owner, 11 Dec 2026): live test ads still under the $110 test spend after 14+ full days get one
+    card per ad set. ABO ads with a purchase at ROAS 2.2+ are re-tested in their own ad set ($110 over 3 days), the
+    rest and every CBO ad are turned off. They leave the waiting list; Today's Fair test card keeps ads under 14 days.
+    Retargeting and bottom-of-funnel ad sets ("retarget", "remarket", "BOF" or "BOFU" in the campaign or ad set
+    name) are left out, as they spend little by nature (owner, 11 Dec 2026).
+    Any other card about a stalled ad (Fair test, Old sale text, Next test) is left out, so no ad shows twice; an
+    old sale in a re-test's text is named on its line. Ads are named in full, as codes repeat. On 11 Dec: Ridhi 16
+    ad sets (36 ads off, 5 re-tests), CPC 11 (18 off, 4 re-tests), 6 shown at a time like every kind. The demo has
+    one such ad.
+  - Done, Dismiss (with a reason) and Look again (a day up to 60 days ahead) per card, with Undo and a history. A Done
+    or Dismiss holds 7 days, so a rule that still applies brings the card back.
+  - Read-only towards Meta and Google: Done only records the change the buyer made there.
+  - One request when the page opens; the ad rows are read once for every rule. Measured locally: 0.93 s for a first
+    read of CPC (Actions alone 0.89 s), 0.07 s once kept.
+  - With the switch on, the Ads menu leads with Today, Diagnosis moves under Advanced, and Funnel, Actions, Tests,
+    Search terms and the plan steps leave the menu (their pages still open from old links). Home gains a folded "Ad
+    funnel" box for its own days, read only when opened; on All each brand's funnel shows on its own.
+  - The reason and look-again day need `new-database-sql/ads_today.sql`, run in Supabase by the owner on 11
+    Dec 2026 (undo `ads_today_rollback.sql`). Where it has not been run, a mark says which file to run and
+    saves nothing.
+  - New `ads/today.py` (rules), `ads/today_service.py` (the answer and marks), `GET /api/ads/today`,
+    `POST /api/ads/today/mark`, `frontend/src/components/adsToday.jsx`; tests `tests/unit/ads/test_today.py`,
+    `test_today_service.py`, `frontend/tests/ads-today.test.mjs`. The demo answers Today and shows its menu.
+  - Undo: remove `ADS_TODAY` and restart.
+
+### Changed
+- `ads/service.py`: each ad row also carries its last 3 days' spend, and the Actions rules can run on rows already read
+  (`_action_cards`). `ads/data.py` reads and saves a mark's reason and look-again day (`action_marks`); a mark from
+  Actions or Diagnosis now clears an older Today reason and day (saved as before until `ads_today.sql` is run).
+- `routes.mjs`: an Ads menu entry may be moved under Advanced by any of several switches (`demote` takes a list).
+
+## 2026-12-11 (Creative Strategist in US dollars)
+
+### Changed
+- **Creative Strategist shows Ridhi in US dollars** (owner, 11 Dec 2026), behind `CREATIVE_IN_DOLLARS` (off; on in
+  the local `.env`). Ridhi's Meta account reports in rupees. With the switch on, every ad figure Creative shows or
+  gives Claude is turned into dollars at the rupee rate the team keeps on Ads > Rules, so Ads and Creative show the
+  same dollars. That covers spend, revenue and cost per purchase on Overview, Ad tags, Video hooks, Concepts results
+  and "About this ad", plus the spend floors. The Video and Static briefs drop their "(₹…)" brackets.
+  - The minimum spend to judge an ad stays stored in rupees: Ridhi's ₹1,000 shows as $11.36. Dollars typed on the
+    Rules form are saved back in rupees, and an unchanged $11.36 keeps ₹1,000 exactly.
+  - One rate for everything: today's, in the ad account's time zone, as Ads uses. Figures and the rule are
+    therefore always turned at the same rate, whatever period is picked.
+  - With no rate set, or an ad account or rate that can't be read, the page keeps rupees, labelled so, and the log
+    says why. Switched off, the Rules page reads nothing extra.
+  - `ads/data.py` gains `per_dollar(currency, day)`, the one quiet rate reader that Ads' "$ (₹)" figures and
+    Creative share. The Creative tests now clear a `CREATIVE_IN_DOLLARS` set in the local `.env`
+    (`tests/unit/creative/conftest.py`).
+  - CPC was already in dollars and is unchanged.
+  - Claude's recommendations and concepts saved before the change still quote rupees in their text.
+  - New `creative/dollars.py`; tests in `tests/unit/creative/test_creative_in_dollars.py`.
+  - Undo: remove `CREATIVE_IN_DOLLARS` and restart.
+
+## 2026-12-11 (CRO Page attention, Open in Clarity and the Visitor journey; pushed 11 Dec 2026)
+
+### Added
+- CRO › Landing pages › **7. Page attention** (managers' meeting of 10 Dec 2026; `docs/plans/cro-journey.md`): each
+  landing page's Clarity figures over the last 7 stored days (quick backs, rage and dead clicks, script errors, scroll,
+  time on page) per device, worst first; pages under 30 Clarity visits are counted, not ranked. Built from the stored
+  Clarity rows only (`cro/attention.py`, `GET /api/cro/page-attention`): no extra Clarity call.
+- **Open heatmap / Watch recordings** buttons on Page attention and under the Drop points Why card: they open the
+  store's Clarity project and copy the page's address (Clarity has no documented deep link). Hidden until
+  `RIDHI_CLARITY_PROJECT_ID` / `CPC_CLARITY_PROJECT_ID` are set.
+- CRO › Landing pages › **8. Visitor journey** (`cro/journey.py`, `GET /api/cro/journey`): visits → viewed a product
+  (GA4, people) → cart → checkout → order (Shopify, visits) over 28 complete days, for the store, per device and for
+  the 15 busiest landing pages, with average minutes to checkout and an estimate of the minutes in checkout (Shopify's
+  time to first purchase minus time to first checkout). Read once per store's day in the CRO round behind
+  `CRO_JOURNEY_READ` (off), stored in `flowmerce.cro_journey`, kept 90 days.
+- `seo/integrations/google.py`: `ga4_run_funnel_report` (GA4 Data API v1alpha `runFunnelReport`, same time limit and
+  retries as `ga4_run_report`).
+- `new-database-sql/cro_journey.sql` (and `_rollback.sql`): table `flowmerce.cro_journey`. Run in Supabase on 11 Dec 2026;
+  first real reads saved the same day with `CRO_JOURNEY_READ` on locally.
+- Tests: `tests/unit/cro/test_attention.py`, `tests/unit/cro/test_journey.py`, `frontend/tests/cro-journey.test.mjs`.
+
+### Changed
+- The CRO round's answer carries `journey`; the round tests fake it, so a switched-on `.env` never calls Shopify or GA4.
+- The Drop points answer carries `clarity` and `home` for the Why card's buttons (no extra request).
+
+## 2026-12-10 (CRO Site health in plain words, with Google's lab tests and visitor report)
+
+### Added
+- CRO › Site health shows every speed measurement in plain words (owner, 10 Dec 2026; `docs/plans/cro-site-health.md`):
+  "Main content shows in", "Page reacts to a tap in", "Page jumps while loading", "First text or picture shows in",
+  "Store starts answering in", each with Google's full name and limits, a Good / Needs work / Poor mark and a line on
+  what it means for shoppers; phones and computers side by side, phones first; the typical (median) visit below.
+  The words live in `frontend/src/lib/speed.js`; Google's limits and ratings stay on the server.
+- Shopify's FCP, TTFB and median LCP are read with the other speed figures (`site_health.py`; FCP 1.8 s / 3.0 s and
+  TTFB 0.8 s / 1.8 s added to `LIMITS`).
+- Google PageSpeed lab tests once a day for the homepage and the 10 busiest landing pages, mobile and desktop, in their
+  own background thread (`cro/speed_tests.py`, switch `CRO_LAB_TEST_READ`, page count `CRO_LAB_TEST_PAGES`): score,
+  lab timings and Google's top 3 fixes in plain words. A page Google cannot finish in 180 s is shown as "Did not finish".
+- Google's Chrome UX Report for each store's website once a day in the CRO round (switch `CRO_CRUX_READ`); the reader
+  takes any website, for a later competitor comparison.
+- `seo/integrations/google.py`: `pagespeed_run` and `crux_record` (key `GOOGLE_SPEED_API_KEY` in a request header,
+  time limits, retries with growing waits; a lab time-out is not retried). A Google time-out is now its own state
+  (`timeout`) and is retried like a network failure for GA4 and Search Console; a 404 is `not_found`.
+- `new-database-sql/cro_page_speed.sql` (and `_rollback.sql`): table `flowmerce.cro_page_speed`. Run in Supabase on 10 Dec 2026.
+- `.env.example`: every setting name the app reads, without values.
+
+### Changed
+- Site health moved out of Advanced to right after Overview in the sidebar (`routes.mjs`, `lib/cro.js` `TABS`).
+- `VITALS`, `RATING` and `fmtVital` moved to `lib/speed.js`; `lib/cro.js` re-exports them.
+- The CRO round's answer carries `visitor_report`; the round tests fake it, so a switched-on `.env` never calls Google.
+
+## 2026-12-10 (CRO Drop points: the Seen card says why a source has no figures)
+
+### Fixed
+- Drop points' Seen card said "No impressions for these days" whenever it had no figures, also when Google search was
+  not read or had nothing stored and when Meta ads were not set up (found in the real-data check of 10 Dec 2026: Search
+  Console had 5,769 Ridhi and 3,532 CPC impressions stored for those days). The answer now carries `seen_read`
+  (`drop_funnel.seen_read`: `read`, `none_stored` or `not_read` per source, all devices only) and the card gives each
+  source without figures one line saying why (`seenGaps` in `lib/cro.js`): not read (reason in Updates), only blog
+  pages read, nothing stored for these days, or no showings. Meta lines name ads with a saved link, the only ones the
+  Ads module counts. A source with figures shows them, as before, and the other source now gets its own line instead of
+  disappearing; the lines follow the answer's own device, not the switch, while a new answer loads. No new request.
+  Tests: `test_drop_funnel.py` (2), `cro-drop-points.test.mjs` (5).
+- `test_search_impressions_join_url_spellings_of_one_blog_page` read `CRO_GSC_PAGE_READ` from the local `.env` and
+  failed with it on; it now clears the switch itself, as the tests in `test_search_pages.py` do.
+
+## 2026-12-10 (CRO Drop points onto main: the CRO work only)
+
+The Drop points work was handed over as a zip and as the branch `cro-drop-points`, both copies of a working folder
+that also held unfinished Ads work (the media buyer's plan), app-wide glass, motion, phone and tablet styles, and files
+that were not in either copy. This branch, `cro-drop-points-dev`, starts from `main` and brings in the CRO work only
+(owner, 10 Dec 2026). The entries below dated 7-10 Dec are the CRO ones from that branch.
+
+### Added
+- `seo/integrations/shopify.py`: `ask_once` and `SlowDown`, which CRO's report reads needed and the handover did not
+  contain. `ask_once` asks Shopify once and never sleeps; a 429 or THROTTLED answer raises `SlowDown` with Shopify's
+  Retry-After and the answer's `extensions` (the report allowance). `_gql` is unchanged. Tests:
+  `tests/unit/seo/test_shopify_ask_once.py` (9).
+- "Drop points" in the CRO menu, after Experiments (`lib/routes.mjs`, `tests/routes.test.mjs`).
+
+### Changed
+- `ads/service.py`: only `ad_spend_with_links` passes each ad's `impressions` on (Drop points' "Seen" step). The
+  branch's media buyer's plan (`ad_tests`, work items) is not in here.
+- `globals.css`: only the CRO styles (Drop points, the Why card, the Overview's level cards and day strip, the date
+  picker on tablets, a CRO-only phone block). The glass, motion, loading-outline, tablet-sidebar and Shipping phone
+  styles are not in here.
+
+### Removed
+- "Do these first" and "What moved orders" from the CRO Overview, as the branch has it (owner, 10 Dec 2026), and their
+  styles.
+
+## 2026-12-10 (Ads and Creative: the sheet's figures on the work lists, and part B of the briefs)
+
+The Creative half of this entry (work lists, briefs, versions) comes with the Creative change.
+
+### Added
+- **Hook rate and hold rate as the media buyer's sheet counts them** (owner, 10 Dec 2026): hook rate = people who
+  watched 25% ÷ impressions; hold rate = ThruPlays ÷ impressions. Shown with their formulas on Stop losing ads,
+  Re-tests and the Video and Static briefs, next to spend, ROAS and average watch time. An image ad shows "—"; a
+  carousel of videos counts as a video once someone watched 25% of it.
+- **ThruPlays** come with the same daily Meta read (one more field, no new request) into the new column
+  `ads_daily.video_thruplays` (`new-database-sql/ads_thruplays.sql`, not yet run; undo with
+  `ads_thruplays_rollback.sql`). Days before it show "—", never a guess.
+- **Funnel per row**: on Stop losing ads (the ad's ad set) and Re-tests (the ad), a Funnel button opens impressions →
+  link clicks → landing page views → add to cart → checkout → purchases, with the share kept and lost at each step and
+  what one person there cost (spend ÷ people), over 7 or 30 days. On the briefs, the funnel of the winner's creative
+  (every copy and version) or its product. One request, only when opened (`GET /api/ads/plan/funnel`).
+- **Every work-list table sorts** by clicking a column (again to reverse); card lists (copy tests, briefs) get "Sort
+  by". **Hooks tested** (different opening lines tried by ads that spent) on copy tests and briefs. Money shows as
+  $ with ₹ at the day's rate and its % change against the period before of the same length.
+- **Briefs, part B of `docs/plans/ads-work-lists.md`** (behind `CREATIVE_VERSION_BRIEFS`): a winner is the creative
+  as a whole, its paused copies added up (10+ purchases at ROAS 2.2+, decision 6), shown through its live copy; CR43-3
+  is a creative of its own and ads without a code go by name; "Brief this ad" puts any ad on by its Ad ID (and Take
+  off removes it); each winner shows its Ad ID, Ads Manager link and landing page; ads made for the sale (BFS, Black
+  Friday, Thanksgiving, Cyber Monday) get a Christmas version first; each page gets one row from the other format's
+  winners (a motion version of a static, a video frame of a video); every static row uses the live offer, and a
+  static cannot be drafted until the offer is filled in (decision 9); "Write all empty rows" drafts winner by winner;
+  Claude's allowance is $6 this first week (to 13 Dec), then $3 (decision 7).
+### Changed
+- The briefs judge a weak hold on the share of people past the hook who watch to the end, so a weak hook no longer
+  also counts as a weak hold.
+- Undo: revert the files listed in `docs/FILE_REGISTRY.md` under "sheet figures" and run
+  `new-database-sql/ads_thruplays_rollback.sql` if the SQL file was run. Nothing is committed.
+
+## 2026-12-10 (Ads: the media buyer's plan, steps 1, 2 and 6)
+
+### Added
+- **Ads gets the media buyer's plan: Start here, Fix old text, Re-tests, Stop losing ads and Live offer facts**
+  (owner, 10 Dec 2026, from the "Ridhi - Media buyer action plan" sheet of 9 Dec 2026, rebuilding the Ads and Creative
+  modules around the three sheets). Free rules over the ad figures of the last 7 days
+  (`modules/ads/buyer_plan.py`), one page answer with the team's saved rows and the brand's offer facts
+  (`modules/ads/buyer_service.py`), one screen (`frontend/src/components/adsPlan.jsx`):
+  - **Fix old text** lists live ads whose words name a sale that is over, offer more than the store's highest live
+    discount, or use an old sale code the team has named. One item per post, so the same post in a testing and a
+    scaling campaign is fixed once. Each says what to do; a code the team marked dead turns the ad off today instead
+    of being edited, and a sale built into the picture or video is turned off once its new version is live. The new
+    text can be typed or drafted by Claude (about $0.02, only on a press), and is checked against the confirmed
+    claims, old sale words and prices the ad or the live offer does not state.
+  - **Re-tests** groups versions in testing campaigns that ran 3 days or more without their $110, at most 4 per new
+    ad set, with the ad set name, campaign and daily budget to use.
+  - **Stop losing ads** lists live ads in a scaling campaign that spent $500 or more in 7 days at a ROAS under 1.50:
+    turn the AD off, and lower the campaign budget by 15-20% unless a winner in the same campaign can take the spend.
+  - **Live offer facts** (one card per brand): the live offer in the words to use, the old sale codes, and whether
+    they still work. Every drafted text uses them.
+  Every row keeps the team's status, owner and due date in `flowmerce.ads_work_item` beside Ads > Tests. Behind
+  `ADS_BUYER_PLAN` (off everywhere). Checked on 10 Dec on live Ridhi figures: 9 texts to fix (CR396 and CR432 among
+  them), 43 versions in 13 re-test ad sets, and the sheet's own three losing ads (CR47, CR227, CR181). One request
+  when a page opens, 3.4 s cold and 0.003 s warm; Cotton Print Club 0.5 s. 57 new tests
+  (`tests/unit/ads/test_buyer_plan.py`); every rule was broken on purpose and the tests caught it.
+
+### Changed
+- `new-database-sql/ads_work_items.sql` (run in the ERP database by the owner on 10 Dec 2026) now also carries the plan's three row kinds
+  (`fix_text`, `retest`, `stop_loser`), a `new_text` column, and a new `flowmerce.ads_offer_facts` table. Undo:
+  `ads_work_items_rollback.sql`.
+- The claims check reads a price with a comma only between thousands, so "now $36.99, hand block printed" is no longer
+  reported as a new price (`modules/creative/version_words.py`); it can now also rewrite a live ad's primary text, and
+  takes the live offer as words it may use.
+- After review (10 Dec 2026): a new ad text is also checked against the brand's highest live discount (70%), and
+  Claude is told that ceiling; the check shows straight after a draft or a typed save; a post is judged by the same ad
+  whose words are shown and rewritten; an old code ending in a sign ("SAVE20!") is found; a Claude failure on "Draft
+  the new text" says so (502 `claude_error`) instead of "Something went wrong"; the allowance message names both
+  brief words and ad texts; `ads_work_items.sql` now also brings a 9 Dec table up to the 10 Dec shape.
+
+### Fixed
+- Two tests no longer depend on the real date or the real database: the plan's page tests pin today, and an Ads >
+  Tests check (`test_an_unreachable_database_does_not_ask_for_the_sql_file`) no longer drops its fakes and reads the
+  live table, which it started doing once `ads_work_items.sql` was run.
+
+## 2026-12-10 (Competitors: speed comparison and competitor ads log)
+
+### Added
+- **CRO > Competitors** (owner, 10 Dec 2026; plan `docs/plans/competitors.md`), behind `CRO_COMPETITORS` (off): our
+  store(s) beside the competitors ticked "compare speed", with phone and desktop loading time (LCP), response (INP)
+  and layout shift (CLS) from Google's Chrome UX Report, measured the same way for everyone, and the phone loading time
+  by week. The answer comes first ("On phones, Ridhi loads in 2.3 s; 1 of 3 competitors with figures is faster").
+  On All, both stores show, each compared with its own competitors. A site without figures says why.
+- **The competitor list**: the playbook's 90 brands in its 5 groups (direct block print brands, the rest inspiration),
+  edited in the Edit list drawer (website, group, which brand it competes with, compare speed, stop tracking), with a
+  Meta Ad Library search link for each. Nothing is deleted; "stop tracking" keeps the name on logged ads.
+- **Weekly speed read** in the CRO job (`cro/competitor_speed.py`, `seo/integrations/google.py` `crux_history`): free,
+  needs `GOOGLE_SPEED_API_KEY` (the key Site health uses; called `CRUX_API_KEY` before the 11 Dec sync with GitHub); asks each website and device once a week after Google's Monday update; the first read brings
+  about six months of weekly figures. A refused key waits until the next day, Google's quota an hour.
+- **Creative Strategist > Competitor ads** (not in this change yet: it comes with the Creative work), behind
+  `CREATIVE_COMPETITOR_ADS` (off): the team logs a competitor's ad by
+  hand (no reading of their sites): link, screenshot (pasted or chosen, shrunk in the browser, kept in a private
+  bucket), 3-second hook (type and words), angle, proof, offer, CTA, format, product type, landing page, first day
+  seen running (30+ days is marked). Ours-vs-theirs shares by hook type and product type come first.
+- **Three hook types** from the playbook for our ads and theirs: price and value, table hosting, mix and match.
+- Database: `new-database-sql/competitors.sql`, run on the new database (Ridhi Apps, schema `flowmerce`) on 10 Dec 2026
+  at the owner's request: 90 brands, empty speed tables and ads log, private bucket, one hook-type check. Undo
+  `competitors_rollback.sql`.
+### Changed
+- The Google helper signs in with an API key when one is given, and a 404 answer is now `not_found` instead of
+  `error` (no existing caller depended on it).
+- Undo (order matters, `docs/plans/competitors.md`): switch both settings off; revert the files listed in
+  `docs/FILE_REGISTRY.md` under "Competitors" (the three hook types first: no switch hides them) and restart; then run
+  `competitors_rollback.sql` if the SQL was run, and empty and delete the `competitor-ads` bucket by hand. Nothing is
+  committed.
+
+## 2026-12-10 (CRO: team tasks)
+
+### Added
+- **Team tasks** (managers, 10 Dec 2026; plan `docs/plans/cro-team-tasks.md`), behind `CRO_TEAM_TASKS` (off):
+  - **Assign** on each Action plan card: role (Developer, Graphic designer, Listing, Pricing, Other), person, due date.
+    The task keeps the card's page, evidence, suggested fix and money at stake. Assigning again changes only the
+    assignment.
+  - **CRO > Team tasks**: a week calendar (a row per person, a column per day), the list, filters for role, person and
+    status, and the team list (names and roles, both brands share it). On All both brands' tasks show, each tagged.
+  - **Done** (anyone may press it; their name is in the task's history) writes one line to the Change log
+    ("Fixed: … (Role, person)") dated the store's own day, and starts the before/after check from that day. Pressing
+    Done twice (or on two devices at once) writes nothing more. A Change log line or check that failed is tried
+    again by pressing Done again, still dated the first Done day; a press that stopped half-way is taken over after
+    5 minutes, and a line already written is found again, never written twice.
+  - New tables `flowmerce.team_task`, `team_task_history`, `team_person` (`new-database-sql/team_tasks.sql`, run 10 Dec 2026).
+### Changed
+- While the switch is on, the Action plan's four figures sit on the 12-column grid, and each card's folded line shows
+  the problem with one line of evidence, who does it with the due date and status, the money at stake and Assign.
+  Old free-text owners stay as they are.
+- Undo: set `CRO_TEAM_TASKS=false` and restart. To remove the code: delete `cro/tasks.py`, `cro/task_data.py`,
+  `components/croTasks.jsx`, `lib/croTasks.js` and their tests, and revert the team-task lines in `cro/service.py`,
+  `cro/api.py`, `cro/config.py`, `seo/api.py`, `views/Cro.jsx`, `lib/cro.js`, `routes.mjs`, `globals.css` (`.tt-*`,
+  `.rec3-*`) and the demo. Tables: `team_tasks_rollback.sql`.
+
+## 2026-12-10 (SEO & Blog: article scorecard)
+
+### Added
+- **Article scorecard** (owner, managers' meeting 10 Dec 2026; plan `docs/plans/article-scorecard.md`). The old
+  "Traffic by article" page is now **SEO & Blog > Article scorecard**, in the everyday list under Articles. Each published
+  article shows what it is made of and what it earns:
+  - picture: the featured picture and the pictures in the text, as AI banner, AI lifestyle, catalogue photo or "Not
+    recorded" (uploaded in Shopify, so Flowmerce cannot say; most imported articles);
+  - products featured, links out (to articles and products) and links in (from the brand's other live articles);
+  - words, headings and the published date;
+  - GA4 visits, Search Console clicks and position, and sales.
+- Clicking an article opens its scorecard drawer, which loads only when opened (`GET /articles/{id}/scorecard`). The
+  list makes one request (`GET /analytics/scorecards`): about 0.08 s for both brands on the local app (the old traffic
+  list: 0.02 s); the drawer about 0.05 s.
+- Everything is worked out from stored rows on each request: nothing new is saved, no new job, nothing written to Shopify.
+
+### Changed
+- Sales on this page show only while `SEO_BLOG_ORDERS` is on (owner, 10 Dec 2026); before, the page showed figures
+  from any earlier read. Refunded orders still count as nothing.
+- The page shows the scorecard figures only: impressions, CTR, engagement and key events stay on the Search Console and
+  GA4 pages and in the article's Performance tab.
+- The sidebar can mark a page's default tab (`defaultTab: true` in `routes.mjs`), so Search Console stays the default
+  for `/analytics` while the scorecard sits higher in the list.
+- Undo: delete `services/scorecard.py`, `components/articleScorecard.jsx`, `lib/scorecard.js` and their tests, and
+  revert the scorecard lines in `api.py`, `analytics.py` (`articles` argument), `views/Analytics.jsx`, `routes.mjs`,
+  `globals.css` (`.sc-*`) and the demo. No stored data changed.
+
+## 2026-12-10 (CRO: weekly and monthly goal pace)
+
+### Added
+- **The monthly goal split by week** (managers' request, 10 Dec 2026; behind `CRO_GOAL_PACE`, off by default). With
+  it on, the Monthly goal card on the CRO Overview compares this month's sales through yesterday with where the store
+  usually is by now, instead of a straight line, and adds two tiles:
+  - **This week** (Monday to Sunday, store time): target, sales by yesterday, "On pace" or "Behind by $X". A week
+    across two months takes each day's target from its own month.
+  - **Projected month end:** sales so far divided by the share of the month that usually sells by now; "Too early to
+    tell" until 20% of the usual month has passed.
+- How the days are weighted, said on the card: the same month a year ago, day matched to the same weekday 52 weeks
+  back, when that month had sales on 80% of its days; else each weekday's usual sales over the last 12 weeks (8 with
+  sales needed); else evenly, with the card saying there is too little history. On 10 Dec Cotton Print Club used last
+  year and Ridhi the weekday pattern (2 days of sales in Dec 2025).
+- Only complete days are compared, so the pace does not jump at midnight; today's sales so far show on their own
+  line (the Overview's own today figure, never added to the pace). One Shopify daily-sales read of about a
+  year per store, kept 6 hours (measured 10 Dec: 1.5 s, then instant); it rides in the Overview's existing batch, so
+  no new page request. If Shopify cannot be read, the card says so and keeps the plain bar.
+- Undo: set `CRO_GOAL_PACE=false` (or remove it) and restart; the straight-line bar comes back unchanged.
+
+## 2026-12-10 (CRO: bundles)
+
+### Added
+- **What people buy together, and bundle ideas** (managers' request, 10 Dec 2026; behind `CRO_BUNDLES`, off by
+  default). With it on, CRO > Products shows a Bundles card in place of Bought together:
+  - **Bundle ideas:** pairs bought together in at least 5 orders, more often than chance, ranked by the strongest link
+    (lift) or by revenue, top 8 each. On 10 Dec the strongest links were matching sets, such as a quilt with its own
+    pillow cover; the biggest earners were different pairs, which is why both rankings are there.
+  - **Bought together:** every pair in 2+ orders, for products or for product types. Each pair shows its share of all
+    orders (support), the chance the second is in the basket when the first is (both ways), how many times more often
+    than chance (lift), and revenue ($ and % of all product revenue, price x units before discounts).
+- Worked out from the orders the tab already reads (`cro/baskets.py`): no new request, read or cache. Measured on
+  10 Dec: 24 ms for Ridhi's 3,900 orders over 60 days. Nothing mentions stock: every print is made to order.
+- Undo: set `CRO_BUNDLES=false` (or remove it) and restart; the old Bought together card comes back unchanged.
+
+## 2026-12-10 (CRO: promo code health)
+
+### Added
+- **Is each promo code working and being used?** (managers' request, 10 Dec 2026; behind `CRO_CODE_HEALTH`, off by
+  default). On CRO > Sales, the Discount codes card now shows per code:
+  - revenue (net sales) in $ and as a share of all net sales;
+  - orders and revenue against the comparison period, or "new" for a code not used then.
+- **"Codes to check"** under the table:
+  - live campaign codes in Shopify with no orders in the chosen days, among codes live for at least one whole day
+    before the last chosen day in the store's time zone (live since, uses ever);
+  - codes that stopped: 2 or more orders in the comparison period, none now.
+- The live-code list comes from one read-only Shopify call per store per hour (`cro/shopify.py` `live_discounts`).
+  One-use codes made for a single shopper (about 1,100 at Ridhi and 630 at Cotton Print Club on 10 Dec) are left out
+  and counted in a note. If the call fails, the card says so and still shows every other figure, and the call is
+  tried again at most every 10 minutes. The first open in an hour takes 3-6 s longer (measured 10 Dec: Ridhi 5.7 s,
+  Cotton Print Club 3.1 s; later opens 0.6-0.7 s). Memory: under 1 MB for both stores' kept lists.
+- Plan only, not built: counting codes the checkout refused (`docs/plans/cro-failed-discount-codes.md`); needs the
+  owner's and Ravi's approval and a development store test.
+- Undo: set `CRO_CODE_HEALTH=false` (or remove it) and restart; the card is exactly as before.
+
+
+### Added
+- **The Ads plan is one work list in the sheet's order** (owner approved part A of `docs/plans/ads-work-lists.md`,
+  10 Dec 2026, with the proposed answers to its decisions). Behind `ADS_BUYER_PLAN`, as before:
+  - Start here lists all six steps with what waits and when, the live offer questions answered on the page, and the
+    sheet's six golden rules.
+  - Steps 3, 4 and 5 are the parts of Ads > Tests as their own pages (`/api/ads/plan/tests`): where to launch, copy
+    tests, audience tests.
+  - Step 4 shows each copy test's Text A (the offer), B (the benefits) and C (a story). Claude writes all three in one
+    call on a press, once per winner (`buyer_service.draft_copy_texts`), stored in the row's `new_text`; each text gets
+    the same claims check as an old-text fix.
+  - "Write all empty texts" on steps 1 and 4: one row at a time with progress shown, texts already there are kept,
+    and texts written before the allowance runs out stay (`writeEach` in `frontend/src/lib/ads.js`).
+  - Step 6 shows each losing ad's Ad ID.
+  - With All chosen in the top bar, each plan page shows Ridhi, then Cotton Print Club, one under the other (one
+    request per brand; form fields are named per brand so both fit on one page). The other Ads pages still ask for one
+    brand.
+
+### Changed
+- While `ADS_BUYER_PLAN` is on, the Ads menu shows Start here and steps 1 to 6 first and moves Overview to Tests to the
+  top of Advanced (`moduleLists` in `routes.mjs`; `/api/auth/me` lists `adsBuyerPlan` as off when it is off). Live
+  offer facts moved from Advanced onto Start here. The demo lists the plan as switched off.
+- Re-tests count a version as unspent only after 7 days live (`buyer_plan.RETEST_DAYS`, plan decision 4), not 3: on
+  10 Dec Ridhi's list went from 43 to 33 versions. Ads > Actions keeps 3 days (`metrics.STARVED_DAYS`).
+- The Tests answer carries today's date, the highest live discount and each copy candidate's headline, primary text
+  and last 7 days.
+- After review (10 Dec 2026):
+  - A copy test's three texts are kept only when Claude wrote all three. They are stored with curly quotes and dashes
+    as they are, and each text is cut at a word to fit the 2,000-character row. A cut text ends in " …" and its check
+    says so.
+  - Start here counts steps 4 and 5 from the ad figures it already read, instead of reading them a second time.
+  - "Write all empty texts" waits while a single Draft is still running, so no row is paid for twice.
+  - The status fields, the empty-list line and "Write all" live once in `components/ads.jsx`.
+  - The briefs and the plan share one Claude call helper (`creative.versions.draft_words`, renamed from `_call`).
+  - The allowance message says ad texts can be typed straight into Ads Manager.
+- Text C of a copy test is a scene in the brand's voice, never an invented "I"/"my sister" story (owner, 10 Dec
+  2026). A copy text that speaks as "I", "my" or "me" shows a problem on step 4
+  (`version_words.first_person_problems`).
+- "Write again" on step 4 (owner, 10 Dec 2026): a copy text with a warning can be written again by Claude, told what
+  was wrong (about $0.02); the other two texts stay. A text without a warning is never rewritten, and the swap happens
+  only while the saved texts are still the ones read (`buyer_service.redraft_copy_text`, `data.replace_draft_text`,
+  `POST /api/ads/plan/items/{item_id}/texts/{key}/redraft`).
+
+## 2026-12-10 (CRO: the product list and the store time zone come from the database)
+
+### Changed
+- **CRO › Products and Ads diagnosis read the product list from the database, not Shopify** (owner, 10 Dec 2026: pages
+  never call Shopify when opened; plan `docs/plans/pages-read-from-database.md`, step 1). Titles, types and "from $X"
+  prices come from `flowmerce.product` and `flowmerce.variant`, which the shared sync refreshes every hour; removed
+  products and variants are left out (`modules/cro/data.py` `product_catalog`). Checked on 10 Dec: the same 1,060 Ridhi
+  and 504 Cotton Print Club products and prices as Shopify's own list.
+- **CRO reads each store's time zone from the database, not Shopify** (same plan, step 1). Nearly every CRO page
+  request used to ask Shopify for it (kept 6 hours, asked again after every restart). It now comes from
+  `flowmerce.store.timezone`, read once per process (`modules/cro/data.py` `store_zone`); UTC, with a log line, when
+  it cannot be read. Before the switch the database had Cotton Print Club on America/New_York while its Shopify store
+  is on America/Phoenix; the database team corrected it on 10 Dec at 05:30 UTC at the owner's request. A restart
+  picks up a corrected zone.
+
+### Removed
+- The Shopify product-list and shop-information reads in `modules/cro/shopify.py` (`product_catalog`,
+  `warm_catalog`, `shop_info`).
+
+## 2026-12-09 (CRO: the Action plan no longer runs Claude by itself)
+
+### Changed
+- **Opening CRO › Action plan no longer asks Claude for a plan** (owner, 9 Dec 2026: the section is to be removed). The
+  page's once-a-day automatic request (`auto: true`) now only answers the saved plan; only "Refresh" spends from the
+  Claude budget (`modules/cro/ai_advice.py` `start`).
+
+## 2026-12-09 (SEO & Blog: calendar blogs publish themselves)
+
+### Added
+- **Calendar blogs go to Shopify with no person authorizing them** (owner, 9 Dec 2026: "every blog published on Shopify
+  automatically ... no delay and no authorization on the publishing part"). With the new switch `SEO_AUTO_PUBLISH` on, a
+  blog the automatic pipeline wrote, pictured and checked is sent to Shopify the moment it is finished, hidden until
+  10:00 on its calendar day; if that time has already passed it goes live at once. Each send is recorded as
+  "publish.authorize_auto" in the audit log, and the blog's calendar slot says what happened
+  (`services/auto_blog.py` `publishes_itself`, `services/publishing.py` `send_automatically`,
+  `services/calendar_plan.py` `run_publish_entry`).
+
+### Changed
+- **The owner's read-only rule for Shopify blogs is lifted for these blogs only.** Products, orders and shipping stay
+  read-only.
+- **What still stops a blog:**
+  - A blog whose final quality check still has open points waits for a reviewer, as before.
+  - Blogs written by a person also wait for a reviewer.
+  - `ALLOW_LIVE_PUBLISH` stays the server's master switch.
+  - A send Shopify refuses is marked failed under Publishing, where a person can retry it.
+
+### Known limits
+- **Off by default.** Turn it on locally first, then on the Droplet. The Droplet also needs `SCHEDULER=true` before it
+  writes any blog.
+- **Blogs already waiting are not sent.** They were finished before the switch existed and still need one click under
+  Publishing.
+- **Undo:** set `SEO_AUTO_PUBLISH=false`; blogs go back to waiting for a reviewer.
+
+## 2026-12-09 (Ads: a reached Meta request limit waits for the hourly round)
+
+### Fixed
+- **The Meta copy kept Ridhi's request limit full** (owner, 9 Dec 2026). When Meta answered that an ad account had used
+  90% of its limit, the Ads job tried every account again 5 minutes later, as for a network blip. Each retry spent
+  more of Meta's processing-time allowance (91% for Ridhi, 62% for CPC; requests were only 1%), and this computer and
+  Render both ran the job, so from 08:00 UTC Ridhi failed every run (16-22 runs an hour instead of 2). A reached
+  limit now waits for the normal hourly round (`ads/scheduler.py`, `LASTING`); other passing failures still retry
+  in 5 minutes. Test: `tests/unit/ads/test_google.py`. This computer's `.env` now has `ADS_SYNC_MINUTES=0`, so only
+  Render copies the ad accounts (the local app still reads the shared database).
+
+### Changed
+- **The Meta copy reads ad creatives only when needed** (owner, 9 Dec 2026: "Yes, build it"). Measured the same day:
+  reading every ad with its creative and 600 px picture used 86% of Meta's hourly processing time for CPC's 1,050
+  ads, while every other request together used under 2%. Behind `ADS_LIGHT_CREATIVES` (off by default; on locally,
+  off on Render), an hourly round asks Meta for the cheap ad list (about 1%) and reads the full creative only for ads
+  that are new or on a changed creative (a dry run on 9 Dec: 0 of 1,050 CPC ads and 4 of 758 Ridhi ads). Every other
+  ad keeps its saved picture and copy; its status, name and ad set still update every round. The full round (about
+  once a day) still reads every creative: Meta's picture links expire 1.3-4.5 days after reading, and paused ads are
+  shown too. So the heavy read runs about once a day instead of every hour. Files: `ads/light_ads.py` (new), `ads/sync.py` (`save_ads`),
+  `ads/meta.py` (`ad_list`, `ads(ids)`), `ads/data.py` (saved creative id), `ads/config.py`
+  (`light_creatives_on`). Tests: `tests/unit/ads/test_light_ads.py`, `tests/unit/ads/test_meta.py`. Undo: remove the
+  setting.
+
+## 2026-12-09 (Creative Strategist > Video briefs and Static briefs: the media buyer's sheets, phase 2)
+
+The owner's video editor and static designer sheets, as two Creative Strategist pages (owner, 9 Dec 2026: "Yes, build
+Phase 2"). Behind `CREATIVE_VERSION_BRIEFS` (off by default; off locally and on Render). Saving needs
+`new-database-sql/creative_versions.sql` run in Supabase (not run yet). Nothing is written to Meta.
+
+### Added
+- **Video briefs and Static briefs** (sidebar items under Creative Strategist): one block per winning ad (active, 10+
+  purchases at the win ROAS of Ads > Rules, a creative code such as CR396; at most 30, P1 still winning this week,
+  P2 winning over 30 days, P3 later) with its results, hook rate and share who watch to the end against the account's
+  usual, where viewers leave (in seconds when the video length is known), the testing campaign, the new ad set name and
+  the scaling campaign a winner moves to (from Ads > Tests). One row per new file to make: what changes (everything
+  else KEEP), the exact words, what the editor needs, sizes, file name, and whether it is already in Meta (an ad named
+  `CR396-C`). A weak hook puts the three hook versions first; few viewers to the end puts the scene change and short
+  cut first. Print swaps name 1-2 other active prints of the winner's collection (every print is made to order).
+- **Status, owner, due date, note and words per row**, saved one field at a time with a history line
+  (`flowmerce.creative_version`, `creative_version_history`). Words a person types are a draft until someone approves
+  them; changing approved words makes them a draft again. An approval only lands on the words the approver saw (the
+  row must be unchanged since the page opened). Flowmerce's own fixed words are never saved over, and a version
+  already in Meta keeps showing "Uploaded to Meta" until someone picks another status.
+- **"Draft words"**: one Claude call per winner (low effort, about $0.05-0.15) writes the words of the rows that have
+  no words at all, saved as drafts; a person's typed draft or an earlier draft is never replaced, so a second press
+  costs nothing. Capped at $3 a week per brand inside the shared Claude budget; refused before any
+  spending when saving is not ready. A claims guard flags unconfirmed claims (hand-quilted, free shipping, customer
+  counts, reviews, star ratings), order-by, ships-by or holiday delivery wording, a sale day that is over and any price or % the winner
+  does not already use. Flowmerce's own words (print to use, where to cut, lifestyle, story) need no approval.
+- Files: `creative/version_briefs.py` (the rules), `creative/version_words.py` (prompt and claims guard),
+  `creative/versions.py` (page, saving, drafting), routes in `creative/api.py`, `frontend/src/components/creativeVersions.jsx`,
+  tests `tests/unit/creative/test_version_briefs.py` (78).
+
+### Changed
+- `tests/unit/ads/test_ad_tests.py`: the rule-words test sets `ADS_SHEET_TEST_RULE` itself, so the local `.env` no
+  longer decides its result.
+
+### Architecture
+- Claude is called through `claude._structured` with the module's own prompt, as the other Creative outputs do, rather
+  than a new function in the SEO Claude helper. Scene-by-scene maps are not built: Flowmerce keeps only the video id,
+  not the video.
+
+## 2026-12-09 (Shipping: the health list checked against real orders)
+
+The owner's health export (285 Ridhi rows, 165 orders) was checked parcel by parcel against the board. Five rules
+listed parcels wrongly or hid them; each is fixed in `shipping/board.py` with tests in `tests/unit/shipping/test_board.py`
+(`HealthListCheckedTest` and the updated `test_parcel_delivered_by_another_carrier_leaves_the_delay_figures`).
+
+### Fixed
+- **FedEx India's paperwork hold is Customs.** 72 Ridhi parcels have sat in New Delhi since 5-7 Dec with "Improper or
+  missing paperwork, contact Customer Service". FedEx's own answer only says "Shipment exception"; Shopify's scan has
+  the reason. While the carrier's own last word is only a bare "Shipment exception", Shopify's newest scan now
+  counts for the customs check, and "paperwork" is a customs word. A carrier reason of its own ("Recipient not
+  available") still wins over Shopify's older words, so an address problem is never filed as customs. Live: Customs paperwork needed 4 -> 76, carrier problem 78 -> 6.
+- **"Archived in Shopify, but the parcel has a problem" judges the parcel itself**, not the worst parcel of its order:
+  6 parcels moving normally left the list.
+- **"Lost or returned, no next step" skips parcels already sent again** (the board's own reshipped signals: same
+  items sent again, another carrier delivered the order, a replacement order). Ridhi 12 -> 9 (# RBP8259, # RBP9008,
+  # RBP9203), CPC 7 -> 4.
+- **A Shopify scan that only says a label exists is not a carrier scan.** It no longer becomes the parcel's last scan,
+  so a parcel FedEx never received is listed as "Carrier never received it" (# RBP6838, # RBP8727) instead of
+  "Carrier scans missing" (2 -> 0). `is_label_only` is the one test for label-only words.
+
+### Changed
+- **A tracked parcel sent after the order was delivered stays open** (owner, 9 Dec 2026), as partly delivered, and as
+  never received once the carrier has said nothing for 3 days. Before, any parcel the carrier never scanned, and any
+  extra Amazon parcel (#7254), closed with the delivered order. A later fulfilment with no tracking number still
+  closes (# RBP6462). Live: 6 more parcels open (# RBP8701, # RBP8727, # RBP8970, # RBP9332, # RBP9504, CPC #9167),
+  5 of them Amazon parcels moving now.
+- Live result (local, 9 Dec): Ridhi 285 rows / 165 orders -> 281 / 167; CPC 52 / 44 -> 50 / 42.
+- Undo: revert the edits to `shipping/board.py` (`CUSTOMS_RE`, `customs_text`, `is_label_only`, `with_shopify_scans`,
+  `scans_missing`, `health_rows`, `_sent_after_delivery`, `_mark_order_delivered`) and their tests.
+
+## 2026-12-09 (Ads > Tests: the media buyer's sheet, phase 1)
+
+From the owner's review of the Ridhi media buyer's action plan (Phase 1, approved 9 Dec 2026). Nothing is written to
+Meta: the team makes each test in Ads Manager and Flowmerce reads it back by its ad set name.
+
+### Added
+- **Ads > Tests** (new sidebar item under Ads, Meta only; one request when it opens, `GET /api/ads/tests`):
+  - *Where to test, where winners move*: every testing (ABO) campaign with the scaling (CBO) campaign its winners move
+    to. The team may choose another scaling campaign; the choice also moves Gap and Actions.
+  - *Copy tests*: winners with 20+ purchases at ROAS 2.2+ (6 at most, one per creative) with the ad set name to use
+    (`CODE | Copy test | date`) and the budget; running copy tests ("CODE | Copy test" ad sets) are judged after 3 days
+    (best ROAS with 5+ purchases).
+  - *Audience tests*: proven winners (30+ purchases at ROAS 2.2+) with the three tests from the sheet (placements,
+    optimise for purchases, audience suggestions), the CONTROL and TEST ad set names, $50 a day for 5 days, 2 at a
+    time; running tests compare TEST with CONTROL (ROAS 15% higher and 10+ purchases wins).
+  - Per row: status, owner and due date, saved with `PATCH /api/ads/tests/{item}` (audited as `ads.test_item_saved`).
+- **The media buyer's judging rule** behind `ADS_SHEET_TEST_RULE` (off by default): from $110 up to $220 a test ad
+  wins at ROAS 2.2 (ABO: "graduate", copy the same post), gets 2 more days between 1.8 and 2.2, and is turned off
+  under 1.8. Under $110 and from $220 the Daily sheet's rules stand.
+- 13 new settings on the Rules tab (three groups: judging a test, copy tests, audience tests). The Rules tab refuses
+  a "more days" ROAS above the win ROAS, and extra days that would reach the proven spend.
+- `ads/ad_tests.py` (test ad set names, candidates and answers, pure functions); `data.work_items` and
+  `set_work_item`.
+- `new-database-sql/ads_work_items.sql` (tables `flowmerce.ads_work_item` and `ads_work_item_history`, RLS on) and its
+  `_rollback.sql`. Until it is run the page shows every figure and says saving is not ready.
+- `tests/unit/ads/test_ad_tests.py` (54 tests); `frontend/src/components/adsTests.jsx`; the demo answers both routes.
+
+### Notes
+- `copy_winner_purchases` = 20 is Flowmerce's starting value: the sheet named its 6 winners without a number.
+- Live Ridhi read (9 Dec, read-only): 7 testing campaigns mapped, copy candidates CR396, CR208, CR180, CR228, CR445,
+  CR432 (the sheet chose CR396, CR432, CR372, CR155, V6/CR420, CR208); 8 audience candidates; no test running yet.
+- Undo: remove `ADS_SHEET_TEST_RULE`; run `new-database-sql/ads_work_items_rollback.sql`; revert the files above.
+
+## 2026-12-09 (Ads Actions: old sale text and starved test ads)
+
+From the owner's review of three Claude-on-Meta reports (Step A, approved 9 Dec 2026). Behind `ADS_ACTION_CHECKS`,
+off by default; nothing is written to Meta.
+
+### Added
+- **"Old sale text" cards on Ads > Actions:** a live ad whose primary text or headline still names Thanksgiving,
+  Black Friday, Cyber Monday or Christmas after that day (the 90 days before it count as current), or offers more off
+  than the store's highest live discount. Catalogue campaigns are left out. They come first in the list.
+- **"Needs a fair test" cards:** a live ad in a testing (ABO) campaign that has run 3 days or more and spent less than
+  the test spend ($110), so it was never judged. The newest 10 are shown. Scaling (CBO) campaigns are left out, since
+  Meta itself decides which ads get money there.
+- **Rules tab › Live offer › Highest live discount (%):** 70 for both brands (owner, 9 Dec 2026); 0 turns the discount
+  check off.
+- The ad sync's stored ad text (`ads_creative.primary_text`, `headline`) is now read for the Actions list (new
+  database only).
+- `tests/unit/ads/test_action_checks.py`: 29 tests with fixed dates (sale-day edges including the 90-day lead,
+  discount phrasings, "100% cotton", starved-ad edges, catalogue left out, at most 10 cards, switch off, order), and
+  one test in `test_new_database.py` that the ad's words are read from `ads_creative`.
+- Each fair-test card adds the new ad set's daily budget (test spend ÷ 3, $37) to the "daily budget" line on Actions.
+- The sale-day check uses the ad account's today, so Black Friday words are flagged from the Saturday. When no live ad
+  has saved words (the old database), the log says why no "Old sale text" card appears.
+
+### Checked
+- Read-only on live Ridhi data with the switch on: 15 old-sale cards and 10 fair-test cards (48 starved test ads in all);
+  the Actions answer took 0.30-0.40 s warm both off and on (the two checks alone take about 6 ms).
+- Demo: Rules tab field shown at desktop and 390 px; no console errors. Its hint says it works only while the checks
+  are switched on.
+
+### Not checked
+- Cotton Print Club live data; the Actions tab in a browser against the live app (only the demo was opened).
+- Words inside pictures and videos are not read; only the ad's first primary text is checked; retired discount codes
+  (for example BLACK20) are not checked yet.
+
+## 2026-12-09 (Shipping Overview and Analytics on the shared layout grid)
+
+Owner approved 9 Dec 2026 ("Yes, build it"), after the Creative Insights and Ads pages.
+
+### Changed
+- **Shipping > Overview:** the Active shipments ring and the four figures beside it are now two exact halves (one class,
+  `ship-hero`, because Home shares `.ov-hero` and is untouched). Same content; the halves stack below 1000 px.
+- **Shipping > Analytics:** the six-figure band is now separate boxes on the shared grid: Active shipments and
+  Critical (9+ days) as the two large boxes, then Days since last scan, Hand checks, Value at risk and Carriers in use
+  as four small ones. On a phone the large boxes are full width and the small ones two across. Click-throughs and colours kept.
+- **Overview hero made shorter (owner, 9 Dec 2026):** smaller ring, tighter legend rows and figure boxes, shorter bar pictures, all scoped to Shipping (`.ship-page .ship-hero`). Demo height 366 px to 283 px; 8 legend rows still fit. Backup: `data/undo/globals.before-ship-compact-2026-12-09.css`.
+- **Journey boxes and section headings shortened too:** under `.ship-page` only (padding, 20 px figures, 18 px headings). Demo: boxes about 83 px, triage heading starts about 40 px higher. Backup: `data/undo/globals.before-ship-compact2-2026-12-09.css`.
+- **Triage chips and rows tightened:** chips 24 px, rows 44-48 px (about 8 px less each), smaller age badges and tags, under `.ship-page` only. Backup: `data/undo/globals.before-ship-compact3-2026-12-09.css`.
+- **Medium widths (1001-1280 px, sidebar open):** found at 1100 px that names like "Tracking missing" and the week dates were cut off after the halves change; the ring now shrinks to 96 px and the day ranges hide there. 390 px re-checked: stacked, no sideways scroll (the filter chips scroll inside their own strip, as before). At 1100 px the triage rows stack to about 77 px (existing narrow-screen layout, not changed). Backup: `data/undo/globals.before-ship-compact4-2026-12-09.css`.
+- **Narrow triage rows (701-1100 px):** the reason now sits beside the order instead of under it, so rows are 45-48 px instead of 77 px; on a phone it stays under with less padding (rows about 96 px, no clipping). Backup: `data/undo/globals.before-ship-compact5-2026-12-09.css`.
+- No list, count or section was added, removed or overlapped (one order, one section stays true). In production,
+  Shipments and Hand checks are lists and were left alone.
+- Files: `frontend/src/views/Shipping.jsx`, `frontend/src/app/globals.css` (old `.ship-band`/`.ship-cell` rules replaced
+  by `.ship-box`; new Shipping grid rules at the end), new `frontend/tests/shipping-layout.test.mjs` (9 tests).
+
+### Not checked
+- Demo data only (no live Shipping data); Safari and Firefox; the other Shipping tabs were not changed or re-checked.
+- Browser checks at 1440, 1100 and 390 px passed (no sideways scroll). Not committed; goes in with the Shipping commit.
+
+### To undo
+- Undo by hand, because both files also hold other uncommitted work: put back the old hero class and the old band and
+  `BandCell` in `Shipping.jsx`, the old `.ship-band`/`.ship-cell` rules in `globals.css`, remove the "Shipping on the
+  layout grid" section at its end, and delete `frontend/tests/shipping-layout.test.mjs`. The copies in
+  `data/undo/*ship*2026-12-09*` show the old text.
+
+## 2026-12-09 (Ads Overview on the shared layout grid)
+
+Second page on the grid the owner chose (option C with B's order), after Creative Strategist Insights. The CRO page,
+the other Ads tabs and the Ads company view are unchanged.
+
+### Changed
+- **Order on the Ads Overview:** the Day strip, Today's plan, then MER and Store sales as two equal large boxes, then
+  Ad spend and Meta ROAS as small boxes beside the four supporting figures (Store orders, Average order, Ad cost per
+  order, Meta purchases, now two by two in one box), then Daily sales goal beside Meta and Google, then the two charts.
+  Before, the goal and the platforms were the only pair; the four figures ran as a thin strip of their own.
+- **Equal rows:** every row's boxes are the same height, so the page is about 300 px shorter (2,112 px against 2,423
+  at 1440 px wide, with demo data) and has no half-empty boxes.
+- **Up to 1280 px wide** (laptop with the sidebar open, tablet): the half-width boxes take the whole row and the four
+  figures run four across again. **Phone:** one column; Ad spend and Meta ROAS stay two across.
+- **Changed from the approved plan, after seeing the real page:** the plan put the goal card beside Ad spend and Meta
+  ROAS, with the four figures in one full-width box. With the goal card beside them, the two small tiles stretched to
+  462 px and were mostly empty, so the four figures now sit two by two in a half-width box beside the two small tiles,
+  and the goal card sits beside Meta and Google. The owner accepted this change on 9 Dec 2026.
+- No figure, chart or request was added or removed; the page still reads from the same one combined request.
+- Removed the `.ads-pair` styles from `globals.css`: the goal and platforms pair they laid out no longer exists, and nothing else used them.
+
+### Not checked
+- Only the demo's sample data was seen (Ridhi, platform All). Live figures, the Meta-only and Google-only views, a
+  brand with a missing platform, and Safari and Firefox were not looked at.
+- Between 1281 and about 1400 px the two-by-two figures box is narrow (about 450 px); it was not measured there.
+
+### To undo
+- Copy `Flowmerce/data/undo/Ads.before-layout-grid-2026-12-09.jsx` over `frontend/src/views/Ads.jsx`. That file also
+  holds other uncommitted Ads work from before, which the copy contains, so the copy is the state just before this
+  change.
+- Remove the "Ads Overview on the layout grid" section at the end of `globals.css` (backup before the change:
+  `Flowmerce/data/undo/globals.before-ads-layout-grid-2026-12-09.css`).
+- Delete `frontend/tests/ads-layout.test.mjs`.
+
+## 2026-12-09 (Creative Strategist Insights on one shared layout grid)
+
+The owner was not satisfied with the alignment of the boxes and charts and chose option C (one strict grid with three
+box sizes) with option B's order (the answer first), tried first on Creative Strategist > Insights. The CRO page and
+every other page are unchanged for now.
+
+### Changed
+- **Insights figures:** Revenue and ROAS are the two large boxes on top (equal size), then Spend, CTR, Cost per
+  purchase and Best format as four equal small boxes. Before, six equal tiles ran across in a row of 6 / 3 / 2.
+- **Order on the page:** figures, Performance by group, Recommendations, then the winners and losers detail.
+  Recommendations moved up from the bottom: it says what to do, so it comes before the long tables.
+- **Tablet and phone:** small boxes pair up up to 1280 px wide (tablet and small laptop); on a phone the large boxes go full width and the small ones
+  stay two across.
+- **Shared grid:** `.layout-grid` with `.span-3` (small), `.span-6` (large), `.span-12` (wide), one 16 px gap, equal
+  heights per row, at the end of `globals.css`. Other pages move over one by one when the owner approves.
+
+### Not checked
+- The demo has no sample data for this page ("No demo data for GET /creative/insights"), so the tiles were checked in
+  the browser by putting the same markup and styles into the page (desktop 1440, tablet 900, phone 390): equal sizes,
+  straight edges, no sideways scroll. The real page with live data, and the Recommendations and winners sections in
+  their new place, were not seen. Safari and Firefox were not tested.
+- The winners and losers table has ten columns, so it stays full width; it was not put beside Recommendations.
+
+### To undo
+- Copy `Flowmerce/data/undo/Creative.before-layout-grid-2026-12-09.jsx` over `frontend/src/views/Creative.jsx`.
+- Remove the "layout grid" section at the end of `globals.css` and put back the three `.cc-kpis` lines (see
+  `Flowmerce/data/undo/globals.before-layout-grid-2026-12-09.css`; that copy also holds other uncommitted work from
+  before, so restore only those lines by hand).
+- Delete `frontend/tests/creative-layout.test.mjs`.
+
+## 2026-12-09 (CRO Drop points: the Why of each page on the screen)
+
+### Added
+- **Drop points phase 4** (owner, 9 Dec 2026, "Yes, build it"; `docs/plans/cro-drop-points.md` sections 4, 5 and 10): the
+  phase 3 rules now reach the screen.
+  - **Page list:** two new columns for the 15 pages shown: "At stake" (orders lost x the store's average order) and "Why"
+    (three small marks for Shopify, GA4 and Clarity: red worse, green better, grey as usual, hollow too little data;
+    then the verdict and the likely cause in one line). List order is unchanged (one average order, so money has the
+    same order as orders lost). A page with no drop shows no money.
+  - **Why card** for the picked page: the verdict, each source's vote with its figures now and usually (clues such as
+    engaged sessions are marked and do not vote), the likely cause with where the fix starts, or "Cause unclear", or for
+    sources that disagree a pointer to the Clarity recordings.
+  - **Updates notice** "Clarity cannot vote yet" until Clarity has 21 days of its own figures (it has 0 on 9 Dec), so
+    until then a drop point needs Shopify and GA4 to agree.
+  - **Requests:** opening the tab is still one request (the Why of the 15 pages comes inside it; stored GA4 and Clarity
+    rows and the order copy are read together, right after Shopify's reports because they need the pages shown;
+    nothing new is asked of Shopify). Memory: each kept page answer now also holds Shopify's page rows (about 2,100
+    rows a period for Ridhi, roughly 2 MB a key, estimated not measured), kept 5 minutes per brand, range and device
+    as before. Picking a page makes
+    one more, `/api/cro/drop-points/why`, because only that card needs the page's mobile speed (one Shopify report).
+  - Server: `cro/drop_cards.py` (new, pure: puts one page's votes, money and cause together, Clarity's "PC" read as
+    desktop), `cro/service.py` (`_drop_run` kept like a page answer, `drop_points_page`, `drop_point_why`,
+    `PageBehaviour`, `_average_order`), `cro/drop_funnel.py` (`read_clarity`), `cro/site_health.py` (`page_speed`),
+    `cro/ads_landing.py` (per-ad landing-page views, for the "one ad sends most visits" evidence), `cro/api.py` (route).
+    Frontend: `croDropPoints.jsx` (`WhyCard`, vote marks), `views/Cro.jsx`, `lib/cro.js`, `demo/modules/cro.js`.
+  - Votes exist only for the pages shown. The promise-mismatch cause works for ads only (no search terms are stored
+    per page); until Clarity votes, causes lean on Shopify and GA4 and are mostly "Unclear".
+  - Checked: demo and live Ridhi at desktop and 390 px (no sideways page scroll). Live, one day (7 Dec): opening the
+    tab made 1 request of its own, 1.8-3.0 s the first time (Shopify's six reports, as before) and 0.2-0.4 s once
+    Shopify's answers were kept; the Why request took 0.5-0.6 s.
+  - Tests: `tests/unit/cro/test_drop_cards.py` (21; 8 broken copies were each caught), changes in `test_drop_funnel.py`,
+    5 new in `frontend/tests/cro-drop-points.test.mjs`.
+
+### Changed
+- `ads_landing.by_page` ads entries now carry `lpv` (landing-page views). The "Biggest drop" chip is red.
+
+### Not done (phase 5, not approved yet)
+- Claude's wording of the action plan and the "Start experiment" link.
+
+### Slip to know about
+- While tidying the new files I ran `ruff format src` on the whole folder. It rewrote layout (not meaning) in files
+  outside CRO. Ten that had no owner changes were put back with git. Eleven Shipping files that carry the owner's
+  uncommitted work (`amazon_mcf`, `api`, `board`, `config`, `fedex`, `mcf_sheet`, `mcf_sync`, `rules`, `service`,
+  `shopify_source`, `supabase`) and the untracked `shipping/production.py` stay re-laid-out; the full Python tests
+  pass (the one failure is the Ads test that failed before).
+
+### To undo
+- Delete `cro/drop_cards.py` and `tests/unit/cro/test_drop_cards.py`; in `cro/service.py` put `drop_points` and
+  `drop_points_page` back to the earlier single function (no `_drop_run`, `PageBehaviour`, `_average_order`,
+  `_judge_pages`, `drop_point_why`); remove `read_clarity`/`_read_stored` in `drop_funnel.py`, `page_speed` in
+  `site_health.py`, the `/drop-points/why` route in `api.py`, the `lpv` key in `ads_landing.py`; in the frontend remove
+  `WhyCard`, `VoteMarks`, `WhyLine` and the two grid columns, the `w` request in `Cro.jsx`, the phase 4 helpers in
+  `lib/cro.js`, the demo `dpWhy`/`dropPointWhy` and the "phase 4" block after the Drop points styles in `globals.css`.
+
+## 2026-12-08 (Smooth page changes and loading outlines shaped like the page)
+
+The owner approved the next two steps after the Apple motion set; the iPhone check was skipped at the owner's request.
+
+### Changed
+- **Choosing a page in the sidebar** now fades the old page out and the new one in, a little lifted, while the top bar
+  and the sidebar stay still (about a third of a second). If the hosted app is slow to answer, the fade lets go after
+  0.6 s so the screen never looks frozen; the page then changes as before. Ctrl/Cmd-clicks (new tab), the page already
+  open, people who ask for less motion and browsers without the feature (Firefox, Safari before 18) work exactly as
+  before. Links inside pages are unchanged.
+  Clicking a second page while a fade is still running takes over: the screen ends on the second page and the fade
+  ends once, when that page arrives.
+- **The loading outline has the shape of the page that is coming**: Home's large tile beside the small ones, an
+  overview's date controls, three cards and charts, or a list's filter chips and table rows. Other pages keep the
+  general outline. When the data arrives the outline fades out over the page instead of being swapped for it; a page
+  that needs no wait shows at once, as before. Which page gets which outline is one table, `lib/placeholders.js`.
+- No new requests or server work: page request counts are unchanged.
+
+### Not checked
+- A real iPhone (skipped at the owner's request), Safari and Firefox.
+- The fade on the hosted app: in the demo preview a page the server had not prepared yet took up to 1.5 s (development
+  mode only); a prepared page arrived in 0.2 s and the whole fade took 0.5 s.
+
+### To undo
+- Delete `frontend/src/components/pageTransition.js`, `frontend/src/lib/placeholders.js` and
+  `frontend/tests/page-change.test.mjs`; in `components/Shell.jsx` remove `createPageChanger`, `PageChange`,
+  `PageArrival` and the `onClick` on the sidebar links; in `components/LoadGate.jsx` go back to one `PagePlaceholder`
+  without `outline`, `leaving` and `fading`; remove the "page changes fade" section at the end of `app/globals.css` and
+  the outline rules after `.load-gate-row`.
+
+## 2026-12-08 (CRO Drop points: the rules for votes, money at stake and causes)
+
+### Added
+- **Drop points' rules (phase 3)** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md` section 4), as plain
+  functions in `cro/drop_points.py`. Not on the screen yet: phase 4 wires them in.
+  - Three witnesses vote on a page and device against its own usual 28 days, with the funnel's 95% test: Shopify
+    (orders out of visits), GA4 (add-to-carts out of sessions) and Clarity (visits with rage clicks, dead clicks or
+    quick backs; higher is worse). A witness needs 21 days of its own figures and 30 visits.
+  - Two "worse" make a drop point, even if the third source says "better" (owner, 9 Dec 2026). One "worse" puts
+    the page on watch; one "worse" with a "better" means the sources disagree and no cause is given.
+  - Money at stake: orders lost x the store's average order, in cents, rounded once. Pages without a usual have no
+    money figure and come after the priced ones, most visits first.
+  - The likely cause from a fixed table of six patterns, named only with all of its evidence, otherwise "Unclear".
+    "Many searches found nothing" was left out: Shopify's searches are not tied to a page.
+
+### Changed
+- **The GA4 page report reads 31 days back once** (`cro/behaviour.py`, `ga4_ranges`), so GA4 can vote at once
+  instead of from about 26 Dec. When the history is short, the daily read also asks the days 4-31 back in four
+  week-long pieces, newest first, each saved before the next. "Short" means: within the last 31 days, the oldest
+  day that all three reads (page, page x device, page x channel) have stored is under 29 days back, or one of them
+  has none. So a read that fails part-way, even half-way through a piece, is done again next time, and so is the
+  first read after the read was switched off for a while (`oldest_ga4_day`). Which day a stored row covers is now
+  one helper (`behaviour.stored_day`, the middle of its window), also used by the funnel's GA4 figures. Only where `CRO_GA4_PAGE_READ` is on (locally); it runs on the first GA4 read after the
+  local app restarts. Expected size, from the first reads' figures: about 500 rows a day for Ridhi and 340 for
+  Cotton Print Club, so about 24,000 rows (not measured).
+- 66 new tests (`tests/unit/cro/test_drop_points.py`) and 17 in `test_behaviour_ga4.py` (including days in Los
+  Angeles and Kolkata); 23 broken copies of the rules were each caught by a test.
+
+### To undo
+- Delete `cro/drop_points.py` and its test. In `cro/behaviour.py` make `read_ga4_pages` read `[GA4_DAYS]` only
+  (drop `ga4_ranges` and `oldest_ga4_day`; `stored_day` can stay). Rows the history read saved are ordinary GA4 rows; they can stay.
+
+## 2026-12-08 (Shipping on a phone)
+
+From the phone work (owner, 8 Dec 2026: the CEO reads Flowmerce mostly on a phone); only Shipping's part goes live here.
+
+### Changed
+- **Shipments:** below 640px the five filters fold behind one Filters button that counts the filters set
+  (`activeFilterCount` in `lib/shipping.js`), and each order is a card (order and days on top, status below).
+- **Hand checks:** each order is a card: order and its type on top, what is wrong across the whole card below.
+
+## 2026-12-08 (CRO Drop points: an Industry line on three cards)
+
+### Added
+- **Drop points shows how home stores usually do** (owner, 8 Dec 2026). Under three of the whole store's cards a muted
+  line gives Littledata's median for Home & Furniture Shopify stores (78 stores, 31 Aug - 28 Nov 2026) with our own
+  share counted the same way: Visits "Industry 1.0% of visits buy · ours 3.8%" (mobile 1.1%, desktop 1.3%), Added to
+  cart "Industry 5.9% of visits add to cart" (all devices only), Bought "Industry 44.0% of checkouts buy" (all
+  devices only). The best fifth of stores shows on hover. The source is named and linked in the funnel heading.
+  Cards without a published figure (Viewed a product, Reached checkout, Seen, tablets, single pages) get no line.
+  Context only: it never changes a verdict.
+  - `cro/industry.py` (new): the fixed table and `lines`; `cro/drop_funnel.build` adds `store.industry` and
+    `industry_source`. Frontend: `industryText` (`lib/cro.js`), `IndustryLine` (`croDropPoints.jsx`), the heading
+    link (`views/Cro.jsx`), demo figures (`demo/modules/cro.js`).
+  - The 16 direct competitors from the owner's competitor playbook are in `docs/plans/cro-drop-points.md`
+    (open question 5) as the competitors to watch.
+  - 12 new tests (`tests/unit/cro/test_industry.py`, 4 in `frontend/tests/cro-drop-points.test.mjs`). Browser check
+    on live Ridhi data, desktop and 390 px.
+
+### To undo
+- Delete `cro/industry.py` and its test, remove the `industry` and `industry_source` lines from
+  `drop_funnel.build`, and remove `industryText`, `IndustryLine`, the heading link and the demo `DP_INDUSTRY` figures.
+
+## 2026-12-08 (CRO: no more silent 20-second waits when Shopify's report allowance runs out)
+
+### Fixed
+- **A CRO page no longer waits 20 seconds in silence when Shopify is busy** (owner, 8 Dec 2026). Cotton Print Club's
+  Drop points once took 23 s and came back empty. Shopify allows each store 1,000 report points a clock minute; one
+  Drop points query costs about 34 and the page asks six at once (measured the same day). After a restart the
+  background warm-up re-reads every CRO view, so a page opened then could find the minute used up. The shared Shopify
+  helper then waited 2 + 4 + 6 + 8 s without a log line and gave up. The cause is the best fit to the numbers, not
+  seen in a log (there was none).
+  - `seo/integrations/shopify.py`: every wait and the final give-up are logged with the brand. New `ask_once` asks
+    once and raises `SlowDown` (or `TooManyRequests` for HTTP 429) with Shopify's cost figures. `_gql` keeps its
+    waits for every other caller (orders, articles, Shipping, Creative), pinned by tests before the change.
+  - `cro/shopify.py`: report reads ask once (`report_gql_for`, used by `cro/conversion.run`). When the allowance is
+    used up the page says so at once: "...used up for this minute... Try again in about 40 seconds." Each answer
+    notes what is left; within one minute the lowest figure wins, and a time without a zone is read as UTC.
+  - `cro/service.py`: the warm-up waits until Shopify's minute resets whenever fewer than 400 points
+    (`WARM_RESERVE`) are left, at most 60 s, so a page opened meanwhile has room.
+  - 33 new unit tests (`tests/unit/seo/test_shopify_slow_down.py`, `tests/unit/cro/test_report_allowance.py`, one
+    added to the warm-up test). Live check: both stores' Drop points read through the new path (about 2.5 s). Not
+    checked live: the "used up" message, which would mean using up a store's allowance on purpose.
+
+### To undo
+- In `cro/conversion.py` put back `shopify.gql_for(store)` and remove `_leave_room_for_pages` from `warm_views`.
+  That restores the old waits; the logging can stay.
+
+## 2026-12-08 (CRO Drop points: a note when Google's search figures are not in yet)
+
+### Added
+- **Drop points says when Google's search figures are not in yet** (owner, 8 Dec 2026). Google sends its final search
+  figures 2-3 days late, so a range ending yesterday showed no Google search line, or too few showings, without a
+  reason. When the range ends after the last day Google covers, the Updates drawer now says so. With
+  `CRO_GSC_PAGE_READ` on it names that day (the newest stored Search Console day, one small read in parallel with the
+  page's others). Otherwise, or if that read fails (logged), it says the last days "may" have none yet, from the usual
+  3-day delay (`search_pages.SETTLE_DAYS`). One device has no Google line, so no note. Code: `service._search_reaches`,
+  `service._search_late`, `search_pages.stored_newest_day`; title in `views/Cro.jsx`. 14 unit tests.
+  Checked in the browser at desktop and 390 px with the switch off. With the switch on (named day) it is checked by
+  tests only, until the local app is restarted.
+
+### To undo
+- Remove `_search_reaches`/`_search_late`/`GoogleReach` and the fourth read in `service.drop_points`,
+  `stored_newest_day` and `SETTLE_DAYS` in `search_pages.py`, the `search_late` title in `views/Cro.jsx` and the tests.
+  No stored data changes.
+
+## 2026-12-08 (Apple motion: one rhythm, cards that rise as you scroll, a top bar that gets out of the way)
+
+The owner approved the motion ideas taken from Apple's MacBook page and Liquid Glass article (parts A-F).
+
+### Changed
+- **One motion rhythm (A).** Every entrance, chart draw and slide now uses four named timings and three named curves
+  measured on apple.com, instead of 26 typed-in values. Charts and bars draw in 0.5 s (some took up to 1.2 s).
+- **Cards rise into place as you scroll to them (B)** on every page, instead of all cards moving at once on open.
+  Cards already on screen are simply there. The rise is over once a card is 96 px onto the screen, so no card is ever
+  left faded, and it ends at a fixed place, so cards that never lifted on hover still don't. Rows that scroll inside
+  their own box (the Calendar agenda) keep their old entrance. Browsers that cannot tie motion to scrolling show every
+  card at once.
+- **Top bar (C):** clear while the page is at the top, glass once the page scrolls under it. On computers the page
+  behind a drawer is softly blurred as well as dimmed (not on phones, to keep them smooth; not behind dialogs, whose
+  own glass would lose its blur).
+- **Phone top bar (D)** slides away while reading down and comes back on the first scroll up. It stays while anything
+  in it is in use (an open brand menu).
+- **Phones (E):** the 14-day strip and the pipeline summary stop neatly on a card when swiped; chip rows and switches
+  settle on a chip. Switches and menus have nested corners (pill 8 px inside a 12 px frame, menu rows 7 px inside 14 px).
+- **Finishing touches (F):** arrows on buttons and links nudge 2 px toward where they lead; big Home, Creative and Ads
+  figures sit a little tighter; charts wait to draw until their card scrolls into view, so every chart is seen drawing.
+- Everything is off for anyone who asks the phone or computer for less motion; nothing adds requests or server work.
+
+### Not checked
+- A real iPhone or iPad (checked at 390 px and 778 px in the browser pane on 12 pages, including Calendar).
+- Safari and Firefox. Safari 26 (iPhone, 2025) can tie motion to scrolling, so the CEO's iPhone most likely gets the
+  scroll rise and the clear top bar: a real-iPhone check matters. Older Safari and Firefox show cards at once.
+
+### To undo
+- Remove the "Apple motion" section at the end of `frontend/src/app/globals.css` and the motion settings in its
+  `:root`, putting back the typed-in curves (a copy of the file from just before is kept, not committed, at
+  `Flowmerce/data/undo/globals.before-apple-motion-2026-12-08.css`); delete
+  `components/topbarTuck.js`, `components/chartsInView.js` and `tests/apple-motion.test.mjs`; remove their two lines
+  from `components/Shell.jsx` and the `icon-<name>` class from `components/Icon.jsx`.
+
+## 2026-12-08 (Date picker fits on tablets and small laptops)
+
+### Fixed
+- **The date picker and "Compare to" panels** on the CRO and Ads pages no longer run under the sidebar or past the
+  right edge of the screen on tablets and small laptops (seen at 780 px: the panel was 748 px wide, started under the
+  76 px sidebar strip and made the page scroll sideways). The open panel now stays inside the page area, 16 px from
+  the sidebar and the scrollbar, and narrows when the page area is narrower than the panel. On tablets (761-1024 px)
+  the presets column is a little narrower so the two months keep their weekday names apart. Phones (one column) and
+  wide screens look as before. Code: `fitInside` in `frontend/src/lib/cro.js`, `useFit` in
+  `frontend/src/components/croDates.jsx`, a tablet rule after the `.dp-*` phone rule in `app/globals.css`.
+- Checked in the browser on the demo preview at 390, 780, 1060 and 1280 px on CRO Overview and Ads Overview: both
+  panels inside the page area, no sideways scroll. Not checked on a real tablet.
+- To undo: put back the old `useFit` in `croDates.jsx`, remove `fitInside` from `lib/cro.js` and its six tests from
+  `tests/cro-dates.test.mjs`, and remove the `@media (min-width: 761px) and (max-width: 1024px)` `.dp-*` rule.
+
+## 2026-12-08 (Glass: lit edges, a lens rim and a light that follows the mouse)
+
+The owner compared five glass styles side by side (a demo page outside the app, after studying Apple's MacBook page
+and its Liquid Glass announcement) and chose "option 3" for its look and low cost.
+
+### Changed
+- **Small floating parts** (the top bar, menus, date and month pickers, the tag reminder, messages and the selected
+  All / Ridhi / CPC and Day / Week / Month pill) are now two layers: a frosted centre and a clearer, brighter rim that
+  lets the colours behind show at the edge, like the edge of a lens. Light catches the top-left edge and a faint shade
+  sits on the bottom-right, so the glass reads as thick and rounded. The top bar's rim is thinner so page text never
+  reads through it. The selected pill sits on the switch's solid track, so it gets the lit edges, rim and light without
+  a blur (a blur there would only repeat the grey and cost work on every switch).
+- **Large panels** (drawers, dialogs, the sliding sidebar, search results) keep one frosted layer with the same lit
+  edges: the rim needs a second blur, which would cost too much on a big area.
+- **The light follows the mouse** on computers (`components/glassShine.js`, started once by `Shell.jsx`; 8 tests in
+  `tests/glass-shine.test.mjs`): one listener for the whole app, at most one update per screen refresh, and the light's
+  position is registered as not passed down, so moving it re-styles only the glass part, not the tables inside a
+  drawer. Phones, tablets and people who ask for less motion get a still light.
+- No new requests, packages or server work. "Reduce transparency" still gives solid panels.
+
+### Fixed
+- **Pop-ups inside a page were never frosted** (date picker, month picker, tag reminder, messages): the opening "rise"
+  animation kept its end state, which stops the browser from blurring what is behind anything inside it. The page
+  wrapper (`.content > .load-gate`), messages, the tag reminder, the month picker and "Show more" sections now use
+  fill `backwards`. Cards and tiles keep `both` on purpose: switching them would also switch on hover lifts that have
+  never worked, a visible change not asked for. So a menu inside a card is still solid-looking rather than frosted.
+- Not checked: Safari on a real iPhone or Mac (the -webkit- versions are written but untested), and frame rates on a
+  real phone.
+- **To undo:** in `globals.css` put back the earlier glass block (the "glass (only where the browser can blur)" rules
+  and `--glass-edge`, plus the three `@property --shine-*` lines), remove `.content > .load-gate { ... }` and change the
+  four `rise ... backwards` back to `both`; delete `components/glassShine.js` and
+  `tests/glass-shine.test.mjs` and the two `startGlassShine` lines in `Shell.jsx`.
+
+## 2026-12-08 (Phone: Hand checks as cards, bigger touch areas for small links)
+
+### Changed
+- **Shipping > Hand checks on a phone:** each order is now a card (order number and check type on top, what is wrong
+  across the card below) instead of a table row squeezed to 88-257 px tall; rows are now 80-155 px. A long type such as
+  "Amazon parcel not on the Shopify order" wraps beside the order number instead of covering it (`.check-list`, added
+  to the table in `views/Shipping.jsx`). Computers keep the table.
+- **Small links are easier to tap on a phone:** article and topic titles, keyword and store links, CRO page paths and
+  sort headers, Shipping order numbers and age totals now have a touch area at least 32 px tall without anything on
+  the page moving. The journey flags keep their look and get a clear touch layer around them. Shipping > Analytics
+  legend keys get real 32 px rows (their touch areas would otherwise have overlapped). Checked on all 50 pages at
+  390 px: no tap targets under 32 px left, no new sideways scrolling, and no two links whose touch areas overlap. The
+  coloured bar segments on Shipping > Analytics stay thin on purpose: the legend keys below do the same thing.
+- Not checked: a real phone, and links inside drawers and dialogs (they sit outside the page area, so they are not
+  enlarged yet).
+- **To undo:** remove the Hand checks and touch-area lines in the phone block of `globals.css` (from "Shipments and
+  Hand checks" to `.segbar-key { min-height: 32px; }`, keeping the Shipments rules as `.ship-list` only) and the
+  `check-list` class in `views/Shipping.jsx`.
+
+## 2026-12-08 (Whole-app check: overlaps fixed, smoother motion)
+
+Every page (50) was checked in the browser at 390, 820 and 1280 px for sideways scrolling, cut-off or overlapping
+text and broken pictures (owner, 8 Dec 2026).
+
+### Fixed
+- **Shipping > Hand checks on a phone** slid sideways: the "All types" drop-down grew to its longest option. Drop-downs
+  on a phone now stay inside their card.
+- **Ads > Diagnosis on a phone:** "What moved ROAS" ran past the card's edge; its columns now fit a phone.
+- **CRO > Conversion, "vs comparison" column:** two lines of figures were squashed on top of each other in a 14 px grey
+  bar, because the cell and the discount share bar used the same style name. The cell has its own style now (`.cro-vs-lines`).
+- **Ads > Campaigns, Kind column:** a long kind ran under the green Active pill; it now ends in "…" with the full text
+  on hover.
+- **CRO > Overview chart:** event labels close together (Thanksgiving, Black Friday) drew over each other; a label that
+  would overlap now sits a row higher (`eventLabelRows` in `lib/cro.js`, 5 tests in `cro-overview.test.mjs`); on a
+  narrow chart (a phone) they show the star only (the Table view and screen readers give the name).
+
+### Changed
+- **Smoother on tablets and computers:** the moving background draws at most 30 times a second instead of at the
+  screen's full rate (60-120), and holds still while the page scrolls (`ambient.worker.js`, `AmbientBackground.jsx`,
+  4 tests in `ambient.test.mjs`). It moves too slowly for the difference to show, and the glass top bar no longer has to
+  re-blur on every frame.
+- The Ads verdict dot's pulse and the CRO Overview's day window now move by scale and slide (done by the graphics
+  chip) instead of repainting or re-laying out the page on every frame. The pulse ring is now the dot's own colour (was
+  grey). `.ovbar-fill` in globals.css is unused (no page draws it): a cleanup for later.
+- Not checked: frame rates on a real phone or tablet (the browser preview was not on screen, so no frame counts were
+  taken). The pause seen on first opening CRO > Overview (61-132 ms) was the development server preparing the page;
+  later openings had no pause.
+- **To undo:** revert these lines in `globals.css` (phone drop-down and Diagnosis rules, `.cro-vs-lines`, `.ov-evlab.icon-only`, the verdict dot,
+  `.ov-win`), `views/Cro.jsx`, `views/Ads.jsx`, `components/croOverview.jsx`, `lib/cro.js`, `ambient.worker.js` and
+  `AmbientBackground.jsx`, and delete `tests/ambient.test.mjs` and the five new tests in `cro-overview.test.mjs`.
+
+## 2026-12-08 (Glass layers and sizes for every screen)
+
+### Changed
+- **Floating layers are frosted glass** (owner, 8 Dec 2026: "liquid glass, as minimal as Apple"): the top bar, the
+  sliding sidebar, side drawers, dialogs, menus, search results, date pickers and messages blur what is behind them.
+  Cards, tiles, tables and charts stay solid so figures read cleanly. Glass is at least 72% opaque (84% where text
+  sits) and falls back to solid colour when the browser has no blur or the person asks for less transparency; the
+  sliding and pop-up motion stops when they ask for less motion. The selected Day / Week / Month button is a raised
+  white pill (it fades in; it does not slide between buttons). The top bar gains a soft shadow once the page scrolls.
+  Rules in the "Liquid glass and screen sizes" section at the end of `frontend/src/app/globals.css`.
+- **Four screen sizes** (phone up to 640 px, tablet 641-1024, laptop 1025-1439, wide 1440 and up): page titles and
+  headline figures keep their phone size up to 640 px and today's computer size from 1025 px, and grow smoothly on
+  tablets in between (computers are unchanged; on a phone the tile figures of Home and the SEO & Blog Overview go from 40 to 32 px). Home's small
+  tiles shrink their number when a tile is narrow; on a tablet, cards sit two to a row and an odd last card takes the
+  full row.
+- **Tablet sidebar is a strip of module tiles** (76 px, names on hover and to screen readers). Tapping the open
+  module's tile, the account chip, or the menu button opens the full sidebar over the page, with a Close button
+  (`useTabletWidth` in `components/Shell.jsx`). Computers (1025 px and wider) keep today's sidebar; phones keep the
+  slide-in menu.
+- Checked in the browser at 390, 820, 1024, 1280 and 1920 px: no sideways scrolling, desktop sidebar unchanged.
+  Not checked on a real iPhone, iPad or Android device; older pages keep about 25 of their own size breakpoints.
+- **To undo:** delete the "Liquid glass and screen sizes" section at the end of `globals.css`, put back the phone
+  sizes it replaced (`.page-title` 22 px and `.kpi-value` 21 px below 640 px, `.hb-huge` 44 px below 700 px,
+  `.ads-kpi-value` 28 px below 640 px), and remove `useTabletWidth`, `strip` and the account-chip click in `Shell.jsx`.
+
+## 2026-12-08 (Flowmerce on a phone)
+
+### Changed
+- **Every page reads better on a phone** (owner, 8 Dec 2026: the CEO reads Flowmerce mostly on a phone). Phone-only
+  rules (below 640 px wide) at the end of `frontend/src/app/globals.css`; the desktop layout is unchanged (checked at
+  1280 px). Buttons, chips and Day / Week / Month are at least 36-40 px tall (before: 12 to 92 controls a page under
+  32 px; after: 0 on Home, Shipments and Ads, 1-4 text links on CRO). Small labels are at least 12 px (Home: 66 below
+  11.5 px before, 11 after). No Back link (the menu is the way back); a single page button such as Refresh now sits
+  beside the title. Period and chip rows stay on one line and slide sideways. On the Ads Campaigns, CBO health and ads
+  tables the name column stays in view while the rest slides (opt-in class `sticky-first`, so other tables keep their
+  row tints). The top bar, page edges and messages leave room for the iPhone notch and home bar, upright and sideways. Form fields use 16 px text so the iPhone does not zoom in.
+- **Home on a phone:** Orders, Average order, Conversion and Visits sit two to a row (`hb-small` on the small tiles in
+  `components/home.jsx`), and the operations figures too; the page is about 15% shorter (3,188 px to 2,645 px).
+- **Shipments on a phone:** the five drop-downs and Export CSV fold behind one **Filters** button that counts the
+  filters set ("Filters (1)"; a changed sort is not counted, since it hides no order), and each order is a card (order and days since the last scan on top, status below)
+  instead of a table row (`ship-list` in `components/shipping.jsx`, `ShipmentsTab` in `views/Shipping.jsx`). The first
+  orders now show on the first screen. The filters work as before (same address parameters); new
+  `activeFilterCount` in `lib/shipping.js` with 4 tests (`frontend/tests/shipping-filters.test.mjs`).
+- **Ads Overview on a phone:** the headline figures come before Today's plan (`ads-strip` in `views/Ads.jsx`).
+- **No moving background on a phone** (`components/AmbientBackground.jsx`): it only cost battery there.
+- Not checked on a real iPhone or Android phone (browser at 390 px only); the notch spacing in particular needs a real
+  iPhone. Some CRO chart labels are still under 12 px.
+
+## 2026-12-08 (SEO & Blog: a stopped blog can be tried again)
+
+### Added
+- **CRO > Drop points: Google search for every page** (owner, 8 Dec 2026). The Seen step used Search Console figures
+  for blog pages only, which is 6-10% of the times Google shows our stores (measured the same day; collections are
+  39-45%). `cro/search_pages.py` now stores clicks and impressions for every page once a day in
+  `flowmerce.cro_behaviour_daily` (`source='gsc'`, every page kept, 400 days, about 420 rows a day for both stores);
+  the first read goes back 400 days so "last year" works at once. Asked through the new
+  `google.gsc_search_analytics` (time limit and retries shared with GA4's call). The label then says "Google search"
+  instead of "Google search, blog pages". Only pages on the store's own hosts count (`clarity.store_hosts`, shared
+  with Clarity): the properties are whole domains. The GA4 page read and this read now share one daily-read wrapper
+  (`behaviour.DailyRead`), and both remove old rows by the read's own time instead of the clock. Behind
+  `CRO_GSC_PAGE_READ` (off); needs `new-database-sql/cro_search_pages.sql` (undo: `cro_search_pages_rollback.sql`).
+  35 unit tests, 2 screen tests.
+- **CRO > Drop points: where visitors drop, as a funnel** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md`). A new
+  CRO tab shows step cards Seen → Visits → Viewed product → Added to cart → Reached checkout → Bought for the chosen
+  dates and device, each against our usual 28 days before and the same days last year ("348 fewer carts than usual"),
+  with the biggest drop marked. Below, the 15 landing pages losing the most orders against their own usual, each step
+  tinted worse or better, with GA4 engaged, scrolled and time per visit; picking a page switches the cards to it, and
+  "Next" pages through the rest on the server. Seen counts Meta ad impressions and Google search impressions for blog
+  pages only (search for product pages comes later). Read only, one request when the tab opens
+  (`GET /api/cro/drop-points`, `cro/drop_funnel.py`); a missing source shows as an Updates notice. Ad impressions are
+  now passed on by `ads/service.ad_spend_with_links`, and `seo/services/analytics.search_pages` is new. 40 unit tests
+  (`tests/unit/cro/test_drop_funnel.py`) and 8 screen tests (`frontend/tests/cro-drop-points.test.mjs`); checked in the
+  browser on demo data and on live data for both stores.
+- **CRO drop points, phase 2: GA4's page report** (owner, 8 Dec 2026; `docs/plans/cro-drop-points.md`). Once per
+  store's local day the CRO round reads the last 3 GA4 days per page, per page x device and per page x channel:
+  page views, sessions, engaged sessions, engagement time, users, 90% scrolls, add to carts, checkouts and
+  purchases. Rows go to `flowmerce.cro_behaviour_daily` as `source='ga4'`, one per GA4 day in the GA4 property's own
+  time zone; re-reading a day overwrites it. Pages under 5 sessions a day are skipped. GA4 is asked through the new
+  `google.ga4_run_report` (60 s limit, 3 attempts for network failures and 5xx only). Behind `CRO_GA4_PAGE_READ`
+  (off by default; switched on in the local app on 8 Dec at the owner's request, still off on Render). The first
+  saved read stored 1,525 rows for Ridhi and 1,014 for Cotton Print Club (3 days x page, device, channel); a repeat
+  read left the counts unchanged. 39 unit tests (`tests/unit/cro/test_behaviour_ga4.py`, including the CRO round filing both reads).
+
+### Changed
+- **The other CRO tabs on a phone** (owner, 8 Dec 2026; every tab checked at 390 px). Eight wide tables keep their
+  first column pinned while the figures slide, with names capped at 160 px: Conversion (by device, by channel, by
+  country and US state), Landing pages (Ads x landing pages, 1,518 px wide before, 601 px now), Products (Bought
+  together, All products), Sales (Discount codes), Alarms (Rules). No text under 12 px on a phone: table headings,
+  pills, Action plan labels, chart axes and the small figures on Conversion, Cart & checkout, Products and Sales.
+  The heading size is a shared style, so other modules' table headings are 12 px on phones too. Desktop unchanged.
+  `sticky-first` on those tables in `views/Cro.jsx`; rules in the `app/globals.css` phone block.
+- **CRO Overview on a phone** (owner, 8 Dec 2026; checked at 390 px). The Store conversion gauge comes first, the
+  holidays in Net sales by day show as stars only (their names overlapped; the Table view still lists them), and the
+  note on Visits by day stays inside its card, so the page no longer slides sideways. Its small labels (day letters,
+  heatmap hours, gauge ends, peak and vitals) are now 12 px, like the other CRO tabs. Desktop unchanged.
+  `app/globals.css` (phone block) and `tipSide` in `components/croOverview.jsx`.
+- **CRO > Drop points on a phone** (owner, 8 Dec 2026; checked at 390 px). The step cards sit two to a row, with Seen
+  and Bought across the full width, instead of one per row (about 300 px less scrolling). In the page table the page
+  name stays pinned on the left while the steps slide sideways, and a picked page keeps its tint. Phones and narrow
+  screens only; desktop is unchanged. CSS in `app/globals.css` plus the shared `sticky-first` class on the table in
+  `components/croDropPoints.jsx`.
+
+### Removed
+- **CRO Overview: "Do these first" and "What moved orders"** (owner, 8 Dec 2026). Both cards are gone from the
+  Overview; the actions and their money stay on the Action plan tab. The Overview now asks one request fewer when it
+  opens (the "Do these first" batch) and its combined read no longer asks `/cro/traffic-changes`, which other CRO tabs
+  still use. Code: `TopActions` removed from `views/Cro.jsx`, `MoversCard` from `components/croOverview.jsx`, the
+  `.ov-todo` styles from `app/globals.css`.
+
+### Fixed
+- **CRO Overview: the three cards line up** (owner, 8 Dec 2026). The Store conversion card sat about 40 px lower
+  than Sales and Site health, because the row lined its cards up at the bottom. The row now stretches all three to
+  the same height and the conversion card spreads its parts evenly. CSS only (`.ov-trio` in `app/globals.css`).
+- **A paid blog draft is no longer thrown away over a long picture description** (owner, 8 Dec 2026). On 7 Dec the
+  Ridhi blog for 11 Dec ("How to Host Christmas Dinner at Home") stopped: Claude wrote the article ($0.77), but one
+  lifestyle picture's alt text ran past 250 characters, a limit Claude had never been told, so the whole draft was
+  rejected. Claude is now told the limits (alt text 250, description 800; `SCENE_ALT_MAX`, `SCENE_DESCRIPTION_MAX` in
+  `integrations/claude.py`), and a picture description or alt text that is still too long is shortened at a word and
+  logged (`services/ai_results.py`). Every other check, including unsafe markup and the our-products-only picture
+  rules, still rejects the draft.
+- **No underline on the Overview's results tiles** when the mouse is over them (owner, 8 Dec 2026): the hover style
+  for every link was overriding the tiles' own (`.bo-tile:hover` in `globals.css`).
+
+### Added
+- **Try again / Plan again** for a blog that did not happen (`auto_blog.plan_again`, `POST /api/blog/slots/{id}/plan-again`,
+  `PlanAgainButton` in `components/calendar.jsx`), on the SEO & Blog Overview's day panel and the Content calendar:
+  "Try again" for a stopped or missed blog, "Plan again" for a cancelled one (Overview only; the Content calendar does
+  not show cancelled blogs). It keeps the blog's day and topic, starts at once if the day is within 5 days, and says
+  roughly what it costs. Refused, with the reason, when the day is today or past, an article was already written (open
+  it instead), or the topic is already on another day.
+
+### Known limits
+- "Move to another day" for a planned blog is not built; cancel it and use "Blog on a day".
+- A missed blog cannot be tried again in practice: it is only marked missed once its day has come, and Try again needs a
+  day still ahead. Use "Blog on a day" for a later day.
+- The stopped blog's own message still reads as Claude's technical reason.
+
+## 2026-12-08 (Ads: figures before 1 June)
+
+### Added
+- **Ads back-fill** (owner, 8 Dec 2026): `scripts/ads_backfill.py` (rules in `modules/ads/backfill.py`) copies,
+  once, the ad days older than each account's first copy. The new database was first loaded from 1 Jun 2026 and the
+  hourly sync only re-reads recent days, so Home showed $0 of ad spend for every earlier month although Meta and
+  Google hold them. It reads from `--since` up to the day before the stored history starts, with the sync's own
+  readers, saving functions and lock, and moves the account's first day back only when every span is saved. A dry
+  run (the default) only reads and prints rows and spend. Dry run 8 Dec from 1 Dec 2025: Ridhi Meta 913 rows,
+  Rs 25,82,241.73; Ridhi Google 1,515 rows, $904.84; CPC Meta 2,922 rows, $68,775.42 (both Meta totals equal what
+  Meta's own reporting shows for those months). Written the same day on the owner's yes (same counts, exit 0); the
+  accounts now start on 1 Dec 2025 and Home shows May 2026 ad spend as $10,756 for Ridhi. 17 unit tests.
+
+### Changed
+- **Home Ads and Channels tiles** say "No ad data before <day>" for days before the stored ad history, instead of
+  $0 of spend, and "ad figures from <day>" when the chosen days start before it. The Ads answers
+  (`/api/ads/overview`, `/api/ads/company`) now carry `data_from`: the later first day of the accounts shown.
+  No new request. Code: `ads/service.py` (`data_from`), `frontend/src/lib/ads.js` (`adsCoverage`),
+  `frontend/src/components/home.jsx`. Tests: `tests/unit/ads/test_sync_service.py`, `frontend/tests/ads-coverage.test.mjs`.
+
+## 2026-12-07 (CRO: plan for "Where visitors drop", and phase 1: the daily Clarity read)
+
+### Added
+- **Daily Microsoft Clarity read** (owner approved phase 1 of `docs/plans/cro-drop-points.md`, 7 Dec 2026), off
+  until `CRO_CLARITY_READ=true`. From the first CRO round after each store's midnight, it reads Clarity's last 24
+  hours (pages, pages x device, pages x channel) into the new table `flowmerce.cro_behaviour_daily`, and logs every
+  call in `flowmerce.cro_clarity_call`. A read counts as done only once its rows are saved, so a failed read is
+  tried again next round. It makes at most 8 calls in any 24 hours (Clarity allows 10 a day), stops for 24 hours
+  after a refused token or Clarity's limit, and removes rows after 400 days. It runs after both stores' orders and
+  alarms, so a slow Clarity never delays them. Code: `cro/clarity.py`, `cro/behaviour.py`, hooked into
+  `cro/scheduler.py`. SQL: `new-database-sql/cro_behaviour_daily.sql` (run by the owner the same day). Tokens:
+  `RIDHI_CLARITY_TOKEN`, `CPC_CLARITY_TOKEN`. First real read the same day: Clarity answers `Url`, not `URL`
+  (the first read saved nothing), so the page field is now read whatever its case. Only the store's own web
+  address and its myshopify address are kept (Shopify theme previews are skipped and counted). Findings are in
+  `docs/02-connectors-and-apis.md` §4.4. Then, on the owner's yes, Clarity is stored **one row per page**: ad tags
+  had split one page into up to 249 web addresses (2,150 rows from one Ridhi read, now 149 pages). Counts are
+  added up, click shares are worked out over all the page's sessions, and scroll depth and time are weighted by
+  visits; a figure with no rule is left out and logged. 60 unit tests.
+  The 3,009 rows saved per web address that morning were rebuilt as 627 page rows on the owner's yes (backup
+  and dry run first; one-off script kept outside the project).
+- `docs/plans/cro-drop-points.md`: plan (phase 1 built, see above) to find where shoppers leave each page, using Shopify, GA4
+  and Microsoft Clarity as three witnesses (a page counts only when two agree), with Meta ads and Search Console as
+  context, a fixed table of causes and a page-specific fix. Waits for the owner's yes, phase by phase.
+
+## 2026-12-07 (SEO & Blog: revenue from blogs)
+
+### Added
+- **Revenue from blogs** (owner, 7 Dec 2026): Shopify orders whose customer visited a blog article before buying,
+  with the money going to the first blog article they read (also under a market prefix such as /en-ca; not the
+  blog's index or tag pages). Fully refunded orders do not count. "Last 30 days" uses each store's own dates. Shown on Home (a "Blog revenue · 30 days" tile in the
+  small row), on SEO & Blog > Overview (first tile, with the top article) and as Orders and Revenue columns in
+  Traffic by article. No page makes an extra request.
+- `seo/services/blog_orders.py`, `list_orders_with_journey` in `seo/integrations/shopify.py` (read-only order query),
+  table `blog_orders` (migration in `seo/db.py`; only blog orders, no customer details), demo figures, and
+  `tests/unit/seo/test_blog_orders.py`.
+- Switch `SEO_BLOG_ORDERS=true`, **off by default**: while off, nothing is read and the tiles show "—". When on, the
+  6-hour Performance tracking refresh also reads orders (first time 60 days, then only orders changed since the last
+  read). Switched on locally first; Render later, with the owner's yes.
+
+### Changed
+- **SEO & Blog > Overview redesigned** (owner, 7 Dec 2026: a dashboard the CRO and heads of department can read at a
+  glance). Top: four results cards for the last 30 days against the 30 before: revenue from blogs (with its daily
+  columns), the blog conversion rate (orders from blog readers divided by visits that began on a blog page, over the
+  visitors card's days; on All only brands with both figures count), blog visitors (Google Analytics) and Google clicks (Search Console, which settles about 3 days late, so
+  its 30 days end 3 days ago). On All each card shows both brands added, with each brand's share under it (owner's
+  choice "Combined with split", this page only). Then the top 5 articles (money first, then clicks, then visitors)
+  beside "Dates ahead" (the next 3 seasonal dates from the blog calendar); both stretch so their bottoms line up.
+  The "Needs you" panel was removed (owner, 7 Dec 2026); blogs to authorize stay on Publishing and its sidebar count.
+  The ring and six small tiles became one slim bar for the automatic blogs (next 4 weeks by state, average quality,
+  projected clicks, Claude cost). Featured images open with "Show", so the page makes 2 requests on open instead of 3.
+- `blog_orders.revenue()` reads each brand's orders once and also gives each brand's and each article's share, the
+  30 days before and the money per day; `analytics.blog_results()` and `analytics.top_articles()` give the results
+  band, reusing those orders so the top articles add up to the revenue card; `blog_orders.orders_in_windows()` counts
+  blog orders in the visitors card's days and the days before, in one read, for the conversion rate; `analytics.article_rows()` is
+  `article_performance()` with the orders passed in; Home's `Columns` takes a `format`.
+- Home: the small row holds five tiles; on a tablet the last one spans the row so there is no gap.
+
+Known limits: Shopify shows only the last 60 days of orders, and about 8% of orders have no first landing page, so
+the figure is a minimum. Not yet copied to the ERP database. For the first days after blog orders are first read, the conversion
+rate's "30 days before" misses a couple of days of orders (that window starts 62 days back, the first read 60), so it
+reads a little low until the stored history covers it.
+Undo: remove `SEO_BLOG_ORDERS` (nothing is read; the tiles show "—"). To remove the code, delete the new files and
+revert the edits listed above; the empty `blog_orders` table can stay.
+
+## 2026-12-07 (Shipping: In production page, phase 1)
+
+### Added
+- Shipping > **In production** (owner, 7 Dec 2026): orders placed but not dispatched yet, in four groups by calendar
+  days waiting in India time (0-4, 5-8, 9-12, 13+). Orders sent to Amazon (MCF) that Amazon has not shipped show the
+  stage "With Amazon", read from Amazon's own MCF data as on the Shipping board (shipped or cancelled by Amazon wins
+  over the team's note). Partly fulfilled orders are tagged "Partially shipped" and stay in the shipping lists for the
+  parcel already sent (the owner's chosen exception to one place per order); a split order whose other part is at
+  Amazon shows "With Amazon", and one whose Amazon part shipped is not listed. Left out: cancelled, refunded and
+  partly refunded orders, and orders the board counts as sent from Amazon instead (out-of-stock note, Amazon MCF
+  location). Clicking an order shows its journey: placed, sent to Amazon, each parcel dispatched, its latest
+  scan and delivery, then what it is waiting for.
+- `shipping/production.py` (the rules), `GET /api/shipping/production` (one request; reads the board already loaded
+  for the other Shipping pages, no extra database read), `components/shippingProduction.jsx`, the sidebar item, demo
+  answers, and tests `tests/unit/shipping/test_production.py` and `frontend/tests/shipping-production.test.mjs`.
+- Switch `SHIPPING_PRODUCTION_PAGE=on`, **off by default**: while off, the page says it is switched off and reads
+  nothing. Switch it on locally first, then on Render.
+- Known limits: the database lists orders with nothing sent for 60 days after they were placed (partly shipped orders
+  are listed at any age). Production stages (cutting, QC, press...) are phase 2 and need a new database view.
+- Checked on real orders (local, 7 Dec): three rules were fixed before release. An Amazon parcel with a tracking
+  number but no ship date counts as shipped; a fully fulfilled order is never listed whatever its MCF note says;
+  a sent parcel carrying Amazon's own tracking is Amazon's parcel, not a request still at Amazon. The "With
+  Amazon" hint shows the word of the request still waiting.
+- **Run 7 Dec on the ERP database** `new-database-sql/shipping_production_stage.sql` (undo: `_rollback.sql`), phase 2: a read-only view
+  `flowmerce.order_production_stage`, one row per waiting Shopify order with its slowest line's production step
+  (planned, fabric ready, cutting, stitching, QC, press, ready) and the board's "Need from printer" / "OOS" flags.
+  It runs with its owner's rights like `erp_order_link`, readable by Flowmerce's server account only.
+- In production shows each order's **production step** (the ERP step of its slowest item, with when it got there),
+  "Waiting for printer" and "Out of stock" pills, and the step in the order's journey. Orders the ERP has no items
+  for say "Not in the ERP". The view (about 1,900 rows on 7 Dec, two pages of 1,000, each worked out by the
+  database) took the page from 0.16-0.54 s to up to 0.97 s, so the steps of both brands are kept in memory for
+  5 minutes (owner's OK, 7 Dec; under 1 MB; `STEPS_KEEP_SECONDS` in `shipping/api.py`). A failed read is not kept,
+  and "Refresh now" reads them again. An order with
+  two ERP rows shows the slower one with all items and flags. If the view cannot be read, the page shows the
+  orders without steps ("Step not read"), says so, and logs why. Live check (7 Dec): of 1,016 waiting orders, 737 have a step
+  (272 nothing recorded yet, 147 planned, 122 fabric ready, 13 cutting, 46 stitching, 46 QC, 55 press, 36 ready),
+  194 waiting for printer, 150 out of stock; 279 are not in the ERP (most placed in the last 4 days or with Amazon).
+- The **In production** sidebar item is hidden while `SHIPPING_PRODUCTION_PAGE` is off (owner, 7 Dec 2026), so no one
+  opens a page that only says it is switched off. `/api/auth/me` (the answer every page already asks for on opening, no
+  extra request) now lists `pagesOff`; the sidebar item carries `switch: 'shippingProduction'` and `navItemShown` in
+  `lib/routes.mjs` leaves it out. Typing the address still opens the page, which says it is switched off. The demo
+  shows every page. Tests: `tests/integration/seo/test_http.py` (off, empty, on) and `frontend/tests/routes.test.mjs`.
+- Undo: remove `SHIPPING_PRODUCTION_PAGE` (the page reads nothing and leaves the sidebar). To remove the code, delete the new files and
+  revert the edits to `shipping/api.py`, `shipping/config.py`, `seo/api.py` (`pages_off`), `views/Shipping.jsx`,
+  `components/Shell.jsx`, `demo/modules/core.js`, `lib/routes.mjs`,
+  `lib/shipping.js`, `demo/modules/shipping.js`, `tests/routes.test.mjs` and `tests/integration/seo/test_http.py`.
+
+## 2026-12-07 (Ads: the credential check works again)
+
+### Fixed
+- `scripts/ads_check_access.py` crashed before checking anything: it was written on 25 Nov for the first Ads module
+  and still imported `ads/google.py` and `metric_row`, which went when the Ads teammate's module replaced it. It now
+  uses today's Ads settings and clients. Per brand and platform it names the `.env` values that are empty (and a
+  Google customer ID without ten digits), shows the ad account's name, currency and time zone, when a Meta token
+  stops working, and the spend and impressions of the last complete days in the store's time zone. Still read-only.
+  The list of every account a token can see and Meta's usage meter were dropped: today's clients have no such calls.
+  Run on 7 Dec against the real accounts: Ridhi Meta and Google and CPC Meta answered; CPC Google is not set up.
+- Tests: `tests/unit/ads/test_check_access_script.py` (no network).
+- Undo: restore the script with `git checkout <commit before this> -- scripts/ads_check_access.py` and delete the test.
+
+## 2026-12-07 (Working rules: CLAUDE.md and new project rules)
+
+### Added
+- `CLAUDE.md` at the top of the repository, so Claude reads `PROJECT_RULES.md` and the project's commands and traps at
+  the start of every session (before, the rules were only read when someone opened them).
+
+### Changed
+- `PROJECT_RULES.md`, adopted from the owner's general working rules: an error strategy stated per feature; time in
+  UTC with business dates in the store's time zone; time limits and retries for outside calls that never use up a
+  daily limit; risky changes behind a switch that is off by default; saves and syncs safe to repeat, with a dry run
+  before bulk changes; tests that fail on broken code and cover date and time edges; find the cause before fixing;
+  the completion report now says how to undo the change.
+- Undo: delete `CLAUDE.md` and revert this `PROJECT_RULES.md` change with git.
+
+## 2026-12-07 (CRO: the top strip follows the date picker, week on week and month on month)
+
+### Changed
+- The CRO Overview's "Last 14 days" strip now follows the date picker. Pick weeks (Last N weeks, Week to date) and it
+  shows the last 12 weeks; pick months, quarters or a year (Last N months, Month to date, a quarter, Year to date) and
+  it shows the last 12 months. Each tile has its orders, the change against the week or month before (green up, red
+  down) and a line coloured by how well it converted against the other tiles. The unfinished current week or month is
+  compared with the same days of the one before. Clicking a tile picks that week or month and keeps the strip in weeks
+  or months (?g=week|month). A week or month whose figures start part-way is left out. Other picks keep the 14 days.
+- A Day / Week / Month switch sits beside the strip's title, so the strip can be changed without opening the date
+  picker. It changes only the strip, not the chosen dates, and holds until the date picker is used again.
+- The same Day / Week / Month switch on the Ads Overview's strip (store sales, ad spend and MER a week or month, the
+  change in store sales against the one before, the bar coloured by MER against the spend call's lines; it follows the
+  date picker as on CRO) and on Home, where a new strip above the tiles shows total sales and orders by day, week or
+  month for the brand chosen in the top bar (both added on All), coloured by conversion. Clicking a Home tile shows
+  that day, week or month in every tile below, against the same number of days before (GET /api/cro/home-period
+  takes period=custom&from=&to=); a period button, or the same tile again, goes back.
+- CRO Overview: picking two or more days (a week or month tile, or dates from the picker) now shows exactly those days
+  in Net sales by day (against the same number of days before), Visits by day and Average order. The first two get a
+  button for the chosen length (e.g. 7D, 30D), selected, beside 7D / 14D / 28D. They now read the whole chosen month;
+  before, they read 28 days, so a month was cut short and a week showed four weeks. Best hours to sell keeps its 28
+  days (fewer would leave most hours empty).
+- Ads Overview (one brand and the company view): the two daily charts under the strip now draw exactly the chosen
+  days, named in their titles, so picking a day, week or month tile changes them too. Before, they always drew at least
+  14 days, so a picked week showed the week before as well and looked unchanged. One chosen day keeps the 14 days
+  ending on it (one point cannot make a line).
+- Home's Month strip on All was slow: 24 s the first time on the local app (each store about 3 s alone). The strip
+  read the CRO page's full conversion report for a year, which also asks Shopify for a year's split by device that the
+  strip never shows; six year-long analytics queries at once got Cotton Print Club throttled, and each refusal waits
+  2, 4, 6 then 8 s. The strip now reads only each store's daily visits (`cro/company.py` `_daily_visits`): 6.0 s the
+  first time, 0.008 s after. If Shopify's visits cannot be read, the strip keeps its sales and shows visits as not
+  reported (logged). The demo now holds about 13 months of sample days (was 70), so its Month strip shows 12 months
+  and its Week strip 12 weeks; before, it showed 3 months and 10 weeks.
+- Day / Week / Month switch on Home, CRO and Ads: while the new strip loaded (seconds for a year on the real app), the
+  page kept the answer for the unit before and drew it under the new one, so Week showed 2 weeks and Month showed only
+  Oct, Nov and Dec, and a tile clicked then picked from those. The strip now shows its loading block until the answer
+  for the chosen unit arrives (`lib/cro.js` `stripReady`). Only the demo hid this: it answers at once.
+- Ads Overview (one brand and the company view): the Day / Week / Month strip now leads the page, under the date
+  picker, as on Home and CRO. It used to sit near the bottom, in the card with the two daily charts; those charts stay
+  where they were and still follow a picked tile.
+- The Ads demo also holds about 13 months of sample days (was 90), so the Ads Overview's Month strip shows 12 months
+  for one brand and for the company view. Only the demo changes.
+- Home: picking a week or month tile now draws exactly those days in the Sales chart (against the same number of
+  days before), the Orders and Visits columns, the Average order line and the ad spend line in the Ads tile. Before,
+  the Sales chart always drew at least 14 days and the small tiles their last 6-14 days, so a picked month was cut
+  short and a week showed the week before too. One picked day, or a period button, keeps today's charts.
+  (`cro/company.py` `chart_start`; `lib/cro.js` `tileDays`. A picked week early on shows only its finished days.)
+- The Ads company view (top bar on All) gets the same strip with Day / Week / Month: both brands' store sales, ad spend
+  and MER added up. The brands have different spend-call lines, so the bar there compares each tile's MER with the
+  other tiles shown (above usual, usual, below usual).
+
+### Added
+- GET /api/ads/days (daily spend, store sales and MER for up to 366 days), GET /api/ads/company-days (the same for both
+  brands added up) and GET /api/cro/home-strip (Home's days for
+  the last 14 days, 13 weeks or 12 months ending today). Both are read in the page's one batch request.
+
+## 2026-12-05 (SEO & Blog: a refused picture key says what is wrong)
+
+### Fixed
+- When Google Gemini refuses GEMINI_API_KEY, the picture window now says which problem it is: not a valid key,
+  restricted to other IP addresses, websites or apps, limited to other Google APIs, the Gemini API switched off in the
+  key's project, or the project suspended. It names the key by its last 4 characters so it can be compared with the
+  working one. Before, every case said only "Gemini rejected the API key", and a wrong key showed as a refused request.
+
+## 2026-12-05 (SEO & Blog: AI pictures stop inventing a plain green tablecloth)
+
+### Fixed
+- AI pictures kept showing a plain green tablecloth the store does not sell. Picture plans written before the 2 Dec
+  own-products rule asked for "a plain green cloth, no printed patterns", and no tablecloth photo was sent with them.
+  That wording is now taken out before a picture is made, and every textile a picture names (tablecloth, runner,
+  napkins, placemats, stockings, cushions, quilts) gets the closest real catalogue product as a reference photo (a
+  third napkin makes room for a missing tablecloth). A textile with no product is left out ("bare wooden table").
+- Picture studio "Change": the original description is no longer sent again, so "remove the tablecloth" or "use our
+  tablecloth" is followed; asking for a textile attaches the matching product photo.
+- Every picture looked like the same room: AI pictures now take only Light, Colour palette, Mood and Avoid from the
+  brand's visual style; walls, table, props and camera come from each scene.
+- A copy-paste banner prompt without product photos now asks for no fabric at all instead of "plain, solid fabric".
+
+## 2026-12-05 (SEO & Blog: Flowmerce learns from the team's choices)
+
+### Added
+- **Learning** (SEO & Blog, Advanced): once a week per brand Flowmerce reads what the team did since the last look:
+  topics chosen, rejected and passed over, how AI drafts were changed before approval, change and revision requests,
+  pictures remade, discarded or kept, and which articles get search clicks. One Claude call (about $0.40 a brand, from
+  the shared weekly budget; nothing is spent when there are fewer than 3 new choices) proposes short lessons with their
+  evidence, e.g. "Prefer topics about sizes and fit".
+- A lesson is used only after a person approves it (the wording can be edited first). Approved lessons go into the
+  topic and writing prompts and the picture prompts of that brand; the fact and own-products rules always win over a
+  lesson. Lessons can be rejected, retired, restored, or written by hand; a new lesson can replace an older one.
+- "Look now" runs the look at once instead of waiting for the week.
+
+## 2026-12-05 (Shipping: Hand checks match Amazon's real MCF timings)
+
+Checked against Amazon's own data (9,965 MCF parcels since 1 Jun: 9 in 10 ship within 2 business days of the request
+and arrive 1-2 business days after shipping).
+
+### Fixed
+- An **Amazon (MCF) request not shipped** for an order Shopify already shows sent another way (part from India, or a
+  request nobody cancelled) was never shown; it is now an "Amazon has not shipped it" hand check after 3 days, naming
+  the other parcel and saying to cancel Amazon's part if it is not needed (# RBP9829, #9190, # RBP10092, #9127, #9048,
+  #8955).
+- A stuck Amazon request no longer closes because another parcel of the order was delivered (#9143, #9049, #9167).
+- A second Amazon box still moving is no longer closed by the first box's delivery, including when one Shopify
+  fulfilment lists both numbers: the order shows as partly delivered (#9268, # RBP9734).
+- Amazon's **DELIVERY_ATTEMPTED** status was ignored; it is now an "Amazon reports a problem" hand check worded as a
+  failed delivery attempt (# RBP8489).
+- A parcel waiting at the post office or a pickup point ("available for pickup", "ready for pickup") is its own hand
+  check, **Waiting for customer pickup** (button "Tell customer"), not an Amazon delay; it counts under "held" in the
+  health check (owner, 5 Dec 2026: # RBP9854).
+
+### Changed
+- Amazon's **"delayed"** flag is a hand check only once the parcel's expected date has passed (Amazon flags parcels
+  delayed the day after shipping). Live: 8 orders shipped 2-4 Dec, due 4-5 Dec, left Hand checks for now.
+- Live Hand checks: 45 to 50 orders.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: 5 new tests. 207 shipping tests pass; ruff and mypy clean (also fixed an import
+  order in fedex.py and a return type in shopify_source.py).
+
+## 2026-12-05 (SEO & Blog: discard a made picture)
+
+### Added
+- Pictures window: "Discard" for a lifestyle picture that was made (or failed, or is waiting) but is not in the text.
+  It leaves the article's list, so neither "Add made pictures" nor a Claude revision puts it in later; the file stays in
+  Shopify Files and Dropbox; audited. Not for a picture in the text (use Remove) or one being made.
+  `POST /api/articles/{id}/scenes/{sceneId}/discard`.
+
+## 2026-12-05 (Shipping: partly refunded orders leave every list)
+
+### Changed
+- An order Shopify shows as **partly refunded** now counts as refunded, like a full refund: out of every list and the
+  active figures, listed under Resolved as "Refunded (partly)" (owner, 5 Dec 2026: # RBP9718, $10.16 of $52.99, was a
+  hand check). Live: 4 orders, active 710 to 706; # RBP6372 left Today's triage. Resolved orders (team or carrier
+  outcome) were already out of every list.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: a partly refunded order is in no list and shows under Resolved. 202 shipping
+  tests pass.
+
+## 2026-12-05 (Shipping: no "Note says not ready"; routine customs clearance is not a hold)
+
+### Removed
+- The **Note says not ready** hand check (and its health-check line and "Update note" button). The order note ("in
+  stitching", "ready to ship") is a reminder the team writes for itself, not shipping data: a parcel in transit follows
+  its tracking only (owner, 5 Dec 2026). Live: 18 orders out of Today's triage.
+
+### Fixed
+- FedEx's "Package available for clearance" (every international parcel reaching US customs) counted as **Customs
+  paperwork needed**: 6 Ridhi parcels on 5 Dec. It is a routine step and no longer a hold; "MID required" and the like
+  still are. Live: customs 7 to 1 (#8702, MID). Today's triage now 47.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: a note saying "in stitching" is no hand check; "available for clearance" is no
+  customs hold. 201 shipping tests pass.
+
+## 2026-12-05 (Shipping: a Lost filter on Shipments)
+
+### Added
+- **Lost** filter next to Resolved on the Shipments tab (`cat=lost`): only orders resolved as Lost, by a team mark or
+  outcome or by the carrier's own word ("dispose of the shipment", destroyed). Live: 5 orders. No extra request.
+
+### Tests
+- `tests/unit/shipping/test_board.py`: the Lost filter lists only the lost parcels. 201 shipping tests pass.
+
+## 2026-12-05 (Shipping: Amazon hand checks wait 2 days, split MCF orders, one brand per order panel)
+
+### Changed
+- **Shipped by Amazon, unfulfilled in Shopify** is a hand check only once Amazon shipped it 2+ days ago
+  (`AMAZON_FULFIL_DAYS`): marking it fulfilled in Shopify takes the team a day or two (owner, 5 Dec). Before that the
+  parcel is on its normal clock. Live: 41 orders to 1.
+- **Amazon parcel not on the Shopify order** is no longer a hand check: these are split orders (part from India with
+  FedEx International Priority, part from Amazon's US stock), both parcels real and tracked (checked 5 Dec: # RBP10045,
+  # RBP8453 and 6 more, FedEx parcels received 3-4 Dec and moving). The Amazon parcel is listed as one more parcel of
+  the order. Live: 27 orders to 0. Today's triage 129 to 63.
+
+### Fixed
+- The order panel opened every order with that number in both brands: Ridhi #5798 (DHL, label only) and CPC #5798
+  (FedEx, delivered 31 Aug) showed as one order. It now opens with the row's brand and says it in the title
+  ("Order #5798 · Ridhi").
+
+### Tests
+- `tests/unit/shipping/test_board.py`: 2-day wait (0.3, 1.5 and 2.1 days); a split MCF order is not a hand check.
+  201 shipping tests pass.
+
+## 2026-12-05 (Shipping: Flowmerce asks FedEx again on the new database)
+
+### Fixed
+- Since the move to the new database (1 Dec) the hourly FedEx check was off there ("the database team fills carrier
+  tracking"), but nothing filled `flowmerce.fedex_tracking` (0 rows), so FedEx parcels Shopify never heard about showed
+  as Invalid tracking even when FedEx had delivered them (CPC #8268 delivered 24 Nov, Ridhi # RBP9559 delivered 1 Dec).
+  The FedEx check now follows the DHL switch: with `fedex` in `NEW_DB_FLOWMERCE_FILLS` Flowmerce asks FedEx and saves
+  into `flowmerce.fedex_tracking` itself (owner, 5 Dec 2026). Same table shape and rights as `dhl_tracking`: no
+  database change.
+- First check, 5 Dec 05:22 UTC from the local app: 482 open FedEx parcels asked, 482 saved (478 received by FedEx,
+  4 label only, 0 unknown). Invalid tracking went from 4 orders to 0.
+
+### Needs
+- `fedex` added to `NEW_DB_FLOWMERCE_FILLS` locally (`ads,dhl,fedex`). On Render it is still `ads,dhl`: add `fedex`
+  there together with the Shipping commit, or the hourly check does not run there (the hosted board already reads the
+  saved answers).
+
+### Tests
+- `tests/unit/shipping/test_fedex.py`: off on the new database without `fedex` in the list; checks and saves with it.
+
+## 2026-12-05 (Shipping: "Checked – number is correct" takes an order off Invalid tracking)
+
+### Added
+- Team mark **Checked – number is correct** in the order panel: for a number the carrier has not scanned yet but the team
+  has confirmed is right. The order leaves Invalid tracking (and today's triage) for 5 days from the mark
+  (`CHECKED_HOLD_DAYS`) and sits in its clock band meanwhile; if the carrier has still said nothing by then it is listed
+  again. The panel shows the date it comes back. Saved on the parcel in the shared database (the `checked` value it
+  already allowed): no database change, nothing sent to Shopify or the carrier.
+
+### Fixed
+- "Not checked" in the order panel never cleared a team mark: the app refused it ("Choose a mark or write a note") and
+  the database's `set_team_mark` kept the old mark whenever the new one was empty. The app now sends the clear (no mark
+  and no note = cleared; a note alone still keeps the mark). The database half is
+  `new-database-sql/team_mark_clear.sql` (undo: `team_mark_clear_rollback.sql`), run on the live ERP database on
+  5 Dec 2026 (checked after: fixed, security definer, empty search path and EXECUTE rights unchanged).
+
+### Tests
+- `tests/unit/shipping/test_board.py`: checked within the hold, checked longer ago, not checked.
+- `tests/unit/shipping/test_shipping.py`: no mark and no note is sent as a clear. 199 shipping tests pass.
+
+## 2026-12-04 (Creative: an ad's details on Video hooks)
+
+### Changed
+- Video hooks: the name of an ad opens its details below it instead of going straight to Facebook: its campaign (status,
+  goal, budget, result of all its ads in the chosen dates), ad set, the ad's own result, headline and text, with the
+  buttons "Open the ad" and "Open the page it links to".
+
+### Added
+- `GET /api/creative/ad-details`, asked only when an ad is opened (the page itself still sends one request). Read from
+  what the Ads module already keeps: no Meta call, no Claude call, no database change.
+
+### Tests
+- `tests/unit/creative/test_about_ad.py` (new).
+
+## 2026-12-04 (Creative: what each Video hooks column means)
+
+### Added
+- Video hooks: a small "i" at each column of the list, and at "Usual for this store", says in plain words what the figure
+  means, with the store's own usual share as the example. No extra request.
+
+## 2026-12-04 (Creative: open the ad from Video hooks)
+
+### Added
+- Video hooks: the name of every video, and the ad to learn from, opens the ad itself (its Facebook post) in a new tab;
+  "Copy for editors" carries the same links. They are made from the post number the Ads sync already keeps (`post_id`):
+  no extra request, no Meta call, no database change.
+
+## 2026-12-04 (Creative: video hooks)
+
+### Added
+- Creative Strategist, "Video hooks": for each video ad, how many of the people at the start of each part (0-25, 25-50,
+  50-75, 75-95%) were still watching at its end, and whether that is strong or weak for the store. "Make these next"
+  names at most five videos for the editors: a running video that sells and has a weak part (which part to make new,
+  which ad to learn from, what to keep), or a winner to make more of. They can be copied or saved to Concepts. Ads that
+  sell on Amazon or Etsy are never suggested. What the scenes show is left to the editors.
+- Worked out from the Meta figures already kept: no Claude call, no Meta call, no database change. The weekly agent and
+  the AI pack read the suggestions as facts in the calls they already make.
+- `GET /api/creative/video-hooks`; the page sends one request.
+- "This week" shows what each part of Flowmerce used of the week's Claude budget.
+
+### Changed
+- The weekly agent may spend $1.50 a week for both brands (was $2.50), tagging $0.10 of it per brand (was $0.15), and
+  its plan is shorter. Blogs still come first in the shared budget.
+
+### Tests
+- `tests/unit/creative/test_watch.py` (new).
+
+## 2026-12-04 (Creative: result tracking)
+
+### Added
+- Creative Strategist, Concepts: every saved idea shows how far it is: Idea, Brief, Ad live, Result. "Link ad" says which
+  Meta ads were made from it (the likeliest first, search by CR number; one ad belongs to one idea). The result is the
+  linked ads' own spend, sales and ROAS since they were made, judged together by the store's winner / loser rule; below
+  its minimum spend the idea stays "Ad live". A weak result of an ad that sells on Amazon or Etsy asks to check the
+  sales there. Ideas can be filtered by step, dropped and brought back; nothing is deleted and Meta is only read.
+- The weekly agent reads where each saved idea stands and how those that became ads did (at most 10 facts in its one
+  call; no extra Claude call).
+- `GET /api/creative/concepts/{id}/ads`, `PATCH /api/creative/concepts/{id}/tracking`; `GET /api/creative/concepts` also
+  answers with `stage`, `ads` and `result`. Links are kept in `app_settings` (`creative_tracking:<brand>`); no database
+  change. The page still sends one request; the ads to choose from are read only when "Link ad" opens.
+
+### Tests
+- `tests/unit/creative/test_tracking.py` (new).
+
+## 2026-12-03 (Creative: weekly agent, after its first plan)
+
+### Fixed
+- The weekly agent no longer judges a print, colour, hook, style, format or category from fewer than 3 ads.
+- An ad that sells on Amazon or Etsy (by its link, or by its words when the link is not known) is never suggested to be
+  stopped: Meta misses sales made there. Its fact says so, and the agent asks to check the sales there first.
+
+## 2026-12-03 (Creative: weekly agent)
+
+### Added
+- Creative Strategist, "This week": every Monday from 8:00 (India) the agent reads the products from Shopify, tags new
+  ads and products, and writes a plan of at most five pieces of work per brand: a new ad, a new version of an ad, an ad
+  to stop, or a small job. Each is approved or skipped (with a reason it reads next week). Approving an ad idea saves it
+  in Concepts and Claude writes its designer brief; other work stays until marked done. It never changes an ad, a budget
+  or the shop. Off until switched on (both brands); "Run now" writes one brand's plan at once.
+- Every figure shown is Flowmerce's own: Claude gets numbered facts and answers with their numbers; work that rests on
+  no known fact, or asks to stop an ad that is not losing, is dropped. No plan is written (and nothing is spent) when
+  the Meta figures are more than 3 days old or no ad has enough data.
+- Blogs come first in the shared Claude budget: the agent may spend $2.50 a week for both brands, tagging $0.15 of it
+  per brand, and only while $2 for every blog still to write this week plus $2 stays free (`creative/agent_budget.py`).
+  Buttons people press keep the shared limit only.
+- The plan waiting for a decision, or approved and not finished, is in the Tasks list.
+- `GET/PATCH /api/creative/agent`, `POST /api/creative/agent/run`, `/decide`, `/brief`. Kept in `app_settings`; no
+  database change. `/api/creative/to-tag` also answers with the plan's counts, so the frame makes no extra request.
+
+### Changed
+- `tagging.tag_ads`, `tagging.tag_products` and `generate.designer_brief` take the `kind` a call is recorded as.
+
+### Tests
+- `tests/unit/creative/test_agent.py` (new).
+
+## 2026-12-03 (Creative: tagging reminder)
+
+### Added
+- A daily reminder of the tagging left to do: a card in the corner of whichever page is open, once a day in each
+  browser, for both brands. It lists new ads without tags (last 7 days), products without tags, and "Sync products from
+  Shopify" when that was last done more than 7 days ago. "Later" hides it until tomorrow; nothing to do, no card.
+- The same work is in the Tasks list until it is done; opening an entry also picks its brand.
+- `GET /api/creative/to-tag` (`service.to_tag`): counts only, both brands, kept 5 minutes; `?fresh=1` after tagging.
+
+### Changed
+- The menu's number next to Ad tags comes from it and also shows with "All" picked. The frame still makes one request
+  for this (it replaces the one to `/api/creative/new-ads`). No background job, no Claude cost, no database change.
+
+### Tests
+- `tests/unit/creative/test_to_tag.py` (new).
+
+## 2026-12-03 (Creative: new ads)
+
+### Added
+- Ad tags: a "New ads" box lists the ads made in Meta in the last 7 days by name, under the day they were made (today,
+  yesterday, then older days), also before they have delivered. A click opens an ad's tags; "Tag N new with Claude"
+  tags the new ones. It says when Meta was last read, and warns when that failed or is more than 6 hours old.
+- Ad tags: All / New / Not tagged / To review buttons with their counts (replacing the "To review" tick box), and a
+  "New" mark with the date in the table. Old links with `review=1` still work.
+- The menu shows the number of new ads without tags next to Ad tags (one brand picked in the top bar).
+- `GET /api/creative/new-ads` (`service.new_ads`): reads only the last 7 days of ads, kept until the next Ads sync, and
+  only their tags. The Ad tags page still opens with one request of its own; the frame makes one more, small request on
+  its own, so nothing waits for it. No background job, no Claude cost, no database change.
+
+### Tests
+- `tests/unit/creative/test_new_ads.py` (new).
+
+## 2026-12-02 (Team sign-in branch brought up to date with main)
+
+Owner request 2026-12-02: resolve the team-logins branch against main, on the branch only (not live). Verified: Python
+suite (1,364 passed; the 2 Creative brand-voice tests need the git-ignored brand guides, which this copy lacks), the
+sign-in tests (61, 3 new), frontend tests (156), `next build`. Not checked: signing in against the real project, the
+Docker image, Render.
+
+- **Changed** Sections: Ads is now a section like Shipping and CRO (menu and API). Creative opens with the Ads section,
+  because Supabase has no Creative section. Home's combined read leaves out the Shipping summary for a person without
+  the Shipping section.
+- **Changed** The sidebar keeps main's Home items and "Modules" group, showing only the modules a person was given.
+- **Changed** The sign-in lockout stays in the API (ADR 0011); the address it uses comes from `lib/clientIp.mjs`, so
+  `CLIENT_IP_HEADER` (DigitalOcean) still applies.
+
+## 2026-12-02 (SEO & Blog: undo)
+
+### Added
+- Article editor: Undo and Redo buttons (Ctrl+Z / Ctrl+Y outside the text boxes) step through every change since the
+  article was opened, picture changes included, and still work after a save. "Undo changes" opens a window with those
+  steps and every saved version; any of them can be put back whole or one part at a time (a field, or one section of
+  the text under its heading). Putting back only changes the editor: Save keeps it. Replaces the History tab.
+- "Back to topics" (Blog pipeline drafts and the article editor): a draft started from a topic by mistake ("Write
+  myself" or "Draft with Claude") is removed and its topic is approved again. Only before it is approved, scheduled or
+  sent to Shopify; recorded in the audit log. `POST /api/articles/{id}/back-to-topic`.
+
+## 2026-12-02 (Creative: re-tag ads Claude tagged blind)
+
+### Added
+- Ad tags: "Re-tag 20" makes Claude's unconfirmed tags again for the ads shown, highest spend first, when they date
+  from before it was given the ad's picture and text (`tagging.SEES_ADS_SINCE`). Tags a person set or confirmed are
+  never touched; ads with neither picture nor text are skipped; the shared Claude limit applies.
+  `POST /api/creative/tags/run` takes `{"retag": true, "adIds": [...]}`; its answer then has `oldLeft`.
+  No new request when the page opens, no database change.
+
+## 2026-12-02 (Creative: ad pictures and text on the new database)
+
+On the new database the Ad tags page showed no pictures and most tags were "Other": the page never read the
+picture, and Claude was given neither the ad's text nor a picture big enough to see a print in.
+
+### Fixed
+- Insights and Ad tags read each ad's picture, primary text, headline and link from `ads_creative`
+  (`creative/service.py` `new_db_ads`, also used by `tagging.py`). The text is there once `main_catch_up.sql` has run
+  and the Ads sync has run after it.
+- Tagging downloads Meta's ad picture and sends the picture itself, not its link. Only `*.fbcdn.net` is fetched; a
+  picture that cannot be used is left out and the ad is tagged from its text.
+
+### Changed
+- The Meta sync asks for 600 x 600 ad pictures (Meta's default is 64 x 64) and reads the small ones if Meta refuses.
+  Not yet tried against the live Meta API.
+
+### Tests
+- `tests/unit/creative/test_tag_pictures.py` (new); `test_new_database.py`, `test_new_database_tags.py` and
+  `ads/test_meta.py` extended.
+
+## 2026-12-02 (AI pictures: only our products; Claude budget by week)
+
+### Changed
+- AI pictures follow an owner hard rule (`PROJECT_RULES.md` section 4): only real Ridhi and CPC catalogue products,
+  sent as their store photos and copied exactly; no other fabric, plain or patterned; no tassels, fringe or trims the
+  photo does not show; no matching product means no picture and nothing spent. A fixed realism instruction goes with
+  every picture. Claude's lifestyle scenes now list 1-3 exact product titles (`article_scenes.products_json`, added as
+  a column if missing), and featured banners always name 1-2 products.
+- Picture studio: a "Products in the picture" chooser (Flowmerce's suggestion first; remove or search to add, up to 3);
+  `GET /api/articles/:id/studio?slot=` returns the suggestion, `POST .../studio/make` takes `products`.
+- Claude budget: $100 a month split by week, no daily limit (was $90 a month split by day). The old fields
+  (`todayUsd`, `dailyLimitUsd`, `remainingTodayUsd`, `resetsAt`, error code `daily_limit`) now carry the week, so
+  existing screens keep working; new fields `period`, `weekStart`, `weekUsd`, `weekLimitUsd`. Screens say "this week".
+
+### Fixed
+- Pictures and "Make failed again" did nothing on a computer with `SCHEDULER=false`: a person's request now starts the
+  picture worker (`image_prompts.person_asked`).
+- Pictures window: curly quotes and dashes showed as garbled characters.
+
+## 2026-12-02 (Project rules: light pages)
+
+### Changed
+- `PROJECT_RULES.md` section 4: owner rule "Light pages" (few requests, read data once, least code, no new load on
+  the hosted server without a check, proof in the completion report). Documentation only.
+
 ## 2026-12-01 (New database: Flowmerce copies Meta and Google Ads again)
 
 Flowmerce now owns schema `flowmerce` and takes data streams over one at a time. Ads is the first.
@@ -54,6 +2926,25 @@ designer briefs stopped ("Could not load this"). Their tables now exist there to
 ### Tests
 - `tests/unit/creative/test_new_database_tags.py` (7 tests). Full suite: 1206 passed, 1 skipped.
 
+## 2026-12-01 (Creative Strategist: far less hand review of tags)
+
+Owner request: after tagging, reviewing every tag by hand takes too long; automate it.
+
+### Added
+- `modules/creative/review.py`: a free rule check (no Claude call). The Shopify product type, else the title, names the
+  category ("Tablecloth", "Napkins", "Pillow Cover", "Christmas Stocking"...) and, for Christmas items, the season.
+  When Claude agrees, the product needs no review. On Ridhi's 701 products waiting for review, the rules agree on 632.
+- Product tagging confirms a product at once when the rules agree with Claude.
+- `POST /api/creative/products/auto-confirm` ("Check with rules"), `POST /products/apply-rules` ("Use the rules for
+  the rest": where the rules know the category and Claude chose another, e.g. a Christmas stocking tagged "other",
+  the rules' category is set and confirmed), `POST /products/confirm` and `POST /tags/confirm` (confirm many at once,
+  up to 1,000).
+- Product context: a banner with those buttons while products wait for review, a "Rule: …" hint under a category or
+  season the rules disagree with, and "Confirm all N shown" on the To review filter.
+- Ad tags: "To review" now lists only Claude's tags on ads with enough spend to be judged (small ads change no
+  decision), with "Confirm all N shown".
+- `tests/unit/creative/test_review.py` (16 tests). `pytest tests/unit/creative`: 128 passed; `node --test tests/`: 136.
+
 ## 2026-11-30 (CRO: D2C playbook in the Action plan)
 
 The manager shared D2C brands to learn CRO from. Their product pages (Boll & Branch, Blueland, The Oodie; Fable
@@ -90,25 +2981,6 @@ Analytics; what Shopify does not give is what to do next, what it is worth, who 
 ### Changed
 - Sidebar: "Action plan" (was Recommendations, under Advanced) and Experiments now come right after the Overview.
 - Report tabs say their figures match Shopify Analytics and are the evidence behind the Action plan.
-
-## 2026-12-01 (Creative Strategist: far less hand review of tags)
-
-Owner request: after tagging, reviewing every tag by hand takes too long; automate it.
-
-### Added
-- `modules/creative/review.py`: a free rule check (no Claude call). The Shopify product type, else the title, names the
-  category ("Tablecloth", "Napkins", "Pillow Cover", "Christmas Stocking"...) and, for Christmas items, the season.
-  When Claude agrees, the product needs no review. On Ridhi's 701 products waiting for review, the rules agree on 632.
-- Product tagging confirms a product at once when the rules agree with Claude.
-- `POST /api/creative/products/auto-confirm` ("Check with rules"), `POST /products/apply-rules` ("Use the rules for
-  the rest": where the rules know the category and Claude chose another, e.g. a Christmas stocking tagged "other",
-  the rules' category is set and confirmed), `POST /products/confirm` and `POST /tags/confirm` (confirm many at once,
-  up to 1,000).
-- Product context: a banner with those buttons while products wait for review, a "Rule: …" hint under a category or
-  season the rules disagree with, and "Confirm all N shown" on the To review filter.
-- Ad tags: "To review" now lists only Claude's tags on ads with enough spend to be judged (small ads change no
-  decision), with "Confirm all N shown".
-- `tests/unit/creative/test_review.py` (16 tests). `pytest tests/unit/creative`: 128 passed; `node --test tests/`: 136.
 
 ## 2026-11-30 (Creative Strategist: a clearer AI pack page)
 
@@ -376,6 +3248,7 @@ placeholder logic was checked with read-only queries on the live new database. *
 - **Changed** Ads page: status ARCHIVED reads "Archived or deleted".
 - **Fixed** `shipping/board.py` `freshness()`: on the new database the shared Shopify sync (`shopify.orders`) decides
   freshness even when leftover `poll` / `import` rows from trials exist.
+
 ## 2026-11-30 (SEO & Blog: 7-8 pictures per blog, telling the title's journey)
 
 Owner request 2026-11-30, after the picture-led change below: "fill at least 7-8 photos telling the whole journey of the
@@ -494,6 +3367,34 @@ brand-voice files; ruff back below its count before the FedEx commit (board.py 3
 - **Changed** The 26 lines over 100 characters that the FedEx commit added to `board.py`, `api.py` and
   `scheduler.py` are wrapped (CI's ruff count had risen by 22). No behaviour change.
 
+## 2026-11-30 (Shipping: FedEx tracking tested live with production keys)
+
+The owner put FedEx production keys in the local `.env`. First live check: 150 open FedEx parcels asked in 9 s, 149
+answered and saved in `ops.fedex_tracking` (one passing FedEx error, answered on the next try), 146 received by FedEx,
+3 label only, none unknown. Board effect: 8 Yellow and 1 Critical to On track (FedEx had newer scans than Shopify's
+copy), 3 Critical to Invalid tracking as "Not received by FedEx" (CPC #6066, Ridhi #3485 and #5501: FedEx has had only
+the label since 18 Aug, 3 Sep and 15 Sep). Seen in the browser: the Hand checks filter, and the order drawer of
+# RBP8608 with FedEx's scans and "Business closed - No delivery attempt". 144 shipping tests pass; ruff and mypy clean.
+
+- **Fixed** FedEx's production server sends two status codes; the summary one (DU "Delivery updated", OW "On the way")
+  hides exceptions, so `fedex.parse` now reads the detailed code (DE, AF, IT, OD, DL ...) first.
+- **Fixed** The expected date falls back to FedEx's COMMITMENT time and standard transit window (the live estimate
+  window is usually empty).
+- **Fixed** A label-only parcel no longer shows a "received" place (the live answer still carries FedEx's origin site).
+
+## 2026-11-30 (Shipping: Amazon MCF status for older parcels and TikTok Shop parcels)
+
+Owner request 2026-11-30: track the Invalid-tracking parcels from the Amazon MCF data where possible. On 23 Nov none of
+the 154 matched: 122 were sent before the MCF sheet's first day (25 Aug), and 26 are TikTok Shop orders whose only
+number in Shopify is Amazon's AFTN, which the sheet does not hold (Shopify keeps no TikTok order number either).
+Decided: the team adds the older MCF orders to the sheet, and Flowmerce reads an optional `AFTN` column.
+
+- **Added** `AFTN` column support: `mcf_sheet.parse` reads it (only `AFTN` + digits), the daily copy stores it in
+  `ops.amazon_mcf_aftn` (`db/central/119_amazon_mcf_aftn.sql`, to be run by the owner; until then it is skipped), and
+  `amazon_mcf.overlay` matches a Shopify parcel by its AFTN as well as its tracking number, without adding it twice.
+- **Changed** `docs/operations/amazon-mcf-data-loading.md`: how to add a `History` tab with older MCF orders (already
+  read, no code change) and the `AFTN` column.
+
 ## 2026-11-28 (Creative Strategist: outputs from the tag data)
 
 Owner request 2026-11-28: the "Main outputs / actions" part (hooks, UGC scripts, static ads, carousels, Reels and
@@ -553,34 +3454,6 @@ module for both stores. Decision record: [ADR 0012](docs/decisions/0012-creative
   mypy --strict: no issues in `modules/creative` and `modules/ads` (the repository's older findings elsewhere unchanged).
 - **Not verified:** the SQL in Supabase, any live Meta / Shopify / Claude call for the new parts, and the new tabs in a
   browser.
-## 2026-11-30 (Shipping: FedEx tracking tested live with production keys)
-
-The owner put FedEx production keys in the local `.env`. First live check: 150 open FedEx parcels asked in 9 s, 149
-answered and saved in `ops.fedex_tracking` (one passing FedEx error, answered on the next try), 146 received by FedEx,
-3 label only, none unknown. Board effect: 8 Yellow and 1 Critical to On track (FedEx had newer scans than Shopify's
-copy), 3 Critical to Invalid tracking as "Not received by FedEx" (CPC #6066, Ridhi #3485 and #5501: FedEx has had only
-the label since 18 Aug, 3 Sep and 15 Sep). Seen in the browser: the Hand checks filter, and the order drawer of
-# RBP8608 with FedEx's scans and "Business closed - No delivery attempt". 144 shipping tests pass; ruff and mypy clean.
-
-- **Fixed** FedEx's production server sends two status codes; the summary one (DU "Delivery updated", OW "On the way")
-  hides exceptions, so `fedex.parse` now reads the detailed code (DE, AF, IT, OD, DL ...) first.
-- **Fixed** The expected date falls back to FedEx's COMMITMENT time and standard transit window (the live estimate
-  window is usually empty).
-- **Fixed** A label-only parcel no longer shows a "received" place (the live answer still carries FedEx's origin site).
-
-## 2026-11-30 (Shipping: Amazon MCF status for older parcels and TikTok Shop parcels)
-
-Owner request 2026-11-30: track the Invalid-tracking parcels from the Amazon MCF data where possible. On 23 Nov none of
-the 154 matched: 122 were sent before the MCF sheet's first day (25 Aug), and 26 are TikTok Shop orders whose only
-number in Shopify is Amazon's AFTN, which the sheet does not hold (Shopify keeps no TikTok order number either).
-Decided: the team adds the older MCF orders to the sheet, and Flowmerce reads an optional `AFTN` column.
-
-- **Added** `AFTN` column support: `mcf_sheet.parse` reads it (only `AFTN` + digits), the daily copy stores it in
-  `ops.amazon_mcf_aftn` (`db/central/119_amazon_mcf_aftn.sql`, to be run by the owner; until then it is skipped), and
-  `amazon_mcf.overlay` matches a Shopify parcel by its AFTN as well as its tracking number, without adding it twice.
-- **Changed** `docs/operations/amazon-mcf-data-loading.md`: how to add a `History` tab with older MCF orders (already
-  read, no code change) and the `AFTN` column.
-
 ## 2026-11-27 (Shipping: less empty space on the Overview)
 
 Owner request 2026-11-27: "there is a lot of white space in the shipping dashboard, reduce the dashboard". Measured on
@@ -719,6 +3592,31 @@ show it (86% of Google's claimed sales came from brand search, on $104 of $854).
   failures that waiting does not fix (no access, closed account, refused sign-in) now wait for the normal round, and
   missing Google tables are a calm "waiting", so Meta's hourly allowance is not spent on retries.
 
+## 2026-11-25 (Hosted copy: sign-in through Supabase Auth)
+
+Owner request 2026-11-25, after the handover for the ERP's Supabase project (schema `flowmerce`, publishable key only):
+build sign-in on that design. Verified: the Python suite (848, 28 new in `test_supabase_identity.py`), frontend tests
+(114, 1 new), `next build` in hosted mode, and a hosted-mode copy on this computer signing in against the real project
+with the supplied login, read-only (11 checks: wrong password refused, owner key refused, sign-in, who is signed in, no
+token in any answer, people list from Supabase, people cannot be added here, sign-out), plus the Team page in the
+browser. Not checked: a viewer or a restricted person on the real project (the supplied login is an admin), changing a
+password on the real project, the Docker image, and the live Render workspace.
+
+- **Architecture** [ADR 0012](docs/decisions/0012-supabase-sign-in.md): with `FLOWMERCE_SUPABASE_URL` and
+  `FLOWMERCE_SUPABASE_KEY` set, Supabase Auth checks the password and `flowmerce.my_access` says what the person may
+  open. Their tokens stay on the server, encrypted. Access is read again at most once a minute.
+- **Added** `modules/seo/identity.py`: Supabase sign-in, token renewal, sign-out, password change, `my_access`, the
+  member list, and the `identity_sessions` table.
+- **Added** Role "viewer" (looks, changes nothing). Supabase roles map to Flowmerce permissions: owner and admin to
+  Admin, manager and editor to SEO Manager, viewer to Viewer. A viewer's changing request is refused on every route.
+- **Added** Sections: the menu shows only the modules a person was given, and the Shipping and CRO APIs refuse a
+  person without that section. The brand switch offers only the person's stores.
+- **Changed** Settings → Team is a read-only list from Supabase in this mode; adding or changing people in Flowmerce
+  answers 409. The owner key signs nobody in.
+- **Changed** `is_role` accepts only the three roles the local `users` table allows.
+- **Added** Dependency `cryptography` (seals the stored tokens).
+- **Not done** Shipping, CRO and SEO & Blog still read their earlier data sources; see the ADR's "Not done here".
+
 ## 2026-11-25 (Creative Strategist: Claude writes the creative)
 
 Owner request 2026-11-25, from a product spec the owner shared (purpose, what it monitors, main outputs). Read against
@@ -824,6 +3722,36 @@ in legacy files are unchanged.
   in a new form: the question is now which access level the Cloud project holds.
 - **Architecture** Both ad APIs are called over REST with `httpx`, already a project dependency. Google's official
   `google-ads` package would be a new dependency, which the project rules require the owner to approve first.
+
+## 2026-11-24 (Hosted copy: each person signs in with their own account)
+
+Owner request 2026-11-24: separate logins for each team member; everyone can open every section; the admin creates
+accounts and hands over the password. Verified: the Python suite (820, 31 new in `test_hosted_auth.py`), frontend tests
+(113, 8 new), `next build` in hosted and local mode, the local smoke test (`ci_smoke.py --web`), the hosted probe (23
+checks) against a hosted-mode copy on this computer with an empty database, and in the browser: sign-in, Team page,
+adding a person, a reviewer's menu, and an ended session returning to sign-in. Not checked: the Docker image (no Docker
+on this computer; the CI job "Hosted container" covers it) and the live Render workspace.
+
+- **Architecture** [ADR 0011](docs/decisions/0011-hosted-team-sign-in.md): on the hosted copy the Python API decides who
+  is signed in. Every `/api` call acts as the person whose session it carries, with their role; the Next.js middleware
+  stays the public gate and hands sign-in to the API. Local operator mode and the demo are unchanged. No database change.
+- **Added** Settings → Team (administrators, hosted copy only): add a person with a generated password shown once,
+  edit name, email and role, reset a password, deactivate and reactivate. Deactivating, resetting or changing a role
+  signs that person out at once.
+- **Added** Account menu on the hosted copy: the signed-in person's name and role, Change password (their other
+  devices are signed out) and Sign out.
+- **Added** The owner key: `admin` with `FLOWMERCE_LOGIN_PASSWORD` signs in as the first administrator. It is the first
+  way in and the way back in; changing it in Render signs everyone out once.
+- **Changed** The sign-in page asks for an email. Wrong passwords pause sign-in per person (8 from one address, 20 from
+  any) instead of pausing everyone behind one address after 5. Sign-ins, failed sign-ins for real accounts, sign-outs
+  and password changes are in the audit log under the person's own name.
+- **Changed** `PATCH /api/users/{id}` can correct an email, checks a new password before changing anything, and keeps
+  an administrator's own session when they edit their own name or email.
+- **Changed** `scripts/hosted_probe.py` also checks that a person signs in as themselves, that a role is enforced, that
+  a browser cannot call the sign-in API or pose as the server, and that deactivating signs a person out
+  (`--gate-only` leaves those out).
+- **Removed** `frontend/src/views/Users.jsx` (unmounted read-only list), replaced by `views/Team.jsx`.
+
 ## 2026-11-24 (Ads pages about twice as fast; repeat visits instant; Home asks for sales once)
 
 Owner request 2026-11-24: test the loading speed of every page, newly built ones especially, then speed up Ads. Measured
@@ -1037,6 +3965,7 @@ frontend tests (93 passed). Not yet tried against a real Shopify store.
 - **Changed** A scheduled article is no longer marked live until Shopify shows it (the Shopify sync switches it to
   published then). It is not listed as a Shopify draft, and "Save as hidden Shopify draft" is refused for it so a draft
   save cannot change or clear the schedule.
+
 
 ## 2026-11-24 (CRO: Shopify-style date picker and comparison; tidier Overview)
 
@@ -1764,6 +4693,57 @@ restart.
 - **Fixed** Shipping Analytics: "Value at risk" no longer sits alone on a second row (one row of seven on wide
   screens, 4 + 3 otherwise).
 
+## 2026-11-20 (CRO: any date range; sales first on Home)
+
+Verified: 49 CRO backend tests pass (10 new in `tests/unit/cro/test_ranges.py`); full backend suite 677 passed, 1 failed
+(the existing `test_unfinished_pages_are_not_mounted`); ruff and `mypy --strict` clean for `modules/cro`; frontend
+tests 61 pass (2 new); `next build` passes. Read-only live check through the service layer: 1-15 Nov for Ridhi gave
+876 orders against 714 in the 15 days before, conversion 1.98% against 1.54%, and Shopify accepted the date-based
+ShopifyQL queries; the Home summary answered for both stores. Checked in the browser in demo mode (preview on port
+3001, deleted afterwards): Home order, the range picker, a custom 2-15 Nov range, and the phone layout of both
+pages. **Not yet seen in the running app:** it needs a restart to load the new backend and frontend.
+
+- **Added** any date range on the CRO page: quick picks (Today, Yesterday, Last 7 / 14 / 30 days, This month,
+  Last month) and "Pick dates..." (a calendar from-to; the same day twice = one day). Compare with the previous
+  period of the same length, the same days a week earlier, the 4-week weekday average (single day) or nothing.
+  The range is in the address (`?r=custom&from=...&to=...&cmp=...`) and applies to Overview, Conversion,
+  Cart & checkout, Products and Sales. Quick picks use the store's own "today" (Shopify timezone).
+- **Added** API: `from`, `to` (YYYY-MM-DD) and `compare` on `/api/cro/overview`, `sales-breakdown`, `sales-trend`,
+  `order-health`, `products`, `conversion`, `segments` (the older `period` / `days` still work); ShopifyQL by
+  explicit dates; ranges up to 366 days; orders older than the 63-day snapshot are read on demand.
+- **Added** `GET /api/cro/home`: per store, yesterday and today so far (orders and net sales against the 4-week
+  weekday average / same time last week), yesterday's conversion rate and the last 14 days. It never fails: a store
+  that cannot be read says why.
+- **Changed** Home: Sales (daily orders and net sales, Ridhi and CPC separate, 14-day charts) on the left and the
+  Shipping snapshot on the right come first, then Today's to-do, then the SEO & Blog block (content pipeline,
+  article journey). Sales also shows while the SEO data is loading or failed. The two shipping figures that were
+  in the SEO block are removed (they are in the Shipping card above).
+- **Added** a note when a range starts before CRO's order copy (20 Sep 2026 for Ridhi): order figures before then
+  are missing; sessions and conversion are complete.
+- **Changed** the Overview sales chart can show net sales, total sales or orders; store changes logged in the
+  chosen days are listed under it.
+
+## 2026-11-20 (CRO module, phase 3: the Conversion (CRO) page)
+
+Verified: frontend tests 59 pass (5 new in `tests/demo-cro.test.mjs`; `routes.test.mjs` and `demo-all.test.mjs` extended);
+`next build` passes (`/cro` 9.5 kB). Checked in the browser in demo mode on a separate preview build (port 3001, own
+`NEXT_DIST_DIR`, deleted afterwards): every tab renders, logging and removing a change works, editing an alarm
+works, and the phone layout (375 px) has no sideways scroll. **Not checked on live data:** the local Flowmerce
+(ports 8787/3000) was not running at the time; the running app shows the page only after its frontend is rebuilt.
+
+- **Added** menu entry "Conversion (CRO)" (`/cro`, after Shipping) with tabs Overview (KPI cards against the
+  same-weekday baseline with "too early to compare", 14-day sales trend against the 14 days before, top
+  recommendations, recent store changes), Conversion (daily conversion rate and sessions, funnel, day table),
+  Cart & checkout (abandonment trends next to industry references, device and channel splits), Products (top /
+  average / low), Sales (gross-to-total breakdown, 30-day order health), Recommendations, Alarms (switch all or
+  one rule on/off, edit name / threshold / keyword, add a product alarm, alert history) and Change log (add, remove).
+- **Added** one store at a time: the page follows the top bar's Ridhi / CPC, and shows its own Ridhi / CPC
+  switch when the top bar says All (conversion rates of two stores are never added together). "Sync now" reads
+  the store's latest orders.
+- **Added** plain explanations instead of zeros: missing Shopify analytics access (`reports_access_missing`),
+  CRO not set up, the `cro` schema not reachable, and "first order load still running".
+- **Added** demo data for every `/api/cro/*` route (`src/demo/modules/cro.js`); demo snapshot version 2.
+
 ## 2026-11-19 (Shipping: delivered in Shopify means delivered in Flowmerce)
 
 - **Fixed** an order Shopify shows as delivered could stay on the Shipping board as "no tracking / pending" (CPC #6948).
@@ -1819,57 +4799,6 @@ was not clicked live (it would have saved a real hidden draft to Shopify); its c
 - **Changed** Home, SEO & traffic, Automation and Shipping show only the daily essentials; the rest is under "Show more"
   (remembered per browser). Automation shows only stages that need attention.
 - **Architecture** new table `autopilot_runs` (migration 6). New `services/autopilot.py`, `components/More.jsx`.
-
-## 2026-11-20 (CRO: any date range; sales first on Home)
-
-Verified: 49 CRO backend tests pass (10 new in `tests/unit/cro/test_ranges.py`); full backend suite 677 passed, 1 failed
-(the existing `test_unfinished_pages_are_not_mounted`); ruff and `mypy --strict` clean for `modules/cro`; frontend
-tests 61 pass (2 new); `next build` passes. Read-only live check through the service layer: 1-15 Nov for Ridhi gave
-876 orders against 714 in the 15 days before, conversion 1.98% against 1.54%, and Shopify accepted the date-based
-ShopifyQL queries; the Home summary answered for both stores. Checked in the browser in demo mode (preview on port
-3001, deleted afterwards): Home order, the range picker, a custom 2-15 Nov range, and the phone layout of both
-pages. **Not yet seen in the running app:** it needs a restart to load the new backend and frontend.
-
-- **Added** any date range on the CRO page: quick picks (Today, Yesterday, Last 7 / 14 / 30 days, This month,
-  Last month) and "Pick dates..." (a calendar from-to; the same day twice = one day). Compare with the previous
-  period of the same length, the same days a week earlier, the 4-week weekday average (single day) or nothing.
-  The range is in the address (`?r=custom&from=...&to=...&cmp=...`) and applies to Overview, Conversion,
-  Cart & checkout, Products and Sales. Quick picks use the store's own "today" (Shopify timezone).
-- **Added** API: `from`, `to` (YYYY-MM-DD) and `compare` on `/api/cro/overview`, `sales-breakdown`, `sales-trend`,
-  `order-health`, `products`, `conversion`, `segments` (the older `period` / `days` still work); ShopifyQL by
-  explicit dates; ranges up to 366 days; orders older than the 63-day snapshot are read on demand.
-- **Added** `GET /api/cro/home`: per store, yesterday and today so far (orders and net sales against the 4-week
-  weekday average / same time last week), yesterday's conversion rate and the last 14 days. It never fails: a store
-  that cannot be read says why.
-- **Changed** Home: Sales (daily orders and net sales, Ridhi and CPC separate, 14-day charts) on the left and the
-  Shipping snapshot on the right come first, then Today's to-do, then the SEO & Blog block (content pipeline,
-  article journey). Sales also shows while the SEO data is loading or failed. The two shipping figures that were
-  in the SEO block are removed (they are in the Shipping card above).
-- **Added** a note when a range starts before CRO's order copy (20 Sep 2026 for Ridhi): order figures before then
-  are missing; sessions and conversion are complete.
-- **Changed** the Overview sales chart can show net sales, total sales or orders; store changes logged in the
-  chosen days are listed under it.
-
-## 2026-11-20 (CRO module, phase 3: the Conversion (CRO) page)
-
-Verified: frontend tests 59 pass (5 new in `tests/demo-cro.test.mjs`; `routes.test.mjs` and `demo-all.test.mjs` extended);
-`next build` passes (`/cro` 9.5 kB). Checked in the browser in demo mode on a separate preview build (port 3001, own
-`NEXT_DIST_DIR`, deleted afterwards): every tab renders, logging and removing a change works, editing an alarm
-works, and the phone layout (375 px) has no sideways scroll. **Not checked on live data:** the local Flowmerce
-(ports 8787/3000) was not running at the time; the running app shows the page only after its frontend is rebuilt.
-
-- **Added** menu entry "Conversion (CRO)" (`/cro`, after Shipping) with tabs Overview (KPI cards against the
-  same-weekday baseline with "too early to compare", 14-day sales trend against the 14 days before, top
-  recommendations, recent store changes), Conversion (daily conversion rate and sessions, funnel, day table),
-  Cart & checkout (abandonment trends next to industry references, device and channel splits), Products (top /
-  average / low), Sales (gross-to-total breakdown, 30-day order health), Recommendations, Alarms (switch all or
-  one rule on/off, edit name / threshold / keyword, add a product alarm, alert history) and Change log (add, remove).
-- **Added** one store at a time: the page follows the top bar's Ridhi / CPC, and shows its own Ridhi / CPC
-  switch when the top bar says All (conversion rates of two stores are never added together). "Sync now" reads
-  the store's latest orders.
-- **Added** plain explanations instead of zeros: missing Shopify analytics access (`reports_access_missing`),
-  CRO not set up, the `cro` schema not reachable, and "first order load still running".
-- **Added** demo data for every `/api/cro/*` route (`src/demo/modules/cro.js`); demo snapshot version 2.
 
 ## 2026-11-19 (CRO: "sales declining" needs real volume)
 

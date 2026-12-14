@@ -103,6 +103,12 @@ console.log('== tabs ==');
   const S = screen();
   ok('six tabs, Stock first', onTab(S) === 'stock' && same((html(S, 'fgtBar').match(/data-fgttab="\w+"/g) || []).map(m => m.slice(13, -1)),
     ['stock', 'receive', 'issue', 'send', 'todo', 'history']));
+  const withShoot = screen(); withShoot.ctx.shrOn = () => true;
+  onTab(withShoot);
+  ok('with photoshoot requests on, Photoshoot is a tab of its own, after Send to FBA', same((html(withShoot, 'fgtBar').match(/data-fgttab="\w+"/g) || []).map(m => m.slice(13, -1)),
+    ['stock', 'receive', 'issue', 'send', 'shoot', 'todo', 'history']));
+  ok('its list is the Photoshoot tab\'s screen', onTab(withShoot, 'shoot') === 'shoot');
+  ok('…its list is no longer a To do list', onTab(withShoot, 'corr') === 'todo');
   ok('Every movement from Stock is History', onTab(S, 'ledger') === 'history');
   ok('a waiting list is Receive', onTab(S, 'pending') === 'receive');
   ok('a review is To do', onTab(S, 'corr') === 'todo');

@@ -41,7 +41,7 @@ function pmdbApply(rows, f, skip) {
     if (skip !== 'maker' && f.maker === 'ridhi' && mdbIsReady(r)) return false;
     if (skip !== 'maker' && f.maker === 'ready' && !mdbIsReady(r)) return false;
     if (skip !== 'q' && f.q) {
-      const hay = [r.sku, r.articleType, r.subtype, r.color, r.size, r.fabric, r.brand, r.asin, r.parentAsin, r.manufacturer, r.pipingFabric, r.packMaterial].join(' ').toLowerCase();
+      const hay = [r.sku, r.articleType, r.subtype, r.color, r.size, r.fabric, r.brand, r.asin, r.parentAsin, r.manufacturer, r.pipingFabric, r.packMaterial, r.embThreadNo].join(' ').toLowerCase();
       if (!hay.includes(f.q)) return false;
     }
     return true;
@@ -270,8 +270,10 @@ function renderPmdb() {
     </div></div>`;
 
   const yn = v => v ? '<span class="pill pill-ok">Yes</span>' : '<span class="muted">—</span>';
-  const head = '<thead><tr>' + ['SKU', 'Image', 'ASIN', 'Parent ASIN', 'Brand', 'Manufacturer', 'Article', 'Subtype', 'Color', 'Size', 'Fabric', 'Consumption', 'Pack of', 'Packing', 'Cutting', 'Zip', 'Ruffle', 'Piping', 'Filler', 'Edit']
+  const head = '<thead><tr>' + ['SKU', 'Image', 'ASIN', 'Parent ASIN', 'Brand', 'Manufacturer', 'Article', 'Subtype', 'Color', 'Size', 'Fabric', 'Consumption', 'Pack of', 'Packing', 'Cutting', 'Zip', 'Ruffle', 'Piping', 'Filler', 'Printing', 'Emb. thread no.', 'Edit']
     .map((h, i) => `<th${i === 0 ? ' class="frz"' : (i === 11 || i === 12 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
+  /* PRINTING: RUNNING OR CUT PIECE (Ravi, 10 Dec) — kept apart from Cutting required on purpose. */
+  const printCell = r => ({ running: 'Running', cutpiece: 'Cut Piece' }[r.printMode] || '<span class="muted">—</span>');
   /* Ridhi (or blank) is said plainly; anything else carries the Ready product mark. */
   const makerCell = r => mdbIsReady(r) ? `${esc(r.manufacturer)}<div><span class="pill pill-low" title="Bought finished — no cloth, cutting or making details needed">Ready product</span></div>`
     : `${esc(String(r.manufacturer || '').trim() || 'Ridhi')}`;
@@ -300,6 +302,7 @@ function renderPmdb() {
     + `<td class="num">${mdbM2Txt(r.consumption) === '' ? '<span class="muted">—</span>' : esc(mdbM2Txt(r.consumption))}</td>`
     + `<td class="num">${esc(r.packOf)}</td><td style="text-align:left">${packCell(r)}</td><td>${yn(r.cuttingRequired)}</td><td>${zipCell(r)}</td>`
     + `<td>${rufCell(r)}</td><td>${pipCell(r)}</td><td>${yn(r.fillerFabricRequired)}</td>`
+    + `<td>${printCell(r)}</td><td style="font-family:ui-monospace,monospace">${esc(r.embThreadNo) || '<span class="muted">—</span>'}</td>`
     + `<td>${custom ? `<button class="ghost" data-mdb-cedit="${esc(r.sku)}" style="padding:3px 10px;font-size:12px">Edit</button>`
       : `<button class="ghost" data-mdb-edit="${esc(r.sku)}" style="padding:3px 10px;font-size:12px">Edit</button>`}</td></tr>`).join('');
   $('ptmTable').innerHTML = head + '<tbody>' + body + '</tbody>';

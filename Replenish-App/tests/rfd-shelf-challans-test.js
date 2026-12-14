@@ -82,5 +82,20 @@ console.log('== two lots: the challans come off the oldest lot first, and the lo
   ok('…the emptied lot is not listed', !/LOT-OPEN/.test(d) && /LOT-NEW/.test(d));
 }
 
+console.log('== a held challan takes no cloth off the shelf (use the fabric you already hold) ==');
+{
+  const demand = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'flow', 'flow-demand.js'), 'utf8');
+  const challan = fs.readFileSync(process.env.PLC_FILE ? path.resolve(process.env.PLC_FILE) : path.join(__dirname, '..', 'src', 'app', 'flow', 'flow-challan.js'), 'utf8');
+  const cut = (src, from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+  const ctx = { FLOW: { ch: {
+    'RFD-1': { no: 'RFD-1', date: '2026-12-03', vendor: { name: 'Printer A' }, lines: [{ fabric: 'Cambric', metres: 5 }] },
+    'RFD-2': { no: 'RFD-2', date: '2026-12-03', vendor: { name: 'Printer A' }, fromPrinterStock: true, lines: [{ fabric: 'Cambric', metres: 2 }] } } },
+    flowFabKey: s => String(s || '').trim().toUpperCase(), flowR2: n => Math.round(n * 100) / 100, ptIsoDate: v => v };
+  vm.createContext(ctx);
+  vm.runInContext(cut(challan, 'const flowChFromShelf =', "/** The printer's copy of a challan") + cut(demand, 'function flowRfdChallanOut', 'function flowRfdStock') + '\nglobalThis.M = flowRfdChallanMoves; globalThis.O = flowRfdChallanOut;', ctx);
+  ok('only the shelf challan (5 m) is an out of RFD on the shelf; the held one (2 m) is not listed', ctx.M('Cambric', '').map(x => x.no + x.metres).join() === 'RFD-15', JSON.stringify(ctx.M('Cambric', '')));
+  ok('the shelf sum (which feeds the Greige Desk) stays 5 m, not 7 m', ctx.O('Cambric', '') === 5, String(ctx.O('Cambric', '')));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

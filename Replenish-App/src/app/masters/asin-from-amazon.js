@@ -217,7 +217,7 @@ function mdbFromCsv(row, ix) {
     inventoryValuationPrice: g('valprice'), imageUrl: g('image'),
     asin: g('asin'), parentAsin: g('parent'),
     manufacturer: g('maker'), pipingFabric: g('pipingfab'), packType: g('packtype'), packMaterial: g('packmat'),
-    listingStatus: g('listing'),
+    listingStatus: g('listing'), printMode: g('printmode'), embThreadNo: g('embthread'),
   };
 }
 
@@ -255,7 +255,7 @@ function mdbFormOf(r) {
     inventoryValuationPrice: s(r.inventoryValuationPrice), imageUrl: s(r.imageUrl),
     asin: s(r.asin), parentAsin: s(r.parentAsin),
     manufacturer: s(r.manufacturer), pipingFabric: s(r.pipingFabric), packType: s(r.packType), packMaterial: s(r.packMaterial),
-    listingStatus: s(r.listingStatus) };
+    listingStatus: s(r.listingStatus), printMode: s(r.printMode), embThreadNo: s(r.embThreadNo) };
 }
 /** What the file says, over what the SKU already says. */
 function mdbMerge(v, existing) {
@@ -303,6 +303,8 @@ $('ptmFile').onchange = async e => {
       packtype: colIdx(head, ['packing type', 'packing', 'pack type']),
       packmat: colIdx(head, ['packing material', 'polythene / box used', 'polythene', 'box', 'packing item']),
       listing: colIdx(head, ['listing status', 'india status', 'status']),
+      printmode: colIdx(head, ['printing', 'printing: running / cut piece']),
+      embthread: colIdx(head, ['embroidery thread number', 'embroidery thread', 'thread number']),
     };
     if (ix.sku < 0) {
       $('ptmMsg').className = 'err';
@@ -366,6 +368,7 @@ $('ptmImpGo').onclick = async () => {
        * colour of a size already in the catalogue should not need every figure repeated in the file. */
       const rec = recipeFill(mdbRecord(v, false)).rec;
       if (v.imageUrl) rec.imageUrl = v.imageUrl;
+      rec.addedAt = new Date().toISOString();   // starts the new-product shoot pieces (fg-photoshoot.js)
       const key = 'mdb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       await ptPut('pt_masterDB/' + key, rec);
       PTG.mdb.push(Object.assign({ _key: key }, rec));

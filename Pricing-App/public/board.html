@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ridhi Home — Daily Overview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<!--
+  DAILY OVERVIEW — the one-screen version of the Dashboard tab, for a wall screen or a phone.
+
+  WHY IT IS ITS OWN FILE, not a tab in Sellora: this page is meant to be opened and left open by people who do not
+  work in Sellora — no sign-in, no menu, no choices. Sellora's index.html is assembled from src/ by
+  Replenish-App/tests/assemble.js; this file is NOT, so do not expect `assemble.js --check` to know about it. It is
+  hand-written, self-contained, and deployed because everything in Pricing-App/public/ is. A real file beats
+  Firebase's catch-all rewrite, so it answers at /board.html.
+
+  WHERE THE NUMBERS COME FROM: exactly where the Dashboard tab gets them.
+    * /live-data.js  -> sellora.page_data  (sales, orders, units, hours, Amazon + Meta ad spend)
+    * sellora.mis_data                     (traffic, returns, fees, health, inventory, stranded, Shopify fulfilment)
+  Both are read-only Postgres functions behind a PUBLISHABLE key. The key cannot read a table or change anything, so
+  it is safe in a page anyone can open. That is also why this page needs no login: it asks for nothing private.
+
+  THE ONE RULE THIS PAGE KEEPS (Umesh, 1 Dec: "dont show false data"): a card appears only when its feed has real
+  figures for the period it claims. No zeros standing in for missing data, no part of a period passed off as all of
+  it, no invented targets. A card with no feed does not render at all, and the section it sits in collapses with it.
+  Where a threshold is used it is one this business already uses elsewhere (Amazon's own 1% / 4%, the dashboard's
+  100% / 85% goal bands, its 14 / 30 day stock bands) or the figure's own recent average — never a number made up
+  here. Goals are the dashboard's goals: the same days last year, doubled.
+-->
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F3F4F6;color:#16191F;font-family:Inter,system-ui,sans-serif}
+h1,h2,h3,p{margin:0}
+.wrap{max-width:1232px;margin:0 auto;padding:24px 16px 40px;display:flex;flex-direction:column;gap:20px}
+.hdr{background:#131A22;color:#fff;border-radius:16px;padding:22px 24px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
+.hdr h1{font-size:28px;font-weight:800}
+.hdr p{font-size:14px;color:#D5D9D9}
+.pills{display:flex;flex-wrap:wrap;gap:10px;font-size:15px;font-weight:700}
+.pill{border-radius:999px;padding:10px 16px}
+.pill.low{background:#FDE8E7;color:#A31915}.pill.mid{background:#FFF4CC;color:#6B4E00}.pill.ok{background:#E6F4EA;color:#14602A}
+h2.sec{font-size:18px;font-weight:700}
+.grid{display:grid;gap:16px}
+.g260{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.g340{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.card{border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px;border:2px solid #D5D9D9;background:#fff}
+.card.low{background:#FDE8E7;border-color:#C5221F}
+.card.mid{background:#FFF4CC;border-color:#B98900}
+.card.ok{background:#E6F4EA;border-color:#1E7B34}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.top h3{font-size:16px;font-weight:700}
+.tag{display:flex;align-items:center;gap:8px;font-weight:800;font-size:13px;white-space:nowrap}
+.tag.low{color:#A31915}.tag.mid{color:#6B4E00}.tag.ok{color:#14602A}.tag.na{color:#4B5260}
+.big{font-size:40px;font-weight:800;line-height:1.1}
+.lead{font-size:15px;font-weight:700}
+.lead.low{color:#A31915}.lead.mid{color:#6B4E00}.lead.ok{color:#14602A}.lead.na{color:#4B5260}
+.note{font-size:13px;color:#4B5260}
+.boxes{display:grid;gap:10px}
+.b2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.b3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.box{background:#fff;border-radius:10px;padding:12px}
+.box .k{font-size:13px;color:#4B5260}
+.box .v{font-size:26px;font-weight:800}
+.box .d{font-size:13px;font-weight:700}
+.row{background:#fff;border-radius:10px;padding:12px;display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.bar{height:12px;background:#fff;border-radius:999px;overflow:hidden}
+.bar i{display:block;height:12px}
+.split{display:flex;height:44px;border-radius:10px;overflow:hidden;font-size:14px;font-weight:700}
+.split i{display:flex;align-items:center;justify-content:center;font-style:normal}
+.state{background:#fff;border:2px solid #D5D9D9;border-radius:16px;padding:22px;font-size:15px;color:#4B5260}
+/* the faces, straight from the design this page was built to match */
+@keyframes hug{0%,100%{transform:scale(1.04)}50%{transform:scale(.84)}}
+@keyframes dance{0%,100%{transform:translateY(0) rotate(-10deg)}25%,75%{transform:translateY(-7px) rotate(0)}50%{transform:translateY(0) rotate(10deg)}}
+@keyframes waveL{0%,100%{transform:rotate(-22deg)}50%{transform:rotate(18deg)}}
+@keyframes waveR{0%,100%{transform:rotate(-18deg)}50%{transform:rotate(22deg)}}
+.hug-g{transform-box:fill-box;transform-origin:center;animation:hug .5s ease-in-out infinite}
+.body-g{transform-box:fill-box;transform-origin:center;animation:dance 1s ease-in-out infinite}
+.left-g,.left-y{transform-box:fill-box;transform-origin:right bottom;animation:waveL .5s ease-in-out infinite}
+.right-g,.right-y{transform-box:fill-box;transform-origin:left bottom;animation:waveR .5s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.track{display:flex;width:max-content;animation:slide 25s linear infinite}
+.slider{overflow:hidden}
+.slider:hover .track{animation-play-state:paused!important}
+.tile{width:320px;flex-shrink:0;margin-right:16px;border-radius:16px;padding:16px;display:flex;gap:14px;align-items:center;border:2px solid #B98900;background:#FFF4CC}
+.tile.low{border-color:#C5221F;background:#FDE8E7}
+.tile .pic{width:112px;height:90px;flex-shrink:0;background:#fff;border:2px dashed #8A919E;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;color:#4B5260;text-align:center;overflow:hidden}
+/* a SKU with a photo on file: solid frame, drawn box only where there is nothing to show */
+.tile .pic.has{border:2px solid #D7DBE0;gap:2px;padding:4px 0}
+.tile .pic img{width:98px;height:56px;object-fit:cover;border-radius:6px;display:block}
+.btn{min-height:44px;padding:0 18px;border-radius:999px;border:2px solid #131A22;background:#fff;color:#131A22;font:700 14px Inter,system-ui,sans-serif;cursor:pointer}
+@media (max-width:560px){
+  .hdr h1{font-size:22px}.big{font-size:32px}.wrap{padding:16px 10px 28px;gap:14px}
+  .card{padding:14px}.tag span{display:none}.tile{width:272px}
+}
+@media (prefers-reduced-motion:reduce){
+  .hug-g,.body-g,.left-g,.right-g,.left-y,.right-y{animation:none}
+  .track{animation:none}.slider{overflow-x:auto}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <h1>Ridhi Home — Daily Overview</h1>
+      <p id="sub">Loading…</p>
+    </div>
+    <div class="pills" id="pills"></div>
+  </div>
+  <div id="out"><div class="state">Reading the backend…</div></div>
+</div>
+
+<script src="/live-data.js?v=2" defer></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+'use strict';
+
+/* ---------------- the same helpers the Dashboard tab uses, so the two pages can never disagree ---------------- */
+var sh=function(d,n){return new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10)};
+var days=function(a,b){var o=[];for(var d=a;d<=b;d=sh(d,1))o.push(d);return o};
+var m=function(n){var a=Math.abs(n),s=n<0?'−':'';return s+'$'+(a>=1e6?(a/1e6).toFixed(2)+'M':a>=1e4?Math.round(a/1e3)+'k':a>=1e3?(a/1e3).toFixed(1)+'k':Math.round(a))};
+var nn=function(n){return Math.round(n).toLocaleString()};
+var pc=function(x){return isFinite(x)?Math.round(x*100)+'%':'—'};
+var dn=function(d){return new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric'})};
+var esc=function(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+/* A goal is the same days last year × 2 — worth nothing when there was barely a last year. Same rule, same tenth,
+   as the Dashboard tab: under a tenth of what we did ourselves, say "no comparison" rather than invent a win. */
+var THIN=.1, noLY=function(ly,now){return !(ly>0)||ly<now*THIN};
+
+var BRS=['SP','CPC'], CHS=['amazon','shopify'];
+var PD=null, HI=null, MIS=null;
+
+var keyOf=function(b,ch){return ch==='amazon'?b:(b==='SP'?'SHOP':'SHOP_CPC')};
+var lyDay=function(d){return sh(d,-364)};
+function dayVal(b,ch,d){
+  if(d===PD.day){var L=((((PD.hours||{})[b]||{})[ch]||{}).now)||[];
+    return L.reduce(function(t,x){return{s:t.s+(+x[3]||0),u:t.u+(+x[2]||0),o:t.o+(+x[1]||0)}},{s:0,u:0,o:0});}
+  var a=(HI.d[keyOf(b,ch)]||{})[d], r=a?{s:+a[0]||0,u:+a[1]||0,o:+a[2]||0}:{s:0,u:0,o:0};
+  if(ch==='shopify'){var bd=((HI.bd||{})[b]||{})[d];if(bd)r.s=+bd[6]||r.s}
+  return r;
+}
+function sum(a,e,chs){chs=chs||CHS;var t={s:0,u:0,o:0};
+  days(a,e).forEach(function(d){BRS.forEach(function(b){chs.forEach(function(c){var v=dayVal(b,c,d);t.s+=v.s;t.u+=v.u;t.o+=v.o})})});return t}
+function sumLY(a,e,chs){return sum(lyDay(a),lyDay(e),chs)}
+var hourPT=function(){return new Date().toLocaleString('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',hour12:false})|0};
+/* Last year's today, cut to the hour we have reached in Pacific time — comparing a part-day against a whole one
+   would read as a collapse every morning. */
+function lyToday(chs){chs=chs||CHS;var h=hourPT(),s=0,o=0,u=0;
+  BRS.forEach(function(b){chs.forEach(function(c){(((((PD.hours||{})[b]||{})[c]||{}).ly)||[]).forEach(function(x){
+    if(+x[0]<=h){s+=+x[3]||0;o+=+x[1]||0;u+=+x[2]||0}})})});return{s:s,o:o,u:u}}
+function lySum(a,e,chs){var T=PD.day;if(e<T)return sumLY(a,e,chs);
+  var t=a<T?sumLY(a,sh(T,-1),chs):{s:0,u:0,o:0},l=lyToday(chs);return{s:t.s+l.s,u:t.u+l.u,o:t.o+l.o}}
+/* Ad money, both places it is spent: Amazon (Sponsored Products / Brands / Display) and Meta. */
+function ads(a,e){var t={i:0,c:0,sp:0,o:0,s:0,meta:0,mv:0,mc:0};
+  days(a,e).forEach(function(d){BRS.forEach(function(b){
+    var x=(HI.ads[b]||{})[d];if(x){t.i+=+x[0]||0;t.c+=+x[1]||0;t.sp+=+x[2]||0;t.o+=+x[3]||0;t.s+=+x[4]||0}
+    var M=(((PD.ads||{})[b]||{}).meta||{})[d];if(M){t.mc+=+M[1]||0;t.meta+=+M[2]||0;t.mv+=+M[4]||0}})});
+  t.all=t.sp+t.meta; t.allSales=t.s+t.mv; return t}
+
+/* rows of one MIS feed for both brands: [{b,d,v}] */
+var mk=function(k){var o=[],K=((MIS||{}).kinds||{})[k]||{};
+  BRS.forEach(function(b){Object.keys(K[b]||{}).forEach(function(d){o.push({b:b,d:d,v:K[b][d]})})});return o};
+var inRange=function(rows,a,e){return rows.filter(function(r){return r.d>=a&&r.d<=e})};
+var latest=function(k){return mk(k).sort(function(p,q){return q.d.localeCompare(p.d)})};
+
+/* ---------------- the three faces, and the one tone that has no face ---------------- */
+var FACE={
+ low:'<svg width="86" height="70" viewBox="-16 -5 80 62" style="overflow:visible" role="img" aria-label="Sad face"><g><path d="M4 30 Q-6 34 -6 46" fill="none" stroke="#C5221F" stroke-width="4.5" stroke-linecap="round"/><circle cx="-6" cy="46" r="5" fill="#C5221F"/><path d="M44 30 Q54 34 54 46" fill="none" stroke="#C5221F" stroke-width="4.5" stroke-linecap="round"/><circle cx="54" cy="46" r="5" fill="#C5221F"/><circle cx="24" cy="24" r="23" fill="#C5221F"/><circle cx="16" cy="19" r="3.5" fill="#fff"/><circle cx="32" cy="19" r="3.5" fill="#fff"/><path d="M14 35 Q24 25 34 35" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></g></svg>',
+ mid:'<svg width="86" height="70" viewBox="-16 -5 80 62" style="overflow:visible" role="img" aria-label="Smiling face"><g class="body-g"><g class="hug-g"><path d="M4 26 Q-2 52 21 51" fill="none" stroke="#F5C211" stroke-width="4.5" stroke-linecap="round"/><circle cx="21" cy="51" r="5" fill="#F5C211"/><path d="M44 26 Q50 52 27 51" fill="none" stroke="#F5C211" stroke-width="4.5" stroke-linecap="round"/><circle cx="27" cy="51" r="5" fill="#F5C211"/></g><circle cx="24" cy="24" r="23" fill="#F5C211"/><path d="M11 21 Q16 14 21 21" fill="none" stroke="#2B2100" stroke-width="3.5" stroke-linecap="round"/><path d="M27 21 Q32 14 37 21" fill="none" stroke="#2B2100" stroke-width="3.5" stroke-linecap="round"/><path d="M13 29 Q24 40 35 29" fill="none" stroke="#2B2100" stroke-width="3.5" stroke-linecap="round"/></g></svg>',
+ ok:'<svg width="86" height="70" viewBox="-16 -5 80 62" style="overflow:visible" role="img" aria-label="Happy face"><g class="body-g"><g class="left-g"><path d="M4 27 Q-8 24 -9 10" fill="none" stroke="#1E7B34" stroke-width="4.5" stroke-linecap="round"/><circle cx="-9" cy="9" r="5" fill="#1E7B34"/></g><g class="right-g"><path d="M44 27 Q56 24 57 10" fill="none" stroke="#1E7B34" stroke-width="4.5" stroke-linecap="round"/><circle cx="57" cy="9" r="5" fill="#1E7B34"/></g><circle cx="24" cy="24" r="23" fill="#1E7B34"/><circle cx="16" cy="19" r="3.5" fill="#fff"/><circle cx="32" cy="19" r="3.5" fill="#fff"/><path d="M13 29 Q24 41 35 29" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></g></svg>',
+ na:''};
+var WORD={low:'Act now',mid:'Watch',ok:'Good',na:'No comparison'};
+/* The dashboard's own bands, so a period that is "on goal" there is green here too. */
+var band=function(p){return !isFinite(p)?'na':p>=1?'ok':p>=.85?'mid':'low'};
+
+var COUNT={low:0,mid:0,ok:0};
+function card(tone,title,body,note){
+  if(tone!=='na')COUNT[tone]++;
+  return '<div class="card '+tone+'"><div class="top"><h3>'+esc(title)+'</h3>'+
+    '<div class="tag '+tone+'"><span>'+WORD[tone]+'</span>'+FACE[tone]+'</div></div>'+body+
+    (note?'<p class="note">'+note+'</p>':'')+'</div>';
+}
+var box=function(k,v,d,col){return '<div class="box"><p class="k">'+esc(k)+'</p><p class="v">'+v+'</p>'+
+  (d?'<p class="d" style="color:'+(col||'#4B5260')+'">'+d+'</p>':'')+'</div>'};
+var RED='#A31915',AMB='#6B4E00',GRN='#14602A';
+
+/* ---------------- the cards ---------------- */
+function moneyToday(T){
+  var out=[], Y=sh(T,-1);
+  /* SALES — YESTERDAY, the last day that is actually finished. Today so far was the honest thing to show and
+     still a poor thing to read: for most of the working day in India it is a couple of Pacific hours old, so
+     the figure was tiny, the verdict was always "too early to judge", and the card said nothing. A whole day
+     compared against the whole same day last year, doubled, is the same goal the Dashboard uses — and because
+     both halves are complete, the percentage means what it says from the first glance of the morning. */
+  var v=sum(Y,Y), l=sumLY(Y,Y), thin=noLY(l.s,v.s), g=thin?0:l.s*2, p=g?v.s/g:NaN;
+  var tone=thin?'na':band(p);
+  out.push(card(tone,'Sales yesterday',
+    '<p class="big">'+m(v.s)+'</p>'+
+    '<p class="lead '+tone+'">'+(thin?'No goal — last year has too little to compare':
+      pc(p)+' of goal '+m(g))+'</p>'+
+    '<div class="boxes b2">'+box('Orders',nn(v.o),thin?'':nn(l.o)+' last year')+box('Units',nn(v.u),thin?'':nn(l.u)+' last year')+'</div>',
+    dn(Y)+' · Ridhi + CPC, Amazon + Shopify. Goal = the same day last year, doubled.'));
+
+  /* AD SPEND — yesterday too, so it sits beside the sales it bought, against the average of the SEVEN DAYS
+     BEFORE IT (not including it, which would flatten the very gap we are looking for).
+     Amazon posts a day's ad spend hours late, and on a bad morning it has not posted yesterday's either. A
+     missing figure is not a small one: calling $119 against an $11k average a 99% saving would be the exact
+     false reading this page refuses, so the same tenth as everywhere else decides whether it is in yet. */
+  var a7=ads(sh(Y,-6),Y), aPrev=ads(sh(Y,-7),sh(Y,-1)), sp=ads(Y,Y).all, avg=aPrev.all/7;
+  if(aPrev.all>0){
+    var yet=!noLY(sp,avg), up=avg?sp/avg-1:NaN;
+    var aTone=!yet?'na':up>.25?'mid':'ok';
+    out.push(card(aTone,'Ad spend yesterday',
+      '<p class="big">'+(yet?m(sp):'—')+'</p>'+
+      '<p class="lead '+aTone+'">'+(yet?(up>=0?'▲ ':'▼ ')+pc(Math.abs(up))+' vs daily average '+m(avg)
+        :'Not in yet — Amazon posts the day’s spend later. Daily average '+m(avg))+'</p>',
+      dn(Y)+' · Amazon ads + Meta. Average of the 7 days before it.'));
+  }
+
+  /* TACOS over the last 7 WHOLE days, never today: both halves of the ratio have to be complete for it to mean
+     anything. Stands on its own guard — a week of spend can be there to divide even on a morning when
+     yesterday's own figure has not landed yet. Read against the 30-day figure: its own level, not an
+     invented target. */
+  var s7=sum(sh(Y,-6),Y).s, t7=s7?a7.all/s7:NaN;
+  var a30=ads(sh(Y,-29),Y), s30=sum(sh(Y,-29),Y).s, t30=s30?a30.all/s30:NaN;
+  if(a7.all>0&&isFinite(t7)&&isFinite(t30)){
+    var tTone=t7<=t30?'ok':t7<=t30*1.1?'mid':'low';
+    out.push(card(tTone,'TACOS · last 7 days',
+      '<p class="big">'+(t7*100).toFixed(1)+'%</p>'+
+      '<p class="lead '+tTone+'">30-day: '+(t30*100).toFixed(1)+'%</p>',
+      'Ad money spent for every $100 of all sales. Lower is better. Whole days only.'));
+  }
+
+  /* MONTH RUN RATE — where the month lands if the rest of it looks like the part we have.
+     WHOLE DAYS ONLY, up to yesterday. Counting today as one of the days is what drags this figure down every
+     morning: at 4am Pacific today has taken a few hundred dollars and the sum is divided as though it had
+     taken a full day's worth, so the month reads ten per cent short of where it is really heading. Ending the
+     window at yesterday means both halves of mtd ÷ done are complete, the same rule the sales and ad cards
+     above now follow. On the 1st of a month there is no finished day yet, so the card stays away rather than
+     project a month from nothing. */
+  var mon=T.slice(0,8)+'01', mEnd=new Date(Date.UTC(+T.slice(0,4),+T.slice(5,7),0)).toISOString().slice(0,10);
+  if(Y>=mon){
+    var mtd=sum(mon,Y).s, done=days(mon,Y).length, all=days(mon,mEnd).length;
+    var mGoalLy=sumLY(mon,mEnd).s, mThin=noLY(mGoalLy,mtd/done*all), mGoal=mThin?0:mGoalLy*2;
+    var proj=mtd/done*all, mp=mGoal?proj/mGoal:NaN, mTone=mThin?'na':band(mp);
+    out.push(card(mTone,'Month run rate',
+      '<p class="big">'+m(proj)+'</p>'+
+      '<p class="lead '+mTone+'">'+(mThin?'No goal — last year has too little to compare':pc(mp)+' of goal '+m(mGoal))+'</p>'+
+      (mGoal?'<div class="bar" role="img" aria-label="'+pc(mp)+' of the month goal"><i style="width:'+
+        Math.min(100,Math.max(0,mp*100))+'%;background:'+(mTone==='ok'?'#1E7B34':mTone==='mid'?'#B98900':'#C5221F')+'"></i></div>':''),
+      'Sold '+dn(mon)+'–'+dn(Y)+': '+m(mtd)+' in '+done+' whole days of '+all+'. Where the month lands at this pace.'));
+  }
+  return out;
+}
+
+function shoppers(T){
+  var out=[], Y=sh(T,-1);
+  /* CONVERSION — Amazon sessions that became units.
+     Amazon's traffic report runs days behind (its last day is often not yesterday), so the windows end at the last
+     day the feed actually HAS, and the card says which day that is. Pinning them to "yesterday" would either hide
+     the card for good or quietly label older figures as yesterday's. */
+  var tr=mk('traffic').filter(function(r){return r.v.sessions>0});
+  if(tr.length){
+    var last=tr.map(function(r){return r.d}).sort().pop();
+    var win=function(a,e){var r=inRange(tr,a,e);if(!r.length)return null;
+      var s=r.reduce(function(x,y){return{se:x.se+y.v.sessions,u:x.u+y.v.units}},{se:0,u:0});
+      return s.se?s.u/s.se:null};
+    var d1=win(last,last), d7=win(sh(last,-6),last), d30=win(sh(last,-29),last);
+    if(d1!=null&&d30!=null){
+      var cTone=d1>=d30?'ok':d1>=d30*.9?'mid':'low';
+      var cell=function(k,x,good){return '<div class="box" style="text-align:center"><p class="k">'+k+'</p>'+
+        '<p class="v" style="color:'+good+'">'+(x==null?'—':(x*100).toFixed(1)+'%')+'</p></div>'};
+      out.push(card(cTone,'Conversion',
+        '<div class="boxes b3">'+cell(dn(last),d1,cTone==='ok'?GRN:cTone==='mid'?AMB:RED)+
+          cell('7 days to then',d7,'#16191F')+cell('30 days to then',d30,'#16191F')+'</div>',
+        'Amazon only. Units sold for every 100 sessions, against its own recent level. Amazon’s traffic report ends '+dn(last)+'.'));
+    }
+  }
+  /* VISITS, PAID AND UNPAID — the same question as the sales split, asked of the traffic.
+     Three things keep this honest, and without them it would be a plausible-looking invention:
+       · AMAZON ONLY. Sessions come from Amazon's traffic report, so only Amazon's ad clicks belong beside them.
+         Meta's clicks go to Shopify and would inflate the paid share against a denominator they never touched.
+       · ITS OWN DAY. That report ends days behind, so this uses the last day it HAS, not yesterday, and says so.
+         Putting it under a "yesterday" heading would date one figure by another feed's calendar.
+       · A SESSION IS NOT A CLICK. A session is a visit to the listing from anywhere; an ad click is one paid
+         arrival. Most paid clicks become sessions, but not all, so this says "arrived from an ad" and never
+         claims a clean organic-vs-paid split of one quantity. If the ad clicks ever exceed the sessions the
+         comparison has broken down, and the row is dropped rather than shown at over 100%. */
+  var tSplit='', tNote='';
+  var tRows=mk('traffic').filter(function(r){return r.v.sessions>0});
+  if(tRows.length){
+    var tD=tRows.map(function(r){return r.d}).sort().pop();
+    var se=tRows.filter(function(r){return r.d===tD}).reduce(function(t,r){return t+(+r.v.sessions||0)},0);
+    var ac=ads(tD,tD).c;                      // Amazon ad clicks only: .c, never .mc
+    if(se>0&&ac>0&&ac<=se){
+      var pShare=ac/se;
+      tSplit='<p class="note" style="margin-top:4px">Visits '+dn(tD)+': '+nn(se)+'</p>'+
+        '<div class="split"><i style="width:'+Math.round((1-pShare)*100)+'%;background:#1F4E8C;color:#fff">Unpaid '+pc(1-pShare)+'</i>'+
+        '<i style="width:'+Math.round(pShare*100)+'%;background:#F29A38;color:#1D1200">From ads '+pc(pShare)+'</i></div>'+
+        '<p class="note">'+nn(se-ac)+' arrived on their own · '+nn(ac)+' from an Amazon ad click</p>';
+      tNote=' The visits bar is Amazon only and ends '+dn(tD)+', the last day its traffic report covers.';
+    }
+  }
+  // ADS vs ORGANIC — how much of yesterday we paid for.
+  var yv=sum(Y,Y), ya=ads(Y,Y);
+  if(yv.s>0&&ya.allSales>0){
+    var adS=Math.min(ya.allSales,yv.s), orgS=yv.s-adS, share=adS/yv.s;
+    out.push(card('na','Ads vs organic · yesterday',
+      '<div style="display:flex;flex-direction:column;gap:6px">'+
+      '<p class="note">Sales: '+m(yv.s)+'</p>'+
+      '<div class="split"><i style="width:'+Math.round((1-share)*100)+'%;background:#1F4E8C;color:#fff">Organic '+pc(1-share)+'</i>'+
+      '<i style="width:'+Math.round(share*100)+'%;background:#F29A38;color:#1D1200">Ads '+pc(share)+'</i></div>'+
+      '<p class="note">Organic '+m(orgS)+' · Ads '+m(adS)+' from '+m(ya.all)+' spent</p>'+tSplit+'</div>',
+      'Ad sales are what Amazon and Meta report back. Organic means unpaid — the rest.'+tNote));
+  }
+  return out;
+}
+
+function account(){
+  var out=[];
+  /* ACCOUNT HEALTH — Amazon's own figures, judged by Amazon's own limits (1% defects, 4% late).
+     "0.00%" was the one number on this page that could be a blank wearing a good number's clothes, and
+     guessing which it was went wrong twice: first printed as a clean sheet nobody had earned, then as
+     "not reported" when Amazon had in fact reported it. A rate cannot be read on its own, so the backend
+     now keeps the count Amazon sends beside it and the card reads that instead of inferring:
+       orders > 0  — a real measurement. The rate is shown with what it was measured over.
+       orders = 0  — nothing to measure. Every Amazon order here ships FBA, so the seller-fulfilled rates
+                     (late shipment, valid tracking, on-time delivery) land here: not a pass, not a failure.
+       no count    — a record written before the backend kept them. Shown as not reported, and it mends
+                     itself on the next nightly run rather than needing anything here.
+     The AHR score is Amazon's own verdict, arrives whichever way the rates do, and is what the colour is
+     read from. */
+  var h=latest('health')[0];
+  if(h){
+    var v=h.v, cn=v.counts||{};
+    var state=function(k,rate){
+      var c=cn[k];
+      if(c&&c.orders>0)return{s:'real',n:c.defects,d:c.orders};
+      if(c&&c.orders===0)return{s:'none'};
+      return rate>0?{s:'real'}:{s:'unknown'};            // old record: a rate above zero is still a rate
+    };
+    var od=state('orderDefect',v.orderDefectRate), ls=state('lateShipment',v.lateShipmentRate);
+    var bad=(od.s==='real'&&v.orderDefectRate>.01)||(ls.s==='real'&&v.lateShipmentRate>.04);
+    var hTone=(v.policyIssues>0)?'mid':bad?'low':(v.ahrScore>0||od.s==='real')?'ok':'na';
+    var hbox=function(lbl,st,rate,lim,cap){
+      if(st.s==='unknown')return box(lbl,'—','not reported','#4B5260');
+      if(st.s==='none')return box(lbl,'—','none to measure','#4B5260');
+      var over=rate>lim;
+      return box(lbl,(rate*100).toFixed(2)+'%',
+        st.d?nn(st.n||0)+' in '+nn(st.d)+' orders':(over?'over ':'under ')+cap,over?RED:GRN);
+    };
+    out.push(card(hTone,'Account health',
+      '<p class="big">'+(v.ahrScore==null?'—':nn(v.ahrScore))+'</p>'+
+      '<p class="lead '+hTone+'">'+esc(v.ahrStatus||'')+'</p>'+
+      '<div class="boxes b2">'+
+        hbox('Order defects',od,v.orderDefectRate,.01,'1%')+
+        hbox('Late shipment',ls,v.lateShipmentRate,.04,'4%')+'</div>',
+      (h.b==='SP'?'Ridhi':'CPC')+' account · '+nn(v.policyIssues||0)+' policy issue'+((v.policyIssues||0)===1?'':'s')+' open.'+
+      (ls.s==='none'?' Every Amazon order here ships FBA, so Amazon has no seller-fulfilled shipments to rate.':'')+
+      (od.s==='unknown'?' Amazon sent no count behind these rates in this report, so none are shown.':'')));
+  }
+  /* ORDERS TO SHIP — Shopify, and the only card here about work waiting on a person.
+     Both brands keep their own row, so both are added up; taking the first would quietly report one store's
+     backlog as the whole company's. The oldest wait is the worst of them, not their sum. */
+  var ff=latest('shop_fulfil').filter(function(x){return x.v.ages});
+  if(ff.length){
+    var f={v:ff.reduce(function(t,x){return{waiting:t.waiting+(x.v.waiting||0),late:t.late+(x.v.late||0),
+      fulfilledLast24h:t.fulfilledLast24h+(x.v.fulfilledLast24h||0),oldestHours:Math.max(t.oldestHours,x.v.oldestHours||0)}},
+      {waiting:0,late:0,fulfilledLast24h:0,oldestHours:0})};
+    var w=f.v.waiting||0, late=f.v.late||0, oh=f.v.oldestHours||0;
+    var fTone=late>0?'low':w>0?'mid':'ok';
+    out.push(card(fTone,'Orders to ship',
+      '<div style="display:flex;gap:24px"><div><p class="big">'+nn(w)+'</p><p class="note">Waiting</p></div>'+
+      '<div><p class="big" style="color:'+(late?RED:'#16191F')+'">'+nn(late)+'</p><p class="note">Late</p></div></div>'+
+      (late?'<p style="font-size:14px;font-weight:700;color:#fff;background:#C5221F;border-radius:8px;padding:10px">'+
+        nn(late)+' order'+(late===1?'':'s')+' past their ship date</p>':''),
+      'Shopify. Oldest has waited '+(oh>=48?Math.round(oh/24)+' days':nn(oh)+' hours')+' · '+nn(f.v.fulfilledLast24h||0)+' shipped in the last 24 hours.'));
+  }
+  // STRANDED — stock we own that cannot be sold.
+  var st=latest('stranded')[0], iv=latest('inventory')[0];
+  if(st||iv){
+    var su=0,sv=0,sk=0;latest('stranded').forEach(function(r){su+=r.v.units||0;sv+=r.v.value||0;sk+=r.v.skus||0});
+    var un=0;latest('inventory').forEach(function(r){un+=((r.v.totals||{}).unfulfillable)||0});
+    var sTone=su>0?'low':un>0?'mid':'ok';
+    out.push(card(sTone,'Stock that cannot sell',
+      '<div class="row"><span>Stranded (listed wrong)</span><strong style="color:'+(su?RED:'#16191F')+'">'+nn(su)+' units</strong></div>'+
+      '<div class="row"><span>Value stuck in them</span><strong>'+m(sv)+'</strong></div>'+
+      '<div class="row"><span>Unfulfillable (damaged)</span><strong style="color:'+(un?AMB:'#16191F')+'">'+nn(un)+' units</strong></div>',
+      'Amazon FBA · '+nn(sk)+' SKUs stranded. Value is at your own price.'));
+  }
+  /* INACTIVE LISTINGS — switched off, so earning nothing, and nothing complains about it.
+     The neighbour above is stock with no listing; this is a listing with no shelf. Amazon's report says WHICH
+     SKUs are off but not what stock stands behind them, so the split is made here against the inventory feed —
+     the only place that holds both. Three cases, because each needs a different person to act:
+       suppressed            Amazon is hiding it: a listing problem, fix the content
+       stock sitting there   units in the warehouse and the listing off — the worst case, money already spent
+       stock on the way      inbound units arriving into a listing that will not sell them
+     A SKU is counted once, in the first of those it matches. Anything left over is off with no stock behind it,
+     which is ordinary and is not shown as a problem. The card only appears when a listing is actually off. */
+  var inact=latest('inactive');
+  if(inact.length){
+    var stockBy={};
+    latest('inventory').forEach(function(r){(r.v.skus||[]).forEach(function(s){
+      if(!s.sku)return;
+      var g=stockBy[s.sku]||(stockBy[s.sku]={have:0,inb:0});
+      g.have+=+s.fulfillable||0; g.inb+=+s.inbound||0;
+    })});
+    var seen={}, nOff=0, nSup=0, nHave=0, nInb=0;
+    inact.forEach(function(r){(r.v.rows||[]).forEach(function(x){
+      if(!x.sku||seen[x.sku])return; seen[x.sku]=1; nOff++;
+      var g=stockBy[x.sku]||{have:0,inb:0};
+      if(/suppress|incomplete|quality|search/i.test(x.reason||''))nSup++;
+      else if(g.have>0)nHave++;
+      else if(g.inb>0)nInb++;
+    })});
+    /* The count comes from the rows actually read, not the report's own total: the backend keeps the first 200,
+       and a figure in the headline that the three lines below it cannot add up to is worse than a smaller one
+       that they can. When the report was longer than that, the note says so. */
+    var claimed=inact.reduce(function(t,r){return t+(+r.v.skus||0)},0);
+    if(nOff>0){
+      var iTone=(nSup>0||nHave>0)?'low':'mid';
+      out.push(card(iTone,'Inactive listings: '+nn(nOff),
+        '<div class="row"><span>Suppressed (hidden)</span><strong style="color:'+(nSup?RED:'#16191F')+'">'+nn(nSup)+'</strong></div>'+
+        '<div class="row"><span>Stock available, not live</span><strong style="color:'+(nHave?RED:'#16191F')+'">'+nn(nHave)+'</strong></div>'+
+        '<div class="row"><span>Stock inbound (on the way)</span><strong style="color:'+(nInb?AMB:'#16191F')+'">'+nn(nInb)+'</strong></div>',
+        'Amazon listings that are switched off'+(claimed>nOff?', of '+nn(claimed)+' Amazon reported (the first '+nn(nOff)+' are read)':'')+
+        '. Stock is matched from the FBA inventory feed; the rest are off with no stock behind them.'));
+    }
+  }
+  // RETURNS — the nearest thing we hold to "are customers happy", and it is real.
+  var T=PD.day, Y=sh(T,-1), rr=inRange(mk('returns'),sh(Y,-29),Y);
+  if(rr.length){
+    var ru=rr.reduce(function(t,x){return t+(x.v.units||0)},0);
+    var soldU=sum(sh(Y,-29),Y,['amazon']).u, rate=soldU?ru/soldU:NaN;
+    var reasons={};rr.forEach(function(x){Object.keys(x.v.reasons||{}).forEach(function(k){reasons[k]=(reasons[k]||0)+x.v.reasons[k]})});
+    var top=Object.keys(reasons).sort(function(p,q){return reasons[q]-reasons[p]})[0];
+    /* No tone. This business has set no return-rate target, and picking one here would be inventing the very
+       thing the rest of the page refuses to invent: the card reports, and leaves the judging to whoever knows
+       what is normal for these products. */
+    out.push(card('na','Returns · last 30 days',
+      '<p class="big">'+nn(ru)+'</p>'+
+      '<p class="lead na">'+(isFinite(rate)?pc(rate)+' of units sold':'—')+'</p>'+
+      (top?'<div class="row"><span>Most common reason</span><strong>'+esc(top.replace(/_/g,' ').toLowerCase())+'</strong></div>':''),
+      'Amazon only, from Amazon’s own returns report.'));
+  }
+  return out;
+}
+
+/* CRITICAL STOCK — the slider: units in hand ÷ units sold a day, with the dashboard's 14 / 30 day bands.
+
+   THE RATE IS CALIBRATED, AND HERE IS WHY. Amazon's Sales & Traffic report disagrees with itself. Its
+   by-date section gives the day's units (583 for Ridhi on 7 Dec); its by-ASIN section, of which we keep only
+   the top 200 by sales, sums to 966 for the SAME day — a subset larger than the whole. Across the eleven days
+   we hold, the by-ASIN sum runs 1.0 to 2.5 times the day total, and the multiple moves day to day, so it is
+   not a definition we could convert. Both come from one report pulled for one day (Sellora-Backend
+   spapi.parseTraffic), so this is Amazon's inconsistency, not ours.
+   Taken raw, the by-ASIN units made every rate on this slider up to twice what the rest of the page says the
+   company sold, which halved days-of-cover and inflated the count under 14 days. Taken away, there is no
+   per-ASIN source at all and the slider cannot exist. So the by-ASIN rows decide the ORDER — their relative
+   sizes are the one thing both sections agree on — and the by-date totals set the SCALE. Never scaled up:
+   if the two ever agree, the factor is 1 and nothing changes. */
+function stock(T){
+  var inv=latest('inventory'), tr=mk('traffic').filter(function(r){return (r.v.asins||[]).length});
+  if(!inv.length||!tr.length)return '';
+  var from=sh(T,-30), recent=tr.filter(function(r){return r.d>=from});
+  if(!recent.length)return '';
+  var sold={}, asinTot=0, dayTot=0;
+  recent.forEach(function(r){
+    dayTot+=+r.v.units||0;
+    var rows=r.v.asins||[], sum=0;
+    rows.forEach(function(x){sold[x.asin]=(sold[x.asin]||0)+(+x.units||0);sum+=+x.units||0});
+    /* The backend now writes down what its kept rows add up to. Prefer it: it is what that day's rows
+       really summed to before anything was dropped, and re-adding them here is only the fallback for a
+       record written before it was stored. */
+    var t=r.v.asinTotals;
+    asinTot+=(t&&t.units>0)?+t.units:sum;
+  });
+  var cal=asinTot>0?Math.min(1,dayTot/asinTot):0;
+  if(!cal)return '';
+  var n=Math.max(1,new Set(recent.map(function(r){return r.d})).size);
+  /* One line per ASIN, not per SKU. 491 of these ASINs carry more than one SKU (one carries eleven), and
+     giving each SKU the whole ASIN's sales counted the same demand over and over — every one of them then
+     read as running out. Stock is pooled the same way it sells. */
+  var by={};inv.forEach(function(r){(r.v.skus||[]).forEach(function(s){
+    if(!s.asin)return;
+    var g=by[s.asin]||(by[s.asin]={sku:s.sku||s.asin,have:0,inb:0});
+    g.have+=+s.fulfillable||0; g.inb+=+s.inbound||0;
+  })});
+  var skus=[];Object.keys(by).forEach(function(a){
+    var per=(sold[a]||0)*cal/n; if(!(per>0))return;
+    var g=by[a];skus.push({sku:g.sku,per:per,have:g.have,inb:g.inb,left:Math.round(g.have/per)});
+  });
+  skus=skus.filter(function(s){return s.left<30});
+  if(!skus.length)return '';
+  // count every line under 14 days, then show the ten worst: the headline is the real number, not the slice
+  var urgentAll=skus.filter(function(s){return s.left<14}).length;
+  /* Out of stock first, the biggest bleed at the front. Sorting these by days-left put a line selling 0.2 a
+     day ahead of one selling 3.9, because once the shelf is empty every one of them is at zero days. */
+  skus.sort(function(p,q){return ((p.have>0)-(q.have>0))||(p.have>0?p.left-q.left:q.per-p.per)});
+  /* Twenty different lines, not ten shown twice. The track carries two copies because that is the only way a
+     marquee loops without a jump — it slides by exactly half its width — but with ten in each copy the same
+     SKUs came round again before the first pass had finished, and a repeat reads as a second problem rather
+     than the same one. Twenty means a full cycle is twenty different products; the copy behind it is hidden
+     from screen readers and exists only to carry the seam. */
+  skus=skus.slice(0,20);
+  var tile=function(s){var low=s.left<14;
+    return '<div class="tile'+(low?' low':'')+'">'+
+      '<div class="pic" data-sku="'+esc(s.sku)+'"><svg width="48" height="36" viewBox="0 0 48 36" aria-hidden="true"><rect x="2" y="2" width="44" height="26" rx="2" fill="none" stroke="#4B5260" stroke-width="2.5"/><path d="M16 34 H32 M24 28 V34" stroke="#4B5260" stroke-width="2.5"/></svg>'+nn(s.have)+' units</div>'+
+      '<div style="display:flex;flex-direction:column;gap:4px;min-width:0">'+
+      '<p style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(s.sku)+'</p>'+
+      '<p style="font-size:20px;font-weight:800;color:'+(low?RED:AMB)+'">'+(s.have<=0?'OUT OF STOCK':s.left+' days left')+'</p>'+
+      '<p class="note">'+s.per.toFixed(1)+' sold a day'+(s.inb>0?' · '+nn(s.inb)+' arriving':'')+'</p></div></div>'};
+  var row=skus.map(tile).join('');
+  if(urgentAll)COUNT.low++;
+  return '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">'+
+    '<h2 class="sec">Restock these first — '+urgentAll+' under 14 days</h2>'+
+    '<button type="button" class="btn" id="pauseBtn">Pause slider</button></div>'+
+    '<div class="slider"><div class="track"><div style="display:flex">'+row+'</div>'+
+    '<div style="display:flex" aria-hidden="true">'+row+'</div></div></div>'+
+    '<p class="note" style="margin-top:10px">One line per ASIN, stock pooled across its SKUs. Sold-a-day is each '+
+    'ASIN’s share of Amazon’s own day totals over the '+n+' days its traffic report covers'+
+    (cal<1?' (its per-ASIN rows add up to '+Math.round(1/cal*100)+'% of those totals, so they are scaled to fit)':'')+
+    '. Lines with no sales in that window are not here.</p>';
+}
+
+function section(title,cards,cls){
+  if(!cards.length)return '';
+  return '<h2 class="sec">'+title+'</h2><div class="grid '+cls+'">'+cards.join('')+'</div>';
+}
+
+function render(){
+  var T=PD.day;
+  var html=section('1. Money',moneyToday(T),'g260')+
+           section('2. Are shoppers buying?',shoppers(T),'g340')+
+           section('3. Customers and account',account(),'g260')+
+           stock(T);
+  document.getElementById('out').innerHTML=html||'<div class="state">The feeds have no complete figures yet. Nothing is shown rather than something wrong.</div>';
+  document.getElementById('sub').textContent=
+    new Date(T+'T12:00:00Z').toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+
+    ' · Ridhi + CPC · updated '+new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+  document.getElementById('pills').innerHTML=
+    (COUNT.low?'<div class="pill low">'+COUNT.low+' Act now</div>':'')+
+    (COUNT.mid?'<div class="pill mid">'+COUNT.mid+' Watch</div>':'')+
+    (COUNT.ok?'<div class="pill ok">'+COUNT.ok+' Good</div>':'');
+  var btn=document.getElementById('pauseBtn');
+  if(btn){var track=document.querySelector('.track'),paused=false;
+    btn.addEventListener('click',function(){paused=!paused;track.style.animationPlayState=paused?'paused':'running';
+      btn.textContent=paused?'Play slider':'Pause slider'})}
+  paintImages();
+}
+
+/* PRODUCT PHOTOS. They do not ride along in either feed — the board asks a lookup of its own,
+   sellora.sku_images, which takes SKUs and gives back a URL or nothing. Two things follow from that, and
+   both are deliberate:
+     - it runs AFTER the board is already on screen, so a slow CDN or a dead endpoint can never hold up a
+       figure. The page is complete and readable before the first photo arrives;
+     - a tile is only changed once its image has actually loaded. A SKU with no photo on file, or one whose
+       picture fails to fetch, keeps the drawn placeholder rather than collapsing to an empty frame.
+   no-referrer: the CDN is told nothing about where the request came from. */
+function paintImages(){
+  var pics=[].slice.call(document.querySelectorAll('.pic[data-sku]'));
+  if(!pics.length)return;
+  var want={};pics.forEach(function(p){want[p.getAttribute('data-sku')]=1});
+  var skus=Object.keys(want).slice(0,200);       // the function caps at 200 too; never ask for more
+  if(!skus.length)return;
+  var ctl=('AbortController' in window)?new AbortController():null,
+      t=ctl&&setTimeout(function(){ctl.abort()},10000);
+  fetch(MIS_URL.replace('mis_data','sku_images'),{method:'POST',cache:'no-store',signal:ctl&&ctl.signal,
+      headers:{apikey:MIS_KEY,'Content-Type':'application/json','Content-Profile':'sellora','Accept-Profile':'sellora'},
+      body:JSON.stringify({p_skus:skus})})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(map){
+      if(t)clearTimeout(t);
+      if(!map||typeof map!=='object')return;
+      pics.forEach(function(p){
+        var u=map[p.getAttribute('data-sku')];
+        if(typeof u!=='string'||u.slice(0,8)!=='https://')return;
+        /* No loading="lazy" here. The image is built detached so that it can be swapped in only once it has
+           actually arrived — and a detached lazy image is never near the viewport, so the browser never
+           fetches it at all and every tile keeps its placeholder for ever. Twenty thumbnails is a small
+           enough load to simply ask for. */
+        var img=new Image();
+        img.alt='';img.referrerPolicy='no-referrer';
+        img.onload=function(){var s=p.querySelector('svg');if(s){p.replaceChild(img,s);p.className+=' has'}};
+        img.src=u;
+      });
+    })
+    .catch(function(){if(t)clearTimeout(t)});
+}
+
+/* ---------------- load ---------------- */
+var MIS_URL='https://xkpktnsdmpkwaingvdbd.supabase.co/rest/v1/rpc/mis_data';
+var MIS_KEY='sb_publishable_niq2DDjeCaqJl3_ccv0vtQ_BS8bqQ2Q';
+function loadMis(){
+  // 15 seconds, then give up: the cards this feed fills simply do not appear, and the page still works.
+  var ctl=('AbortController' in window)?new AbortController():null, t=ctl&&setTimeout(function(){ctl.abort()},15000);
+  return fetch(MIS_URL,{method:'POST',cache:'no-store',signal:ctl&&ctl.signal,
+      headers:{apikey:MIS_KEY,'Content-Type':'application/json','Content-Profile':'sellora','Accept-Profile':'sellora'},
+      body:JSON.stringify({p_days:120})})
+    .then(function(r){return r.ok?r.json():null})
+    .then(function(j){if(j&&j.ok)MIS=j})
+    .catch(function(){/* leave MIS null: those cards stay away */})
+    .then(function(){if(t)clearTimeout(t)});
+}
+function boot(){
+  if(!window.LiveData){document.getElementById('out').innerHTML='<div class="state">Could not load live-data.js.</div>';return}
+  Promise.resolve(window.LiveData.load())
+    .then(function(pd){PD=pd;HI=window.LiveData.hist(pd);return loadMis()})
+    .then(render)
+    .catch(function(e){document.getElementById('out').innerHTML=
+      '<div class="state">Could not read the backend: '+esc(e&&e.message||e)+'</div>'});
+}
+// live-data.js is deferred, so it may not have run yet when this listener fires.
+if(window.LiveData)boot();else setTimeout(boot,0);
+// A wall screen is left open for days: start again every 10 minutes so the figures do not go stale.
+setInterval(function(){COUNT={low:0,mid:0,ok:0};boot()},6e5);
+});
+</script>
+</body>
+</html>

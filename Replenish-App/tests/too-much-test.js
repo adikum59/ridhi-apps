@@ -65,13 +65,13 @@ const cut = (src, a, b) => { const i = src.indexOf(a); if (i < 0) throw new Erro
   console.log('== FBA ship date ==');
   { const src = read('inventory/fba-ship-excel.js');
     ok('the date rule runs before anything is written; an admin may enter an older day',
-      /ptDateErr\(v\('fbsDate'\), 'Ship date', ME\.admin \? 'fixed' : 'done'\)[\s\S]*return wpRefuse\(dateWhy\)[\s\S]*await ptPatch\(updates\)/.test(src)); }
+      /ptDateErr\(v\('fbsDate'\), 'Ship date', ME\.admin \? 'fixed' : 'done'\)[\s\S]*return wpRefuse\(dateWhy\)[\s\S]*await fbaSaveHeld\(ids/.test(src)); }
 
   { const src = read('inventory/fba-ship-excel.js');
     const run = async admin => { const seen = { saved: 0, kind: '' };
-      const ctx = { fbaCan: () => true, fgiRowId: r => r.id, fbaFresh: async () => [{ id: 'a', row: {} }], fbaState: () => ({ st: 'waiting', open: 1 }), ME: { admin }, ptIsoDate: d => d, fgiDmy: d => d, dToday: () => 'now',
+      const ctx = { fbaCan: () => true, fgiRowId: r => r.id, fbaSaveHeld: async (ids, plan) => { const p = await plan(ids.map(id => ({ id, row: {} }))); if (p.done.length) await ctx.ptPatch(p.updates); return Object.assign(p, { held: [] }); }, FBA_LEDGER: 'pt_fgiLedger/', fgsDate: d => d, fbaState: () => ({ st: 'waiting', open: 1 }), ME: { admin }, ptIsoDate: d => d, fgiDmy: d => d, dToday: () => 'now',
         ptDateErr: (d, l, kind) => { seen.kind = kind; return kind === 'done' ? l + ' too old' : ''; }, wpRefuse: x => x, ptPatch: async () => { seen.saved++; }, fbaForget() {}, renderFba() {}, FBA_PILL: {}, fbaSkipText: () => '', nf: String, $: () => ({}) };
-      vm.createContext(ctx); vm.runInContext(cut(src, 'async function fbaShipXlRun(', '\n}\n') + 'this.f = fbaShipXlRun;', ctx);
+      vm.createContext(ctx); vm.runInContext(cut(src, 'function fbaShipXlIso(', 'return { updates, done, skipped };\n}\n') + 'this.f = fbaShipXlRun;', ctx);
       seen.err = await ctx.f({ items: [{ picks: [{ id: 'a' }], e: { row: 2, date: '2025-01-01', shipment: 'S' } }] }); return seen; };
     const staff = await run(false), admin = await run(true);
     ok('a shipment file with an old date saves nothing for staff', staff.saved === 0 && /Row 2 ship date too old/.test(staff.err), JSON.stringify(staff));

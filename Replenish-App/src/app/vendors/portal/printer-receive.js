@@ -169,14 +169,88 @@ function vprSplitHint(v) {
 }
 
 /* ---- the table ---- */
-/** One table for every tab: the order sheet of the sketch (vpSheetCells, vendor-portal.js, 21 Nov) and Receive at the end. */
+/* SAME SKU, DIFFERENT ORDERS, ONE GROUP (Ravi, 9 Dec: "jese same sku me order h to order combine hokar dikhne chahiye and koi
+ * article jo running me banta h uska fabric bhi combine hokr dikhkna chahiye", example rpc327-1616/1818/2020). The sheet's own
+ * rows (and their Receive cells) are not touched — only grouped under one heading, running cloth by fabric+direction+colour and
+ * cut pieces by SKU, exactly the key vpProductBoard already uses so the two views agree. Every id passed to vprRecvCell stays
+ * o.id + '|' + i, the line's own positional index on its OWN order — grouping is display only. */
+function vprGroupKey(l, run) {
+  return run ? 'R|' + [obUC(l.fabricType || l.sku), String(l.printDirection || '').toLowerCase(), vpColour(l).toLowerCase()].join('|') : 'C|' + obUC(l.sku);
+}
+function vprGroupItems(items) {
+  const groups = new Map();
+  items.forEach(it => {
+    const run = it.o.orderType === 'running', key = vprGroupKey(it.l, run);
+    const g = groups.get(key) || { key, run, l: it.l, items: [] };
+    g.items.push(it);
+    groups.set(key, g);
+  });
+  const dueIso = g => g.items.reduce((m, x) => { const d = (x.due && x.due.due) || voWant(x.l) || '9999'; return d < m ? d : m; }, '9999');
+  return [...groups.values()].sort((a, b) => dueIso(a).localeCompare(dueIso(b)) || a.key.localeCompare(b.key));
+}
+/** THE GRID (Ravi, 11 Dec: his own sheet — Image, Item, Order Date, Due Date, Order Number, Size, Ordered, Sent by
+ * printer, To receive, Receive, plain cells, "mere picture ki tarah hubahub"): the banner heading and the SKU sub-row
+ * are gone — Image and Item merge (rowspan) over every order of one SKU cluster instead, so the picture and what it is
+ * are said once, not repeated per order. */
+const VPR_GRID_COLS = ['Image', 'Item', 'Order Date', 'Due Date', 'Order Number', 'Size', 'Ordered', 'Sent by printer', 'To receive'];
+function vprGridImgInner(l, run) {
+  if (l.img) return `<img src="${esc(ptImgSrc(l.img, 48))}" alt="" loading="lazy" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--line)">`;
+  const s = run ? vpPicSku(l) : l.sku;
+  return s ? ptImgInner(s, 48) : '<span class="muted" style="font-size:11px">—</span>';
+}
+function vprGridItemHtml(l, run) {
+  const what = run ? [l.fabricType, l.printDirection].filter(Boolean).join(' · ') : (l.articleSubtype || l.articleType || '');
+  const tail = run ? (l.sku || '') : [l.sku, l.size].filter(Boolean).join(' · ');
+  return [vpColour(l), what, tail].filter(Boolean).map(esc).join('<br>');
+}
+function vprSkuCluster(items, may) {
+  const first = items[0], run = first.o.orderType === 'running';
+  const span = n => n > 1 ? ` rowspan="${n}"` : '';
+  return items.map((x, k) => {
+    const lead = k === 0 ? `<td${span(items.length)} style="text-align:center;vertical-align:middle">${vprGridImgInner(first.l, run)}</td>`
+      + `<td${span(items.length)} style="text-align:center;vertical-align:middle;font-size:12px;line-height:1.4">${vprGridItemHtml(first.l, run)}</td>` : '';
+    return '<tr>' + lead + vprGridLine(x.o, x.l, x.i, x.due, may) + '</tr>';
+  }).join('');
+}
+/** One order's own cells, Order Date through Receive. The grouping (vprGroupItems) above still decides sort order; it
+ * no longer draws anything of its own. */
+const VPR_SEEN = new Set();
+function vprGridLine(o, l, i, due, may) {
+  const run = o.orderType === 'running', unit = run ? 'm' : 'pcs', ord = vpOrdOf(o, l), rc = vpRecvOf(l, o);
+  const first = !VPR_SEEN.has(o.id); VPR_SEEN.add(o.id);
+  const editNote = first && vprOn() && !!ME.admin ? `<div style="margin-top:2px"><a href="#" data-vpeditorder="${esc(VP.code + '/' + o.id)}" style="font-size:11px">Edit order</a></div>` : '';
+  const recvNote = rc.qty > 0 ? `<div style="font-size:11px;color:#166534;margin-top:2px">✓ ${nf(rc.qty)} ${unit} received${rc.how ? ' · ' + esc(rc.how) : ''}</div>` : '';
+  return `<td style="text-align:center;font-size:12px;white-space:nowrap">${esc(o.orderDate || '') || '<span class="muted">—</span>'}</td>`
+    + `<td style="text-align:center;font-size:12px;white-space:normal">${voDueHtml(due, voWant(l))}</td>`
+    + `<td style="text-align:center;font-size:12.5px;font-weight:700">${vpOrderLabel(o, l)}${editNote}${recvNote}</td>`
+    + `<td style="text-align:center;font-size:12px;white-space:nowrap">${esc(run ? '' : (l.size || '')) || '<span class="muted">—</span>'}</td>`
+    + (extra => `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}</td>`)(vpVsApproved(vpVsOf(o, l)))
+    + (sent => `<td class="num">${nf(sent)}${sent > rc.qty + 0.01 && rc.qty > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">${nf(vpOnTheWay(sent, rc.qty))} on the way</div>` : ''}</td>`)(vpSentKept(o, l))
+    + vpToReceiveCell(ord, rc, unit)
+    + (may ? vprRecvCell(o, l, o.id + '|' + i) : '');
+}
+/** One grid for every tab (Ravi, 11 Dec, his own sheet): Image and Item merge over every order of one SKU cluster
+ * (running cloth clustered by fabric+direction+colour, cut pieces by SKU — the same key vpProductBoard uses), every
+ * other column stays one row per order, Receive at the end. */
 function vprSheet(rows, f) {
   const may = vprMay(), items = vpSheetLines(rows, f);
   if (!items.length) return VP_SHEET_EMPTY;
-  const body = items.map(({ o, l, i, due }) => `<tr class="${vpDueClass(due)}">` + vpSheetCells(o, l, '')
-    + (may ? vprRecvCell(o, l, o.id + '|' + i) : '') + '</tr>').join('');
-  return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '') + vpSheetTable(VP_SHEET_COLS.concat(may ? ['Receive'] : []), body);
+  VPR_SEEN.clear();
+  const body = vprGroupItems(items).map(g => {
+    const bySku = new Map();
+    g.items.forEach(it => { const k = obUC(it.l.sku); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(it); });
+    return [...bySku.values()].map(skuItems => vprSkuCluster(skuItems, may)).join('');
+  }).join('');
+  return (typeof vpPartBox === 'function' ? vpPartBox(rows) : '') + vpSheetTable(VPR_GRID_COLS.concat(may ? ['Receive'] : []), body);
 }
+/* EDIT AND DELETE, RIGHT HERE (Ravi, 7 Dec: "mujhe vendor order screen me hi ye action chahiye alag se nahi") — the "Edit order" link
+ * under an order's number (vprGridLine) opens the same dialog the Vendor Orders tab opens (voOpen: change qty, cancel a line, delete). */
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', async e => {
+  const t = e.target && e.target.closest && e.target.closest('[data-vpeditorder]'); if (!t) return;
+  e.preventDefault();
+  if (VO.rows === null) await ensureVo();
+  voOpen(t.getAttribute('data-vpeditorder'));
+});
 
 /* ---- taking it in ---- */
 /** Take in q on one portal line, shared over its flow lines; '' when saved, else what is wrong (nothing is saved then). One save at a time:
@@ -239,11 +313,30 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   const less = t.closest('a[data-vprless]'); if (less) { e.preventDefault(); VPR.less = less.getAttribute('data-vprless'); renderVp(); return; }
   if (t.closest('[data-vprx]')) { e.preventDefault(); VPR.less = ''; renderVp(); return; }
   const go = t.closest('[data-vprgo]'); if (!go || go.disabled) return;
-  e.preventDefault(); go.disabled = true;
+  e.preventDefault();
   const id = go.getAttribute('data-vprgo'), box = document.querySelector(`input[data-vprbox="${CSS.escape(id)}"]`);
-  const er = await vprReceive(id, flowR2(+(box ? box.value : go.getAttribute('data-q')) || 0));
+  const q = flowR2(+(box ? box.value : go.getAttribute('data-q')) || 0), held = vprHeldOf(id);
+  if (held.length) { vprAskHeld(id, q, held); return; }
+  go.disabled = true;
+  const er = await vprReceive(id, q);
   renderVp(); vprSay(er);
 });
+/* RECEIVING PRINTED CLOTH MADE FROM THE PRINTER'S OWN FABRIC (4 Dec, Vishesh): when the line's cloth is fabric the printer already held
+ * (a held challan, Printer Ledger), Receive first says so, so nobody thinks new cloth was sent. What the printer owns, per held challan. */
+function vprHeldOf(id) {
+  const [oid, i] = String(id).split('|'), o = (VP.rows || []).find(r => r && r.id === oid), l = o && voLines(o)[+i];
+  return !l ? [] : pclForLine(o, l).filter(x => pclIsHeld(x.c) && !x.c.received).map(x => `${x.txt} · ${x.c.no}`);
+}
+function vprAskHeld(id, q, held) {
+  ptOpenDialog({
+    title: 'Receive from the fabric you already hold?',
+    subtitle: 'Nothing is saved until you press Yes.',
+    html: `<div style="font-size:13px">You are using the fabric you already had from Ridhi Block Prints:<ul style="margin:6px 0 8px 18px">${held.map(h => `<li><b>${esc(h)}</b></li>`).join('')}</ul>`
+      + 'No new cloth was sent for this line; the printed cloth you receive now is made from that fabric.</div>',
+    saveLabel: 'Yes, receive',
+    onSave: async () => { const er = await vprReceive(id, q); renderVp(); vprSay(er); return ''; },
+  });
+}
 /* A typed figure comes back down to what may still come (the box's max). */
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('input', e => {
   const t = e.target; if (!t || !t.dataset || t.dataset.vprbox == null || !t.max) return;
@@ -251,12 +344,22 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 });
 
 /* ---- extra pieces to approve, for the printer on screen (admins) ---- */
-/** The PRINTER'S VIEW bar, filled on every draw: how many extras this printer is waiting on (admins). */
+/** The PRINTER'S VIEW bar, filled on every draw: how many extras this printer is waiting on (admins), and "+ New order" to place an
+ * order with this printer without leaving the screen (Ravi, 7 Dec) — for whoever may place vendor orders at all (admin, or the
+ * Vendor Orders tab 'vord'), so the view-only box still sees nothing here. */
 function vprBarSync() {
   const slot = $('flVpX'); if (!slot) return;
   const n = vprOn() && ME.admin && vprReady() ? flowExtraAsks(VP.code).length : 0;
-  slot.innerHTML = (n ? `<button type="button" data-vprxopen="1" style="width:auto;padding:6px 12px;font-size:12.5px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(n)}</span></button>` : '');
+  const extra = n ? `<button type="button" data-vprxopen="1" style="width:auto;padding:6px 12px;font-size:12.5px;background:#b45309;border-color:#b45309">Extra pieces to approve <span class="navbadge" style="position:static;background:#fff;color:#b45309">${nf(n)}</span></button>` : '';
+  const mayPlace = !!ME.admin || (ME.tabs || []).indexOf('vord') >= 0;
+  const neu = vprOn() && VP.code && mayPlace ? `<button type="button" data-vpneworder="1" style="width:auto;padding:6px 12px;font-size:12.5px;margin-left:8px">+ New order</button>` : '';
+  slot.innerHTML = extra + neu;
 }
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
+  if (!e.target || !e.target.closest || !e.target.closest('[data-vpneworder]')) return;
+  e.preventDefault();
+  if (typeof voFormOpen === 'function' && VP.code) voFormOpen(undefined, VP.code);
+});
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
   const t = e.target; if (!t || !t.closest || !t.closest('[data-vprxopen]')) return;
   e.preventDefault();

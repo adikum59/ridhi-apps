@@ -100,8 +100,12 @@ function ptPrintFabric(m) {
   return out;
 }
 
-/** Running cloth or cut pieces — what the printer is actually handed. '' when nobody has said. */
+/** Running cloth or cut pieces — what the printer is actually handed. '' when nobody has said.
+ * The SKU's own "Printing" field (Ravi, 10 Dec) wins first — it is more specific than the article's
+ * rule — then the article+subtype rule, same as before. */
 function ptPrintIssueAs(m) {
+  if (m && m.printMode === 'running') return 'running';
+  if (m && m.printMode === 'cutpiece') return 'cut';
   const r = ptPrintRuleOf(m);
   return String((r && r.issueAs) || '').trim();
 }

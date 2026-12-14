@@ -11,14 +11,18 @@
  *   alerts:   [{ id, rule_id, store, period_date, message, triggered_at, resolved_at }]
  *   changes:  [{ id, store, entry_date, change, area, owner, created_by, created_at }]
  *   enabled:  { RBP: true, CPC: true }
+ *   tasks:    { RBP|CPC: { card key: team task } } and team: [{ name, roles, active }] (team tasks, 10 Dec 2026)
  * Product insights and discount codes (batch 4) are worked out from `products` and `days`. Like the real stores, Ridhi
  * has GA4 product views for the whole range and CPC only for its last 2 days (its groups are "collecting").
  */
 import { DemoError, dayAgo, hoursAgo, nextId, rng } from '../util.js';
+import { stripFrom } from '../../lib/cro.js';
 
 const STORE = { ridhi: 'RBP', cpc: 'CPC' };
 const TZ = { ridhi: 'America/New_York', cpc: 'America/Phoenix' };
-const DAYS = 70;
+// About 13 months of sample days (7 Dec 2026): Home's and CRO's Month strips show 12 months, and the first one needs
+// the month before it for its change. With 70 days the demo showed only 3 months and 10 weeks.
+const DAYS = 400;
 const BENCHMARKS = {
   cart_abandonment_rate: { value: 70.0, label: 'Average online cart abandonment rate', source: 'Baymard Institute (commonly cited e-commerce average)' },
   checkout_abandonment_rate: { value: 69.0, label: 'Average checkout abandonment rate', source: 'Baymard Institute (commonly cited e-commerce average)' },
@@ -77,6 +81,9 @@ export function seed(db) {
       { id: 2, store: 'CPC', entry_date: dayAgo(5), change: 'Demo: 10% off tablecloths promotion started', area: 'promo', owner: 'Demo marketer', created_by: 'demo', created_at: hoursAgo(5 * 24) },
     ],
     recStatus: { RBP: {}, CPC: {} },
+    tasks: { RBP: {}, CPC: {} },
+    team: [{ name: 'Demo Asha', roles: ['developer'], active: true }, { name: 'Demo Ravi', roles: ['graphic_designer', 'listing'], active: true },
+      { name: 'Demo Meera', roles: ['pricing'], active: true }],
     freeShipping: { RBP: 100, CPC: null },
     experiments: [
       { id: 1, store: 'RBP', name: 'Demo: sticky add-to-cart on mobile', hypothesis: 'Keeping the button on screen while shoppers scroll should lift conversion.',
@@ -108,8 +115,35 @@ function sessionDays(p) {
   return { cur, base };
 }
 const windowOf = (cur, base) => ({ from: cur[0]?.date ?? null, to: cur[cur.length - 1]?.date ?? null, base_from: base[0]?.date ?? null, base_to: base[base.length - 1]?.date ?? null });
-const LIMITS = { lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25] };
+const LIMITS = { lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25], fcp: [1800, 3000], ttfb: [800, 1800] };  // as site_health.LIMITS
 const rating = (m, v) => (v <= LIMITS[m][0] ? 'good' : v > LIMITS[m][1] ? 'poor' : 'needs_improvement');
+/** Google's stored lab tests and Chrome visitor report, as /cro/site-health adds them (speed_tests.py): the homepage
+ * did not finish on phones once, like Ridhi's real homepage on 10 Dec 2026. */
+function demoSpeedTests(to) {
+  const fix = (id, title, savings) => ({ id, title, score: 0, savings });
+  const lab = (score, lcp, tbt, cls, fixes) => ({ day: to, status: 'ok', score, rating: score >= 90 ? 'good' : score >= 50 ? 'needs_improvement' : 'poor',
+    metrics: { lcp, fcp: Math.round(lcp * 0.4), tbt, cls, si: Math.round(lcp * 1.4) },
+    ratings: { lcp: rating('lcp', lcp), fcp: rating('fcp', Math.round(lcp * 0.4)), cls: rating('cls', cls) }, fixes, message: null });
+  const phoneFixes = [fix('mainthread-work-breakdown', 'Minimize main-thread work', { TBT: 1350 }), fix('bootup-time', 'Reduce JavaScript execution time', { TBT: 1200 }), fix('image-delivery-insight', 'Improve image delivery', { LCP: 150 })];
+  const page = (path, rank, mobile, desktop) => ({ path, rank, devices: { mobile, desktop } });
+  const crux = (lcp, inp, cls, fcp, ttfb) => {
+    const m = (key, p75, g, p) => ({ p75, rating: rating(key, p75), good_share: g, poor_share: p });
+    return { day: to, status: 'ok', period: { from: '2026-11-08', to: '2026-12-05' },
+      lcp: m('lcp', lcp, 86.2, 4.1), inp: m('inp', inp, 74.5, 5.3), cls: m('cls', cls, 95.8, 1.1), fcp: m('fcp', fcp, 88.0, 2.9), ttfb: m('ttfb', ttfb, 79.4, 3.2) };
+  };
+  return {
+    speed: {
+      lab: { tested_on: to, pages: [
+        page('/', 0, { day: to, status: 'did_not_finish', score: null, rating: null, metrics: {}, ratings: {}, fixes: [], message: 'PageSpeed did not answer within 180 s for ridhi / (mobile).' }, lab(78, 2100, 180, 0.02, [fix('render-blocking-insight', 'Render blocking requests', { LCP: 300, FCP: 300 })])),
+        page('/collections/quilts', 1, lab(49, 4126, 1360, 0.161, phoneFixes), lab(91, 1300, 60, 0.01, [])),
+        page('/products/demo-indigo-quilt', 2, lab(62, 3300, 520, 0.05, phoneFixes.slice(1)), lab(95, 1100, 20, 0.0, [])),
+      ] },
+      field: { mobile: crux(1321, 218, 0, 1060, 438), desktop: { day: to, status: 'no_data', period: null } },
+    },
+    speed_notes: {},
+  };
+}
+
 /** The Conversion tab's funnel by device with the "viewed a product" step (about half of visits view a product). */
 function demoFunnel(t, from, to) {
   if (!t || !t.sessions) return null;
@@ -475,6 +509,74 @@ function discountSummary(set, codeShare) {
     without_code: block(orders - withN, og, od, (og - od) / Math.max(1, orders - withN)), codes, code_count: codes.length + 9 };
 }
 
+/** Sample goal pace (modules/cro/goal_pace.py, CRO_GOAL_PACE) from the demo's daily revenue: the same rules, kept short.
+ * Each day's share of its month follows the same weekday 52 weeks back, else the last 12 weeks' weekday pattern. */
+function goalPaceDemo(db, brand) {
+  const goal = db.cro.goals?.[brand] ?? 0;
+  const all = rows(db, brand);
+  const today = all[all.length - 1].date;
+  if (!goal) return { on: true, brand, today, goal };
+  const sales = new Map(all.slice(0, -1).map((d) => [d.date, Math.round(d.revenue * 100)]));
+  const monthDays = (iso) => { const n = new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7), 0)).getUTCDate();
+    return Array.from({ length: n }, (_, i) => `${iso.slice(0, 7)}-${String(i + 1).padStart(2, '0')}`); };
+  const dow = (iso) => (new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const monday = shiftDate(today, -dow(today));
+  const week = Array.from({ length: 7 }, (_, i) => shiftDate(monday, i));
+  const months = [...new Set([...week, today].map((d) => d.slice(0, 7)))].map((m) => `${m}-01`);
+  const lastYear = (m) => { const back = monthDays(m).map((d) => shiftDate(d, -364));
+    if (!back.every((d) => sales.has(d)) || back.filter((d) => sales.get(d) > 0).length < 0.8 * back.length) return null;
+    const t = back.reduce((a, d) => a + sales.get(d), 0); return new Map(monthDays(m).map((d) => [d, sales.get(shiftDate(d, -364)) / t])); };
+  const usual = Array.from({ length: 7 }, (_, i) => { let v = 0; for (let w = 1; w <= 12; w += 1) v += sales.get(shiftDate(monday, -7 * w + i)) ?? 0; return v / 12; });
+  const byWeekday = (m) => { const t = monthDays(m).reduce((a, d) => a + usual[dow(d)], 0); return new Map(monthDays(m).map((d) => [d, usual[dow(d)] / t])); };
+  const ly = months.map(lastYear);
+  const method = ly.every(Boolean) ? 'last_year' : 'weekdays';
+  const shares = new Map((method === 'last_year' ? ly : months.map(byWeekday)).flatMap((m) => [...m]));
+  const period = (days) => { const done = days.filter((d) => d < today);
+    const target = days.reduce((a, d) => a + goal * 100 * shares.get(d), 0), soFar = done.reduce((a, d) => a + goal * 100 * shares.get(d), 0);
+    const sold = done.reduce((a, d) => a + (sales.get(d) ?? 0), 0), gap = sold - soFar;
+    return { from: days[0], to: days[days.length - 1], complete_days: done.length, days: days.length, target: Math.round(target) / 100,
+      target_so_far: Math.round(soFar) / 100, sales_so_far: Math.round(sold) / 100, state: !done.length ? 'not_started' : Math.round(gap) >= 0 ? 'on_pace' : 'behind', gap: Math.round(Math.abs(gap)) / 100 }; };
+  const month = period(monthDays(today));
+  const passed = monthDays(today).filter((d) => d < today).reduce((a, d) => a + shares.get(d), 0);
+  return { on: true, brand, today, goal, method, compared_through: shiftDate(today, -1), week: period(week), month,
+    projected_month_end: passed < 0.2 ? null : round(month.sales_so_far / passed), min_share_for_projection: 20 };
+}
+
+/** Sample basket analysis (modules/cro/baskets.py, CRO_BUNDLES): the demo's bought-together pairs with support,
+ * confidence both ways, lift and revenue, plus two product-type pairs. Ideas are pairs in 5+ orders above chance. */
+function basketsDemo(bt) {
+  const n = bt.orders;
+  const total = n * 92;
+  const pair = (a, b, together, aOrders, bOrders, each) => ({ key: `${a}|${b}`, a, b, orders_together: together, a_orders: aOrders, b_orders: bOrders,
+    support: rate(together, n, 2), confidence_a_b: rate(together, aOrders, 1), confidence_b_a: rate(together, bOrders, 1),
+    lift: round((together * n) / (aOrders * bOrders), 2), revenue: round(together * each), revenue_share: rate(together * each, total, 1) });
+  const pairs = bt.rows.map((r, i) => pair(r.a, r.b, r.orders_together, r.a_orders, r.b_orders, 140 - i * 20));
+  const ideas = pairs.filter((x) => x.orders_together >= 5 && x.lift > 1);
+  const families = [pair('Quilts', 'Pillow covers', Math.round(n * 0.06), Math.round(n * 0.3), Math.round(n * 0.12), 210),
+    pair('Tablecloths', 'Napkins', Math.round(n * 0.05), Math.round(n * 0.2), Math.round(n * 0.09), 120)].filter((x) => x.orders_together >= 2);
+  return { orders: n, multi_product_orders: bt.multi_product_orders, total_revenue: total, min_bundle_orders: 5, min_pair_orders: 2,
+    ideas_by_lift: [...ideas].sort((x, y) => y.lift - x.lift).slice(0, 8), ideas_by_revenue: [...ideas].sort((x, y) => y.revenue - x.revenue).slice(0, 8),
+    idea_count: ideas.length, pairs, pair_count: pairs.length, families };
+}
+
+/** Sample promo code health (modules/cro/promo_codes.py, CRO_CODE_HEALTH): revenue and trend per code, and the codes
+ * to check. SPRING15 is new; two sample codes stopped and two live codes had no orders. */
+function codeHealth(now, before) {
+  const total = round(now.with_code.net_sales + now.without_code.net_sales);
+  const prev = new Map((before?.codes ?? []).map((c) => [c.code, c]));
+  const codes = Object.fromEntries(now.codes.map((c) => {
+    const b = c.code === 'SPRING15' ? null : prev.get(c.code);
+    return [c.code, { revenue: c.net_sales, revenue_share: rate(c.net_sales, total, 1), previous_orders: before ? (b?.orders ?? 0) : null,
+      orders_change_pct: b?.orders ? round(((c.orders - b.orders) / b.orders) * 100, 1) : null,
+      revenue_change_pct: b?.net_sales ? round(((c.net_sales - b.net_sales) / b.net_sales) * 100, 1) : null, is_new: !!before && !b }];
+  }));
+  const stopped = before ? [{ code: 'AUTUMN20', previous_orders: 9, previous_revenue: 1240 }, { code: 'NEWSLETTER', previous_orders: 3, previous_revenue: 310 }] : [];
+  const unused = [{ code: 'TABLE25', title: 'Tablecloth launch', live_since: '2026-10-14', lifetime_uses: 37 },
+    { code: 'QUILTLOVE', title: 'Quilt lovers', live_since: '2026-11-02', lifetime_uses: 0 }];
+  return { codes, total_net_sales: total, has_comparison: !!before, comparison_failed: false, stopped, stopped_count: stopped.length, min_stopped_orders: 2,
+    unused_live: unused, unused_live_count: unused.length, one_use_left_out: 1081, live_check: { state: 'ready' } };
+}
+
 /* ------------------------------------------------------------------ batch 5: customers (modules/cro/customers.py) */
 function customersDemo(db, brand, p, cur, base) {
   const nr = (set, newShare, newAov, retAov, rr) => {
@@ -547,6 +649,13 @@ function demoPlaybook(aov, cvr) {
 
 /** Owners and due dates per recommendation (cro.recommendation_status.owner / due_date, db/central/122). Made on first use,
  * so browsers with an older demo snapshot get them too; the quilts page starts assigned and two days late. */
+const TASK_ROLES = { developer: 'Developer', graphic_designer: 'Graphic designer', listing: 'Listing', pricing: 'Pricing', other: 'Other' };
+
+/** A demo task as the API shows it: its brand, whether it is late and the role's name. */
+function taskView(t, brand) {
+  return { ...t, brand, role_label: TASK_ROLES[t.role] ?? 'Other', overdue: !!t.due_date && t.status !== 'done' && t.due_date < dayAgo(0) };
+}
+
 function ownersOf(db, store) {
   db.cro.recOwner ??= { RBP: { 'landing_fix:/collections/quilts': { owner: 'Design team', due_date: dayAgo(2) } }, CPC: {} };
   return (db.cro.recOwner[store] ??= {});
@@ -621,6 +730,172 @@ function normal(z) {
 }
 
 /* ------------------------------------------------------------------ routes */
+/** Page attention and the visitor journey (owner, 11 Dec 2026; cro/attention.py and cro/journey.py), shaped like the real
+ * answers: Clarity's stored figures per page and device, and the stored daily journey read. Demo figures only. */
+const DEMO_CLARITY = { heatmaps: 'https://clarity.microsoft.com/projects/view/demo00000/heatmaps', recordings: 'https://clarity.microsoft.com/projects/view/demo00000/impressions' };
+function demoAttention(brand, to) {
+  const fig = (visits, quick, rage, dead, errors, scroll, time) => {
+    const p = (r) => ({ went: Math.round(visits * r), of: visits, rate: visits ? Math.round(r * 10000) / 10000 : null });
+    return { visits, problems: { quick_backs: p(quick), rage_clicks: p(rage), dead_clicks: p(dead), script_errors: p(errors) }, scroll, time_s: time, active_s: time === null ? null : Math.round(time * 0.4 * 10) / 10 };
+  };
+  const page = (path, visits, quick, rage, dead) => ({ path, devices: {
+    all: fig(visits, quick, rage, dead, 0.82, 54.3, 61.2), mobile: fig(Math.round(visits * 0.7), quick + 0.03, rage, dead, 0.85, 49.8, 55.4),
+    desktop: fig(Math.round(visits * 0.25), Math.max(0, quick - 0.06), rage, dead + 0.01, 0.74, 66.1, 80.5), tablet: fig(Math.round(visits * 0.05), quick, 0, 0, 0.8, 51.0, null) } });
+  return { brand, days: 7, min_visits: 30, from: shiftDate(to, -6), to, more: 0, too_few: 212, home: brand === 'cpc' ? 'cpc.example' : 'ridhi.example', clarity: DEMO_CLARITY, notes: {},
+    pages: [page('/collections/sale', 164, 0.42, 0.02, 0.05), page('/collections/quilts', 388, 0.31, 0.01, 0.03), page('/', 512, 0.24, 0, 0.02), page('/products/demo-indigo-quilt', 97, 0.12, 0.03, 0)] };
+}
+// CRO Homepage ideas (cro/homepage_ideas.py): made-up brands on example addresses, never real ones.
+const DEMO_WATCH = {};
+// "Did it work?" (cro/homepage_ideas.py mark): the demo's marks per brand, kept while the page is open. One change made
+// 5 days before the demo's last day and one idea set aside.
+const DEMO_MARKS = {};
+function demoMarks(brand, to) {
+  DEMO_MARKS[brand] ??= {
+    order_by: { state: 'done', at: `${shiftDate(to, -5)}T10:00:00Z`, by: 'demo@flowmerce.app', label: 'Christmas order-by date', live: shiftDate(to, -5), note: 'Top bar: Order by Dec 15 for Christmas delivery' },
+    shop_look: { state: 'not_for_us', at: `${shiftDate(to, -2)}T10:00:00Z`, by: 'demo@flowmerce.app', label: 'Shop the look' },
+  };
+  return DEMO_MARKS[brand];
+}
+// The same 14-day check and weekly before / after as homepage_ideas.changes_made, for the demo's marks.
+function demoChanges(marks, to) {
+  const today = shiftDate(to, 1);
+  return Object.entries(marks).filter(([, m]) => m.state === 'done').map(([key, m]) => {
+    const days = Math.round((Date.parse(today) - Date.parse(m.live)) / 86400000);
+    const ends = shiftDate(m.live, 13);
+    return { key, ...m, check: { day: Math.max(0, Math.min(days, 14)), days: 14, ends, ready: today > ends },
+      weekly: { before: { from: shiftDate(m.live, -28), to: shiftDate(m.live, -1), devices: { mobile: { rate: 0.0557, visits: 3251 }, desktop: { rate: 0.0792, visits: 1554 } } },
+        after: null, after_from: shiftDate(m.live, 29) } };
+  });
+}
+function demoHomepage(brand, to) {
+  const watch = DEMO_WATCH[brand] ?? { sites: ['rival-one.example', 'rival-two.example', 'big-brand.example'], saved: false, updated_at: null, updated_by: null, max: 12 };
+  const week = shiftDate(to, -((new Date(`${to}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const sec = (id, kind, headings = [], buttons = [], prices = [], images = 2, mark = null, role = 'section', text = '') => ({ id, kind, role, headings, buttons, prices, images, text, mark });
+  const ours = brand === 'cpc' ? 'cpc.example' : 'ridhi.example';
+  const site = (name, isOurs, sections, removed = []) => ({ site: name, is_ours: isOurs, status: 'read', message: '', url: `https://${name}/`, week_start: week, read_at: `${week}T09:00:00Z`, sections, removed, compared_with: shiftDate(week, -7) });
+  const sites = [
+    site(ours, true, [sec('bar', 'announcement-bar', [], [], ['$100'], 0, null, 'top_bar', 'Winter sale · Free US shipping over $100'), sec('t__hero', 'hero', [], [], [], 4),
+      sec('t__trust', 'trust', [], [], [], 0, null, 'section', '100% cotton · 4.9/5 from 2,265 reviews · 90-day returns'), sec('t__categories', 'categories', ['Shop by Categories'], ['Quilts', 'Tablecloths', 'Napkins']),
+      sec('t__best', 'best_sellers', ['Best Sellers'], ['View All'], ['$36.99', '$97.99'], 12), sec('t__picks', 'best_picks', ['Best Picks For You'], ['View All'], ['$97.99'], 8),
+      sec('t__reviews', 'reviews', ['Customer Reviews'], [], [], 5), sec('t__story', 'about', ["A Mother's Idea. A Family's Craft."], ['Read our story'], [], 1)]),
+    site('rival-one.example', false, [sec('bar', 'announcement-bar', [], [], ['$250'], 0, null, 'top_bar', 'Free ground shipping over $250'), sec('t__hero', 'hero', [], [], [], 2, 'changed'),
+      sec('t__row', 'product_carousel', ['New Favorites'], ['Quick shop'], ['$48.00', '$215.00'], 20), sec('t__gift', 'window_features', ['Gifting made easy'], ['Shop now'], ['$50'], 2, 'new'),
+      sec('t__look', 'mixed', ['Shop This Look'], [], [], 9), sec('t__journal', 'featured_blog', ['From the Journal'], ['View all entries'], [], 3)], [{ kind: 'shoppable_banners', headings: ['Summer brights'] }]),
+    site('rival-two.example', false, [sec('t__slide', 'slideshow', ['A fresh take on white'], ['Explore now'], [], 2), sec('t__fav', 'featured_products', ['Favorites for a reason'], ['Explore all'], ['$85.00', '$295.00'], 12),
+      sec('t__cats', 'collection_list', ['Shop by Category'], ['Duvets', 'Quilts', 'Pillows'], [], 10), sec('t__pillows', 'featured_collection', ['Block Printed Pillows'], ['Add to cart'], ['$135.00'], 3)]),
+    site('big-brand.example', false, [sec('bar', 'nanobar', [], ['Gift guide'], ['$100'], 0, null, 'top_bar', '25% off sitewide · Order by 12/18 for delivery by 12/24'),
+      sec('t__hero', 'static_primary_hero', ['Ends soon: 25% off'], ['Shop now'], [], 2), sec('t__bundles', 'promo_banner', ['50% total savings on select bundles'], ['Shop now'], [], 0, 'new'),
+      sec('t__cat', 'visual_category', ['Shop by Category'], ['All Sheets', 'Bundle Savings'], [], 7), sec('t__reviews', 'review-cards', ["175k+ 5-star reviews don't lie"], ['Read our reviews'], [], 0)]),
+  ].filter((s) => s.is_ours || watch.sites.includes(s.site));
+  const next = (rows) => ({ views: 6000, pages: rows.map(([path, share]) => ({ path, views: Math.round(6000 * share), share })) });
+  const figures = { period: { from: shiftDate(to, -27), to }, ga4_state: 'ok',
+    ga4: { next: { mobile: next([['/collections/rectangle-tablecloths', 0.2169], ['/collections/quilts', 0.1578], ['/collections/napkins', 0.0278], ['/search', 0.024]]),
+                   desktop: next([['/collections/rectangle-tablecloths', 0.21], ['/collections/quilts', 0.19], ['/search', 0.061]]) },
+           visits: { mobile: { home_visits: 3251, home_orders: 181, home_rate: 0.0557, store_visits: 51027, store_orders: 1505, store_rate: 0.0295 },
+                     desktop: { home_visits: 1554, home_orders: 123, home_rate: 0.0792, store_visits: 7399, store_orders: 361, store_rate: 0.0488 } } },
+    clarity: { from: shiftDate(to, -4), to, days: 5, devices: { all: demoAttention(brand, to).pages[2].devices.all, mobile: { ...demoAttention(brand, to).pages[2].devices.mobile, scroll: 17.8 },
+      desktop: demoAttention(brand, to).pages[2].devices.desktop, tablet: demoAttention(brand, to).pages[2].devices.tablet } } };
+  return { brand, switched_on: true, watch, sites, figures, figures_week: week, gaps: demoGaps(watch.sites, week), attention: demoVisitorsGo(),
+    marks: demoMarks(brand, to), changes: demoChanges(demoMarks(brand, to), to),
+    notes: { clarity: "Clarity's homepage figures cover 5 days so far; scroll figures are steady after about 28 days." } };
+}
+// "They do it, we don't" (cro/homepage_signals.py) for the demo homepages above, in the server's order: what they show
+// and we don't first. Only the watched brands count.
+// "Where our homepage visitors go" (cro/homepage_attention.py) for the demo homepage: made-up shares.
+function demoVisitorsGo() {
+  const part = (at, name, topBar = false) => ({ at, name, top_bar: topBar });
+  const hero = part(2, 'Main photo'), shop = part(4, 'Shop by category'), sellers = part(5, 'Best sellers');
+  const device = (views, pages, quiet) => ({ views, covered: Math.round(pages.reduce((t, p) => t + p.share, 0) * 1e4) / 1e4, pages, quiet });
+  return { state: 'ok', parts: 12, clarity: null, home: 'demo-store.example', devices: {
+    mobile: device(4200, [
+      { path: '/collections/tablecloths', share: 0.24, parts: [hero, shop] },
+      { path: '/collections/quilts', share: 0.17, parts: [shop] },
+      { path: '/search', share: 0.05, parts: [] },
+      { path: '/products/blue-stripe-tablecloth', share: 0.03, parts: [sellers] },
+    ], [part(7, 'Shop by colour'), part(9, 'Customer stories'), part(11, 'From our journal')]),
+    desktop: device(1500, [
+      { path: '/collections/quilts', share: 0.21, parts: [shop] },
+      { path: '/collections/tablecloths', share: 0.19, parts: [hero, shop] },
+      { path: '/search', share: 0.08, parts: [] },
+    ], [part(5, 'Best sellers'), part(7, 'Shop by colour')]),
+  } };
+}
+const DEMO_TODO = {
+  order_by: "Add a line to the top bar: “Order by [date] for Christmas delivery”.",
+  gift_card: "Show the gift card on the homepage, and in the top bar after the last shipping day.",
+  gift_guide: "Add a “Gifts” section with picks by price, for example under $50 and under $100.",
+  shop_look: "Link each styled photo to the products in it.",
+  hero_heading: "Put one short line on the main photo that says what we sell.",
+  craft_top: "Say \"hand block printed\" or \"handmade\" in the top bar or near the top.",
+  rating: "Show our review score and number of reviews near the top of the page.",
+  loyalty: "Think about a rewards programme. This is a bigger job: it needs a Shopify app.",
+  free_gift: "Try a free gift (for example a napkin set) over an order amount.",
+  press: "If we have been in a magazine, show its name or logo on the homepage.",
+};
+function demoGaps(watched, week) {
+  const at = (words, n, topBar = false) => ({ words, at: n, top_bar: topBar });
+  const rows = [
+    ['hero_heading', "Words on the first screen", "Visitors know at once what the brand sells, before they scroll.", null,
+      [['rival-two.example', at('A fresh take on white', 1)], ['big-brand.example', at('Ends soon: 25% off', 2)]]],
+    ['gift_guide', "Gift guide", "Helps buyers find a gift quickly, by person, price or occasion.", null,
+      [['rival-one.example', at('Gifting made easy Shop now', 4)], ['big-brand.example', at('Gift guide', 1, true)]]],
+    ['order_by', "Christmas order-by date", "Shoppers buy sooner when they see the last day to order for delivery in time.", null,
+      [['big-brand.example', at('25% off sitewide · Order by 12/18 for delivery by 12/24', 1, true)]]],
+    ['shop_look', "Shop the look", "Shoppers see a styled table or room and can buy every piece in it.", null, [['rival-one.example', at('Shop This Look', 5)]]],
+    ['rating', "Store rating", "A star rating and review count makes new visitors trust the store.",
+      at('100% cotton · 4.9/5 from 2,265 reviews · 90-day returns', 3), [['big-brand.example', at("175k+ 5-star reviews don't lie", 6)]]],
+    ['craft_top', "Handmade story at the top", "How the products are made is what sets us apart; saying it early builds interest.", null, []],
+    ['gift_card', "Gift card", "Late shoppers, and buyers who can't choose, can still give a gift.", null, []],
+    ['loyalty', "Rewards programme", "Points or perks bring buyers back for a second order.", null, []],
+    ['free_gift', "Free gift with an order", "A small free gift can make orders bigger without a bigger discount.", null, []],
+    ['press', "Press mentions", "Magazine and newspaper names make the brand look trusted.", null, []],
+  ].map(([key, label, hint, ours, brands]) => {
+    const todo = DEMO_TODO[key];
+    const seen = brands.filter(([site]) => watched.includes(site)).map(([site, f]) => ({ site, ...f }));
+    return { key, label, hint, todo, ours, brands: seen, gap: !ours && seen.length > 0 };
+  });
+  const read = watched.filter((s) => /^(rival-one|rival-two|big-brand)\.example$/.test(s)).length;
+  return { rows, read, ours_read: true, gaps: rows.filter((r) => r.gap).length, weeks: read ? [week] : [] };
+}
+// CRO Offers calendar (cro/homepage_offers.py): 12 weeks of made-up offers for the demo brands.
+function demoOffers(brand, to) {
+  const page = demoHomepage(brand, to);
+  const week = page.figures_week;
+  const weeks = Array.from({ length: 12 }, (_, i) => shiftDate(week, -7 * (11 - i)));
+  const offer = (o) => ({ v: 1, pct: null, pct_up_to: false, where: null, product_pct: null, dollars_off: null, free_ship: false, free_ship_over: null, codes: [], deadline: null, events: [], sale: false, ...o });
+  const plan = {
+    ours: (i) => offer({ pct: i >= 6 ? 70 : 50, pct_up_to: true, where: 'top_bar', product_pct: 47, free_ship: true, free_ship_over: 0, sale: true, codes: i >= 9 ? ['XMAS15'] : [], events: i >= 9 ? ['Christmas'] : i >= 6 && i <= 8 ? ['Black Friday'] : [] }),
+    'rival-one.example': (i) => offer({ free_ship: true, free_ship_over: 250, events: i >= 8 ? ['Holiday', 'Gift guide'] : [] }),
+    'rival-two.example': (i) => offer({ pct: i >= 7 ? 25 : null, where: i >= 7 ? 'slideshow' : null, free_ship: true, free_ship_over: 150, events: i >= 8 ? ['Gift guide'] : [] }),
+    'big-brand.example': (i) => offer({ pct: i >= 6 && i <= 8 ? 25 : i >= 9 ? 40 : null, pct_up_to: i >= 9, where: 'top_bar', free_ship: true, free_ship_over: 100, sale: i >= 6, deadline: i >= 10 ? 'Ends soon' : null, events: i >= 6 && i <= 8 ? ['Black Friday'] : i >= 9 ? ['Gift guide'] : [] }),
+  };
+  const sites = page.sites.map((s) => {
+    const make = s.is_ours ? plan.ours : plan[s.site];
+    const cells = Object.fromEntries(weeks.map((w, i) => [w, i === 4 && !s.is_ours ? { status: 'failed', offers: null } : { status: 'read', offers: make ? make(i) : offer({}) }]));
+    return { site: s.site, is_ours: s.is_ours, cells };
+  });
+  const theirs = sites.filter((s) => !s.is_ours).map((s) => s.cells[week].offers);
+  const pcts = theirs.map((o) => o.pct).filter(Boolean);
+  const ships = theirs.map((o) => o.free_ship_over).filter((v) => v !== null);
+  const ours = sites[0].cells[week].offers;
+  return { brand, weeks, sites, notes: {},
+    compare: { week, ours_pct: ours.pct, ours_free_ship: ours.free_ship, ours_free_ship_over: ours.free_ship_over, theirs_read: theirs.length,
+      theirs_pct: pcts.length ? [Math.min(...pcts), Math.max(...pcts)] : null, theirs_with_pct: pcts.length,
+      theirs_with_free_ship: theirs.filter((o) => o.free_ship || o.free_ship_over !== null).length,
+      theirs_free_ship_over: ships.length ? [Math.min(...ships), Math.max(...ships)] : null } };
+}
+function demoJourney(brand, to) {
+  const from = shiftDate(to, -27);
+  const row = (name, people, product, visits, cart, checkout, ordered, toCheckout, inCheckout) => ({ name, people, product_rate: people ? Math.round((product / people) * 10000) / 10000 : null,
+    visits, cart, checkout, ordered, cart_rate: cart / visits, checkout_rate: checkout / visits, order_rate: ordered / visits,
+    to_cart_min: Math.round(toCheckout * 6.5) / 10, to_checkout_min: toCheckout, to_purchase_min: Math.round((toCheckout + inCheckout) * 10) / 10, checkout_min: inCheckout });
+  return { brand, notes: {}, journey: { period: { from, to }, read_at: `${to}T09:00:00Z`, ga4: true,
+    all: row('', 48353, 25124, 67150, 5191, 2981, 1994, 5.4, 2.8),
+    devices: [row('mobile', 36450, 19344, 54329, 3890, 2233, 1451, 5.4, 2.5), row('desktop', 7665, 3447, 7419, 863, 511, 376, 7.4, 3.9), row('tablet', 4036, 2162, 5402, 435, 239, 168, 4.4, 2.1)],
+    landing_pages: [row('/collections/quilts', 8880, 2942, 12204, 494, 271, 124, 6.1, 4.8), row('/', 4475, 1860, 5785, 797, 461, 348, 5.0, 2.8),
+      row('/products/demo-indigo-quilt', 769, 762, 1011, 140, 82, 61, 3.2, 1.9), row('/blogs/news/care-guide', 1126, 26, 1490, 9, 4, 2, 6.8, null)] } };
+}
+
 export const routes = [
   ['GET', '/cro/overview', ({ query, db }) => {
     const { brand } = storeOf(query);
@@ -796,19 +1071,47 @@ export const routes = [
       page_by_source: grid(['/collections/quilts', '/', '/collections/tablecloths', '/products/demo-indigo-quilt', '/collections/sale'], ['social', 'direct', 'search', 'email'], 2),
       type_by_device: grid(['Collection', 'Homepage', 'Product', 'Article'], ['mobile', 'desktop', 'tablet'], 2.2) };
   }],
+  ['GET', '/cro/page-attention', ({ query, db }) => demoAttention(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
+  ['GET', '/cro/journey', ({ query, db }) => demoJourney(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
+  ['GET', '/cro/homepage-ideas', ({ query, db }) => demoHomepage(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
+  ['GET', '/cro/homepage-offers', ({ query, db }) => demoOffers(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
+  ['PUT', '/cro/homepage-sites', ({ query, body }) => {
+    const { brand } = storeOf(query);
+    const sites = (body?.sites ?? []).map((s) => String(s).trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0]).filter(Boolean);
+    DEMO_WATCH[brand] = { sites: [...new Set(sites)].slice(0, 12), saved: true, updated_at: new Date().toISOString(), updated_by: 'demo@flowmerce.app', max: 12 };
+    return DEMO_WATCH[brand];
+  }],
+  ['POST', '/cro/homepage-ideas/mark', ({ query, body, db }) => {
+    const { brand } = storeOf(query);
+    const to = complete(db, brand).at(-1).date;
+    const marks = demoMarks(brand, to);
+    const key = String(body?.key ?? '');
+    const label = demoHomepage(brand, to).gaps.rows.find((r) => r.key === key)?.label ?? key;
+    if (body?.state === 'undone')
+      delete marks[key];
+    else if (!marks[key] || marks[key].state !== 'done')
+      marks[key] = { state: body?.state, at: new Date().toISOString(), by: 'demo@flowmerce.app', label, ...(body?.state === 'done' ? { live: body?.live, note: body?.note ?? '' } : {}) };
+    return { key, mark: marks[key] ?? null, created: body?.state === 'done' };
+  }],
+  // The watch list's "From the competitor list" (homepage_ideas.suggested_sites): made-up direct competitors.
+  ['GET', '/cro/homepage-sites/suggest', () => ({ brands: [{ name: 'Rival One', site: 'rival-one.example' }, { name: 'Rival Three', site: 'rival-three.example' }], no_website: 3, off: null })],
   ['GET', '/cro/site-health', ({ query, db }) => {
     const { brand } = storeOf(query);
     const p = plan(db, brand, query, 28, false);
     const { cur, base } = sessionDays(p);
-    const vit = (lcp, inp, cls, loads, prev) => ({ page_loads: loads,
+    // Shopify's real visits: LCP, INP and CLS with shares, FCP and TTFB without (Shopify gives no counts for them).
+    const vit = (lcp, inp, cls, loads, prev, fcp = Math.round(lcp * 0.68), ttfb = Math.round(lcp * 0.4)) => ({ page_loads: loads, lcp_median: Math.round(lcp * 0.76),
+      fcp: { p75: fcp, rating: rating('fcp', fcp), good_share: null, poor_share: null, previous_p75: prev ? fcp + 40 : null, change: prev ? -40 : null },
+      ttfb: { p75: ttfb, rating: rating('ttfb', ttfb), good_share: null, poor_share: null, previous_p75: prev ? ttfb : null, change: prev ? 0 : null },
       lcp: { p75: lcp, rating: rating('lcp', lcp), good_share: 92.4, poor_share: 2.1, previous_p75: prev ? lcp + 60 : null, change: prev ? -60 : null },
       inp: { p75: inp, rating: rating('inp', inp), good_share: 88.1, poor_share: 3.0, previous_p75: prev ? inp - 12 : null, change: prev ? 12 : null },
       cls: { p75: cls, rating: rating('cls', cls), good_share: 96.5, poor_share: 1.2, previous_p75: prev ? cls : null, change: prev ? 0 : null } });
     const loads = sum(cur, 'sessions') * 2;
     const trend = cur.map((d, i) => ({ date: d.date, page_loads: Math.round(d.sessions * 1.4), lcp_s: round(1.35 + ((i * 7) % 5) / 20, 2), inp_ms: 130 + (i % 4) * 6, cls: 0.03 }));
     return { brand, ...info(p), window: windowOf(cur, base),
-      limits: { lcp: { good: 2500, poor: 4000, unit: 'ms' }, inp: { good: 200, poor: 500, unit: 'ms' }, cls: { good: 0.1, poor: 0.25, unit: '' } },
-      speed_available: true, devices: { Mobile: vit(1480, 138, 0.04, Math.round(loads * 0.78), true), Desktop: vit(1720, 122, 0.03, Math.round(loads * 0.22), true) },
+      limits: Object.fromEntries(Object.entries(LIMITS).map(([k, [good, poor]]) => [k, { good, poor, unit: k === 'cls' ? '' : 'ms' }])),
+      speed_available: true, devices: { Mobile: vit(1480, 218, 0.04, Math.round(loads * 0.78), true, 1006, 695), Desktop: vit(1720, 122, 0.03, Math.round(loads * 0.22), true) },
+      ...demoSpeedTests(p.to),
       page_types: [['Collection', 1520, 140, 0.04], ['Homepage', 1390, 120, 0.02], ['Product', 1610, 150, 0.06], ['Article', 2680, 110, 0.12]].map(([label, l, n, c]) => ({ label, ...vit(l, n, c, 4000, false) })),
       pages: [['/collections/quilts', 1530], ['/', 1390], ['/collections/tablecloths', 1480], ['/products/demo-indigo-quilt', 1660], ['/blogs/news/care-guide', 2710]].map(([path, l]) => ({ path, ...vit(l, 140, 0.05, 2000, false) })),
       trend, late_note: null, errors: {},
@@ -863,7 +1166,8 @@ export const routes = [
     const { brand } = storeOf(query);
     const p = plan(db, brand, query, 28, false);
     const { cur, base } = sessionDays(p);
-    return { brand, ...info(p), window: windowOf(cur, base), ...productInsights(db, brand, p), order_data: orderData };
+    const ins = productInsights(db, brand, p);
+    return { brand, ...info(p), window: windowOf(cur, base), ...ins, baskets: basketsDemo(ins.bought_together), order_data: orderData };
   }],
   ['GET', '/cro/discount-codes', ({ query, db }) => {
     const { brand } = storeOf(query);
@@ -871,7 +1175,7 @@ export const routes = [
     const { cur, base } = sessionDays(p);
     const now = discountSummary(cur, brand === 'ridhi' ? 0.35 : 0.32);
     const before = base.length ? discountSummary(base, brand === 'ridhi' ? 0.36 : 0.4) : null;
-    return { brand, ...info(p), window: windowOf(cur, base), ...now,
+    return { brand, ...info(p), window: windowOf(cur, base), ...now, health: codeHealth(now, before),
       previous: before && { total_orders: before.total_orders, with_code: before.with_code, without_code: before.without_code }, skipped: [] };
   }],
   ['GET', '/cro/customers', ({ query, db }) => {
@@ -896,15 +1200,32 @@ export const routes = [
     return { brand, days, from: c[0]?.date, to: c[c.length - 1]?.date, metric: 'cvr', weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], cells,
       hours_with_data: cells.length, average_cvr: avgCvr, source: 'shopify_sessions' };
   }],
+  // Home's strip by day, week or month (cro/company.py home_strip): one store's days, or both added, ending today.
+  ['GET', '/cro/home-strip', ({ query, db }) => {
+    const brands = query.brand ? [storeOf(query).brand] : ['ridhi', 'cpc'];
+    const unit = query.unit || 'day';
+    if (!['day', 'week', 'month'].includes(unit)) throw new DemoError(400, 'unit must be one of day, week, month', 'bad_request');
+    const call = (path, q) => routes.find((r) => r[1] === path)[2]({ query: q, db });
+    const today = brands.map((b) => rows(db, b).at(-1).date).sort()[0];
+    const from = stripFrom(unit, today);
+    const parts = brands.map((brand) => homeStoreDays(call('/cro/sales-trend', { brand, from, to: today, compare: 'none' }).current,
+      call('/cro/conversion', { brand, from, to: today, compare: 'none' }).trend));
+    return { brands, unit, from, to: today, today, days: parts.length > 1 ? homeCombineDays(parts) : parts[0] };
+  }],
   ['GET', '/cro/home-period', ({ query, db }) => {
     const brands = query.brand ? [storeOf(query).brand] : ['ridhi', 'cpc'];
     const period = query.period || 'yesterday';
-    if (!HOME_PERIODS.includes(period)) throw new DemoError(400, `period must be one of ${HOME_PERIODS.join(', ')}`, 'bad_request');
+    if (!HOME_PERIODS.includes(period) && period !== 'custom') throw new DemoError(400, `period must be one of ${HOME_PERIODS.join(', ')} or custom`, 'bad_request');
     const call = (path, q) => routes.find((r) => r[1] === path)[2]({ query: q, db });
     const today = brands.map((b) => rows(db, b).at(-1).date).sort()[0];
-    const [from, to] = homePeriodRange(period, today);
+    // A custom period is a tile picked on Home's strip (cro/company.py _custom_span).
+    const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v ?? '');
+    if (period === 'custom' && !(isDay(query.from) && isDay(query.to) && query.from <= query.to && query.to <= today))
+      throw new DemoError(400, 'Pick days in order, ending today at the latest.', 'bad_request');
+    const [from, to] = period === 'custom' ? [query.from, query.to] : homePeriodRange(period, today);
     const n = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
-    const chartFrom = shiftDate(to, -(Math.max(14, n) - 1));
+    // A picked week or month is drawn exactly; a preset or one day shows at least 14 days (cro/company.py chart_start).
+    const chartFrom = period === 'custom' && n >= 2 ? from : shiftDate(to, -(Math.max(14, n) - 1));
     const prevFrom = shiftDate(from, -n);
     const spanFrom = [shiftDate(to, -27), chartFrom, prevFrom].sort()[0];
     const monthFrom = `${today.slice(0, 8)}01`;
@@ -1002,12 +1323,70 @@ export const routes = [
     const out = recs.map((r, i) => {
       const st = status[r.key] ?? 'open';
       const o = owners[r.key] ?? {};
+      const task = db.cro.tasks[store]?.[r.key];
       return { ...r, rank: i + 1, status: st, status_updated_at: null, owner: o.owner ?? null, due_date: o.due_date ?? null,
-        overdue: !!o.due_date && ['open', 'in_progress'].includes(st) && o.due_date <= yesterday };
+        overdue: !!o.due_date && ['open', 'in_progress'].includes(st) && o.due_date <= yesterday, task: task ? taskView(task, brand) : null };
     });
     const open = out.filter((r) => !['done', 'ignored'].includes(r.status));
     return { brand, window: { from: c[0]?.date, to: c.at(-1)?.date, base_from: null, base_to: null }, store_conversion_rate: cvr, sessions, aov, orders: sum(c, 'orders'),
-      total_open_impact: round(open.reduce((a, r) => a + (r.impact ?? 0), 0)), recommendations: out, statuses_available: true, status_error: null, owners_available: true, skipped: [], order_data: orderData };
+      total_open_impact: round(open.reduce((a, r) => a + (r.impact ?? 0), 0)), recommendations: out, statuses_available: true, status_error: null, owners_available: true, skipped: [], order_data: orderData,
+      tasks_available: true, tasks_error: null, people: db.cro.team };
+  }],
+  // Team tasks (cro/service.py team_board / assign_task / set_task_status / set_team): same shapes, kept in db.cro.tasks.
+  ['GET', '/cro/tasks', ({ query, db }) => {
+    const brands = query.brand === 'all' ? ['ridhi', 'cpc'] : [storeOf(query).brand];
+    const tasks = brands.flatMap((b) => Object.values(db.cro.tasks[STORE[b]] ?? {}).map((t) => taskView(t, b)));
+    const open = tasks.filter((t) => t.status !== 'done').sort((a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999'));
+    const done = tasks.filter((t) => t.status === 'done').sort((a, b) => b.done_on.localeCompare(a.done_on));
+    return { brand: query.brand, tasks: [...open, ...done], people: db.cro.team, roles: Object.entries(TASK_ROLES).map(([key, label]) => ({ key, label })),
+      statuses: [{ key: 'todo', label: 'To do' }, { key: 'doing', label: 'Doing' }, { key: 'done', label: 'Done' }],
+      today: Object.fromEntries(brands.map((b) => [b, dayAgo(0)])), available: true, error: null };
+  }],
+  ['POST', '/cro/tasks', ({ query, body, db }) => {
+    const { brand, store } = storeOf(query);
+    if (!TASK_ROLES[body.role]) throw new DemoError(400, `Choose a role: ${Object.values(TASK_ROLES).join(', ')}.`, 'bad_request');
+    const card = routes.find((r) => r[1] === '/cro/recommendations')[2]({ query, db }).recommendations.find((r) => r.key === body.key);
+    const mine = db.cro.tasks[store];
+    const created = !mine[body.key];
+    if (created && !card) throw new DemoError(400, `'${body.key}' is no longer on the Action plan.`, 'bad_request');
+    if (created) mine[body.key] = { source_key: body.key, title: card.title, page_path: card.page_path || (card.key.startsWith('landing_') ? card.key.split(':').slice(1).join(':') : null),
+      evidence: card.evidence ?? null, suggested_fix: (card.steps ?? [card.suggested_action]).filter(Boolean).join('\n') || null,
+      money_at_stake_cents: card.impact === null ? null : Math.round(card.impact * 100), status: 'todo', done_on: null, change_log_id: null, experiment_id: null };
+    Object.assign(mine[body.key], { role: body.role, person: body.person || null, due_date: body.due_date || null });
+    return { ...taskView(mine[body.key], brand), created };
+  }],
+  ['POST', '/cro/tasks/status', ({ query, body, db }) => {
+    const { brand, store } = storeOf(query);
+    const t = db.cro.tasks[store][body.key];
+    if (!t) throw new DemoError(400, `No team task for '${body.key}': assign the card first.`, 'bad_request');
+    if (!['todo', 'doing', 'done'].includes(body.status)) throw new DemoError(400, 'The status must be one of: To do, Doing, Done.', 'bad_request');
+    const cardStatus = { todo: 'open', doing: 'in_progress', done: 'done' }[body.status];
+    if (body.status !== 'done') {
+      Object.assign(t, { status: body.status, done_on: null });
+      db.cro.recStatus[store] = { ...(db.cro.recStatus[store] ?? {}), [body.key]: cardStatus };
+      return { ...taskView(t, brand), warnings: [] };
+    }
+    if (t.status !== 'done') {
+      Object.assign(t, { status: 'done', done_on: dayAgo(0) });
+      const res = routes.find((r) => r[1] === '/cro/recommendations/status' && r[0] === 'POST')[2]({ query, db,
+        body: { key: body.key, status: 'done', track: { metric: 'conversion_rate', page_path: t.page_path, title: t.title, hypothesis: t.evidence, days: 14 } } });
+      t.experiment_id = t.experiment_id ?? res.tracking?.experiment_id ?? null;
+    }
+    if (!t.change_log_id) {
+      const id = nextId() + 3000;
+      db.cro.changes.unshift({ id, store, entry_date: t.done_on, change: `Fixed: ${t.title} (${TASK_ROLES[t.role]}${t.person ? `, ${t.person}` : ''})`.slice(0, 1000),
+        area: { developer: 'theme', graphic_designer: 'theme', pricing: 'price' }[t.role] ?? 'other', owner: t.person ?? TASK_ROLES[t.role], created_by: 'demo', created_at: new Date().toISOString() });
+      t.change_log_id = String(id);
+    }
+    return { ...taskView(t, brand), warnings: [] };
+  }],
+  ['PUT', '/cro/team', ({ body, db }) => {
+    const people = Array.isArray(body.people) ? body.people : [];
+    const names = people.map((p) => String(p.name || '').trim());
+    if (names.some((n) => !n || n.length > 100)) throw new DemoError(400, 'Each person needs a name of 1 to 100 characters.', 'bad_request');
+    db.cro.team = [...people.map((p) => ({ name: p.name.trim(), roles: p.roles ?? [], active: true })),
+      ...db.cro.team.filter((p) => !names.includes(p.name)).map((p) => ({ ...p, active: false }))];
+    return { people: db.cro.team };
   }],
   ['POST', '/cro/recommendations/status', ({ query, body, db }) => {
     const { store } = storeOf(query);
@@ -1016,7 +1395,8 @@ export const routes = [
     // Marking one done follows its result as an experiment that starts today (service._track_done).
     let tracking = null;
     if (body.status === 'done' && body.track && typeof body.track === 'object') {
-      if (db.cro.experiments.some((e) => e.store === store && e.rec_key === body.key)) tracking = { state: 'already_tracked' };
+      const known = db.cro.experiments.find((e) => e.store === store && e.rec_key === body.key);
+      if (known) tracking = { state: 'already_tracked', experiment_id: known.id };
       else {
         const t = body.track;
         const days = Math.max(7, Math.min(60, Number(t.days) || 14));
@@ -1111,6 +1491,7 @@ export const routes = [
   }],
   // The monthly revenue goal (modules/cro/goals.py).
   ['GET', '/cro/goal', ({ query, db }) => ({ brand: storeOf(query).brand, monthly_revenue: db.cro.goals?.[storeOf(query).brand] ?? 0, updated_at: null })],
+  ['GET', '/cro/goal-pace', ({ query, db }) => goalPaceDemo(db, storeOf(query).brand)],
   ['PUT', '/cro/goal', ({ query, body, db }) => {
     const { brand } = storeOf(query);
     const v = Number(body.monthly_revenue);
@@ -1275,6 +1656,8 @@ export const routes = [
     return { brand, path: pg[0], days: daily.length, week: blocks.week, month: blocks.month, daily, ...segs, funnel,
       what_changed: lpWhatChanged(blocks.week, blocks.month, segs.sources_week), revenue_available: true, errors: {} };
   }],
+  ['GET', '/cro/drop-points', ({ query, db }) => dropPoints(db, query)],
+  ['GET', '/cro/drop-points/why', ({ query, db }) => dropPointWhy(db, query)],
 ];
 
 /* ------------------------------------------------------------------ store notes and landing pages (demo) */
@@ -1385,4 +1768,153 @@ function adviceState(db, brand) {
       ],
     },
   };
+}
+
+/* ------------------------------------------------------------------ drop points (demo) */
+// The same answer shape as modules/cro/drop_funnel.py (8 Dec 2026). The step rule is a demo copy of the server's
+// two-proportion test, so the demo marks steps the way the real page does. Figures are generated from the store's
+// own days: one page (quilts on mobile, cart step) is made worse this week so the screen has a drop to show.
+const DP_FLOW = ['visits', 'viewed_product', 'added_to_cart', 'reached_checkout', 'completed_checkout'];
+const DP_DEVICES = { all: 1, mobile: 0.84, desktop: 0.11, tablet: 0.05 };
+const DP_MIN = 30;
+const DP_Z = 1.96;
+const DP_ROWS = 15;
+const dpAdd = (iso, n) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+function dpCounts(db, brand, [from, to], scale) {
+  const days = complete(db, brand).filter((d) => d.date >= from && d.date <= to);
+  const visits = Math.round(sum(days, 'sessions') * scale.share);
+  const done = Math.round(sum(days, 'done') * scale.share * scale.buy);
+  const checkout = Math.max(done, Math.round(sum(days, 'checkout') * scale.share * scale.buy));
+  const cart = Math.max(checkout, Math.round(sum(days, 'cart') * scale.share * scale.cart));
+  const viewed = Math.min(visits, Math.max(cart, Math.round(visits * scale.view)));
+  return { visits, viewed_product: viewed, added_to_cart: cart, reached_checkout: checkout, completed_checkout: done };
+}
+
+function dpVerdict([n1, b1], [n0, b0]) {
+  if (b1 < DP_MIN || b0 < DP_MIN) return 'too_little';
+  const pooled = (Math.min(n1, b1) + Math.min(n0, b0)) / (b1 + b0);
+  const spread = Math.sqrt(pooled * (1 - pooled) * (1 / b1 + 1 / b0));
+  if (!spread) return 'usual';
+  const z = (Math.min(n1, b1) / b1 - Math.min(n0, b0) / b0) / spread;
+  return z <= -DP_Z ? 'worse' : z >= DP_Z ? 'better' : 'usual';
+}
+
+function dpCard([before, key], t, digits = 1) {
+  const judged = (c) => (c && c[before] >= DP_MIN ? rate(c[key], c[before], digits) : null);
+  const state = t.usual ? dpVerdict([t.now[key], t.now[before]], [t.usual[key], t.usual[before]]) : 'no_usual';
+  const lost = t.usual && (state === 'worse' || state === 'better') ? Math.round((t.usual[key] / t.usual[before]) * t.now[before] - t.now[key]) : null;
+  return { key, count: t.now[key], before: t.now[before], rate: rate(t.now[key], t.now[before], digits), usual_rate: judged(t.usual),
+    last_year_rate: judged(t.last_year), state, lost };
+}
+
+const DP_AOV_CENTS = 7400;
+const DP_CLARITY_NOTE = 'Clarity has 2 of the 21 days of its own figures it needs to vote, so until it does a page is a drop point only when Shopify and GA4 both say it is worse.';
+const DP_UNCLEAR = { key: 'unclear', cause: 'Unclear', look_at: "The page's recordings in Clarity for this device" };
+const DP_SLOW = { key: 'slow_on_phones', cause: 'The page is too slow on phones', look_at: "The page's mobile LCP and INP against Google's limits" };
+
+/** The Why of one demo page (shapes of cro/drop_cards.py judge): Shopify's orders and GA4's carts vote, Clarity has too few days. */
+function dpWhy(t, steps, lost, device, speed, planted) {
+  const share = (c, n, of) => (c && c[of] ? round((c[n] / c[of]) * 100, 1) : null);
+  const cart = steps.find((s) => s.key === 'added_to_cart');
+  // The demo's planted drop (quilts, off desktop) is too small in a few demo orders to pass the 95% test, so it is called worse here.
+  const orders = planted ? 'worse' : t.usual ? dpVerdict([t.now.completed_checkout, t.now.visits], [t.usual.completed_checkout, t.usual.visits]) : 'too_little';
+  const witness = (vote, key, now, usual, days) => ({ vote, days, measures: [{ key, now, usual, vote, votes: true }] });
+  const votes = {
+    shopify: witness(orders, 'orders', share(t.now, 'completed_checkout', 'visits'), share(t.usual, 'completed_checkout', 'visits'), 28),
+    ga4: witness(cart.state === 'no_usual' ? 'too_little' : cart.state, 'carts', cart.rate, cart.usual_rate, 28),
+    clarity: { vote: 'too_little', days: 2, measures: [] },
+  };
+  const worse = Object.values(votes).filter((w) => w.vote === 'worse').length;
+  const better = Object.values(votes).some((w) => w.vote === 'better');
+  const verdict = worse >= 2 ? 'drop_point' : worse === 1 && better ? 'disagree' : worse === 1 ? 'watch' : 'no_drop';
+  const cause = verdict === 'drop_point' || verdict === 'watch' ? (speed === 'poor' && device === 'mobile' ? DP_SLOW : DP_UNCLEAR) : null;
+  return { verdict, votes, money_cents: lost === null ? null : Math.max(0, lost) * DP_AOV_CENTS, cause, speed };
+}
+
+function dpFunnel(t, periods) {
+  const days = (p) => (Date.parse(p.to) - Date.parse(p.from)) / 864e5 + 1;
+  const perDay = (c, p) => (c && c.visits ? round(c.visits / days(p), 1) : null);
+  const steps = DP_FLOW.slice(1).map((k, i) => dpCard([DP_FLOW[i], k], t));
+  const worse = steps.filter((s) => s.state === 'worse' && s.usual_rate);
+  const worst = worse.length ? worse.reduce((a, b) => ((b.rate || 0) / b.usual_rate < (a.rate || 0) / a.usual_rate ? b : a)).key : null;
+  return { visits: { count: t.now.visits, per_day: perDay(t.now, periods.now), usual_per_day: perDay(t.usual, periods.usual),
+    last_year_per_day: perDay(t.last_year, periods.last_year) }, steps, worst };
+}
+
+// The published medians beside the store's cards, as modules/cro/industry.py sends them (Littledata, 8 Dec 2026).
+const DP_INDUSTRY = [
+  { card: 'visits', went: 'completed_checkout', of: 'visits', median: { all: 1.0, mobile: 1.1, desktop: 1.3 }, top: 1.9, url: 'https://www.littledata.io/benchmarks/home' },
+  { card: 'added_to_cart', went: 'added_to_cart', of: 'visits', median: { all: 5.9 }, top: 9.6, url: 'https://www.littledata.io/benchmarks/home' },
+  { card: 'completed_checkout', went: 'completed_checkout', of: 'reached_checkout', median: { all: 44.0 }, top: 63.0,
+    url: 'https://www.littledata.io/benchmarks/checkout-completion-rate' },
+];
+const DP_INDUSTRY_SOURCE = { label: 'Littledata, median of 78 Home & Furniture Shopify stores, 31 Aug - 28 Nov 2026',
+  url: 'https://www.littledata.io/benchmarks/home', checked: '2026-12-08' };
+
+function dpIndustry(now, device) {
+  return Object.fromEntries(DP_INDUSTRY.filter((f) => f.median[device] !== undefined).map((f) => [f.card, {
+    industry: f.median[device], top_fifth: device === 'all' ? f.top : null, ours: rate(now[f.went], now[f.of], 1), url: f.url }]));
+}
+
+function dpSeen(by) {
+  const line = (went, p) => (p.now.impressions ? dpCard(['impressions', went], p, 2) : null);
+  return { search: by.search ? line('clicks', by.search) : null, ads: by.ads ? line('lpv', by.ads) : null };
+}
+
+function dropPoints(db, query) {
+  const { brand } = storeOf(query);
+  const device = query.device || 'all';
+  if (!(device in DP_DEVICES)) throw new DemoError(400, 'device must be one of: all, mobile, desktop, tablet.', 'bad_request');
+  const last = complete(db, brand).at(-1).date;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(query.to ?? '') && query.to <= last ? query.to : last;
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(query.from ?? '') && query.from <= to ? query.from : to;
+  const periods = { now: { from, to }, usual: { from: dpAdd(from, -28), to: dpAdd(from, -1) }, last_year: { from: dpAdd(from, -364), to: dpAdd(to, -364) } };
+  const span = (p) => [periods[p].from, periods[p].to];
+  const share = DP_DEVICES[device];
+  const trio = (scale, nowScale = scale) => ({ now: dpCounts(db, brand, span('now'), nowScale), usual: dpCounts(db, brand, span('usual'), scale),
+    last_year: dpCounts(db, brand, span('last_year'), { ...scale, share: scale.share * 0.7 }) });
+  const days = (Date.parse(to) - Date.parse(from)) / 864e5 + 1;
+  const least = days <= 1 ? 30 : 100;
+  const storeTrio = trio({ share, view: 0.6, cart: 1, buy: 1 });
+  const store = { ...dpFunnel(storeTrio, periods), industry: dpIndustry(storeTrio.now, device) };
+  const pages = DEMO_PAGES.map(([path, pageType, pageShare, bounce, cvr, source]) => {
+    const scale = { share: share * pageShare, view: pageType === 'Product' ? 1 : 0.55, cart: cvr / 2, buy: cvr / 2 };
+    const dropped = path === '/collections/quilts' && device !== 'desktop' ? { ...scale, cart: scale.cart * 0.55, buy: scale.buy * 0.6 } : scale;
+    const t = trio(scale, dropped);
+    const lost = t.usual.visits >= least ? Math.round((t.usual.completed_checkout / t.usual.visits) * t.now.visits - t.now.completed_checkout) : null;
+    const seen = (k, went, mult) => Object.fromEntries(Object.entries(t).map(([p, c]) => [p, { impressions: c.visits * mult, [went]: Math.round(c.visits * (k === 'search' ? 0.8 : 0.55)) }]));
+    const funnel = dpFunnel(t, periods);
+    const row = { path, page_type: pageType, ...funnel, orders_lost: lost, why: dpWhy(t, funnel.steps, lost, device, null, dropped !== scale),
+      ga4: { visits: Math.round(t.now.visits * 0.9), engaged_pct: round(100 - bounce, 1), scrolled_pct: round(12 + pageShare * 60, 1), seconds_per_visit: Math.round(14 + cvr * 4), days: Math.min(days, 3), of_days: days } };
+    if (device === 'all') row.seen = dpSeen({ search: source === 'search' ? seen('search', 'clicks', 30) : null, ads: source === 'social' ? seen('ads', 'lpv', 22) : null });
+    return row;
+  }).filter((r) => r.visits.count >= least);
+  pages.sort((a, b) => (a.orders_lost === null) - (b.orders_lost === null) || (b.orders_lost ?? 0) - (a.orders_lost ?? 0) || b.visits.count - a.visits.count);
+  if (device === 'all') {
+    // Search impressions are for blog pages only, as on the real page; Cotton Print Club's demo shows the "not read" note.
+    const v = trio({ share, view: 0.6, cart: 1, buy: 1 });
+    const search = { now: { impressions: Math.round(v.now.visits * 0.9), clicks: Math.round(v.now.visits * 0.02) },
+      usual: { impressions: Math.round(v.usual.visits * 0.9), clicks: Math.round(v.usual.visits * 0.022) }, last_year: null };
+    const ads = { now: { impressions: v.now.visits * 14, lpv: Math.round(v.now.visits * 0.48) },
+      usual: { impressions: v.usual.visits * 14, lpv: Math.round(v.usual.visits * 0.5) },
+      last_year: { impressions: v.last_year.visits * 14, lpv: Math.round(v.last_year.visits * 0.45) } };
+    store.seen = dpSeen({ search: brand === 'cpc' ? null : search, ads });
+  }
+  const offset = Math.max(0, Number(query.offset) || 0);
+  return { brand, window: { from, to, base_from: null, base_to: null }, device, periods, min_visits: least, store,
+    pages: pages.slice(offset, offset + DP_ROWS), left_out: DEMO_PAGES.length - pages.length, offset, page_size: DP_ROWS, total_pages: pages.length,
+    cut_off: false, search_pages: 'blogs', industry_source: DP_INDUSTRY_SOURCE, clarity: DEMO_CLARITY, home: brand === 'cpc' ? 'cpc.example' : 'ridhi.example',
+    ...(device === 'all' ? { seen_read: { search: brand === 'cpc' ? 'not_read' : 'read', ads: 'read' } } : {}),
+    missing: { ...(brand === 'cpc' ? { search: 'Google search impressions could not be read: demo shows this note for Cotton Print Club.' } : {}), clarity_votes: DP_CLARITY_NOTE } };
+}
+
+/** One page's Why with its mobile speed: only the quilts page is slow, and only its phones show it. */
+function dropPointWhy(db, query) {
+  const path = query.path || '';
+  const page = dropPoints(db, { ...query, offset: 0 }).pages.find((p) => p.path === path);
+  if (!page) throw new DemoError(400, `${path} is not one of this store's landing pages for these days.`, 'bad_request');
+  const speed = path === '/collections/quilts' ? 'poor' : 'good';
+  const why = page.why.cause && speed === 'poor' && (query.device || 'all') === 'mobile' ? { ...page.why, cause: DP_SLOW, speed } : { ...page.why, speed };
+  return { path, why, missing: { clarity_votes: DP_CLARITY_NOTE } };
 }

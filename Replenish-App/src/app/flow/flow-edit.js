@@ -9,6 +9,8 @@
  *   a challan       Edit (vendor, date, metres, note; untick a line to take it off) or Cancel with a reason —
  *                   only while nothing has been received against it. A cancelled challan keeps its number and
  *                   shows as cancelled; its lines go back to Demand · RFD.
+ *                   A HELD challan (fabric the printer already holds, Printer ledger) is never edited and never moved to another
+ *                   printer -- it is cancelled and made again -- and is not cancelled once the printer has used the fabric.
  *   a receipt       Undo the last receipt (re-opens a challan it closed); Reopen a challan closed by hand. */
 
 /** Why a planned line's fabric cannot change: it already left on a challan that is not cancelled. */
@@ -66,6 +68,8 @@ function flowChangePrinterPlan(key, code) {
   const old = x.s.plan.printer || {};
   if (String(old.code || '') === String(v.code)) return { err: `${obUC(x.r.sku)} is already with ${v.desc || v.name || v.code}.` };
   const chs = Object.values(FLOW.ch || {}).filter(c => c && !c.cancelled && (c.lines || []).some(l => l.key === key && !l.ruffleOnly && !flowChMoved(c, l)));
+  const held = chs.find(c => !flowChFromShelf(c));
+  if (held) return { err: `${obUC(x.r.sku)} is on challan ${held.no}, which uses fabric the printer already holds — cancel that challan first, then change the printer.` };
   const back = chs.filter(c => (flowChRecv(c)[key] || 0) > 0);
   if (back.length) return { err: `Printed cloth for ${obUC(x.r.sku)} has come back on ${back.map(c => c.no).join(', ')} — close that challan short instead of changing the printer.` };
   return { x, v, old, chs };
@@ -138,6 +142,9 @@ async function flowUnplan(s) {
 
 /* ---- challans ---- */
 const flowChHasRecv = c => Object.keys(c.receipts || {}).length > 0;
+/** A quick hint, from the printers' copies the page read earlier (an unread list answers "not used"): the cancel window is not even opened
+ *  for a held challan whose copy shows received. The real check is plCopyMark, on a fresh read, when Cancel is pressed. */
+const flowChHeldUsed = c => !flowChFromShelf(c) && !!(((FLOW.cloth || {})[(c.vendor || {}).code] || {})[c.no] || {}).received;
 
 /** The most pieces a challan line can say: what it holds now and what its order line still owes besides. */
 function flowChEditMaxPcs(l) {
@@ -148,6 +155,7 @@ function flowChEditMaxPcs(l) {
 function flowChallanEditOpen(no) {
   const c = (FLOW.ch || {})[no]; if (!c) return;
   if (flowChHasRecv(c)) { $('flMsg').className = 'err'; $('flMsg').textContent = `${no} has fabric received against it — undo the receipt first.`; return; }
+  if (!flowChFromShelf(c)) { $('flMsg').className = 'err'; $('flMsg').textContent = 'A challan that uses fabric at the printer cannot be edited — cancel it and make it again.'; return; }
   const vens = flowChVendors();
   ptOpenDialog({
     title: `Edit ${no}`,
@@ -209,6 +217,7 @@ function flowChallanEditOpen(no) {
 function flowChallanCancelOpen(no) {
   const c = (FLOW.ch || {})[no]; if (!c) return;
   if (flowChHasRecv(c)) { $('flMsg').className = 'err'; $('flMsg').textContent = `${no} has fabric received against it — undo the receipt first, or close it short.`; return; }
+  if (flowChHeldUsed(c)) { $('flMsg').className = 'err'; $('flMsg').textContent = `${no} cannot be cancelled: the printer has already used the fabric it tells it to use.`; return; }
   ptOpenDialog({
     title: `Cancel ${no}`,
     subtitle: `The challan keeps its number and shows as cancelled. Its ${nf((c.lines || []).length)} line(s) go back to Demand · RFD fabric.`,
@@ -219,6 +228,12 @@ function flowChallanCancelOpen(no) {
       const g = await flowGuard('ch_' + no); if (g) return g;
       const val = { at: new Date().toISOString(), by: ME.email || '', why };
       const patch = { [`pt_flowChallans/${no}/cancelled`]: val };
+      /* a held challan's copy at the printer is cancelled FIRST, on a fresh read in one check-and-write (plCopyMark): if the printer pressed
+       * Received meanwhile it refuses, and the challan stays. That cancelled copy is what sets the fabric free again in the Printer ledger (plReleased) */
+      if (!flowChFromShelf(c) && c.vendor && c.vendor.code) {
+        try { const refused = await plCopyMark(c.vendor.code, no, 'cancelled', val); if (refused) return refused; }
+        catch (e) { return `Could not check the printer's copy of ${no}, so nothing was cancelled: ${e.message || e}`; }
+      }
       (c.lines || []).filter(l => !l.ruffleOnly).forEach(l => { const fr = FLOW.dem && FLOW.dem[l.key] && FLOW.dem[l.key].fabricReady;
         if (fr && fr.challan === no) patch[`pt_flowDemand/${l.key}/fabricReady`] = null; });
       try { await ptPatch(patch); } catch (e) { return 'Could not save: ' + (e.message || e); }

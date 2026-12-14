@@ -387,7 +387,10 @@ function flowVoSync(local, nos, patch, planOf) {
   return { said, placed };
 }
 /**
- * Lifts the printer's hold (see THE PRINTER'S HOLD above) from every Vendor Order line whose parts all have an RFD challan now.
+ * Lifts the printer's hold (see THE PRINTER'S HOLD above) from every Vendor Order line of which ANY part has an RFD challan now.
+ * (4 Dec, Vishesh: a cloth line stands for the same print on several sizes; sending one size left the printer seeing nothing until
+ * every size had a challan. The portal's own gate, flowVpGate, shows a part-sent line at what was given and keeps a line with nothing
+ * given hidden, so lifting the mark early shows no more than was sent.)
  * `keys` = the line keys just put on a challan (the challan may not be in FLOW.ch yet). Adds one field-level write per line to
  * `patch` (…/lines/<i>/awaitRfd = null; the order itself is never rewritten) and updates VO.rows with new rows. Needs VO.rows read
  * (ensureVo): lines it cannot see stay held. Returns how many lines were released.
@@ -403,7 +406,7 @@ function flowVoRelease(keys, patch) {
     let changed = false;
     at.forEach(i => {
       const l = lines[i];
-      if (!l || !l.awaitRfd || !String(l.flowPart || '').split('+').filter(Boolean).every(hasChallan)) return;
+      if (!l || !l.awaitRfd || !String(l.flowPart || '').split('+').filter(Boolean).some(hasChallan)) return;
       patch[`pt_vendorOrders/${o.vendorCode}/${o.id}/lines/${i}/awaitRfd`] = null;
       const { awaitRfd, ...open } = l; lines[i] = open; changed = true; released++;
     });

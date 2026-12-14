@@ -59,7 +59,7 @@ function repShopDispatch(orders, metaOf, today) {
   const z = () => ({ SP: 0, CPC: 0 });
   const via = {}; REP_SHIP_VIA.forEach(k => { via[k] = z(); });
   const st = { placed: z(), shipped: z(), pending: z(), cancelled: z(), closed: z() };
-  const arts = new Map(), ages = [];
+  const arts = new Map(), ages = [], lines = [];
   const day = today || (typeof dToday === 'function' ? dToday() : new Date().toISOString().slice(0, 10));
   const addArt = (map, art, n, b, o) => {
     let a = map.get(art);
@@ -85,9 +85,14 @@ function repShopDispatch(orders, metaOf, today) {
       const art = repShopArt(i);
       addArt(arts, art, n, b, o);
       if (g) { g.pcs[b] += n; addArt(g.arts, art, n, b, o); }
+      const m = typeof mdbOf === 'function' ? mdbOf(String((i && i.sku) || '').trim()) : null;
+      lines.push({ brand: b, no: o.no || ('#' + o.id), id: o.id, at: String(o.at || '').slice(0, 10),
+        sku: String((i && i.sku) || '').trim(), art, pcs: n, ageLabel: g ? g.label : '',
+        color: (m && m.color) || '', size: (m && m.size) || '' });
     });
   });
-  return { via, st, arts: repShopArtList(arts), ages: ages.map(g => Object.assign({}, g, { arts: repShopArtList(g.arts) })) };
+  lines.sort((x, y) => x.at.localeCompare(y.at) || x.no.localeCompare(y.no) || x.art.localeCompare(y.art));
+  return { via, st, arts: repShopArtList(arts), ages: ages.map(g => Object.assign({}, g, { arts: repShopArtList(g.arts) })), lines };
 }
 /** Both stores, one window. A store that fails is named, never silently left out of the totals. */
 async function repShopFetch(win) {
@@ -161,11 +166,35 @@ function repRenderShopDispatch() {
     + '</tbody>';
 }
 
+/* YOUR OWN STATUS NOTE AGAINST A PENDING ORDER (Ravi, 11 Dec: "us particular order ke against apna status add kar
+ * saku") — a free-text note typed under that order in the Orders dropdown, saved as it is, with nothing else reading
+ * or acting on it. Kept at pt_shopDispatchOrderStatus/<brand>_<id> so it survives a refresh and is the same note
+ * whoever opens this report. Read once, lazily, the first time this report is open; a save just updates the one
+ * key in the cache so every row's own note stays independent. */
+let REP_SHD_STATUS = null;
+function repShdStatusEnsure() {
+  if (REP_SHD_STATUS !== null) return;
+  REP_SHD_STATUS = {};
+  ptGet('pt_shopDispatchOrderStatus').then(v => { REP_SHD_STATUS = v || {}; if (REP.view === 'shpd') renderRep(); })
+    .catch(e => console.warn('[shopify dispatch] status notes not read:', (e && e.message) || e));
+}
+const repShdStatusKey = o => (o.brand === 'CPC' ? 'CPC' : 'SP') + '_' + o.id;
+async function repShdStatusSave(key, text) {
+  REP_SHD_STATUS[key] = text;
+  try { await ptPut('pt_shopDispatchOrderStatus/' + key, text || null); } catch (e) { console.warn('[shopify dispatch] status note not saved:', (e && e.message) || e); }
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('change', e => {
+  const t = e.target; if (!t || !t.dataset || t.dataset.shdstatus == null) return;
+  repShdStatusSave(t.dataset.shdstatus, t.value);
+});
 /** The Orders cell: the count, opening a list of the orders — each its Shopify number, linked to that order in Shopify. */
 function repShopOrdersCell(a) {
-  const list = (a.ords || []).map(o => { const u = repShopOrderUrl(o.brand, o.id);
-    return `<div style="white-space:nowrap;padding:2px 0">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="Open this order in Shopify">${esc(o.no)}</a>` : esc(o.no)}`
-      + ` <span class="muted" style="font-size:11px">${o.brand === 'CPC' ? 'CPC' : 'Ridhi'} · ${esc(o.at)} · ${nf(o.pcs)} pcs</span></div>`; }).join('');
+  repShdStatusEnsure();
+  const list = (a.ords || []).map(o => { const u = repShopOrderUrl(o.brand, o.id), key = repShdStatusKey(o);
+    return `<div style="white-space:nowrap;padding:4px 0">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="Open this order in Shopify">${esc(o.no)}</a>` : esc(o.no)}`
+      + ` <span class="muted" style="font-size:11px">${o.brand === 'CPC' ? 'CPC' : 'Ridhi'} · ${esc(o.at)} · ${nf(o.pcs)} pcs</span>`
+      + `<div style="margin-top:2px"><input type="text" data-shdstatus="${esc(key)}" value="${esc(String(REP_SHD_STATUS[key] || ''))}" placeholder="Your status…"
+          style="width:220px;font-size:11.5px;padding:3px 6px;white-space:normal" title="Your own note — saved here, nothing else reads it"></div></div>`; }).join('');
   return list ? `<details style="display:inline-block;text-align:left"><summary style="cursor:pointer;list-style-position:inside">${nf(a.orders)}</summary>`
     + `<div style="max-height:220px;overflow:auto;padding:4px 0">${list}</div></details>` : nf(a.orders);
 }
@@ -241,18 +270,10 @@ $('repGo').onclick = async () => { PTG.mdb = null; FGI.rows = null; REP.qc = nul
 $('repExport').onclick = () => {
   if ($('repView').value === 'mtg') return mtgExport();
   if ($('repView').value === 'shpd') {
-    const d = REP.shd && REP.shd.sum; if (!d) return;
-    const out = [['Report', 'What', 'Ridhi', 'CPC', 'Total'].map(csvCell).join(',')];
-    REP_SHIP_VIA.forEach(k => out.push(['Dispatched in ' + REP.shd.ym, 'via ' + k, d.via[k].SP, d.via[k].CPC, d.via[k].SP + d.via[k].CPC].map(csvCell).join(',')));
-    ['placed', 'shipped', 'pending', 'cancelled', 'closed'].forEach(k => out.push(['Orders placed in ' + REP.shd.ym, k,
-      d.st[k].SP, d.st[k].CPC, d.st[k].SP + d.st[k].CPC].map(csvCell).join(',')));
-    out.push('');
-    out.push(['Pending by age', 'Orders', 'Ridhi orders', 'CPC orders', 'Pieces', 'Ridhi pieces', 'CPC pieces'].map(csvCell).join(','));
-    (REP.shd.now.ages || []).forEach(g => out.push([g.label, g.orders.SP + g.orders.CPC, g.orders.SP, g.orders.CPC, g.pcs.SP + g.pcs.CPC, g.pcs.SP, g.pcs.CPC].map(csvCell).join(',')));
-    out.push('');
-    out.push(['Article (pending now)', 'Pending pieces', 'Orders', 'Ridhi pieces', 'CPC pieces', 'Oldest order', 'Order numbers'].map(csvCell).join(','));
-    REP.shd.now.arts.forEach(a => out.push([a.art, a.pcs, a.orders, a.SP, a.CPC, a.oldest, (a.ords || []).map(o => (o.brand === 'CPC' ? 'CPC ' : '') + o.no).join(' ')].map(csvCell).join(',')));
-    return ptDownload('shopify-dispatch-' + REP.shd.ym, out);
+    if (!REP.shd || !REP.shd.now) return;
+    const out = [['Order Date', 'Order Number', 'SKU', 'Article', 'Color Name', 'Size Name', 'Qty (Piece)'].map(csvCell).join(',')];
+    (REP.shd.now.lines || []).forEach(l => out.push([l.at, l.no, l.sku, l.art, l.color, l.size, l.pcs].map(csvCell).join(',')));
+    return ptDownload('shopify-dispatch-pending-' + REP.shd.ym, out);
   }
   if ($('repView').value === 'wow') {
     const w = REP.wow; if (!w || !w.rows.length) return;

@@ -15,6 +15,8 @@ replenishment/minutes-of-meeting.js
 replenishment/priority.js
 replenishment/article-review.js
 replenishment/revenue-target.js
+replenishment/msl.js
+replenishment/range-gaps.js
 replenishment/new-launch.js
 replenishment/colour-trend.js
 replenishment/purchase-orders.js
@@ -122,6 +124,7 @@ vendors/portal/printer-receive.js
 vendors/portal/daily-challan.js
 vendors/portal/printer-cloth.js
 vendors/portal/vendor-sent-excel.js
+vendors/portal/printer-report.js
 vendors/portal/vendor-master.js
 vendors/portal/phone-pin.js
 inventory/finished-goods.js
@@ -148,12 +151,17 @@ inventory/fg-external-orders.js
 inventory/fg-scanning.js
 inventory/fg-shop-hold.js
 inventory/fg-store-alloc.js
+inventory/fg-issue-guard.js
+inventory/fg-photoshoot-list.js
+inventory/fg-photoshoot.js
+inventory/fg-shoot-requests.js
 inventory/fg-custom-issue.js
 inventory/fg-store-newdev.js
 inventory/fg-fba-repeat.js
 inventory/fba-lists.js
 inventory/fba-lists-view.js
 inventory/fba-dispatch-redesign.js
+inventory/fba-amazon-orders.js
 inventory/fg-tabs.js
 inventory/pack-verify.js
 vendors/printing/printer-allocation.js
@@ -172,6 +180,12 @@ masters/recipe-bucket.js
 masters/sku-codes.js
 inventory/store.js
 inventory/store-ops.js
+inventory/printer-ledger-core.js
+inventory/printer-ledger-import.js
+inventory/printer-ledger.js
+inventory/opening-cut-stock.js
+orders/b2b-printer-stock.js
+orders/printer-stock-lines.js
 masters/cloth-per-piece.js
 masters/fabric-master.js
 reports/day-by-day-target.js

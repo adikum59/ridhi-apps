@@ -141,14 +141,14 @@ var FAB_SIGN = {
 var FAB_LABEL = {
   RECEIVE_GREIGE: 'Greige received', ISSUE_TO_RFD: 'Greige sent for RFD', RECEIVE_RFD: 'RFD received',
   OPENING_RFD: 'RFD opening stock', PURCHASE_RFD: 'RFD bought (received ready)',
-  ISSUE_TO_CUTTING: 'RFD to cutting', CUT_TO_PRINTER: 'Cut pieces to printer',
+  ISSUE_TO_CUTTING: 'RFD to cutting', CUT_TO_PRINTER: 'Cut pieces to printer', OPENING_CUT: 'Opening cut stock',
   DAMAGE: 'Damaged \u2014 written off',
   RFD_TO_PRINTER: 'RFD to printer', RFD_BACK_FROM_PRINTER: 'RFD back from printer (unprinted)',
 };
 /* The state a movement leaves the cloth in -- a receipt of RFD makes RFD, whatever the row says. */
 var FAB_TXN_STATE = {
   RECEIVE_GREIGE: 'GREIGE', ISSUE_TO_RFD: 'GREIGE', RECEIVE_RFD: 'RFD',
-  OPENING_RFD: 'RFD', PURCHASE_RFD: 'RFD', ISSUE_TO_CUTTING: 'RFD', CUT_TO_PRINTER: 'RFD',
+  OPENING_RFD: 'RFD', PURCHASE_RFD: 'RFD', ISSUE_TO_CUTTING: 'RFD', CUT_TO_PRINTER: 'RFD', OPENING_CUT: 'RFD',
 };
 var FAB_STATE_LABEL = { GREIGE: 'Greige', RFD: 'RFD', PRINTED: 'Printed' };
 
@@ -506,6 +506,8 @@ function fabFlowRows(rows) {
   (rows || []).forEach(function (r) {
     if (!fabCounts(r)) return;
     var n = fabLineOf(r); if (!n) return;
+    /* OPENING_CUT (cut pieces already on our shelf at the start) and CUT_TO_PRINTER add to no metre figure here: the pieces are
+     * counted by ctsOf. The row still makes the fabric a line of the Inventory (bump), so its Cut to size cell has a home. */
     var g = bump(n), q = fabQty(r);
     if (r.txnType === 'RECEIVE_GREIGE') g.greigeIn += q;
     else if (r.txnType === 'ISSUE_TO_RFD') g.toRfd += q;
@@ -546,7 +548,8 @@ function fabFlowRows(rows) {
  * was on), so the last closing is always the figure the Inventory page shows. Reading only; nothing is saved. */
 var FAB_SHELF_MOVES = {
   greige: { RECEIVE_GREIGE: 1, ISSUE_TO_RFD: -1 },
-  /* RFD_TO_PRINTER / RFD_BACK_FROM_PRINTER are not register rows: invHistRows adds them from the flow's RFD challans */
+  /* RFD_TO_PRINTER / RFD_BACK_FROM_PRINTER are not register rows: invHistRows adds them from the flow's RFD challans.
+   * OPENING_CUT and CUT_TO_PRINTER are left out on purpose: they are pieces, and the cloth under them left this shelf when it was cut. */
   rfd: { RECEIVE_RFD: 1, OPENING_RFD: 1, PURCHASE_RFD: 1, ISSUE_TO_CUTTING: -1, RFD_TO_PRINTER: -1, RFD_BACK_FROM_PRINTER: 1 },
 };
 /** +1 when the entry puts cloth on this shelf, -1 when it takes cloth off, 0 when it is not this shelf's. */
@@ -591,6 +594,8 @@ function fabLots(rows) {
   var by = {}, order = [];
   (rows || fabRows()).forEach(function (r) {
     if (!fabCounts(r)) return;
+    /* Cut pieces are not cloth of a lot: an opening cut stock row or a send of pieces must not make a lot of its own. */
+    if (r.txnType === 'OPENING_CUT' || r.txnType === 'CUT_TO_PRINTER') return;
     var lot = String(r.lot || '').trim(); if (!lot) return;
     if (!by[lot]) {
       by[lot] = { lot: lot, fabricType: '', rfdFabric: '', mill: '', processor: '', bill: '', date: '',
@@ -1234,6 +1239,7 @@ function render() {
   var body = UI.tab === 'inv' ? renderInv()
     : UI.tab === 'ledger' ? renderLedger() : UI.tab === 'mst' ? renderMst() : renderPo();
   $('lmPane').innerHTML = body;
+  pslFill($('lmPane'));   // the printers' stock under each Custom orders line (orders/printer-stock-lines.js); does nothing while its switch is off
   [].forEach.call(document.querySelectorAll('.navgrp'), function (b) {
     var on = b.getAttribute('data-tab') === UI.tab;
     b.classList.toggle('here', on);
@@ -3009,10 +3015,10 @@ function ctsApprovalsHtml() {
 }
 
 /* ---- what is cut, what went to a printer, what is left (the Inventory's Cut to size column) ---- */
-/** Every cut-to-size entry of one RFD fabric, whatever its approval says. */
+/** Every cut-to-size entry of one RFD fabric, whatever its approval says: cuts made from the shelf and opening cut stock. */
 function ctsRowsOf(fabric) {
   var F = String(fabric || '').trim().toUpperCase();
-  return (DB.fab || []).filter(function (r) { return r.cutToSize === true && r.txnType === 'ISSUE_TO_CUTTING' && fabLineOf(r).toUpperCase() === F; });
+  return (DB.fab || []).filter(function (r) { return r.cutToSize === true && (r.txnType === 'ISSUE_TO_CUTTING' || r.txnType === 'OPENING_CUT') && fabLineOf(r).toUpperCase() === F; });
 }
 /** Cut pieces already sent to a printer, for one RFD fabric. */
 function ctsSentRowsOf(fabric) {
@@ -3149,6 +3155,42 @@ function ctsSentRows(fabric, z, pcs, party, challanNo) {
   });
   return rows;
 }
+/* ---- OPENING CUT STOCK (Ravi, 3 Dec): the cut pieces already on our shelf when counting began ----
+ * Loaded from his sheet by inventory/opening-cut-stock.js, which hands the rows here; this desk owns the ledger write. One row
+ * per fabric and size, all in one lot, already approved by the admin loading, dated the counting day. They count as cut pieces
+ * (ctsOf) but take nothing off RFD on the shelf: the cloth was cut before counting began. Never ISSUE_TO_CUTTING, which would.
+ * Errors: this is stock, so a refusal or a failed save is said in words and the rows already written stay written (each row
+ * is its own compare-and-set, so loading again adds only the rest). */
+var OCS_LOT = 'OPENING-2026-12-03', OCS_DAY = '2026-12-03';
+/** The ledger row for one opening line { id, fabric, w, l, pcs }. */
+function gdOpeningCutRow(line, who, at) {
+  var metres = ctsMetres(line.pcs, line.l);
+  return { id: line.id, date: OCS_DAY, lot: OCS_LOT, fabricType: line.fabric, txnType: 'OPENING_CUT', qty: metres, party: '', bill: '', orderNo: '',
+    done: true, doneBy: who, doneAt: at, by: who, size: { w: line.w, l: line.l }, pcs: line.pcs, cutToSize: true, remark: 'Opening cut stock',
+    approval: { status: 'approved', ask: 'Opening cut stock: ' + line.pcs + ' pcs of ' + ctsSizeText(line), by: who, at: at } };
+}
+/** The ids of opening cut rows already in the desk. */
+function gdOpeningCutHeld() { return (DB && DB.fab ? DB.fab : []).filter(function (r) { return r.txnType === 'OPENING_CUT'; }).map(function (r) { return r.id; }); }
+/** Writes the lines not yet in the desk; answers { added, already } (already = another PC wrote that line first). Admin only; throws, in
+ *  words, when it cannot, and says how many lines were saved before it stopped. */
+async function gdOpeningCutSave(lines) {
+  if (!isAdmin()) throw new Error('Only an admin may load the opening cut stock.');
+  if (GD_STATE !== 'ok' || !DB) throw new Error('The Greige Desk could not be read, so nothing was saved.');
+  var who = meUser().name, at = new Date().toISOString(), done = { added: 0, already: 0 };
+  try {
+    for (var i = 0; i < lines.length; i++) {
+      if (gdOpeningCutHeld().indexOf(lines[i].id) >= 0) continue;
+      var row = gdOpeningCutRow(lines[i], who, at);
+      if (await ptCas(GD_NODE + '/fab/' + row.id, null, row)) { done.already++; continue; }   // another PC wrote this line first: theirs stays
+      DB.fab.push(row); if (GD_SNAP) GD_SNAP.fab[row.id] = JSON.stringify(row);   // already in the database: not written again
+      done.added++;
+    }
+  } catch (e) {
+    throw new Error(done.added + ' of ' + lines.length + ' lines were saved before the database stopped (' + ((e && e.message) || e) + '). Press Load again to save the rest; lines already saved are skipped.');
+  }
+  return done;
+}
+
 /** The RFD challan for a plan, then the desk's rows. Returns { err } when refused or failed, else { no }. */
 async function ctsSendWrite(v, fabric, plan, note) {
   var picks = plan.picks, z = plan.size;
@@ -3159,7 +3201,7 @@ async function ctsSendWrite(v, fabric, plan, note) {
     note: note, at: new Date().toISOString(), by: (typeof ME !== 'undefined' && ME && ME.email) || '', from: 'Greige Desk cut to size',
     lines: picks.map(function (p) {
       var ln = p.line;
-      return { key: ln.key, sku: obUC(ln.x.r.sku), item: flowChItem(ln.x.r), print: ln.print, extras: [],
+      return { key: ln.key, sku: obUC(ln.x.r.sku), orderNo: ln.x.r.orderNo, item: flowChItem(ln.x.r), print: ln.print, extras: [],
         fabric: ((ln.x.s.plan || {}).fabric || {}).name || fabric, pcs: p.pcs, metres: p.metres, cutSize: ctsSizeKey(z) };
     }) };
   var err = await flowChallanWrite(ch, v, { isTest: picks.every(function (p) { return !!p.line.x.r.__t; }),
@@ -4000,6 +4042,39 @@ function cuWhyNot(c) {
   /* cut pieces can be ticked too (Ravi, 1 Dec: "kanhi kanhi tick freeze aa rhe h"): Make challan puts them on the cutting list, as Demand → RFD does (cuMake) */
   return flowShWhyNot(CU_S, c.ln);
 }
+/* BY PRINTER, THEN BY FABRIC (Vishesh, 3 Dec: "allocate all the sheetings against these orders of a specific printer and give that as a
+ * complete list to that printer collectively"): with one printer picked, the lines sit under their fabric (Sheeting 62, Sheeting 72 ...),
+ * each fabric with its metres needed, what is on the RFD shelf, and one tick for the whole fabric. A fabric whose lines need more
+ * than the shelf holds cannot be ticked as a whole; its lines may still be ticked one by one up to the shelf, and Make challan refuses
+ * a fabric ticked beyond it. One Make challan covers every fabric ticked: ONE challan to the printer. */
+function cuShelfOf(fabric) { return typeof flowRfdStock === 'function' ? flowRfdStock(fabric) : 0; }
+/** The rows of the chosen printer grouped by fabric, in fabric order: [{ fabric, rows, can (rows that can go), need (their metres), shelf }].
+ *  Cut-piece lines never go in a group (they go through the cutting list, not the RFD shelf): never counted here. */
+function cuGroups(rows) {
+  var by = {};
+  rows.filter(function (c) { return flowShKind(c.ln) !== 'cut'; }).forEach(function (c) { var k = c.fabric || ''; (by[k] = by[k] || []).push(c); });
+  return Object.keys(by).sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); }).map(function (f) {
+    var can = by[f].filter(function (c) { return !c.why; });
+    return { fabric: f, rows: by[f], can: can, need: r2(can.reduce(function (a, c) { return a + c.ln.metres; }, 0)), shelf: f ? cuShelfOf(f) : 0 };
+  });
+}
+/** The metres ticked of one fabric. */
+function cuTickedM(g) { return r2(g.rows.reduce(function (a, c) { return a + (UI.cuSel[c.ln.key] ? c.ln.metres : 0); }, 0)); }
+/** The fabrics ticked beyond their shelf: [{ fabric, ticked, shelf }]. */
+function cuOver(groups) {
+  return groups.filter(function (g) { return g.fabric && cuTickedM(g) > g.shelf + 0.05; }).map(function (g) { return { fabric: g.fabric, ticked: cuTickedM(g), shelf: g.shelf }; });
+}
+/** One fabric's header row: its tick, lines, metres needed against the shelf, and what to do when the shelf is short. */
+function cuGroupHtml(g) {
+  var ticked = cuTickedM(g), fits = g.need <= g.shelf + 0.05, all = g.can.length && g.can.every(function (c) { return UI.cuSel[c.ln.key]; });
+  var say = !g.fabric ? '<span class="muted">no RFD fabric set in PPC</span>'
+    : !g.can.length ? '<span class="muted">nothing here can go yet</span>'
+    : fits ? '<span style="color:var(--ok-ink);font-weight:700">' + m1(g.need) + ' m needed · ' + m1(g.shelf) + ' m on the shelf · enough</span>'
+    : '<span style="color:var(--bad);font-weight:700">needs ' + m1(g.need) + ' m · only ' + m1(g.shelf) + ' m on the shelf · cannot go as a whole</span>';
+  var over = g.fabric && ticked > g.shelf + 0.05 ? '<div style="font-size:11.5px;color:var(--bad)">' + m1(ticked) + ' m ticked, the shelf holds ' + m1(g.shelf) + ' m — untick lines first.</div>' : '';
+  return '<tr class="cugrp" style="background:var(--soft)"><td class="frz" style="width:30px"><input type="checkbox" data-cugrp="' + esc(g.fabric) + '"' + (all ? ' checked' : '') + (g.can.length && fits ? '' : ' disabled')
+    + ' aria-label="Tick every line of ' + esc(g.fabric || 'no fabric') + ' that can go"></td><td class="tl" colspan="9"><b>' + esc(g.fabric || 'No fabric') + '</b> <span class="muted">· ' + plural(g.rows.length, 'line') + '</span> &nbsp; ' + say + over + '</td></tr>';
+}
 /** The lines under the filters on screen: board, date range, printer, search. */
 function cuFiltered(all) {
   return all.filter(function (c) {
@@ -4048,16 +4123,19 @@ function cuHtml() {
   tb += '<span style="margin-left:auto"></span><span style="font-size:12.5px;font-weight:700">' + cuSelText(sel.length, spcs, sm) + '</span>'
     + '<button type="button" class="jw-btn jw-primary" data-cumake="1"' + (sel.length ? '' : ' disabled') + ' style="height:34px">Make challan</button></div>';
   var nOk = Object.keys(okKeys).length;
-  var body = rows.map(function (c) {
+  var rowHtml = function (c) {
     var l = c.ln, r = l.x.r, cv = c.cover, short = cv ? cv.short : l.metres, ready = cv && cv.short <= 0.05 && cv.name;
     return '<tr><td class="frz" style="width:30px">' + (c.why ? '<input type="checkbox" disabled title="' + esc(c.why) + '">' : '<input type="checkbox" data-cusel="' + esc(l.key) + '"' + (UI.cuSel[l.key] ? ' checked' : '') + ' aria-label="Send ' + esc(r.orderNo + ' ' + r.sku) + '">') + '</td>'
       + '<td class="tl b">' + esc(r.orderNo) + '</td><td class="tl"><span class="pill pill-sea">' + esc(CU_BOARDS[c.board]) + '</span></td>'
       + '<td class="tl" style="white-space:nowrap">' + esc(r.orderDate || '') + '</td><td class="tl mono">' + esc(r.sku) + '</td>'
-      + '<td class="tl">' + (c.fabric ? esc(c.fabric) : '<span class="muted">no fabric set in PPC</span>') + '</td>'
+      + '<td class="tl">' + (c.fabric ? esc(c.fabric) : '<span class="muted">no fabric set in PPC</span>') + pslSlot({ orderNo: r.orderNo, sku: r.sku, size: r.size, qty: l.pcs }) + '</td>'   // what the printers already hold for this line (orders/printer-stock-lines.js); show only
       + '<td class="num">' + nf(l.pcs) + '</td><td class="num">' + m1(l.metres) + ' m</td>'
       + '<td class="tl">' + (!c.fabric ? '<span class="muted">—</span>' : ready ? '<span class="pill pill-ok">RFD on shelf</span>' : '<span style="color:var(--bad);font-weight:700">short ' + m1(short) + ' m</span>') + '</td>'
       + '<td class="tl">' + (l.printerName ? esc(l.printerName) : '<span class="muted">not chosen</span>') + (c.why ? '<div style="font-size:10.5px;color:var(--bad)">' + esc(c.why) + '</div>' : '') + '</td></tr>';
-  }).join('');
+  };
+  var oneP = !!UI.cuPrn && UI.cuPrn !== '-', groups = oneP ? cuGroups(rows) : null;   // a printer is picked: its running-cloth lines by fabric
+  var cutRows = oneP ? rows.filter(function (c) { return flowShKind(c.ln) === 'cut'; }) : [];   // cut pieces are never in a group: shown plain, same as with no printer picked
+  var body = groups ? groups.map(function (g) { return cuGroupHtml(g) + g.rows.map(rowHtml).join(''); }).join('') + cutRows.map(rowHtml).join('') : rows.map(rowHtml).join('');
   var head = th(['', 'Order', 'Board', 'Order date', 'SKU', 'RFD fabric', 'Pcs to make', 'RFD needed', 'RFD for it', 'Printer'], [6, 7])
     .replace('<th class="frz"></th>', '<th class="frz"><input type="checkbox" data-cuall="1" aria-label="Select all that can be sent"' + (nOk && sel.length === nOk ? ' checked' : '') + (nOk ? '' : ' disabled') + '></th>');
   var tp = 0, tm = 0; rows.forEach(function (c) { tp += c.ln.pcs; tm += c.ln.metres; });
@@ -4131,6 +4209,10 @@ function cuMake() {
     if (typeof flowCpCardSave !== 'function') { alert('The cutting list is not in this app.'); return; }
     cuCutGo(cut); return;
   }
+  /* RUNNING-CLOTH-ONLY SHELF CHECK (asked for by the printer side, consolidating one printer's challan by fabric): cut pieces never
+   * reach here (they returned above via cuCutGo), so cuGroups/cuOver below count running cloth, against the RFD shelf, only. */
+  var over = cuOver(cuGroups(cuFiltered(all).map(function (c) { c.why = cuWhyNot(c); return c; })));
+  if (over.length) { lmSay('err', over.map(function (o) { return o.fabric + ': ' + m1(o.ticked) + ' m ticked, the shelf holds ' + m1(o.shelf) + ' m'; }).join(' · ') + ' — untick lines first.'); return; }
   var fabs = uniq(sel.map(function (c) { return c.fabric; }));
   FLOW_SH = { fabric: fabs[0], lines: sel.map(function (c) { return c.ln; }), tick: new Set(sel.map(function (c) { return c.ln.key; })), prn: {}, qty: {}, q: '', kind: '', show: '', pri: '', note: '',
     review: { note: '' }, after: function () { UI.cuSel = {}; if (UI.tab === 'inv') render(); } };
@@ -4157,6 +4239,12 @@ document.addEventListener('change', function (ev) {
   var t = ev.target; if (!t || !t.getAttribute || UI.invView !== 'custom') return;
   var f = t.getAttribute('data-cuf');
   if (f) { UI[f] = t.value; render(); return; }
+  var grp = t.getAttribute('data-cugrp');
+  if (grp !== null) {
+    var every = cuLines(); if (!every) return;
+    cuFiltered(every).forEach(function (c) { if (c.fabric === grp && !cuWhyNot(c)) { if (t.checked) UI.cuSel[c.ln.key] = true; else delete UI.cuSel[c.ln.key]; } });
+    render(); return;
+  }
   var one = t.getAttribute('data-cusel');
   if (one) { if (t.checked) UI.cuSel[one] = true; else delete UI.cuSel[one]; render(); return; }
   if (t.getAttribute('data-cuall')) {
@@ -4216,14 +4304,24 @@ function invWorthShowing(r) {
   if (invNeedState(r) === 'short' && !r.ppc.greige) return false;
   return r.owned > 0.05 || r.onOrder > 0.05 || invTransitM(r) > 0.05 || invNeedState(r) !== 'none';
 }
-/** How much of the PPC need the RFD free covers, in whole percent (0–100). */
-function invCoverPct(p) { return p && p.need > 0.05 ? Math.min(100, Math.round((p.free || 0) / p.need * 100)) : 0; }
+/** Does a printer hold free cloth of this fabric for its waiting PPC lines (metres or cut pieces)? Always false with the printer stock switch off. */
+function invAtPrinters(r) { var p = r && r.ppc; return !!p && ((p.atPrinters || 0) > 0.05 || (p.atPrintersPcs || 0) > 0); }
+/** "X m at printers" and "N pcs" (pieces whose size has no Average, not counted as metres); '' when there is nothing. */
+function invAtPrintersText(p) {
+  if (!p) return '';
+  var parts = [];
+  if (p.atPrinters > 0.05) parts.push(nf(p.atPrinters) + ' m at printers');
+  if (p.atPrintersLoosePcs > 0) parts.push((parts.length ? '+ ' : '') + nf(p.atPrintersLoosePcs) + ' pcs' + (parts.length ? '' : ' at printers') + ' (size has no Average, not in metres)');
+  return parts.join(' ');
+}
+/** How much of the PPC need the RFD free and the cloth at printers cover, in whole percent (0–100). */
+function invCoverPct(p) { return p && p.need > 0.05 ? Math.min(100, Math.round(((p.free || 0) + (p.atPrinters || 0)) / p.need * 100)) : 0; }
 function invNeedCell(r, loading) {
   if (loading) return '<td class="tl muted">…</td>';
   var p = r.ppc;
   if (invNeedState(r) === 'none') return '<td class="tl muted" style="font-size:12px">no PPC demand</td>';
   var pct = invCoverPct(p), col = pct >= 100 ? 'var(--ok-ink)' : pct >= 50 ? 'var(--warn-ink)' : 'var(--bad)';
-  var tip = 'RFD free ' + nf(p.free) + ' m' + (p.desk > 0.05 ? ' (' + nf(p.desk) + ' m on this desk)' : '') + (p.onWay > 0.05 ? ' · ' + nf(p.onWay) + ' m greige on its way' : '');
+  var tip = 'RFD free ' + nf(p.free) + ' m' + (p.atPrinters > 0.05 ? ' · ' + nf(p.atPrinters) + ' m free at printers' : '') + (p.desk > 0.05 ? ' (' + nf(p.desk) + ' m on this desk)' : '') + (p.onWay > 0.05 ? ' · ' + nf(p.onWay) + ' m greige on its way' : '');
   var words = p.short > 0.05
     ? pct + '% covered · <span style="color:var(--bad);font-weight:700">' + nf(p.short) + ' short</span>' + (p.greigeM ? '' : ' · covered by what is on its way')
     : 'fully covered';
@@ -4232,7 +4330,7 @@ function invNeedCell(r, loading) {
     + '<button type="button" class="link" data-gdlines="' + esc(p.name) + '" style="font-size:11px;padding:0" title="See these lines, and send them to their printers">' + plural(p.lines, 'line') + '</button></div>'
     + '<div style="height:6px;border-radius:3px;background:var(--soft);overflow:hidden;margin:5px 0 3px" role="img" aria-label="' + pct + '% covered">'
     + '<div style="height:100%;width:' + pct + '%;background:' + col + '"></div></div>'
-    + '<div class="muted" style="font-size:11px">' + nf(p.free) + ' m RFD free · ' + words + '</div></td>';
+    + '<div class="muted" style="font-size:11px">' + nf(p.free) + ' m RFD free' + (invAtPrintersText(p) ? ' · ' + esc(invAtPrintersText(p)) : '') + ' · ' + words + '</div></td>';
 }
 function invActionCell(r, loading) {
   if (loading) return '<td></td>';
@@ -4269,7 +4367,7 @@ function invLateOf(r) {
 function invNeeds(r, k) {
   if (k === 'store') return r.inStoreGreige > 0.05;
   if (k === 'late') return invLateOf(r).length > 0;
-  if (k === 'send') return r.inStoreRfd > 0.05 && !!(r.ppc && r.ppc.lines > 0);
+  if (k === 'send') return !!(r.ppc && r.ppc.lines > 0) && (r.inStoreRfd > 0.05 || invAtPrinters(r));
   if (k === 'cut') return !!(r.cut && r.cut.leftPcs > 0);
   if (k === 'tocut') return invYetM(r) > 0;
   return false;
@@ -4375,6 +4473,7 @@ function renderInv() {
     + (INV_ACT[UI.invShow] ? '<span class="pill pill-sea">Showing: ' + esc(INV_SHOW_LABEL[UI.invShow]) + ' <button type="button" class="link" data-invshow="all" style="padding:0 0 0 4px" aria-label="Show all">✕</button></span>' : '')
     + '<span style="margin-left:auto"></span>'
     + (canLedgerEdit() ? '<button type="button" class="ghost" data-act="OPENING_RFD" title="RFD already on the floor: its own lot, so it is issued like any other and never counted as cloth back from a processor.">+ RFD opening stock</button>' : '')
+    + (isAdmin() && typeof ocsPick === 'function' ? '<button type="button" class="ghost" data-ocsload="1" title="Read the store\'s stock sheet and load the cut pieces on our shelf. You see what it would add before anything is saved.">Load opening cut stock</button>' : '')
     + (withPpc ? '<button type="button" class="ghost" data-invview="custom" title="The made-to-order lines of the SHP board and the Online board, waiting for RFD">Custom orders · SHP / Online</button>' : '')
     + (withPpc ? '<button type="button" class="ghost" data-gdflow="drfd" title="Open the flow’s Demand → RFD">Demand → RFD</button>' : '')
     + '</div>';
@@ -4532,6 +4631,7 @@ function invRfdCell(r) {
   return '<td class="num"><div class="gdx-stack">' + (r.inStoreRfd > 0.05 ? invCellBtn(r, 'rfd', r.inStoreRfd, 'font-weight:700') : '<span class="muted">&mdash;</span>')
     + (tr > 0.05 ? '<div style="font-size:10.5px;color:var(--warn-ink);font-weight:600;white-space:nowrap">+ ' + nf(tr) + ' m in transit to printers</div>' : '')
     + invYetHtml(r, yet)
+    + (invAtPrintersText(r.ppc) ? '<div style="font-size:10.5px;color:var(--brand-ink);font-weight:600;white-space:normal">' + esc(invAtPrintersText(r.ppc)) + '</div>' : '')
     + (send ? '<button type="button" class="jw-btn jw-primary" data-gdsend="' + esc(r.fabric) + '" title="Make an RFD challan to a printer for the ' + plural(r.ppc.lines, 'line') + ' waiting">Send to printer</button>'
       + (typeof gdPrnWaitingPill === 'function' ? gdPrnWaitingPill(r.fabric) : '') : '') + '</div></td>';
 }
@@ -4584,7 +4684,8 @@ function invOpenPo(poNo, chId) {
 }
 function wireInventory() {
   document.addEventListener('click', function (ev) {
-    var d = ev.target.closest ? ev.target.closest('[data-invd],[data-openpo],[data-invh],[data-histshelf],[data-histday],[data-histpo],#histAll,#histXlsx,[data-invshow],[data-invview],[data-invboard],[data-invgo]') : null;
+    var d = ev.target.closest ? ev.target.closest('[data-invd],[data-openpo],[data-invh],[data-histshelf],[data-histday],[data-histpo],#histAll,#histXlsx,[data-invshow],[data-invview],[data-invboard],[data-invgo],[data-ocsload]') : null;
+    if (d && d.getAttribute('data-ocsload')) { ocsPick(); return; }
     if (d && d.getAttribute('data-invgo')) { UI.tab = d.getAttribute('data-invgo'); UI.invOpen = ''; render(); return; }
     if (d && d.getAttribute('data-invd')) { var k = d.getAttribute('data-invd'); UI.invOpen = UI.invOpen === k ? '' : k; render(); return; }
     if (d && d.getAttribute('data-openpo')) { invOpenPo(d.getAttribute('data-openpo')); return; }
@@ -4603,12 +4704,13 @@ function wireInventory() {
     if (t.hasAttribute('data-cpf')) { flowCpPickStatus(t); return; }
     if (t.hasAttribute('data-cpdl')) { var bad = flowCpDownload(t.closest('[data-cpwrap]')); if (bad) lmSay('err', bad); return; }
     t.disabled = true;
-    flowCpPress(t.getAttribute('data-cp'), t.getAttribute('data-cpkey')).then(function (said) {
+    flowCpPress(t.getAttribute('data-cp'), t.getAttribute('data-cpkey'), t.closest('[data-cpwrap]')).then(function (said) {
       render(); if (said) lmSay(said.ok ? 'ok' : 'err', said.text);
     }, function (e) { console.error('Cut to size button failed:', e); render(); lmSay('err', 'Not saved: ' + ((e && e.message) || e)); });
   });
   document.addEventListener('input', function (ev) { if (ev.target.getAttribute && ev.target.getAttribute('data-cpq')) flowCpFilter(ev.target.closest('[data-cpwrap]')); });
   document.addEventListener('change', function (ev) {
+    if (ev.target.hasAttribute && (ev.target.hasAttribute('data-cptick') || ev.target.hasAttribute('data-cptickall'))) { flowCpTick(ev.target); return; }
     if (ev.target.id === 'invType') { UI.inv = ev.target.value || 'all'; UI.invOpen = ''; render(); return; }
     if (ev.target.id !== 'histFrom' && ev.target.id !== 'histTo') return;
     INV_HIST.from = $('histFrom').value; INV_HIST.to = $('histTo').value; invHistDraw();
@@ -4924,7 +5026,8 @@ function renderLedger() {
   var parties = uniq(all.map(function (r) { return r.party; })).sort();
   var pos = uniq(all.map(function (r) { return r.orderNo; })).sort();
   var kinds = Object.keys(FAB_SIGN);
-  var lfKinds = kinds.concat(all.some(function (r) { return r.flow; }) ? ['RFD_TO_PRINTER', 'RFD_BACK_FROM_PRINTER'] : []);   // the filter only; nobody adds these by hand
+  var lfKinds = kinds.concat(all.some(function (r) { return r.flow; }) ? ['RFD_TO_PRINTER', 'RFD_BACK_FROM_PRINTER'] : [])
+    .concat(all.some(function (r) { return r.txnType === 'OPENING_CUT'; }) ? ['OPENING_CUT'] : []);   // the filter only; nobody adds these by hand
 
   var inM = rows.reduce(function (a, r) { return a + (ledSign(r) > 0 ? fabQty(r) : 0); }, 0);
   var outM = rows.reduce(function (a, r) { return a + (ledSign(r) < 0 ? fabQty(r) : 0); }, 0);
@@ -6315,6 +6418,36 @@ function gdPipeline(name) {
   return { order: ord, greige: Math.max(0, e.greigeLeft || 0), proc: Math.max(0, e.withProcessor || 0) };
 }
 var GD_FLOW_ASKED = false;
+/* PRINTER STOCK ON THE INVENTORY (Ravi, 7 Dec; switch printerStockAlloc, OFF by default, see inventory/printer-ledger.js): the free cloth the printers
+ * hold counts in a fabric's PPC need (shown "X m at printers"), lowers "short" and the Raise PO metres, and lets Send to printer show with an empty shelf.
+ * Only printers PPC's waiting lines for that fabric are planned for count. Metres count; pieces count only where their size has an Average, the rest show as pcs.
+ * Errors: this is a quiet add-on. A ledger that cannot be read leaves the Inventory exactly as it is without the switch and says why on the console;
+ * the first draw is without the figures and the page is drawn again when the read arrives. Never throws. */
+var GD_PS = { at: 0, books: null, busy: false };
+var GD_PS_FRESH_MS = 60000;
+function gdPrinterStockOn() { return typeof psaOn === 'function' && typeof b2bpsBooks === 'function' && typeof plgFreeByFabric === 'function' && psaOn(); }
+/** Starts one read of every printer's ledger when the figures are older than GD_PS_FRESH_MS; draws the Inventory again when it lands. */
+function gdPrinterStockRead() {
+  if (!gdPrinterStockOn() || GD_PS.busy || (GD_PS.books && Date.now() - GD_PS.at < GD_PS_FRESH_MS)) return;
+  GD_PS.busy = true;
+  b2bpsBooks().then(function (books) {
+    if (books.some(function (b) { return b.book.failed; })) console.warn('[Inventory printer stock] a printer ledger could not be read; the Inventory shows no cloth at printers');
+    GD_PS.books = books;
+  }, function (e) { console.warn('[Inventory printer stock] reading the printer ledgers failed; the Inventory shows no cloth at printers:', (e && e.message) || e); GD_PS.books = []; })
+    .then(function () { GD_PS.busy = false; GD_PS.at = Date.now(); if (UI.tab === 'inv') render(); });
+}
+/** A challan has just set printer cloth aside: forget what was read, here and in the shared cache,
+ *  so the next draw reads the ledgers again instead of showing cloth that is no longer free for up to a minute. */
+function gdPrinterStockForget() {
+  GD_PS.books = null; GD_PS.at = 0;
+  if (typeof b2bpsForget === 'function') b2bpsForget();
+}
+/** Free cloth at printers by fabric key (plgFreeByFabric); {} with the switch off, before the read lands, or when any printer's book failed. */
+function gdPrinterFreeMap() {
+  var books = GD_PS.books;
+  if (!gdPrinterStockOn() || !books || books.some(function (b) { return b.book.failed; })) return {};
+  return plgFreeByFabric(books.map(function (b) { return { printer: { code: b.code, name: b.name }, book: b.book }; }), flowWaitingPrinters());
+}
 /* PPC DEMAND ON THE INVENTORY (Ravi, 15 Oct: "Greige for PPC — jo demand aayega ppc se wo greige order se pahle dikhe
  * jisase hum 1 jagah se hi perform kar sake"). The Greige for PPC figures, fabric by fabric, for the Inventory's first
  * column: what PPC needs, what is short after the free RFD, and the greige to order (with what is on its way taken off).
@@ -6327,11 +6460,14 @@ function gdPpcMap() {
     if (typeof flowEnsureData === 'function' && !GD_FLOW_ASKED) { GD_FLOW_ASKED = true; flowEnsureData().then(function () { if (UI.tab === 'inv') render(); }, function () { /* the column says so */ }); }
     return { __loading: true };
   }
-  var cov = flowRfdCover(), out = {};
+  gdPrinterStockRead();
+  var cov = flowRfdCover(), out = {}, atPrinters = gdPrinterFreeMap();
   Object.keys(cov.fab).forEach(function (k) {
     var f = cov.fab[k]; if (!(f.need > 0.05)) return;
-    var pipe = gdPipeline(f.name), toOrder = Math.max(0, f.short - (pipe.order + pipe.greige + pipe.proc));
-    out[String(f.name).toUpperCase()] = { name: f.name, need: f.need, lines: f.lines, free: Math.max(0, f.free), short: f.short,
+    var at = atPrinters[k], held = at ? r2(at.m + at.pcsM) : 0, short = Math.max(0, r2(f.short - held));
+    var pipe = gdPipeline(f.name), toOrder = Math.max(0, short - (pipe.order + pipe.greige + pipe.proc));
+    out[String(f.name).toUpperCase()] = { name: f.name, need: f.need, lines: f.lines, free: Math.max(0, f.free), short: short,
+      atPrinters: held, atPrintersPcs: at ? at.pcs : 0, atPrintersLoosePcs: at ? at.loosePcs : 0,
       desk: gdRfdShelf(f.name), onWay: pipe.order + pipe.greige + pipe.proc, greigeM: toOrder > 0.05 ? Math.ceil(toOrder / (1 - GD_LOSS)) : 0, greige: fabGreigeOf(f.name) };
   });
   return out;
@@ -6470,6 +6606,7 @@ function gdSendToPrinter(fabric) {
   lmSay('ok', 'Reading the lines waiting for ' + fabric + '…');
   /* `no` is '' when only printer changes were asked for (they wait for approval); `said` then says what waits */
   flowShelfChallanOpen(fabric, function (no, said) {
+    gdPrinterStockForget();   // the challan may have set printer cloth aside
     lmSay('ok', ((no ? 'Challan ' + no + ' made for ' + fabric + '. ' : '') + (said || '')).trim() || 'Nothing was sent.');
     render();
   }).then(function (why) { if (why) lmSay('warn', why); }, function (e) {
@@ -6507,7 +6644,8 @@ function gdSendToPrinter(fabric) {
     await gdLoad();
     if (GD_STATE === 'ok' && typeof gdLinkMasters === 'function') gdLinkMasters();
   }
-  return { open: open, cutFresh: cutFresh, cutCheck: gdCutCheck, cutIssue: gdCutIssue, cutReturn: gdCutReturn, ensure: function () { return gdLoad(); }, dateAsks: function () { return GD_STATE === 'ok' && DB ? gdDateAskItems() : []; },
+  /* The Printer Ledger and the Send to printers window read cut sizes and the fabric Master through these, as the desk does. */
+  return { open: open, cutFresh: cutFresh, parseSize: ctsParseSize, sizeKey: ctsSizeKey, lineSize: ctsLineSize, master: mstOf, rfdWidth: ctsRfdWidth, openingCutLot: OCS_LOT, openingCutHeld: gdOpeningCutHeld, openingCutSave: gdOpeningCutSave, cutCheck: gdCutCheck, cutIssue: gdCutIssue, cutReturn: gdCutReturn, ensure: function () { return gdLoad(); }, dateAsks: function () { return GD_STATE === 'ok' && DB ? gdDateAskItems() : []; },
     /* the same, from the ledger rows alone as the bell reads them (pt_gdTest/fab) when the desk itself was never opened */
     dateAsksIn: function (fabNode) { return gdDateAskItems(Object.keys(fabNode || {}).map(function (k) { return Object.assign({ id: k }, fabNode[k]); })); }, fabNode: function () { return GD_NODE + '/fab'; }, dateDecide: function (id, ok, why) { return gdDateDecide(id, ok, why); }, rfdKnown: function (n) { return !!mstOf(n); }, rfdShelf: function (n) { return gdRfdShelf(n); }, rfdOpened: function (n) { return gdRfdOpened(n); }, state: function () { return GD_STATE; },
     /* Read the desk again (the flow's Refresh): what is on screen stays until the new read answers. */

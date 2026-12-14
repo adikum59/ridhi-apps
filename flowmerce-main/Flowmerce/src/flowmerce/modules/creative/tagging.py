@@ -16,17 +16,21 @@ against what is left of today's limit first and recorded with its cost under the
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
 
 from ..seo.integrations import claude
 from ..seo.services import ai_budget
-from . import products, review, taxonomy
+from . import agent_budget, products, review, taxonomy
 from .config import is_new_db, store_for
 
 log = logging.getLogger(__name__)
@@ -39,6 +43,12 @@ KIND = "creative_tagging"
 TAG_MODEL = (os.environ.get("CREATIVE_TAGGING_MODEL") or "claude-haiku-5-5").strip()
 WORKERS = 3  # Claude calls at once; small enough to stay inside the API rate limits
 MAX_BATCH = 50
+# Until this moment Claude tagged ads on the new database without their picture and text, so many
+# tags are "other". Claude's own, unconfirmed tags from before it can be made again (`retag_ads`).
+SEES_ADS_SINCE = datetime(2026, 12, 2, 8, 9, tzinfo=UTC)
+IMAGE_TIMEOUT = 15.0  # seconds
+IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+MAX_IMAGE_BYTES = 3_000_000  # Claude takes 5 MB after encoding; ad pictures are far smaller
 
 SYSTEM = (
     "You tag marketing material for an online store selling hand block-printed cotton home "
@@ -131,37 +141,63 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _image_block(url: str) -> dict[str, Any] | None:
+    """The picture as Claude takes it, or None when it cannot be used.
+
+    Meta's signed picture links expire and may not be open to Claude's servers, so those pictures
+    are downloaded here and sent themselves. Other pictures (Shopify) are sent as a link. Only
+    Meta's own picture host is ever fetched.
+    """
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        return None
+    if not (parts.hostname or "").endswith(".fbcdn.net"):
+        return dict(claude._image_block(url))
+    try:
+        r = httpx.get(url, timeout=IMAGE_TIMEOUT)
+    except httpx.HTTPError as exc:
+        log.info("Creative tagging: ad picture not downloaded (%s)", type(exc).__name__)
+        return None
+    kind = r.headers.get("content-type", "").split(";")[0].strip().lower()
+    if r.status_code != 200 or kind not in IMAGE_TYPES or len(r.content) > MAX_IMAGE_BYTES:
+        log.info("Creative tagging: ad picture not usable (HTTP %d, %s)", r.status_code, kind)
+        return None
+    data = base64.b64encode(r.content).decode("ascii")
+    return {"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}}
+
+
 def _ask(
-    prompt: str, image_url: str | None, schema: dict[str, Any], brand: str
+    prompt: str, image_url: str | None, schema: dict[str, Any], brand: str, kind: str = KIND
 ) -> tuple[dict[str, Any], str]:
     """One schema-constrained Claude call, with the picture when there is one.
 
-    Some image links (Meta's signed thumbnail URLs) cannot be fetched by the API; the call is then
-    repeated once with text only rather than failing the item.
+    When Claude cannot use the picture the call is repeated once with text only rather than
+    failing the item. `kind` is what the call is recorded as (the weekly agent has its own).
     """
-    ai_budget.check(KIND)  # 429 daily_limit: nothing is sent to Claude
+    agent_budget.check(kind, brand)  # 429 daily_limit: nothing is sent to Claude
     blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
-    if image_url and image_url.startswith("https://"):
+    image = _image_block(image_url) if image_url else None
+    if image:
         try:
             data, model = claude._structured(
                 SYSTEM,
-                [claude._image_block(image_url), *blocks],
+                [image, *blocks],
                 schema,
                 "low",
                 max_tokens=4000,
                 model=TAG_MODEL,
             )
-            ai_budget.record(claude.take_usage(), brand, KIND)
+            ai_budget.record(claude.take_usage(), brand, kind)
             return data, model
         except claude.ClaudeError as exc:
-            ai_budget.record(claude.take_usage(), brand, KIND)
+            ai_budget.record(claude.take_usage(), brand, kind)
             if exc.kind in ("refusal", "truncated", "invalid_output"):
                 raise
             log.info("Creative tagging: image not usable (%s); retrying with text only", exc.kind)
     data, model = claude._structured(
         SYSTEM, blocks, schema, "low", max_tokens=4000, model=TAG_MODEL
     )
-    ai_budget.record(claude.take_usage(), brand, KIND)
+    ai_budget.record(claude.take_usage(), brand, kind)
     return data, model
 
 
@@ -188,44 +224,32 @@ def _ads_client() -> Any:
     return c
 
 
-def store_ads(brand: str) -> dict[str, dict[str, Any]]:
-    """The store's ads from ads.ads (with their copy when synced), by id."""
+def store_ads(
+    brand: str, since: date | None = None, ad_ids: list[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """The store's ads from ads.ads (with their copy when synced), by id; with `since`, only those
+    made on that day or later, with `ad_ids` only those."""
     from . import service
 
     store_for(brand)
     ads = _ads_client()
     if is_new_db(ads):
-        return _new_db_ads(brand, ads)
+        return _new_db_ads(brand, ads, since, ad_ids)
     accounts = ads.select("accounts", [("select", "key"), ("brand", f"eq.{brand}")], limit=50).rows
     keys = ",".join(str(a["key"]) for a in accounts if a.get("key"))
-    return service.ad_details(ads, keys) if keys else {}
+    return service.ad_details(ads, keys, since, ad_ids) if keys else {}
 
 
-def _new_db_ads(brand: str, ads: Any) -> dict[str, dict[str, Any]]:
+def _new_db_ads(
+    brand: str, ads: Any, since: date | None = None, ad_ids: list[str] | None = None
+) -> dict[str, dict[str, Any]]:
     """`store_ads` on the new database: flowmerce.ads_ad with its creative, by the platform's ad
-    id (external_id, the id the ad figures and creative_ad_tag use). The new design keeps no ad
-    copy, so primary_text / headline / link_url stay None and Claude tags from the name and image.
-    The thumbnail is asked for on ads_creative; if that column is not there the read is repeated
-    without it."""
-    from ..ads.data import read_all, store_of
-    from ..shipping.supabase import SupabaseError
+    id (external_id, the id creative_ad_tag uses); `key` is the new database's own id, which the
+    daily figures use."""
+    from ..ads.data import store_of
+    from . import service
 
-    store_id = str(store_of(brand, ads)["id"])
-
-    def read(creative: str) -> list[dict[str, Any]]:
-        return read_all(
-            ads,
-            "ads_ad",
-            [("select", f"external_id,name,src_created_at,ads_creative({creative})"),
-             ("store_id", f"eq.{store_id}")],
-        )
-
-    try:
-        rows = read("format,thumbnail_url")
-    except SupabaseError as exc:
-        if exc.state not in ("bad_request", "error"):
-            raise
-        rows = read("format")
+    rows = service.new_db_ads(ads, str(store_of(brand, ads)["id"]), since, ad_ids)
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
         ad_id = str(r.get("external_id") or "")
@@ -234,36 +258,77 @@ def _new_db_ads(brand: str, ads: Any) -> dict[str, dict[str, Any]]:
         creative = r.get("ads_creative") or {}
         out[ad_id] = {
             "id": ad_id,
+            "key": str(r.get("id") or ""),
             "account_key": "",
             "format": creative.get("format") or "",
             "name": r.get("name") or "",
             "thumbnail_url": creative.get("thumbnail_url"),
             "created_time": r.get("src_created_at"),
-            "primary_text": None,
-            "headline": None,
-            "link_url": None,
+            "primary_text": creative.get("primary_text"),
+            "headline": creative.get("headline"),
+            "link_url": creative.get("link_url"),
         }
     return out
 
 
-def tags_by_ad(brand: str) -> dict[str, dict[str, Any]]:
-    """creative.ad_tag rows of the store, by ad id."""
+def tags_by_ad(brand: str, ad_ids: list[str] | None = None) -> dict[str, dict[str, Any]]:
+    """creative.ad_tag rows of the store (or only those of `ad_ids`), by ad id."""
     from .service import select_all
 
     rows = select_all(
         products.client(),
         "ad_tag",
-        [("select", "*"), ("store", f"eq.{store_for(brand)}")],
+        [
+            ("select", "*"),
+            ("store", f"eq.{store_for(brand)}"),
+            *([("ad_id", f"in.({','.join(ad_ids)})")] if ad_ids else []),
+        ],
         "ad_id.asc",
     )
     return {str(r["ad_id"]): r for r in rows}
 
 
+def _is_old(tag: dict[str, Any] | None) -> bool:
+    """Whether this is Claude's own, unconfirmed tag from before it was shown the ads."""
+    if tag is None or tag.get("source") != "ai" or tag.get("confirmed"):
+        return False
+    try:
+        made = datetime.fromisoformat(str(tag.get("updated_at")))
+    except ValueError:
+        return True
+    return (made if made.tzinfo else made.replace(tzinfo=UTC)) < SEES_ADS_SINCE
+
+
+def retag_ads(brand: str, ad_ids: Any, limit: int) -> dict[str, Any]:
+    """Make up to `limit` of Claude's old ad tags again, in the order of `ad_ids` (the page sends
+    the highest spend first). Tags a person set or confirmed are never touched, and an ad with
+    neither picture nor text is left as it is: Claude would know no more than before. `oldLeft`
+    says how many of `ad_ids` still have an old tag."""
+    if not isinstance(ad_ids, list) or not all(isinstance(i, str) for i in ad_ids):
+        raise ValueError("adIds must be a list of ad ids.")
+    ads = store_ads(brand)
+    tags = tags_by_ad(brand)
+    old = [
+        i
+        for i in dict.fromkeys(ad_ids)
+        if _is_old(tags.get(i))
+        and any(ads.get(i, {}).get(k) for k in ("thumbnail_url", "headline", "primary_text"))
+    ]
+    out = tag_ads(brand, limit, only=old[:limit])
+    return {**out, "oldLeft": len(old) - out["tagged"]}
+
+
 def tag_ads(
-    brand: str, limit: int, retag: bool = False, skip: set[str] | None = None
+    brand: str,
+    limit: int,
+    retag: bool = False,
+    skip: set[str] | None = None,
+    only: list[str] | None = None,
+    kind: str = KIND,
 ) -> dict[str, Any]:
     """Ask Claude to tag up to `limit` untagged ads, newest first, WORKERS at a time. Ads in
-    `skip` (ones that already failed in this run) are left out."""
+    `skip` (ones that already failed in this run) are left out. With `only` (see `retag_ads`),
+    exactly those ads are tagged again, unless a person has set or confirmed their tags."""
     if not 1 <= limit <= MAX_BATCH:
         raise ValueError(f"limit must be between 1 and {MAX_BATCH}.")
     store = store_for(brand)
@@ -276,12 +341,13 @@ def tag_ads(
     skip = skip or set()
 
     def wanted(ad_id: str) -> bool:
-        if ad_id in skip:
+        if ad_id in skip or (only is not None and ad_id not in only):
             return False
         tag = tags.get(ad_id)
         if tag is None:
             return True
-        return retag and tag.get("source") == "ai" and not tag.get("confirmed")
+        again = retag or only is not None
+        return again and tag.get("source") == "ai" and not tag.get("confirmed")
 
     todo = sorted(
         (a for i, a in ads.items() if wanted(i)),
@@ -311,7 +377,7 @@ def tag_ads(
             f"Candidate products:\n{listed or '(none)'}"
         )
         try:
-            raw, model = _ask(prompt, ad.get("thumbnail_url"), ad_schema(candidates), brand)
+            raw, model = _ask(prompt, ad.get("thumbnail_url"), ad_schema(candidates), brand, kind)
             values = _checked(raw, AD_FIELDS)
         except claude.ClaudeError as exc:
             return {"id": str(ad["id"]), "name": ad.get("name") or "", "error": str(exc)}
@@ -399,7 +465,11 @@ def update_ad(brand: str, ad_id: str, fields: dict[str, Any]) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------ products
 def tag_products(
-    brand: str, limit: int, retag: bool = False, skip: set[str] | None = None
+    brand: str,
+    limit: int,
+    retag: bool = False,
+    skip: set[str] | None = None,
+    kind: str = KIND,
 ) -> dict[str, Any]:
     """Ask Claude for print, color, category and season fit of up to `limit` untagged products,
     WORKERS at a time. Products in `skip` (failed earlier in this run) are left out."""
@@ -429,7 +499,7 @@ def tag_products(
             "The image, if attached, is the product's main photo."
         )
         try:
-            raw, model = _ask(prompt, p.get("image_url"), PRODUCT_SCHEMA, brand)
+            raw, model = _ask(prompt, p.get("image_url"), PRODUCT_SCHEMA, brand, kind)
             values = _checked(raw, taxonomy.PRODUCT_FIELDS)
         except claude.ClaudeError as exc:
             return {"id": p["handle"], "name": p.get("title") or "", "error": str(exc)}

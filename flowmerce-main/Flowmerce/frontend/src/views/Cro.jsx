@@ -4,32 +4,55 @@
  * the page shows its own Ridhi / CPC switch. The date range (quick picks or any calendar range) and its comparison
  * are kept in the address and apply to every tab that shows figures for a period. */
 import { useEffect, useRef, useState } from 'react';
-import { api, qs, useApi } from '../lib/api';
+import { api, qs, useApi, useApiOr, useBatch } from '../lib/api';
 import { useBrandParam } from '../lib/app';
 import { useSearchParams } from '../lib/nav';
 import { tabLabel } from '../lib/routes.mjs';
 import { fmtDate, fmtDateTime, fmtDay, fmtInt, isoDay, timeAgo } from '../lib/format';
 import {
-    ADVICE_AREA, AREAS, EFFORT_TONE, IMPACT_TONE, PRIORITY_TONE, RULE_KIND, STORES, TABS, storeTimezone,
-    RATING, VITALS, areaLabel, conversionScale, effectiveCompare, fmtVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seriesOf, shiftDay, signedPct,
-    signedPts, todayIn,
+    ADVICE_AREA, AREAS, EFFORT_TONE, IMPACT_TONE, PRIORITY_TONE, RULE_KIND, TABS, storeTimezone,
+    VITALS, areaLabel, conversionScale, effectiveCompare, fmtSpan, plainVital, heatLevel, isRangeKey, money, pct, presetRange, rangeDays, readable, seenGaps, seriesOf, shiftDay, signedPct,
+    signedPts, stripFrom, stripUnit, todayIn,
 } from '../lib/cro';
 import { LineChart } from '../components/charts';
 import { CroEmpty, CroGate, ExplainedError, KpiTile, RangeBar, Seg } from '../components/cro';
 import { RingBody } from '../components/dash';
 import { Gauge } from '../components/motion';
-import { DayStrip, GaugeCard, HealthTile, HeatmapCard, JourneyCard, MoversCard, OrdersCard, SalesChart, SalesTile, TrendsRow, VisitsCard } from '../components/croOverview';
+import { DayStrip, GaugeCard, HealthTile, HeatmapCard, JourneyCard, OrdersCard, SalesChart, SalesTile, TrendsRow, VisitsCard } from '../components/croOverview';
 import { FunnelByPage, LandingCompare, PageDive, PagesDaily } from '../components/croLanding';
+import { PageGrid, StepCards, WhyCard } from '../components/croDropPoints';
+import { DateRangePicker } from '../components/croDates';
+import { LabTests, RealVisits, VisitorReport } from '../components/croSiteHealth';
+import { ClarityLinks, PageAttention } from '../components/croAttention';
+import { VisitorJourney } from '../components/croJourney';
+import { BundlesCard } from '../components/croBundles';
+import { PaceRows, monthPaceText } from '../components/croGoalPace';
+import { HomepageIdeas } from '../components/croHomepage';
 import { Icon } from '../components/Icon';
 import { useToast } from '../components/overlays';
-import { Button, Card, Field, LoadingBlock, PageHead, Paged, Pill, Skeleton } from '../components/ui';
+import { Button, Card, Field, LoadingBlock, OneBrandOnly, PageHead, Paged, Pill, Skeleton } from '../components/ui';
+import { Notice } from '../components/notices';
+import { AssignDialog, TaskChips, TaskStatusSeg, TeamTasksPage, useTaskStatus } from '../components/croTasks';
+import { CompetitorsPage } from '../components/croCompetitors';
 
 const RANGE_TABS = ['overview', 'conversion', 'landing', 'checkout', 'products', 'sales', 'site'];
 
 export default function Cro() {
+    const [sp] = useSearchParams();
+    const brand = useBrandParam();
+    if (brand) return <CroPage brand={brand}/>;
+    const tab = TABS.some((t) => t.key === sp.get('tab')) ? sp.get('tab') : 'overview';
+    // Team tasks are not figures: on All both brands' tasks show together, each tagged (managers, 10 Dec 2026).
+    if (tab === 'tasks') return (<><PageHead title={tabLabel('/cro', tab)} crumbs="Conversion (CRO)" sub="Who does which fix, by when."/>
+      <div className="mt-16 cro-root"><TeamTasksPage brand="all"/></div></>);
+    // Competitors compare websites, not figures that cannot be added: on All both stores show (owner, 10 Dec 2026).
+    if (tab === 'competitors') return (<><PageHead title={tabLabel('/cro', tab)} crumbs="Conversion (CRO)" sub="How fast our stores are beside the competitors we follow."/>
+      <div className="mt-16 cro-root"><CompetitorsPage brand="all"/></div></>);
+    return <OneBrandOnly title={tab === 'overview' ? 'Conversion (CRO)' : tabLabel('/cro', tab)} crumbs={tab === 'overview' ? null : 'Conversion (CRO)'} what="Conversion (CRO)"/>;
+}
+
+function CroPage({ brand }) {
     const [sp, setSp] = useSearchParams();
-    const globalBrand = useBrandParam();
-    const brand = globalBrand ?? (STORES.some((s) => s.key === sp.get('store')) ? sp.get('store') : 'ridhi');
     const tab = TABS.some((t) => t.key === sp.get('tab')) ? sp.get('tab') : 'overview';
     const [rev, setRev] = useState(0);
     const [syncing, setSyncing] = useState(false);
@@ -60,8 +83,9 @@ export default function Cro() {
     // The comparison the team chose stays when the dates change, as in Shopify.
     const setRange = (patch) => {
         if ('cmp' in patch) update({ cmp: patch.cmp, cfrom: patch.cmp === 'custom' ? patch.cfrom : null });
-        else if (patch.r && patch.r !== 'custom') update({ r: patch.r === 'yesterday' ? null : patch.r, from: null, to: null });
-        else update({ r: 'custom', from: patch.from, to: patch.to });
+        else if (patch.r && patch.r !== 'custom') update({ r: patch.r === 'yesterday' ? null : patch.r, from: null, to: null, g: null });
+        // ?g= keeps the strip in weeks or months after a week or month tile is picked; dates from the picker clear it.
+        else update({ r: 'custom', from: patch.from, to: patch.to, g: patch.g ?? null });
     };
     const syncNow = async () => {
         setSyncing(true);
@@ -81,7 +105,6 @@ export default function Cro() {
     return (<>
       <PageHead title={tab === 'overview' ? 'Conversion (CRO)' : tabLabel('/cro', tab)} crumbs={tab === 'overview' ? null : 'Conversion (CRO)'} sub="How visitors become orders, and what to do next."
         actions={<>
-          {globalBrand ? null : <Seg label="Store" size="" options={STORES} value={brand} onChange={(s) => update({ store: s === 'ridhi' ? null : s })}/>}
           <Button icon="refresh" loading={syncing} onClick={syncNow} title="Read the latest orders for this store from Shopify now (it also runs every 15 minutes)">Sync now</Button>
         </>}/>
       <div className="mt-16 col cro-root" style={{ gap: 16 }} key={`${brand}-${rev}`}>
@@ -93,16 +116,23 @@ export default function Cro() {
           <button type="button" className="link-btn" onClick={() => update({ tab: 'recommendations' })}>Action plan →</button></div>) : null}
         {RANGE_TABS.includes(tab) && !rq ? null
             : tab === 'conversion' ? <ConversionTab rq={rq}/>
+              : tab === 'drop-points' ? <DropPointsTab brand={brand} range={range} today={today} onRange={setRange}/>
+              : tab === 'journey' ? <VisitorJourney brand={brand}/>
+              : tab === 'attention' ? <PageAttention brand={brand}/>
+              : tab === 'homepage' ? <HomepageIdeas brand={brand}/>
               : tab === 'landing' ? <LandingTab rq={rq}/>
               : tab === 'site' ? <SiteHealthTab rq={rq}/>
                 : tab === 'checkout' ? <CheckoutTab rq={rq}/>
                     : tab === 'products' ? <ProductsTab rq={rq}/>
                         : tab === 'sales' ? <SalesTab rq={rq}/>
+                            : tab === 'tasks' ? <TeamTasksPage brand={brand}/>
+                            : tab === 'competitors' ? <CompetitorsPage key={brand} brand={brand}/>
                             : tab === 'recommendations' ? <RecommendationsTab brand={brand} onTab={(t) => update({ tab: t })} onExperiment={(d) => { setDraft(d); update({ tab: 'experiments' }); }}/>
                             : tab === 'experiments' ? (today ? <ExperimentsTab brand={brand} today={today} draft={draft} onDraftUsed={() => setDraft(null)}/> : <LoadingBlock rows={3}/>)
                                 : tab === 'alarms' ? <AlarmsTab brand={brand}/>
                                     : tab === 'changes' ? <ChangeLogTab brand={brand}/>
-                                        : <OverviewTab rq={rq} today={today} onTab={(t) => update({ tab: t })} onPickDay={(day) => setRange({ r: 'custom', from: day, to: day })}/>}
+                                        : <OverviewTab rq={rq} today={today} unit={stripUnit(range?.r, sp.get('g'))} onUnit={(g) => update({ g })} onTab={(t) => update({ tab: t })}
+                                          onPickDay={(day, last = day, g = null) => setRange({ r: 'custom', from: day, to: last, g })}/>}
       </div>
     </>);
 }
@@ -116,9 +146,9 @@ function trendRange(rq) {
 /* ------------------------------------------------------------------ Overview */
 /**
  * Overview (design A2): the last 14 days as calendar tiles, then orders, conversion and visits side by side, the
- * sales chart, the shopper journey and the monthly goal. On top since 2026-11-30: "Do these first" (TopActions), the
- * three open actions worth the most and what the fixes marked done have earned (the longer "What to do next" card was
- * removed on 2026-11-24 at the owner's request; the full plan lives on the Action plan tab). The strip always shows the store's latest
+ * sales chart, the shopper journey and the monthly goal. "Do these first" and "What moved orders" were removed on
+ * 2026-12-08 at the owner's request (the longer "What to do next" card went on 2026-11-24); the actions live on the
+ * Action plan tab. The strip always shows the store's latest
  * 14 days; the gauge's bands, the orders blocks and the chart read the 28 days ending on the last chosen day (and the
  * 28 before, for the chart's comparison).
  *
@@ -127,67 +157,75 @@ function trendRange(rq) {
  * all of its answers are in and then changes at once; requests that do not depend on the range are not sent again.
  * Answers already remembered in this tab show at once.
  */
-function OverviewTab({ rq: wanted, today, onTab, onPickDay }) {
+function OverviewTab({ rq: wanted, today, unit, onUnit, onTab, onPickDay }) {
     const wFrom28 = shiftDay(wanted.to, -27);
-    const wStrip = { brand: wanted.brand, from: shiftDay(today, -13), to: today, compare: 'none' };
+    // The charts draw the chosen days (owner, 7 Dec 2026): read at least 28 days, more when more are chosen (a month).
+    const chosenDays = rangeDays(wanted.from, wanted.to);
+    const wFromT = chosenDays > 28 ? wanted.from : wFrom28;
+    // The strip follows the picker: 14 days, or 12 weeks / 12 months when weeks or months are picked.
+    const wStrip = { brand: wanted.brand, from: stripFrom(unit, today), to: today, compare: 'none' };
     const wMonth = presetRange('this_month', today);
-    // Every request first, in a fixed order; the page is drawn from the last complete set (useSettled).
-    const [{ q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, movers, heat, trends, breakdown, health }, rq, updating] = useSettled({
-        q: useApi(`/cro/overview${qs(wanted)}`),
-        conv: useApi(`/cro/conversion${qs(wanted)}`),
-        conv28: useApi(`/cro/conversion${qs({ brand: wanted.brand, from: wFrom28, to: wanted.to, compare: 'previous' })}`),
-        trend: useApi(`/cro/sales-trend${qs({ brand: wanted.brand, from: wFrom28, to: wanted.to, compare: 'previous' })}`),
-        cal: useApi(`/calendar${qs({ brand: wanted.brand, from: shiftDay(wanted.to, -55), to: wanted.to })}`),
-        changes: useApi(`/cro/change-log${qs({ brand: wanted.brand, days: 63 })}`),
+    // Every read in ONE request (GET /api/batch; the "Light pages" rule): 15 separate requests used to queue behind each
+    // other on the hosted server. Each part is still its own route's answer and fails on its own. The page is drawn
+    // from the last complete set (useSettled).
+    const [{ q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, pace, heat, trends, breakdown, health }, rq, updating] = useSettled(useBatch({
+        q: `/cro/overview${qs(wanted)}`,
+        conv: `/cro/conversion${qs(wanted)}`,
+        conv28: `/cro/conversion${qs({ brand: wanted.brand, from: wFromT, to: wanted.to, compare: 'previous' })}`,
+        trend: `/cro/sales-trend${qs({ brand: wanted.brand, from: wFromT, to: wanted.to, compare: 'previous' })}`,
+        cal: `/calendar${qs({ brand: wanted.brand, from: shiftDay(wanted.to, -55), to: wanted.to })}`,
+        changes: `/cro/change-log${qs({ brand: wanted.brand, days: 63 })}`,
         // The strip always shows the store's latest 14 days (today included), so it stays put when a day is picked from it.
-        stripSales: useApi(`/cro/sales-trend${qs(wStrip)}`),
-        stripConv: useApi(`/cro/conversion${qs(wStrip)}`),
-        mtd: useApi(`/cro/overview${qs({ brand: wanted.brand, from: wMonth.from, to: wMonth.to, compare: 'previous' })}`),
-        goal: useApi(`/cro/goal${qs({ brand: wanted.brand })}`, { remember: false }),
-        movers: useApi(`/cro/traffic-changes${qs(wanted)}`),
-        heat: useApi(`/cro/buy-heatmap${qs({ brand: wanted.brand, days: 28 })}`),
-        trends: useApi(`/cro/overview-trends${qs({ brand: wanted.brand, from: wFrom28, to: wanted.to, compare: 'previous' })}`),
+        stripSales: `/cro/sales-trend${qs(wStrip)}`,
+        stripConv: `/cro/conversion${qs(wStrip)}`,
+        mtd: `/cro/overview${qs({ brand: wanted.brand, from: wMonth.from, to: wMonth.to, compare: 'previous' })}`,
+        goal: `/cro/goal${qs({ brand: wanted.brand })}`,
+        // The goal split by week (CRO_GOAL_PACE; answers { on: false } when switched off).
+        pace: `/cro/goal-pace${qs({ brand: wanted.brand })}`,
+        heat: `/cro/buy-heatmap${qs({ brand: wanted.brand, days: 28 })}`,
+        // Average order by day: the chosen days when there are two or more, else the 28 days ending on the one day.
+        trends: `/cro/overview-trends${qs({ brand: wanted.brand, from: chosenDays >= 2 ? wanted.from : wFrom28, to: wanted.to, compare: 'previous' })}`,
         // The side tiles: the range's sales breakdown, and page speed for the latest 7 days Shopify has published (2 days late).
-        breakdown: useApi(`/cro/sales-breakdown${qs(wanted)}`),
-        health: useApi(`/cro/site-health${qs({ brand: wanted.brand, from: shiftDay(today, -8), to: shiftDay(today, -2), compare: 'previous' })}`),
-    }, wanted);
+        breakdown: `/cro/sales-breakdown${qs(wanted)}`,
+        health: `/cro/site-health${qs({ brand: wanted.brand, from: shiftDay(today, -8), to: shiftDay(today, -2), compare: 'previous' })}`,
+    }), wanted);
     const history = conv28.data?.trend ?? [];
     const cvrByDate = new Map([...(stripConv.data?.trend ?? []), ...history].map((r) => [r.date, r.conversion_rate]));
-    const stripDays = (stripSales.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null }));
+    const visitsByDate = new Map((stripConv.data?.trend ?? []).map((r) => [r.date, r.sessions]));
+    const stripDays = (stripSales.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null, sessions: visitsByDate.get(r.date) ?? 0 }));
     const days = (trend.data?.current ?? []).map((r) => ({ date: r.date, orders: r.orders, cvr: cvrByDate.get(r.date) ?? null }));
     // Calendar events (built-in ones apply to every store) shade the sales chart. No events is fine: the chart just has no bands.
     const events = (cal.data?.events ?? []).filter((e) => !e.brand_id || e.brand_id === rq.brand).map((e) => ({ date: e.date, name: e.name }));
-    const all = [q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, movers, heat, trends, breakdown, health];
+    const all = [q, conv, conv28, trend, cal, changes, stripSales, stripConv, mtd, goal, pace, heat, trends, breakdown, health];
     if (!all.every((x) => x.data !== null || x.error || !x.loading))
         return <OverviewLoading/>;
     return (<div className={`col cro-page${updating ? ' cro-stale' : ''}`} style={{ gap: 18 }} aria-busy={updating || undefined}>
-      <TopActions brand={rq.brand} onTab={onTab}/>
       <CroGate query={q}>
         {(d) => {
             const value = d.metrics.conversion_rate?.value ?? null;
             const scale = conversionScale(history.map((r) => r.conversion_rate), value);
             return (<>
-              <DayStrip days={stripDays} from={rq.from} to={rq.to} scale={scale} onPick={onPickDay}/>
+              <DayStrip days={stripDays} startsOn={stripSales.data?.from} from={rq.from} to={rq.to} scale={scale} onPick={onPickDay} unit={unit} today={today} onUnit={onUnit}/>
               <div className="muted small">{d.period_label} · {d.timezone} time{d.health.last_order_at ? ` · last order ${timeAgo(d.health.last_order_at)}` : ''}</div>
               <div className="ov-trio">
                 <div className="ov-side"><SalesTile q={breakdown} onOpen={() => onTab('sales')}/><OrdersCard block={d.metrics.orders} days={days}/></div>
                 <GaugeCard value={value} scale={scale} single={rq.from === rq.to} revenue={d.metrics.revenue} aov={d.metrics.aov} perVisit={d.metrics.revenue_per_session}/>
-                <div className="ov-side"><HealthTile q={health} onOpen={() => onTab('site')}/><VisitsCard trend={history} total={conv.data?.total} baseTotal={conv.data?.baseline_total} scale={scale}/></div>
+                <div className="ov-side"><HealthTile q={health} onOpen={() => onTab('site')}/><VisitsCard key={`${rq.from}-${rq.to}`} trend={history} total={conv.data?.total} baseTotal={conv.data?.baseline_total} scale={scale} from={rq.from} to={rq.to}/></div>
               </div>
               {d.cvr_error ? <ExplainedError error={{ code: d.cvr_error.state, message: d.cvr_error.message }}/> : null}
             </>);
         }}
       </CroGate>
       <CroGate query={trend}>
-        {(x) => <SalesChart current={x.current} previous={x.previous} events={events} changes={changes.data?.entries ?? []} lastDay={rq.to}/>}
+        {(x) => <SalesChart key={`${rq.from}-${rq.to}`} current={x.current} previous={x.previous} events={events} changes={changes.data?.entries ?? []} lastDay={rq.to} chosen={rangeDays(rq.from, rq.to)}/>}
       </CroGate>
-      <MoversCard q={movers}/>
       <JourneyCard t={conv.data?.total}/>
       <div className="ov-two">
         <HeatmapCard q={heat}/>
         <TrendsRow q={trends}/>
       </div>
-      <Card title="Monthly goal" sub="This month's revenue against the goal you set, with today's pace."><GoalBar brand={rq.brand} today={today} mtd={mtd} g={goal}/></Card>
+      <Card title="Monthly goal" sub={pace.data?.month ? 'This month and this week against the goal, by how sales usually fall.' : "This month's revenue against the goal you set, with today's pace."}>
+        <GoalBar brand={rq.brand} today={today} mtd={mtd} g={goal} weekly={pace} todaySales={(stripSales.data?.current ?? []).find((r) => r.date === today)?.revenue ?? null}/></Card>
     </div>);
 }
 
@@ -225,14 +263,17 @@ function OverviewLoading() {
 /**
  * This month's revenue against the store's monthly goal, with a mark where today's pace puts it. Set or change the
  * goal here. `mtd` (this month's overview) and `g` (the goal) are loaded by the Overview so the card arrives with it.
+ * With the weekly pace on (`weekly.data.month`, CRO_GOAL_PACE) the bar and its mark compare complete days against the usual
+ * pattern instead of a straight line, and this week and the projected month end show under it.
  */
-function GoalBar({ brand, today, mtd, g }) {
+function GoalBar({ brand, today, mtd, g, weekly: w, todaySales }) {
+    const weekly = w.data;
     const toast = useToast();
     const [editing, setEditing] = useState(false);
     const [v, setV] = useState('');
     const goal = g.data?.monthly_revenue ?? 0;
     const save = async () => {
-        try { await api.put(`/cro/goal${qs({ brand })}`, { monthly_revenue: Number(v) }); setEditing(false); toast.ok('Monthly goal saved.'); g.reload(); }
+        try { await api.put(`/cro/goal${qs({ brand })}`, { monthly_revenue: Number(v) }); setEditing(false); toast.ok('Monthly goal saved.'); g.reload(); w.reload(); }
         catch (e) { toast.error(e); }
     };
     const day = Number(today.slice(8));
@@ -254,79 +295,26 @@ function GoalBar({ brand, today, mtd, g }) {
         </div>);
     }
     const ahead = share !== null ? Math.round((share - pace) * 100) : null;
+    const m = weekly?.month && weekly.goal === goal ? weekly.month : null;
+    const fill = m ? m.sales_so_far / goal : share ?? 0;
+    const mark = m ? m.target_so_far / goal : pace;
     return (<div className="goal">
       <div className="goal-head"><span className="small">Goal for {monthName}: <b>{money(goal, 'USD', 0)}</b></span>
         <button type="button" className="link-btn xs" onClick={() => { setV(String(goal)); setEditing(true); }}>Change</button></div>
-      <div className="goal-bar"><span className="goal-fill" style={{ width: `${Math.min(100, (share ?? 0) * 100)}%` }}/>
-        <span className="goal-pace" style={{ left: `${pace * 100}%` }}><span>Today&rsquo;s pace</span></span></div>
-      <div className="goal-meta"><span>{share === null ? 'Reading this month…' : `${Math.round(share * 100)}% reached (${money(got, 'USD', 0)}), ${ahead >= 0 ? `${ahead} pts ahead of` : `${-ahead} pts behind`} pace`}</span>
+      <div className="goal-bar"><span className="goal-fill" style={{ width: `${Math.min(100, fill * 100)}%` }}/>
+        <span className="goal-pace" style={{ left: `${Math.min(100, mark * 100)}%` }}><span>{m ? 'Usual pace' : 'Today\u2019s pace'}</span></span></div>
+      <div className="goal-meta"><span>{m ? monthPaceText(m) : share === null ? 'Reading this month…' : `${Math.round(share * 100)}% reached (${money(got, 'USD', 0)}), ${ahead >= 0 ? `${ahead} pts ahead of` : `${-ahead} pts behind`} pace`}</span>
         <span>{days - day} day{days - day === 1 ? '' : 's'} left</span></div>
+      {m ? <PaceRows p={weekly} todaySales={todaySales}/> : weekly?.error ? <div className="muted xs mt-8">{weekly.error}</div> : null}
     </div>);
-}
-
-/* ------------------------------------------------------------------ Do these first */
-const isOpenRec = (r) => !['done', 'ignored'].includes(r.status);
-
-/**
- * The Overview's first card (2026-11-30, after the manager asked what CRO gives that Shopify's own reports do not): the
- * three open actions worth the most money, what all open actions add up to, how many fixes marked done are still being
- * measured, and what the fixes that worked have earned so far. Shopify shows what happened; this card says what to do
- * next and whether what the team did paid off. It loads on its own, so the rest of the Overview never waits for it.
- */
-function TopActions({ brand, onTab }) {
-    const recs = useApi(`/cro/recommendations${qs({ brand })}`);
-    const exps = useApi(`/cro/experiments${qs({ brand })}`);
-    if (recs.error) return null;   // the Recommendations tab explains what could not be read
-    const d = recs.data;
-    if (!d) return <Skeleton h={190} r={16}/>;
-    const open = d.recommendations.filter(isOpenRec);
-    const top = open.slice(0, 3);
-    const fixes = (exps.data?.experiments ?? []).filter((e) => e.rec_key);
-    const measuring = fixes.filter((e) => ['planned', 'running'].includes(e.result?.state)).length;
-    const worked = fixes.filter((e) => ['win', 'win_so_far', 'better'].includes(e.result?.verdict)).length;
-    const won = exps.data?.summary?.won_value;
-    const priced = open.filter((r) => r.impact !== null);
-    const topSum = top.reduce((a, r) => a + (r.impact ?? 0), 0);
-    // Until a fix has been marked done there is nothing to measure: one plain tile says how results start, instead of
-    // three tiles of zeros and dashes (2026-11-30, the meeting view).
-    const results = fixes.length ? [
-        <div key="m" className="cro-tile lane-research"><span className="lbl">Fixes being measured</span><span className="v num">{measuring}</span><span className="s">result from Shopify</span></div>,
-        <div key="w" className="cro-tile lane-live"><span className="lbl">Fixes that worked</span><span className="v num">{worked} of {fixes.length}</span><span className="s">measured so far</span></div>,
-        <div key="e" className="cro-tile lane-event"><span className="lbl">Fixes earned so far</span><span className="v num">{won?.value ? money(won.value, 'USD', 0) : '—'}</span>
-          <span className="s">{won?.count ? `≈ ${fmtInt(Math.round(won.orders))} extra orders` : 'no confident win yet'}</span></div>,
-    ] : [
-        <div key="t" className="cro-tile lane-live"><span className="lbl">Top 3 together</span><span className="v num">{topSum ? money(topSum, 'USD', 0) : '—'}</span><span className="s">the three actions below</span></div>,
-        <div key="s" className="cro-tile lane-research" style={{ gridColumn: 'span 2' }}><span className="lbl">How results show here</span>
-          <span className="s" style={{ fontSize: 14, marginTop: 6 }}>Mark an action <b>Done</b> on the day the change goes live. Flowmerce then measures it against the days before and shows what it earned.</span></div>,
-    ];
-    return (<section className="card ov-card" aria-labelledby="ov-todo">
-      <div className="ov-card-head">
-        <h2 id="ov-todo" className="serif ov-serif">Do these first</h2>
-        <button type="button" className="link-btn" onClick={() => onTab('recommendations')}>Open the action plan →</button>
-      </div>
-      <div className="cro-tiles" style={{ marginBottom: 14 }}>
-        <div className="cro-tile lane-due"><span className="lbl">Open opportunity</span><span className="v num">{d.total_open_impact ? money(d.total_open_impact, 'USD', 0) : '—'}</span>
-          <span className="s">{priced.length} actions · est. over 28 days</span></div>
-        {results}
-      </div>
-      {top.length ? (<div className="ov-movers">
-        {top.map((r, i) => (<button key={r.key} type="button" className="ov-todo" onClick={() => onTab('recommendations')} title={r.title}>
-          <span className={`lane-chip ${ACTION_META[r.action]?.lane ?? 'plain'}`}>{i + 1}. {ACTION_META[r.action]?.label ?? 'Fix'}</span>
-          <span className="t"><b>{r.title}</b>
-            {r.owner ? <span className="lane-chip plain who">{r.owner}{r.due_date ? ` · ${fmtDay(r.due_date)}` : ''}</span> : null}
-            {r.overdue ? <span className="lane-chip lane-due who">Overdue</span> : null}</span>
-          <span className="m">{r.impact === null ? `${r.effort} effort` : `≈ ${money(r.impact, 'USD', 0)}`}</span>
-        </button>))}
-      </div>) : <div className="muted small">Nothing open: every action the figures support is done or ignored.</div>}
-    </section>);
 }
 
 /**
  * "Did our fixes work?" on the Recommendations tab: every action the team marked done is followed as an experiment
  * (started the day it was marked done, on the action's own metric and page), and its before/after result shows here.
  */
-function FixResults({ brand, onTab }) {
-    const q = useApi(`/cro/experiments${qs({ brand })}`);
+function FixResults({ brand, onTab, q: given }) {
+    const q = useApiOr(given, `/cro/experiments${qs({ brand })}`);
     if (q.error || !q.data) return null;
     const fixes = q.data.experiments.filter((e) => e.rec_key);
     const won = q.data.summary?.won_value;
@@ -358,11 +346,15 @@ function FixResults({ brand, onTab }) {
  * table, and conversion by country and US state.
  */
 function ConversionTab({ rq }) {
-    const q = useApi(`/cro/conversion${qs(rq)}`);
-    const bench = useApi('/cro/benchmarks');
-    const dev = useApi(`/cro/segments${qs({ ...rq, dimension: 'device' })}`);
-    const chan = useApi(`/cro/segments${qs({ ...rq, dimension: 'channel' })}`);
-    const moved = useApi(`/cro/traffic-changes${qs(rq)}`);
+    // Every read in one request (GET /api/batch, the "Light pages" rule); each card still fails on its own.
+    const { q, bench, dev, chan, moved, geo } = useBatch({
+        q: `/cro/conversion${qs(rq)}`,
+        bench: '/cro/benchmarks',
+        dev: `/cro/segments${qs({ ...rq, dimension: 'device' })}`,
+        chan: `/cro/segments${qs({ ...rq, dimension: 'channel' })}`,
+        moved: `/cro/traffic-changes${qs(rq)}`,
+        geo: `/cro/geo${qs(rq)}`,
+    });
     const typical = bench.data?.benchmarks?.conversion_rate?.value;
     return (<div className="col" style={{ gap: 16 }}>
     <CroGate query={q}>
@@ -406,7 +398,7 @@ function ConversionTab({ rq }) {
           </>);
       }}
     </CroGate>
-    <GeoCard rq={rq}/>
+    <GeoCard rq={rq} q={geo}/>
     </div>);
 }
 
@@ -462,12 +454,12 @@ function SplitTable({ title, sub, q, label, rps }) {
             });
             const head = (k, l) => (<th key={k} className={k === 'label' ? '' : 'r'} aria-sort={sort.key === k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}>
               <button type="button" className="th-sort" onClick={() => setSort((s) => ({ key: k, dir: s.key === k ? -s.dir : -1 }))}>{l}{sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</button></th>);
-            return (<div className="table-wrap"><table className="t compact">
+            return (<div className="table-wrap"><table className="t compact sticky-first">
               <thead><tr>{cols.map(([k, l]) => head(k, l))}<th className="r">vs comparison</th></tr></thead>
               <tbody>{rows.map((r) => (<tr key={r.label} className={r.sessions < 100 ? 'fade' : ''}>
                 <td><b>{readable(r.label)}</b></td><td className="r">{fmtInt(r.sessions)}</td><td className="r">{pct(r.added_to_cart_rate, 1)}</td>
                 <td className="r"><b>{pct(r.conversion_rate)}</b></td>{rps ? <td className="r">{r.rps === null ? '—' : money(r.rps)}</td> : null}<td className="r">{fmtInt(r.orders)}</td>
-                <td className="r"><div className="cro-stack">
+                <td className="r"><div className="cro-vs-lines">
                   <span className={r.conversion_rate_change_pts >= 0 ? 'up' : 'down'}>{r.conversion_rate_change_pts === null ? '—' : `${r.conversion_rate_change_pts >= 0 ? '↑' : '↓'} CVR ${signedPts(r.conversion_rate_change_pts)}`}</span>
                   {rps && r.rps_change !== null ? <span className={r.rps_change >= 0 ? 'up' : 'down'}>{r.rps_change >= 0 ? '↑' : '↓'} RPS {signedPct(r.rps_change)}</span> : null}
                   {r.sessions_change_pct !== null ? <span className="muted">visits {signedPct(r.sessions_change_pct)}</span> : null}
@@ -480,14 +472,14 @@ function SplitTable({ title, sub, q, label, rps }) {
 }
 
 /** Conversion by country and by US state side by side; the bar is green at or above the store's conversion, amber below. */
-function GeoCard({ rq }) {
-    const q = useApi(`/cro/geo${qs(rq)}`);
+function GeoCard({ rq, q: given }) {
+    const q = useApiOr(given, `/cro/geo${qs(rq)}`);
     return (<Card title="Split by country and US state" sub="Share of visits and conversion by place (complete days only)">
       <CroGate query={q} rows={4}>
         {(d) => {
             const all = d.countries.reduce((a, r) => a + r.sessions, 0);
             const store = all ? d.countries.reduce((a, r) => a + r.orders, 0) / all * 100 : null;
-            const table = (rows, head) => (rows.length ? (<div className="table-wrap"><table className="t compact">
+            const table = (rows, head) => (rows.length ? (<div className="table-wrap"><table className="t compact sticky-first">
               <thead><tr><th>{head}</th><th className="r">Visits</th><th className="r hide-sm">Add to cart</th><th className="r">Conversion</th><th className="r">Purchases</th></tr></thead>
               <tbody>{rows.slice(0, 8).map((r) => (<tr key={r.label} className={r.too_few_sessions ? 'fade' : ''}>
                 <td>{r.label}</td><td className="r"><b>{fmtInt(r.sessions)}</b> <span className="muted xs">{pct(r.share_pct, 1)}</span></td>
@@ -520,8 +512,8 @@ const avgOf = (rows, key) => {
  * with the typical store (cart kept, checkout finished, conversion rate) or with its own desktop (mobile conversion).
  * Below it, gauges with a mark at the typical store's figure: green when the store is better, red when it is behind.
  */
-function CheckoutHealth({ d, b, rq }) {
-    const dev = useApi(`/cro/segments${qs({ ...rq, dimension: 'device' })}`);
+function CheckoutHealth({ d, b, rq, dev: given }) {
+    const dev = useApiOr(given, `/cro/segments${qs({ ...rq, dimension: 'device' })}`);
     const cart = avgOf(d.trend, 'cart_abandonment_rate');
     const check = avgOf(d.trend, 'checkout_abandonment_rate');
     const cvr = d.total?.conversion_rate ?? null;
@@ -583,8 +575,8 @@ function CheckoutHealth({ d, b, rq }) {
 const SEG_COLORS = ['var(--info)', 'var(--ok)', 'var(--cpc)', 'var(--saffron)', '#4f7aa6', '#3f7d58', 'var(--ink-2)'];
 
 /** Device or channel split: each row's share of sessions as a coloured bar, its conversion rate, and the change. */
-function SegmentCard({ rq, dimension, title }) {
-    const q = useApi(`/cro/segments${qs({ ...rq, dimension })}`);
+function SegmentCard({ rq, dimension, title, q: given }) {
+    const q = useApiOr(given, `/cro/segments${qs({ ...rq, dimension })}`);
     return (<Card title={title} sub="Share of sessions and conversion, against the comparison (complete days only).">
       <CroGate query={q} rows={3}>
         {(d) => {
@@ -651,6 +643,56 @@ function MissingNote({ errors, names }) {
 
 const pctChange = (a, b) => (a === null || a === undefined || !b ? null : ((a - b) / b) * 100);
 
+/* ------------------------------------------------------------------ Drop points */
+/**
+ * Drop points (owner, 7-8 Dec 2026; docs/plans/cro-drop-points.md): the funnel from Seen to Bought for the whole store
+ * or one picked page, against our usual (the 28 days before) and the same days last year, with the landing pages
+ * worst first. One request when the tab opens (/api/cro/drop-points); the device switch and Next ask again. The
+ * comparison is fixed, so the tab has the date picker without the comparison picker. Missing sources go to Updates.
+ */
+const DEVICE_OPTIONS = [{ key: 'all', label: 'All devices' }, { key: 'mobile', label: 'Mobile' }, { key: 'desktop', label: 'Desktop' }, { key: 'tablet', label: 'Tablet' }];
+const DROP_MISSING_TITLE = {
+    usual: 'No usual to compare with', last_year: 'No last-year figures', ads: 'Meta ad impressions not shown',
+    search: 'Google search impressions not shown', ga4: 'GA4 behaviour not shown',
+    search_late: 'Google search: last days not in yet', clarity: 'Clarity behaviour not shown',
+    clarity_votes: 'Clarity cannot vote yet', money: 'Money at stake not shown', speed: 'Page speed not shown',
+};
+
+function DropPointsTab({ brand, range, today, onRange }) {
+    const [device, setDevice] = useState('all');
+    const [offset, setOffset] = useState(0);
+    const [picked, setPicked] = useState(null);   // a page row: the cards show its funnel instead of the store's
+    const q = useApi(range ? `/cro/drop-points${qs({ brand, from: range.from, to: range.to, device, offset })}` : null);
+    // The picked page's Why asks once more: its mobile speed is one more Shopify report, so only that card waits for it.
+    const w = useApi(range && picked ? `/cro/drop-points/why${qs({ brand, from: range.from, to: range.to, device, path: picked.path })}` : null);
+    const answer = picked && w.data?.path === picked.path ? w.data : null;   // useApi keeps the last answer while the next loads
+    const pickedWhy = answer?.why;
+    const restart = () => { setOffset(0); setPicked(null); };
+    return (<>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+        {range ? <DateRangePicker value={range} today={today} onChange={(p) => { restart(); onRange(p); }}/> : null}
+        <Seg label="Device" options={DEVICE_OPTIONS} value={device} onChange={(d) => { restart(); setDevice(d); }}/>
+      </div>
+      {range ? <CroGate query={q}>
+        {(d) => (<>
+          <div className="muted small">
+            {picked ? <>Funnel of <b>{picked.path}</b> · <button type="button" className="link-btn" onClick={() => setPicked(null)}>Back to the whole store</button></> : 'Funnel of the whole store'}
+            {` · ${fmtSpan(d.window.from, d.window.to)} against our usual (${fmtSpan(d.periods.usual.from, d.periods.usual.to)}) and the same days last year (${fmtSpan(d.periods.last_year.from, d.periods.last_year.to)})`}
+            {!picked && d.industry_source && Object.keys(d.store.industry ?? {}).length ? <> · Industry: <a href={d.industry_source.url} target="_blank" rel="noopener noreferrer">{d.industry_source.label}</a></> : null}
+          </div>
+          <StepCards funnel={picked ?? d.store} searchPages={d.search_pages}
+            seenNotes={seenGaps({ seen: (picked ?? d.store).seen, seenRead: d.seen_read, searchPages: d.search_pages, device: d.device, path: picked?.path })}/>
+          {picked ? <WhyCard page={picked} why={pickedWhy ?? picked.why} loading={!answer && !w.error}/> : null}
+          {picked && d.clarity ? <div className="row small" style={{ gap: 8, flexWrap: 'wrap' }}><span className="muted">See it in Clarity:</span><ClarityLinks links={d.clarity} home={d.home} path={picked.path}/></div> : null}
+          <PageGrid d={d} picked={picked?.path} pickedWhy={pickedWhy} onPick={setPicked} onOffset={setOffset}/>
+          {w.error && picked ? <Notice tone="warn" title="Page speed not shown">{`The page's own check did not answer (${w.error.message ?? 'no reply'}); the list's verdict is shown without its mobile speed.`}</Notice> : null}
+          {Object.entries({ ...d.missing, ...(picked ? answer?.missing : null) }).map(([k, msg]) => <Notice key={k} tone="warn" title={DROP_MISSING_TITLE[k] ?? 'Not shown'}>{msg}</Notice>)}
+          {d.cut_off ? <Notice tone="info" title="The quietest pages are left out">Shopify gave its first 5,000 page rows for these days; the pages after them have the fewest visits.</Notice> : null}
+        </>)}
+      </CroGate> : <LoadingBlock rows={4}/>}
+    </>);
+}
+
 /* ------------------------------------------------------------------ Landing pages */
 /**
  * Landing pages (approved design 2026-11-21): how bounce is counted, three tiles (the "bounce worse than usual" tile
@@ -658,7 +700,8 @@ const pctChange = (a, b) => (a === null || a === undefined || !b ? null : ((a - 
  * sort, and a pages × traffic source (or page type × device) grid coloured against the grid's own average.
  */
 /* The Landing pages tab's six views (owner request 2026-11-23, numbered like the CRO prototype). 1, 5 and 6 follow the
- * date range above; 2, 3 and 4 use their own fixed windows of complete days. */
+ * date range above; 2, 3 and 4 use their own fixed windows of complete days. Page attention and the Visitor journey
+ * were views 7 and 8 until they got their own sidebar pages (owner, 11 Dec 2026). */
 const LANDING_VIEWS = [
     { key: 'all', label: '1. All landing pages' }, { key: 'compare', label: '2. Week / Month compare' }, { key: 'funnel', label: '3. Funnel by page' },
     { key: 'daily', label: '4. Date-wise' }, { key: 'segments', label: '5. Page type, source, device' }, { key: 'grids', label: '6. Page × source grids' },
@@ -704,7 +747,8 @@ function AdsLandingCard({ brand }) {
     return (<Card title="Ads × landing pages" flush
       sub={`Meta spend ${fmtDate(d.window.from)} – ${fmtDate(d.window.to)} per page the ads link to, and how that page converts for every visitor (Shopify). Store conversion ${pct(d.store_conversion_rate)}.`}
       actions={d.flagged_spend ? <span className="lane-chip lane-due">{money(d.flagged_spend, 'USD', 0)} on pages to fix</span> : null}>
-      {d.pages.length ? (<div className="table-wrap"><table className="t compact">
+      {d.pages.length ? <AdsLandingPhoneCards rows={rows}/> : null}
+      {d.pages.length ? (<div className="table-wrap hide-sm"><table className="t compact sticky-first">
         <thead><tr><th>Page</th><th className="r">Ad spend</th><th className="r hide-sm">Ad visits</th><th className="r">Conversion</th><th className="r hide-sm">Bounce</th>
           <th className="r" title="What one ad visit cost">Cost / ad visit</th><th className="r" title="The page's revenue per visit minus the cost of an ad visit, before product costs">Left / ad visit</th><th>Verdict</th></tr></thead>
         <tbody>{rows.map((r) => {
@@ -723,10 +767,28 @@ function AdsLandingCard({ brand }) {
         })}</tbody>
       </table></div>) : <div className="muted small" style={{ padding: 16 }}>No Meta ad with a saved link spent money in these days.</div>}
       <div className="row muted xs" style={{ justifyContent: 'space-between', padding: '8px 16px 12px', gap: 8, flexWrap: 'wrap' }}>
-        <span>Conversion and bounce are the page&rsquo;s own for every visitor. Fix and Scale pages also appear in the Action plan.{d.unlinked_spend ? ` ${money(d.unlinked_spend, 'USD', 0)} of spend is on ads without a saved link.` : ''}</span>
+        <span><span className="hide-sm">Conversion and bounce are the page&rsquo;s own for every visitor. Fix and Scale pages also appear in the Action plan.</span>{d.unlinked_spend ? ` ${money(d.unlinked_spend, 'USD', 0)} of spend is on ads without a saved link.` : ''}</span>
         {d.pages.length > 8 ? <button type="button" className="link-btn" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${d.pages.length}`}</button> : null}
       </div>
     </Card>);
+}
+
+/** Ads x landing pages on phones (owner, 11 Dec 2026): one small card per page with only what decides it (spend,
+ * conversion, what is left per ad visit and the verdict); the ad names and the other columns stay on computers. */
+function AdsLandingPhoneCards({ rows }) {
+    return (<div className="only-sm ads-lp-cards">{rows.map((r) => {
+        const v = ADS_VERDICT[r.verdict] ?? ADS_VERDICT.ok;
+        const left = r.left_per_ad_visit;
+        return (<div key={r.path} className="ads-lp-card">
+          <div className="ads-lp-top"><b className="ads-lp-path">{r.path}</b><span className={`lane-chip ${v.lane}`}>{v.label}</span></div>
+          <div className="ads-lp-figs">
+            <div><span>Ad spend</span><b className="num">{money(r.spend, 'USD', 0)}</b></div>
+            <div><span>Conversion</span><b className="num">{r.conversion_rate === null ? '—' : pct(r.conversion_rate)}</b></div>
+            <div><span>Left per ad visit</span><b className={`num ${left === null ? '' : left >= 0 ? 'chg-up' : 'chg-down'}`}>{left === null ? '—' : money(left)}</b></div>
+          </div>
+          {r.better_page ? <div className="small">Better page now: <b>{r.better_page}</b> ({pct(r.better_page_cvr)})</div> : null}
+        </div>);
+    })}</div>);
 }
 
 /** Views 1 (every page, with the tiles) and 5 (page types, sources, devices) of the range's landing page report. */
@@ -751,7 +813,7 @@ function LandingReport({ rq, part, onOpen }) {
               </>);
           }
           return (<>
-            <div className="callout info"><Icon name="info"/><div><b>Bounce</b> is Shopify&rsquo;s: a visit that saw only one page. Pages with fewer than {fmtInt(d.min_sessions)} visits are marked &ldquo;few visits&rdquo; and are not compared.</div></div>
+            <Notice tone="info" title="Bounce">is Shopify&rsquo;s: a visit that saw only one page. Pages with fewer than {fmtInt(d.min_sessions)} visits are greyed out as &ldquo;few visits&rdquo; and are not compared.</Notice>
             {context}
             <div className="cro-three">
               <div className="cro-mini"><span className="k">Landing pages with visits</span><span className="v num">{d.pages.length >= 200 ? '200+' : fmtInt(d.pages.length)}</span><span className="s">{fmtInt(judged)} with {fmtInt(d.min_sessions)}+ visits</span></div>
@@ -810,7 +872,7 @@ function LandingTable({ d, flagOnly, onOpen }) {
       {shown.length ? (<div className="table-wrap"><table className="t compact">
         <thead><tr><th>Page</th><th className="r">Visits</th><th>Bounce rate</th><th className="r hide-sm">Add to cart</th><th className="r">Conversion</th>
           {d.revenue_available ? <><th className="r hide-sm">Revenue</th><th className="r">Rev / visit</th></> : null}<th className="hide-sm">Top source</th></tr></thead>
-        <tbody>{shown.map((p) => (<tr key={p.path} className={p.bounce_flag ? 'flag' : p.too_few_sessions ? 'fade' : ''}>
+        <tbody>{shown.map((p) => (<tr key={p.path} className={p.bounce_flag ? 'flag' : p.too_few_sessions ? 'fade' : ''} title={p.too_few_sessions ? `Greyed out: fewer than ${d.min_sessions} visits, too few to compare` : undefined}>
           <td style={{ maxWidth: 280 }}><button type="button" className="link-btn lp-path strong" title={`${p.path} · click for this page's deep dive (week on week, month on month)`} onClick={() => onOpen(p.path, p.page_type)}>{p.bounce_flag ? <Icon name="alert" size="sm" className="down"/> : null} {p.path === '/' ? '/ (homepage)' : p.path}</button><span className="lane-chip plain">{p.page_type}</span></td>
           <td className="r">{fmtInt(p.sessions)}</td><td><BounceCell r={p} usual={p.bounce_flag}/></td><td className="r hide-sm">{pct(p.added_to_cart_rate, 1)}</td>
           <td className="r">{p.too_few_sessions ? <span className="muted xs">few visits</span> : <><b>{pct(p.conversion_rate)}</b> <PtsDelta v={p.conversion_change_pts}/></>}</td>
@@ -860,62 +922,45 @@ function GridCard({ rq }) {
 
 /* ------------------------------------------------------------------ Site health */
 /**
- * Site health (approved design 2026-11-21, under Advanced): mobile page speed as three tiles coloured by Google's
- * rating, the daily loading-time chart against the 2.5 s limit, speed by page type and for the busiest mobile pages,
- * and site search.
+ * Site health (owner, 10 Dec 2026: next to the Overview, in plain words): real visits on phones and computers side by
+ * side, Google's report of real Chrome visits and Google's daily lab test of the busiest pages (components/
+ * croSiteHealth.jsx), then the daily loading-time chart, speed by page type and for the busiest phone pages, and site
+ * search. One request; the Google figures are read once a day in the background and stored, never when the page opens.
  */
+const SPEED_NOTE_TITLE = { lab: 'Lab tests not shown.', field: 'Chrome report not shown.' };
 function SiteHealthTab({ rq }) {
     const q = useApi(`/cro/site-health${qs(rq)}`);
     return (<CroGate query={q}>
-      {(d) => {
-          const mob = d.devices.Mobile || Object.values(d.devices)[0];
-          const desk = d.devices.Desktop;
-          return (<>
-            <WindowNote w={d.window} to={d.to}/>
-            {d.late_note ? <div className="callout info"><Icon name="clock"/><div>{d.late_note}</div></div> : null}
-            <Card title="Mobile page speed" sub={mob ? `What 3 in 4 mobile visits experience (Google's 75th percentile) · ${fmtInt(mob.page_loads)} page loads` : 'Page speed'}>
-              {mob ? (<>
-                <div className="cro-three">{VITALS.map((m) => <VitalTile key={m.key} metric={m} v={mob[m.key]}/>)}</div>
-                {desk ? <p className="muted small" style={{ margin: '12px 0 0' }}>Desktop: {VITALS.map((m) => `${m.key.toUpperCase()} ${fmtVital(m.key, desk[m.key]?.p75)}`).join(' · ')}.</p> : null}
-                {d.trend.length > 1 ? (<div className="mt-16"><div className="small strong">Mobile loading time (LCP) by day · dashed line = Google&rsquo;s 2.5 s limit</div>
-                  <LineChart ariaLabel="Mobile loading time by day" height={200} yFormat={(v) => `${v.toFixed(1)} s`} extremes="low"
-                    refLine={{ y: 2.5, label: 'Good: 2.5 s' }} series={[seriesOf(d.trend, 'lcp_s', 'lcp', 'Loading time', 'var(--info)')]}/></div>) : null}
-              </>) : <div className="muted small">Shopify has no page speed for these days yet.</div>}
-            </Card>
-            {d.speed_available ? (<Card title="Mobile speed by page type" flush>
-              <VitalsTable rows={d.page_types} head="Page type" pick={(r) => r.label}/>
-              <div className="pad-x small strong" style={{ paddingTop: 12 }}>Most-visited mobile pages</div>
-              <VitalsTable rows={d.pages} head="Page" pick={(r) => r.path}/>
-            </Card>) : null}
-            <SearchCard s={d.search}/>
-            <div className="callout"><Icon name="info"/><div><b>Not shown yet.</b> JavaScript errors and 404 pages (Shopify does not record them); rage clicks and scroll depth (need Microsoft Clarity).</div></div>
-            <MissingNote errors={d.errors} names={{ device: 'page speed', page_type: 'speed by page type', pages: 'speed by page', trend: 'the speed trend',
-                search_conv: 'site search', top_terms: 'top searches', zero_terms: 'searches with no results', term_clicks: 'search click rates' }}/>
-          </>);
-      }}
+      {(d) => (<>
+        <WindowNote w={d.window} to={d.to}/>
+        {d.late_note ? <Notice tone="info" icon="clock">{d.late_note}</Notice> : null}
+        {Object.entries(d.speed_notes ?? {}).map(([k, msg]) => <Notice key={k} tone="info" title={SPEED_NOTE_TITLE[k] ?? 'Google speed figures not shown.'}>{msg}</Notice>)}
+        <div className="layout-grid">
+          <RealVisits devices={d.devices} limits={d.limits}/>
+          {d.trend.length > 1 ? (<Card className="span-12" title="Phone loading time by day" sub="Main content shows in (LCP), 3 in 4 phone visits · dashed line = Google&rsquo;s 2.5 s limit">
+            <LineChart ariaLabel="Phone loading time by day" height={200} yFormat={(v) => `${v.toFixed(1)} s`} extremes="low"
+              refLine={{ y: 2.5, label: 'Good: 2.5 s' }} series={[seriesOf(d.trend, 'lcp_s', 'lcp', 'Loading time', 'var(--info)')]}/></Card>) : null}
+          <VisitorReport field={d.speed?.field} limits={d.limits}/>
+          <LabTests lab={d.speed?.lab} limits={d.limits}/>
+          {d.speed_available ? (<Card className="span-12" title="Phone speed by page type" flush>
+            <VitalsTable rows={d.page_types} head="Page type" pick={(r) => r.label}/>
+            <div className="pad-x small strong" style={{ paddingTop: 12 }}>Most-visited pages on phones</div>
+            <VitalsTable rows={d.pages} head="Page" pick={(r) => r.path}/>
+          </Card>) : null}
+        </div>
+        <SearchCard s={d.search}/>
+        <Notice tone="info" title="Not shown yet.">JavaScript errors and 404 pages (Shopify does not record them); rage clicks and scroll depth (need Microsoft Clarity).</Notice>
+        <MissingNote errors={d.errors} names={{ device: 'page speed', page_type: 'speed by page type', pages: 'speed by page', trend: 'the speed trend',
+            search_conv: 'site search', top_terms: 'top searches', zero_terms: 'searches with no results', term_clicks: 'search click rates' }}/>
+      </>)}
     </CroGate>);
 }
 
-/** One Core Web Vital as a tile tinted by Google's rating, with its change against the comparison. */
-function VitalTile({ metric, v }) {
-    const r = RATING[v?.rating];
-    const tint = v?.rating === 'good' ? 'good' : v?.rating === 'poor' ? 'poor' : v?.rating ? 'work' : '';
-    const ch = v?.change;
-    const chText = ch === null || ch === undefined ? 'no comparison' : ch === 0 ? 'no change vs before'
-        : `${ch > 0 ? '+' : '−'}${metric.key === 'cls' ? Math.abs(ch).toFixed(2) : metric.key === 'lcp' ? `${(Math.abs(ch) / 1000).toFixed(2)} s` : `${Math.abs(ch)} ms`} ${ch > 0 ? 'slower' : 'faster'} than before`;
-    return (<div className={`cro-vital ${tint}`} title={metric.help}>
-      <div className="top"><span>{metric.label}</span>{r ? <span className={`lane-chip ${r.lane}`}>{r.label}</span> : null}</div>
-      <span className="v num">{fmtVital(metric.key, v?.p75)}</span>
-      <span className={ch > 0 ? 'down' : ch < 0 ? 'up' : 'muted'} style={{ fontSize: 12 }}>{chText.replace('slower', metric.key === 'cls' ? 'more shift' : 'slower').replace('faster', metric.key === 'cls' ? 'steadier' : 'faster')}</span>
-      {v?.good_share !== null && v?.good_share !== undefined ? <span className="s">{pct(v.good_share, 1)} of loads good · {pct(v.poor_share, 1)} poor</span> : null}
-    </div>);
-}
-
 function VitalsTable({ rows, head, pick }) {
-    const cell = (m, v) => { const r = v?.rating; return <span className={`cro-vd ${r === 'good' ? 'up' : r === 'poor' ? 'down' : r ? 'cro-warn' : 'muted'}`}><i/>{fmtVital(m, v?.p75)}</span>; };
+    const cell = (m, v) => { const r = v?.rating; return <span className={`cro-vd ${r === 'good' ? 'up' : r === 'poor' ? 'down' : r ? 'cro-warn' : 'muted'}`}><i/>{plainVital(m, v?.p75, v?.rating)}</span>; };
     return (<div className="table-wrap"><table className="t compact">
-      <thead><tr><th>{head}</th><th className="r">Page loads</th>{VITALS.map((v) => <th key={v.key} className="r" title={v.help}>{v.key.toUpperCase()}</th>)}</tr></thead>
-      <tbody>{rows.slice(0, 15).map((r) => (<tr key={pick(r)}><td style={{ maxWidth: 260 }}><div className="ellipsis strong" title={pick(r)}>{pick(r)}</div></td><td className="r">{fmtInt(r.page_loads)}</td>
+      <thead><tr><th>{head}</th><th className="r hide-sm">Page loads</th>{VITALS.map((v) => <th key={v.key} className="r" title={v.help}>{v.short}</th>)}</tr></thead>
+      <tbody>{rows.slice(0, 15).map((r) => (<tr key={pick(r)}><td style={{ maxWidth: 260 }}><div className="ellipsis strong" title={pick(r)}>{pick(r)}</div></td><td className="r hide-sm">{fmtInt(r.page_loads)}</td>
         {VITALS.map((m) => <td key={m.key} className="r">{cell(m.key, r[m.key])}</td>)}</tr>))}</tbody>
     </table></div>);
 }
@@ -951,27 +996,39 @@ function SearchCard({ s }) {
  */
 function CheckoutTab({ rq }) {
     const tr = trendRange(rq);
-    const q = useApi(`/cro/conversion${qs(tr)}`);
-    const bench = useApi('/cro/benchmarks');
+    // Every read in one request (GET /api/batch, the "Light pages" rule). The device split is read once for both
+    // cards that show it (it used to be asked for twice).
+    const { q, bench, dev, chan, abandon, log, extras } = useBatch({
+        q: `/cro/conversion${qs(tr)}`,
+        bench: '/cro/benchmarks',
+        dev: `/cro/segments${qs({ ...rq, dimension: 'device' })}`,
+        chan: `/cro/segments${qs({ ...rq, dimension: 'channel' })}`,
+        abandon: abandonmentPath(rq, ABANDON_SPAN),
+        log: `/cro/change-log${qs({ brand: rq.brand, days: 90 })}`,
+        extras: `/cro/checkout-extras${qs(rq)}`,
+    });
     const b = bench.data?.benchmarks;
     return (<div className="col" style={{ gap: 16 }}>
       <div className="cro-sec">Checkout health</div>
-      <CroGate query={q}>{(d) => <CheckoutHealth d={d} b={b} rq={rq}/>}</CroGate>
+      <CroGate query={q}>{(d) => <CheckoutHealth d={d} b={b} rq={rq} dev={dev}/>}</CroGate>
       <div className="grid cols-2">
-        <SegmentCard rq={rq} dimension="device" title="By device"/>
-        <SegmentCard rq={rq} dimension="channel" title="By channel"/>
+        <SegmentCard rq={rq} dimension="device" title="By device" q={dev}/>
+        <SegmentCard rq={rq} dimension="channel" title="By channel" q={chan}/>
       </div>
       <div className="cro-sec">Abandonment</div>
-      <AbandonmentCard rq={rq} b={b}/>
-      <CheckoutExtras rq={rq}/>
+      <AbandonmentCard rq={rq} b={b} first={abandon} log={log}/>
+      <CheckoutExtras rq={rq} q={extras}/>
     </div>);
 }
 
 /** Cart and checkout abandonment by day for the last 7, 14 or 30 complete days of the range, the days before dashed. */
-function AbandonmentCard({ rq, b }) {
-    const [span, setSpan] = useState(14);
-    const q = useApi(`/cro/conversion${qs({ brand: rq.brand, from: shiftDay(rq.to, -(span - 1)), to: rq.to, compare: 'previous' })}`);
-    const log = useApi(`/cro/change-log${qs({ brand: rq.brand, days: 90 })}`);
+const ABANDON_SPAN = 14;
+const abandonmentPath = (rq, span) => `/cro/conversion${qs({ brand: rq.brand, from: shiftDay(rq.to, -(span - 1)), to: rq.to, compare: 'previous' })}`;
+function AbandonmentCard({ rq, b, first, log: givenLog }) {
+    const [span, setSpan] = useState(ABANDON_SPAN);
+    // The tab's request brings the first span; another span is read when picked.
+    const q = useApiOr(span === ABANDON_SPAN ? first : null, abandonmentPath(rq, span));
+    const log = useApiOr(givenLog, `/cro/change-log${qs({ brand: rq.brand, days: 90 })}`);
     return (<Card title="Abandonment rate trend" sub={b ? `Typical store: carts ${b.cart_abandonment_rate.value}%, checkouts ${b.checkout_abandonment_rate.value}% (${b.cart_abandonment_rate.source})` : 'Carts and checkouts that did not end in a purchase'}
       actions={<Seg label="Days" options={[{ key: 7, label: '7 days' }, { key: 14, label: '14 days' }, { key: 30, label: '30 days' }]} value={span} onChange={setSpan}/>}>
       <CroGate query={q} rows={4}>
@@ -1040,8 +1097,8 @@ function AbandonChart({ cur, prev, changes }) {
     </div>);
 }
 
-function CheckoutExtras({ rq }) {
-    const q = useApi(`/cro/checkout-extras${qs(rq)}`);
+function CheckoutExtras({ rq, q: given }) {
+    const q = useApiOr(given, `/cro/checkout-extras${qs(rq)}`);
     return (<CroGate query={q}>
       {(d) => (<>
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
@@ -1180,7 +1237,7 @@ function ProductsTab({ rq }) {
           <RefundsCard r={d.refunds} error={d.sales_error}/>
           <PriceBandsCard bands={d.price_bands} withViews={!!d.groups}/>
         </div>
-        <BoughtTogetherCard b={d.bought_together}/>
+        {d.baskets ? <BundlesCard b={d.baskets}/> : <BoughtTogetherCard b={d.bought_together}/>}
         <ProductTable d={d} group={group} onGroup={setGroup} resetKey={`${rq.from}-${rq.to}`}/>
       </>) : <CroEmpty title="No products sold or viewed in these days"/>)}
     </CroGate>);
@@ -1206,7 +1263,8 @@ function GroupsCard({ d, group, onGroup }) {
         return (<Card title="Product groups" sub="Stars, Hidden gems, Leaky and Dead weight, each product against its own category">
           {v.state === 'not_configured' || v.state === 'ga4_error'
               ? <ExplainedError error={{ code: v.state, message: v.message }}/>
-              : <div className="callout info"><Icon name="clock"/><div><b>Waiting for GA4 product views.</b> {v.message} Sales, refunds, price bands and products bought together below are complete.</div></div>}
+              : <><Notice tone="info" icon="clock" title="Waiting for GA4 product views.">{v.message} Sales, refunds, price bands and products bought together below are complete.</Notice>
+                <div className="muted small">Shows once GA4 has 7 days of product views.</div></>}
         </Card>);
     }
     return (<Card title="Product groups" sub="Each product against its own category (quilts with quilts). Click a group to filter the table below."
@@ -1292,7 +1350,7 @@ function BoughtTogetherCard({ b }) {
     const max = Math.max(...b.rows.map((x) => x.pct_of_a ?? 0), 1);
     return (<Card title="Bought together" sub="Pairs of products in the same order · cancelled orders left out · pairs seen only once left out" flush
       actions={<div style={{ textAlign: 'right' }}><div className="num" style={{ fontSize: 22, fontWeight: 700 }}>{pct(b.multi_share, 1)}</div><div className="muted xs">of orders had 2+ products ({fmtInt(b.multi_product_orders)} of {fmtInt(b.orders)})</div></div>}>
-      {b.rows.length ? (<div className="table-wrap"><table className="t compact">
+      {b.rows.length ? (<div className="table-wrap"><table className="t compact sticky-first">
         <thead><tr><th>Product</th><th>Also in the order</th><th className="r">Orders together</th><th className="r">Share of the first product&rsquo;s orders</th><th className="r hide-sm">vs chance</th></tr></thead>
         <tbody>{b.rows.map((x) => (<tr key={`${x.a}|${x.b}`}>
           <td style={{ maxWidth: 260 }}><div className="ellipsis strong" title={x.a}>{x.a}</div></td><td style={{ maxWidth: 260 }}><div className="ellipsis" title={x.b}>{x.b}</div></td>
@@ -1316,7 +1374,7 @@ function ProductTable({ d, group, onGroup, resetKey }) {
         {d.groups ? <select className="input sm" value={group ?? ''} onChange={(e) => onGroup(e.target.value || null)} aria-label="Group"><option value="">All groups</option>{Object.entries(GROUP_META).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}</select> : null}
       </div>}>
       {rows.length ? (<Paged rows={rows} resetKey={`${resetKey}-${group}-${s}`}>
-        {(page) => (<div className="table-wrap"><table className="t compact">
+        {(page) => (<div className="table-wrap"><table className="t compact sticky-first">
           <thead><tr><th>Product</th><th className="hide-sm">Category</th><th className="r">Orders</th><th className="r">Net sales</th><th className="r hide-sm">Refund</th>
             {views ? <><th className="r">Views</th><th className="r hide-sm">Add to cart</th><th className="r">Conversion</th></> : null}{d.groups ? <th>Group</th> : null}</tr></thead>
           <tbody>{page.map((p) => (<tr key={p.product_id ?? `t-${p.name}`}>
@@ -1334,9 +1392,16 @@ function ProductTable({ d, group, onGroup, resetKey }) {
 
 /* ------------------------------------------------------------------ Sales */
 function SalesTab({ rq }) {
-    const q = useApi(`/cro/sales-breakdown${qs(rq)}`);
-    const health = useApi(`/cro/order-health${qs(rq)}`);
-    return (<><div className="grid cols-2">
+    // Every read in one request (GET /api/batch, the "Light pages" rule); each card still fails on its own.
+    const { q, health, codes, customers } = useBatch({
+        q: `/cro/sales-breakdown${qs(rq)}`,
+        health: `/cro/order-health${qs(rq)}`,
+        codes: `/cro/discount-codes${qs(rq)}`,
+        customers: `/cro/customers${qs(rq)}`,
+    });
+    // Discount codes first, then the sales breakdown and order health (owner, 11 Dec 2026).
+    return (<><DiscountCodesCard rq={rq} q={codes}/>
+    <div className="grid cols-2">
       <Card title="Total sales breakdown" flush>
         <CroGate query={q}>
           {(d) => (<>
@@ -1363,15 +1428,16 @@ function SalesTab({ rq }) {
         </CroGate>
       </Card>
     </div>
-    <DiscountCodesCard rq={rq}/>
-    <CustomersCards rq={rq}/></>);
+    <CustomersCards rq={rq} q={customers}/></>);
 }
 
 /** Discount codes (approved design 2026-11-21, batch 4): orders with vs without a code, against the comparison, and
- * the top codes. From Shopify's sales report; an order with two codes is under both codes. */
+ * the top codes. From Shopify's sales report; an order with two codes is under both codes. With promo code health on
+ * (managers, 10 Dec 2026; CRO_CODE_HEALTH, modules/cro/promo_codes.py) each code also shows its revenue and its trend
+ * against the comparison, and "Codes to check" lists live codes nobody used and codes that stopped. */
 const CODE_SORT = [{ key: 'orders', label: 'Most orders' }, { key: 'aov', label: 'Highest average order' }];
-function DiscountCodesCard({ rq }) {
-    const q = useApi(`/cro/discount-codes${qs(rq)}`);
+function DiscountCodesCard({ rq, q: given }) {
+    const q = useApiOr(given, `/cro/discount-codes${qs(rq)}`);
     const [sort, setSort] = useState('orders');
     return (<Card title="Discount codes" sub="From Shopify's sales report. Average order = order value after discounts, before shipping and tax.">
       <CroGate query={q} rows={4}>
@@ -1380,6 +1446,7 @@ function DiscountCodesCard({ rq }) {
             const w = d.with_code;
             const wo = d.without_code;
             const p = d.previous;
+            const h = d.health;
             const codes = sort === 'orders' ? d.codes : [...d.codes].sort((a, b) => (b.aov ?? 0) - (a.aov ?? 0));
             const maxShare = Math.max(...d.codes.map((c) => c.share_of_orders ?? 0), 1);
             const side = (k, x, prev, cls) => (<div className={`cro-side${cls ? ` ${cls}` : ''}`}>
@@ -1404,16 +1471,18 @@ function DiscountCodesCard({ rq }) {
                   <div><b>Top codes</b> <span className="muted small">· {fmtInt(d.codes.length)} of {fmtInt(d.code_count)} codes used</span></div>
                   <Seg label="Sort codes" options={CODE_SORT} value={sort} onChange={setSort}/>
                 </div>
-                <div className="table-wrap"><table className="t compact">
-                  <thead><tr><th>Code</th><th className="r">Orders</th><th className="r">Share of orders</th><th className="r">Average order vs no code</th><th className="r hide-sm">Discount given</th><th className="r hide-sm">Discount</th></tr></thead>
+                <div className="table-wrap"><table className="t compact sticky-first">
+                  <thead><tr><th>Code</th><th className="r">Orders{h?.has_comparison ? ' vs before' : ''}</th><th className="r">Share of orders</th>{h ? <th className="r">Revenue · share{h.has_comparison ? ' vs before' : ''}</th> : null}<th className="r">Average order vs no code</th><th className="r hide-sm">Discount given</th><th className="r hide-sm">Discount</th></tr></thead>
                   <tbody>{codes.map((c) => (<tr key={c.code}>
-                    <td><span className="cro-code">{c.code}</span></td><td className="r"><b>{fmtInt(c.orders)}</b></td>
+                    <td><span className="cro-code">{c.code}</span></td><td className="r num"><b>{fmtInt(c.orders)}</b> {h ? <CodeTrend x={h.codes[c.code]} k="orders_change_pct"/> : null}</td>
                     <td className="r"><span className="cro-share warm"><i style={{ width: `${((c.share_of_orders ?? 0) / maxShare) * 60}px` }}/><span className="num">{pct(c.share_of_orders, 1)}</span></span></td>
+                    {h ? <CodeRevenue x={h.codes[c.code]}/> : null}
                     <td className="r num">{c.aov === null ? '—' : money(c.aov)} <ChangeChip v={pctChange(c.aov, wo.aov)} unit="%"/></td>
                     <td className="r hide-sm">{money(c.discount_given, 'USD', 0)}</td><td className="r hide-sm">{pct(c.discount_pct, 1)}</td>
                   </tr>))}</tbody>
                 </table></div>
               </>) : <div className="muted small mt-8">No discount codes were used in these days.</div>}
+              {h ? <CodesToCheck h={h}/> : null}
               <div className="muted xs mt-8">An order that used two codes is counted under both codes, so &ldquo;with a code&rdquo; is all orders minus the orders without one. &ldquo;Without a code&rdquo; can still have automatic discounts.</div>
             </>);
         }}
@@ -1421,10 +1490,53 @@ function DiscountCodesCard({ rq }) {
     </Card>);
 }
 
+/** A code's change against the comparison period, or "new" when it had no orders then. */
+function CodeTrend({ x, k }) {
+    if (!x) return null;
+    if (x.is_new) return <span className="lane-chip lane-research">new</span>;
+    return <ChangeChip v={x[k]} unit="%"/>;
+}
+
+/** A code's revenue (net sales), its share of all net sales and its change against the comparison period. */
+function CodeRevenue({ x }) {
+    if (!x) return <td className="r muted">—</td>;
+    return (<td className="r num">{money(x.revenue, 'USD', 0)} <span className="muted xs">· {pct(x.revenue_share, 1)}</span> {x.is_new ? null : <ChangeChip v={x.revenue_change_pct} unit="%"/>}</td>);
+}
+
+/** Promo code health: live campaign codes with no orders in the days, and codes used before that stopped. */
+function CodesToCheck({ h }) {
+    const unused = h.unused_live;
+    const more = (shown, all) => (all > shown.length ? <div className="muted xs">Showing {fmtInt(shown.length)} of {fmtInt(all)}.</div> : null);
+    return (<div className="cro-vs mt-8">
+      <div>
+        <b>Live in Shopify, no orders</b> <span className="muted xs">· live a whole day or more before the last day</span>
+        {h.live_check.state === 'error' ? <div className="muted small">{h.live_check.message} Every other figure on this card is complete.</div>
+          : unused.length ? (<div className="table-wrap"><table className="t compact">
+            <thead><tr><th>Code</th><th className="r">Live since</th><th className="r">Used ever</th></tr></thead>
+            <tbody>{unused.map((u) => (<tr key={u.code}><td><span className="cro-code">{u.code}</span>{u.title && u.title.toUpperCase() !== u.code ? <div className="muted xs">{u.title}</div> : null}</td>
+              <td className="r num">{u.live_since ? fmtDate(u.live_since) : '—'}</td><td className="r num">{fmtInt(u.lifetime_uses)}</td></tr>))}</tbody>
+          </table></div>) : <div className="muted small">Every live campaign code had orders in these days.</div>}
+        {more(unused, h.unused_live_count)}
+        {h.one_use_left_out ? <div className="muted xs">{fmtInt(h.one_use_left_out)} one-use codes made for a single shopper (welcome emails and the like) are left out.</div> : null}
+      </div>
+      <div>
+        <b>Stopped</b> <span className="muted xs">· {fmtInt(h.min_stopped_orders)}+ orders in the comparison, none now</span>
+        {h.comparison_failed ? <div className="muted small">Shopify did not answer for the comparison period, so stopped codes cannot be shown. Try again shortly.</div>
+          : !h.has_comparison ? <div className="muted small">Choose a comparison period to see codes that stopped.</div>
+          : h.stopped.length ? (<div className="table-wrap"><table className="t compact">
+            <thead><tr><th>Code</th><th className="r">Orders before</th><th className="r">Revenue before</th></tr></thead>
+            <tbody>{h.stopped.map((x) => (<tr key={x.code}><td><span className="cro-code">{x.code}</span></td>
+              <td className="r num">{fmtInt(x.previous_orders)}</td><td className="r num">{money(x.previous_revenue, 'USD', 0)}</td></tr>))}</tbody>
+          </table></div>) : <div className="muted small">No code stopped.</div>}
+        {more(h.stopped, h.stopped_count)}
+      </div>
+    </div>);
+}
+
 /** New vs returning customers (approved design 2026-11-21, batch 5). Shopify decides who is new or returning; no
  * customer is read. */
-function CustomersCards({ rq }) {
-    const q = useApi(`/cro/customers${qs(rq)}`);
+function CustomersCards({ rq, q: given }) {
+    const q = useApiOr(given, `/cro/customers${qs(rq)}`);
     return (<CroGate query={q} rows={4}>
       {(d) => (<>
         <NewReturningCard d={d}/>
@@ -1568,8 +1680,8 @@ function ActionRow({ a, n, compact, onExperiment, open }) {
  * Opening the tab asks for today's plan once (within the shared daily Claude limit); "Refresh" asks again. While Claude
  * works, the state is read every 4 seconds. `onExperiment` gets an action to turn into an experiment.
  */
-function AiAdvice({ brand, onExperiment }) {
-    const q = useApi(`/cro/ai-advice${qs({ brand })}`, { remember: false });
+function AiAdvice({ brand, onExperiment, q: given }) {
+    const q = useApiOr(given, `/cro/ai-advice${qs({ brand })}`, { remember: false });
     const toast = useToast();
     const [asking, setAsking] = useState(false);
     const asked = useRef('');
@@ -1603,18 +1715,18 @@ function AiAdvice({ brand, onExperiment }) {
     const sub = plan ? `${plan.actions.length} actions from the last 30 days · ${timeAgo(data.generated_at)}${total ? ` · about ${money(total, 'USD', 0)} at stake over 30 days` : ''}`
         : 'Claude reads the last 30 days of every report on this page, with your store notes, and says what to change.';
     return (<Card className="advice-plan" title={<span className="row" style={{ gap: 8 }}><Icon name="sparkle"/>Claude&rsquo;s action plan</span>} sub={sub}
-      actions={data.configured ? <Button size="sm" icon="refresh" loading={running} onClick={() => ask(false)} title={`Ask Claude again (about $${Number(data.estimate_usd ?? 0.3).toFixed(2)} of today's Claude limit)`}>{running ? 'Claude is reading…' : 'Refresh'}</Button> : null}>
-      {!data.configured ? <div className="callout info"><Icon name="info"/><div>Set <b>ANTHROPIC_API_KEY</b> on the server (the same key SEO &amp; Blog uses) to get Claude&rsquo;s plan here.</div></div> : null}
-      {data.error ? <div className="callout warn mb-12"><Icon name="alert"/><div>The last request did not finish: {data.error}</div></div> : null}
+      actions={data.configured ? <Button size="sm" icon="refresh" loading={running} onClick={() => ask(false)} title={`Ask Claude again (about $${Number(data.estimate_usd ?? 0.3).toFixed(2)} of this week's Claude limit)`}>{running ? 'Claude is reading…' : 'Refresh'}</Button> : null}>
+      {!data.configured ? <Notice tone="info">Set <b>ANTHROPIC_API_KEY</b> on the server (the same key SEO &amp; Blog uses) to get Claude&rsquo;s plan here.</Notice> : null}
+      {data.error ? <Notice tone="warn" title="Claude's plan:">the last request did not finish: {data.error}</Notice> : null}
       {running && !plan ? (<div className="advice-wait"><Icon name="loader" className="spin"/><span>Claude is reading the store&rsquo;s figures. This takes about a minute.</span></div>) : null}
       {plan ? (<div className="col" style={{ gap: 12 }}>
-          {!deep && !running ? <div className="callout info"><Icon name="info"/><div>This is the older, shorter plan. Press <b>Refresh</b> for the deep dive: root cause, money at stake and how to measure each action.</div></div> : null}
+          {!deep && !running ? <Notice tone="info">Claude&rsquo;s plan is the older, shorter one. Press <b>Refresh</b> on it for the deep dive: root cause, money at stake and how to measure each action.</Notice> : null}
           {deep && plan.summary ? <p className="act-summary">{plan.summary}</p> : null}
           <div className="act-list stagger">{plan.actions.map((a, i) => <ActionRow key={`${a.title}-${i}`} a={a} n={i + 1} open={i === 0} onExperiment={onExperiment}/>)}</div>
           {deep && plan.actions.length > 1 ? <div className="muted xs">Click an action to open or fold it. The first one is open.</div> : null}
           {data.not_available?.length ? <div className="muted xs">Claude could not see: {data.not_available.join('; ')}.</div> : null}
         </div>) : null}
-      {data.budget ? <div className="muted xs mt-8">Claude today: ${Number(data.budget.todayUsd ?? 0).toFixed(2)} of ${Number(data.budget.dailyLimitUsd ?? 0).toFixed(2)} used, shared with SEO &amp; Blog{data.cost_usd ? ` · this plan cost $${Number(data.cost_usd).toFixed(2)}` : ''}.</div> : null}
+      {data.budget ? <div className="muted xs mt-8">Claude this week: ${Number(data.budget.todayUsd ?? 0).toFixed(2)} of ${Number(data.budget.dailyLimitUsd ?? 0).toFixed(2)} used, shared with SEO &amp; Blog{data.cost_usd ? ` · this plan cost $${Number(data.cost_usd).toFixed(2)}` : ''}.</div> : null}
     </Card>);
 }
 
@@ -1632,8 +1744,8 @@ const NOTES_HINT = 'For example: what you sell and the usual price range; the fr
 
 /** The team's notes about the store, which Claude reads with the figures so it does not recommend what is already in
  * place. Saved for everyone (not per browser). Shown open while empty, folded to the first lines once written. */
-function StoreNotes({ brand }) {
-    const q = useApi(`/cro/store-notes${qs({ brand })}`, { remember: false });
+function StoreNotes({ brand, q: given }) {
+    const q = useApiOr(given, `/cro/store-notes${qs({ brand })}`, { remember: false });
     const toast = useToast();
     const [text, setText] = useState(null);   // null = not editing
     const [saving, setSaving] = useState(false);
@@ -1684,11 +1796,23 @@ const EXP_METRIC = { conversion_rate: 'conversion_rate', added_to_cart_rate: 'ad
  * whole team sees; "Start experiment" opens the Experiments tab with the form filled in.
  */
 function RecommendationsTab({ brand, onExperiment, onTab }) {
-    const q = useApi(`/cro/recommendations${qs({ brand })}`);
+    // Two requests (GET /api/batch, the "Light pages" rule): the plan, the fixes' results and the morning brief (the
+    // server keeps the recommendations 15 minutes, and the brief reuses them); and Claude's advice with the store
+    // notes, which is asked again every few seconds while Claude is writing, so it stays small.
+    const { q, exps, brief } = useBatch({
+        q: `/cro/recommendations${qs({ brand })}`,
+        exps: `/cro/experiments${qs({ brand })}`,
+        brief: `/cro/brief${qs({ brand })}`,
+    });
+    const { advice, notes } = useBatch({ advice: `/cro/ai-advice${qs({ brand })}`, notes: `/cro/store-notes${qs({ brand })}` }, { remember: false });
     const toast = useToast();
     const [filter, setFilter] = useState('open');
     const [saving, setSaving] = useState(null);
-    const [measured, setMeasured] = useState(0);   // bumped when a fix starts being measured, to re-read the results
+    const [assigning, setAssigning] = useState(null);   // the card whose Assign box is open (CRO_TEAM_TASKS)
+    // A task's status moves its card too (To do = Open, Doing = In progress, Done = Done); Done also starts measuring.
+    const keepTask = (task, moveCard) => q.setData((d) => ({ ...d, recommendations: d.recommendations.map((x) => (x.key === task.source_key
+        ? { ...x, task, status: moveCard ? { todo: 'open', doing: 'in_progress', done: 'done' }[task.status] : x.status } : x)) }));
+    const taskStatus = useTaskStatus(brand, (task) => { keepTask(task, true); if (task.status === 'done') exps.reload(); });
     const setStatus = async (r, status) => {
         setSaving(r.key);
         const prev = r.status;
@@ -1697,7 +1821,7 @@ function RecommendationsTab({ brand, onExperiment, onTab }) {
             const res = await api.post(`/cro/recommendations/status${qs({ brand })}`, { key: r.key, status, track: status === 'done' ? trackOf(r) : undefined });
             if (res?.tracking?.state === 'tracking') {
                 toast.ok(`Marked done. Its result is measured by itself until ${fmtDay(res.tracking.until)}: see "Did our fixes work?".`);
-                setMeasured((n) => n + 1);
+                q.reload();   // re-read the fixes' results (and the plan) now that one is being measured
             } else if (res?.tracking?.state === 'error') toast.error(new Error(`Marked done, but its result cannot be followed: ${res.tracking.message}`));
         }
         catch (e) { q.setData((d) => ({ ...d, recommendations: d.recommendations.map((x) => (x.key === r.key ? { ...x, status: prev } : x)) })); toast.error(e); }
@@ -1717,8 +1841,8 @@ function RecommendationsTab({ brand, onExperiment, onTab }) {
     return (<div className="col" style={{ gap: 16 }}>
     {/* Meeting order (2026-11-30): results of fixes when there are any, Claude's plan, every action ranked by money,
         then the morning brief and the store notes. */}
-    <FixResults key={measured} brand={brand} onTab={onTab}/>
-    <AiAdvice brand={brand} onExperiment={(a) => onExperiment(experimentFrom(a))}/>
+    <FixResults brand={brand} onTab={onTab} q={exps}/>
+    <AiAdvice brand={brand} onExperiment={(a) => onExperiment(experimentFrom(a))} q={advice}/>
     <div className="cro-sec">All actions, ranked by money</div>
     <CroGate query={q}>
       {(d) => {
@@ -1730,18 +1854,20 @@ function RecommendationsTab({ brand, onExperiment, onTab }) {
               : filter === 'mine' ? isOpen(r) && !r.owner : filter === 'playbook' ? isOpen(r) && r.kind === 'playbook' : isOpen(r) && r.action === filter));
           const best = open.filter((r) => r.impact !== null)[0];
           const total = open.reduce((a, r) => a + (r.impact ?? 0), 0);
+          const tasksOn = d.tasks_available !== undefined;   // the server sends tasks only while CRO_TEAM_TASKS is on
           return (<>
             <div className="muted small">Based on <b>{fmtDate(d.window.from)} – {fmtDate(d.window.to)}</b> · ranked by estimated impact</div>
-            <div className="cro-tiles">
-              <div className="cro-tile lane-due"><span className="lbl">Open items</span><span className="v num">{open.length}</span><span className="s">{count('fix')} fix · {count('promote')} promote · {count('test')} test</span></div>
-              <div className="cro-tile lane-live"><span className="lbl">Biggest opportunity</span><span className="v num">{best ? money(best.impact, 'USD', 0) : '—'}</span><span className="s ellipsis">{best ? best.segment : 'nothing estimated'}</span></div>
-              <div className="cro-tile lane-research"><span className="lbl">Store conversion</span><span className="v num">{pct(d.store_conversion_rate)}</span><span className="s">{fmtInt(d.sessions)} visits</span></div>
-              <div className="cro-tile lane-event"><span className="lbl">Average order</span><span className="v num">{d.aov ? money(d.aov, 'USD', 0) : '—'}</span><span className="s">{fmtInt(d.orders)} orders</span></div>
+            <div className="layout-grid rec-tiles">
+              <div className="cro-tile span-3 lane-due"><span className="lbl">Open items</span><span className="v num">{open.length}</span><span className="s">{count('fix')} fix · {count('promote')} promote · {count('test')} test</span></div>
+              <div className="cro-tile span-3 lane-live"><span className="lbl">Biggest opportunity</span><span className="v num">{best ? money(best.impact, 'USD', 0) : '—'}</span><span className="s ellipsis">{best ? best.segment : 'nothing estimated'}</span></div>
+              <div className="cro-tile span-3 lane-research"><span className="lbl">Store conversion</span><span className="v num">{pct(d.store_conversion_rate)}</span><span className="s">{fmtInt(d.sessions)} visits</span></div>
+              <div className="cro-tile span-3 lane-event"><span className="lbl">Average order</span><span className="v num">{d.aov ? money(d.aov, 'USD', 0) : '—'}</span><span className="s">{fmtInt(d.orders)} orders</span></div>
             </div>
-            {!d.statuses_available ? <div className="callout warn"><Icon name="alert"/><div>{d.status_error?.message || 'Statuses cannot be saved right now.'}</div></div> : null}
-            {d.statuses_available && d.owners_available === false ? <div className="callout"><Icon name="info"/><div>To give each action an owner and a due date, run <b>db/central/122_cro_action_owner.sql</b> in Supabase once.</div></div> : null}
-            {late.length ? <div className="callout warn"><Icon name="alert"/><div><b>{late.length} overdue:</b> {late.slice(0, 3).map((r) => `${r.title.slice(0, 60)} (${r.owner || 'no owner'})`).join('; ')}</div></div> : null}
-            {d.skipped.length ? <div className="callout"><Icon name="info"/><div>Some data could not be read: {d.skipped.join('; ')}.</div></div> : null}
+            {!d.statuses_available ? <Notice tone="warn">{d.status_error?.message || 'Statuses cannot be saved right now.'}</Notice> : null}
+            {tasksOn && !d.tasks_available ? <Notice tone="info" title="Assign is not ready">{d.tasks_error}</Notice> : null}
+            {d.statuses_available && d.owners_available === false && !tasksOn ? <Notice tone="info">To give each action an owner and a due date, run <b>db/central/122_cro_action_owner.sql</b> in Supabase once.</Notice> : null}
+            {late.length ? <Notice tone="warn" title={`${late.length} overdue:`}>{late.slice(0, 3).map((r) => `${r.title.slice(0, 60)} (${r.owner || 'no owner'})`).join('; ')}</Notice> : null}
+            {d.skipped.length ? <Notice tone="info">Some data could not be read: {d.skipped.join('; ')}.</Notice> : null}
             <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap', minWidth: 0 }} role="group" aria-label="Filter">
                 {REC_FILTERS.map(([k, label]) => <button key={k} type="button" className={`cro-pill${filter === k ? ' on' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>
@@ -1752,15 +1878,17 @@ function RecommendationsTab({ brand, onExperiment, onTab }) {
             {filter === 'playbook' ? <div className="callout"><Icon name="sparkle"/><div><b>D2C playbook.</b> Ideas from leading D2C home brands (Boll &amp; Branch, Blueland, The Oodie), compared with ridhiblockprint.com on 30 Nov 2026. Give each an owner, make the change on the store, then mark it <b>Done</b>: Flowmerce measures the result for 21 days.</div></div> : null}
             {shown.length ? (<Paged rows={shown} size={10} resetKey={filter}>
               {(rows) => <div className="col" style={{ gap: 10 }}>{rows.map((r, i) => <RecCard key={r.key} r={r} open={i === 0 && filter === 'open'} saving={saving === r.key} canSave={d.statuses_available}
-                canAssign={d.statuses_available && d.owners_available !== false} onAssign={(o, due) => setOwner(r, o, due)}
+                canAssign={d.statuses_available && d.owners_available !== false && !tasksOn} onAssign={(o, due) => setOwner(r, o, due)}
+                tasksOn={tasksOn} canTask={!!d.tasks_available} onOpenAssign={() => setAssigning(r)} taskSaving={taskStatus.saving === r.key} onTaskStatus={(s) => taskStatus.set(r.task, s)}
                 onStatus={(s) => setStatus(r, s)} onExperiment={() => onExperiment(experimentFromRec(r))}/>)}</div>}
             </Paged>) : <CroEmpty icon="checkCircle" title={filter === 'closed' ? 'Nothing marked done or ignored yet' : 'Nothing flagged for these days'}>Recommendations only appear when the store&rsquo;s own figures support them.</CroEmpty>}
+            {assigning ? <AssignDialog brand={brand} card={assigning} people={d.people} onClose={() => setAssigning(null)} onSaved={(task) => { keepTask(task); setAssigning(null); }}/> : null}
             <div className="muted xs">Impacts are estimates to rank the list (visits × conversion gap × average order over the 28 days), not promises. Checks without an estimate rank after them by priority.</div>
           </>);
       }}
     </CroGate>
-    <MorningBrief brand={brand}/>
-    <StoreNotes brand={brand}/>
+    <MorningBrief brand={brand} q={brief}/>
+    <StoreNotes brand={brand} q={notes}/>
     </div>);
 }
 
@@ -1785,15 +1913,41 @@ const REC_STATUS_TONE = { in_progress: 'info', done: 'ok', ignored: 'neutral' };
  * One ranked check, folded to its heading line like the actions of Claude's plan: rank, the check, its target, kind of
  * action, effort and estimated money. Opened: problem, what to do, how to measure with "Start experiment", the team's
  * status, and the numbers behind it. Checks from before the deep checks (no `diagnosis`) show their evidence instead.
+ * While team tasks are on (managers, 10 Dec 2026) the folded line is laid on the 12-column grid instead: the problem
+ * and one line of evidence, who does it with the due date and status, the money at stake and "Assign".
  */
-function RecCard({ r, open, saving, canSave, canAssign, onAssign, onStatus, onExperiment }) {
+function RecCard({ r, open, saving, canSave, canAssign, onAssign, onStatus, onExperiment, tasksOn, canTask, onOpenAssign, taskSaving, onTaskStatus }) {
     const a = ACTION_META[r.action] ?? ACTION_META.fix;
     const closed = r.status === 'done' || r.status === 'ignored';
     const m = r.measure;
     const steps = r.steps?.length ? r.steps : r.suggested_action ? [r.suggested_action] : [];
     const status = REC_STATUS.find((s) => s.key === r.status);
+    const moneyCell = (<span className="act2-money">
+          <b className="num">{r.impact === null ? '—' : `≈ ${money(r.impact, 'USD', 0)}`}</b>
+          <span>{r.impact === null ? 'not estimated' : 'est. / 28 days'}</span>
+        </span>);
     return (<details className={`act2 rec2${closed ? ' dim' : ''}`} open={open}>
-      <summary className="act2-head">
+      {tasksOn ? (<summary className="act2-head rec3-head">
+        <span className="rec3-problem">
+          <span className="act-n rec-n">{r.rank}</span>
+          <span className="act2-titles">
+            <span className={`act2-title${r.status === 'done' ? ' done' : ''}`}>{r.title}</span>
+            {r.evidence ? <span className="rec3-evidence" title={r.evidence}>{r.evidence}</span> : null}
+          </span>
+        </span>
+        <span className="act2-meta rec3-who">
+          {r.task ? <TaskChips task={r.task}/> : <>
+            <span className={`lane-chip ${a.lane}`}><Icon name={a.icon} size="sm"/>{a.label}</span>
+            {r.status && r.status !== 'open' ? <Pill tone={REC_STATUS_TONE[r.status]}>{status?.label ?? r.status}</Pill> : <span className="muted xs">Not assigned</span>}
+          </>}
+        </span>
+        <span className="rec3-act">
+          {moneyCell}
+          <Button size="sm" icon="users" disabled={!canTask} title={canTask ? undefined : 'Team tasks cannot be saved yet: see Updates'}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onOpenAssign(); }}>{r.task ? 'Reassign' : 'Assign'}</Button>
+          <Icon name="chevronDown" size="sm" className="act2-chev"/>
+        </span>
+      </summary>) : (<summary className="act2-head">
         <span className="act-n rec-n">{r.rank}</span>
         <span className="act2-titles">
           <span className={`act2-title${r.status === 'done' ? ' done' : ''}`}>{r.title}</span>
@@ -1806,13 +1960,15 @@ function RecCard({ r, open, saving, canSave, canAssign, onAssign, onStatus, onEx
             {r.due_date ? <span className={`lane-chip ${r.overdue ? 'lane-due' : 'plain'}`} title="Due date">{r.overdue ? 'Overdue · ' : 'Due '}{fmtDay(r.due_date)}</span> : null}
           </span>
         </span>
-        <span className="act2-money">
-          <b className="num">{r.impact === null ? '—' : `≈ ${money(r.impact, 'USD', 0)}`}</b>
-          <span>{r.impact === null ? 'not estimated' : 'est. / 28 days'}</span>
-        </span>
+        {moneyCell}
         <Icon name="chevronDown" size="sm" className="act2-chev"/>
-      </summary>
+      </summary>)}
       <div className="act2-body">
+        {tasksOn ? (<div className="act2-meta" style={{ marginBottom: 8 }}>
+          {r.segment ? <span className="lane-chip lane-research act2-target" title={r.segment}>{r.segment}</span> : null}
+          <span className={`lane-chip ${EFFORT_LANE[r.effort] ?? 'plain'}`}>{r.effort} effort</span>
+          {r.task ? <span className={`lane-chip ${a.lane}`}><Icon name={a.icon} size="sm"/>{a.label}</span> : null}
+        </div>) : null}
         {r.diagnosis ? <p className="act2-problem"><b>{r.kind === 'playbook' ? 'Why.' : 'Problem.'}</b> {r.diagnosis}</p> : null}
         {r.where ? <p className="small" style={{ margin: '4px 0 8px' }}><b>Where to change it:</b> {r.where} <span className="muted">· the team makes the change; Flowmerce only lists and measures it</span></p> : null}
         {steps.length ? (<div>
@@ -1824,9 +1980,9 @@ function RecCard({ r, open, saving, canSave, canAssign, onAssign, onStatus, onEx
               : <span className="muted">Mark its status so the whole team sees it.</span>}</span>
           <span className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Button size="sm" icon="flag" onClick={onExperiment}>Start experiment</Button>
-            <span className={`seg sm${saving ? ' busy' : ''}`} role="group" aria-label="Status">
+            {r.task ? <TaskStatusSeg task={r.task} saving={taskSaving} onStatus={onTaskStatus}/> : (<span className={`seg sm${saving ? ' busy' : ''}`} role="group" aria-label="Status">
               {REC_STATUS.map((s) => <button key={s.key} type="button" aria-pressed={r.status === s.key} disabled={saving || !canSave} onClick={() => onStatus(s.key)}>{s.label}</button>)}
-            </span>
+            </span>)}
           </span>
         </div>
         {canAssign ? <OwnerRow r={r} saving={saving} onSave={onAssign}/> : null}
@@ -1860,8 +2016,8 @@ function OwnerRow({ r, saving, onSave }) {
  * The morning brief (2026-11-30): the same short text the background job can email each morning, here to read, copy
  * for WhatsApp, share to WhatsApp or open in an email. WhatsApp has no free sending API, so the page hands the text over.
  */
-function MorningBrief({ brand }) {
-    const q = useApi(`/cro/brief${qs({ brand })}`);
+function MorningBrief({ brand, q: given }) {
+    const q = useApiOr(given, `/cro/brief${qs({ brand })}`);
     const toast = useToast();
     const [open, setOpen] = useState(false);
     if (q.error) return null;
@@ -2017,7 +2173,7 @@ function AlarmsTab({ brand }) {
             </Button>
           </div>
           <Card title="Rules" flush>
-            <div className="table-wrap"><table className="t compact">
+            <div className="table-wrap"><table className="t compact sticky-first">
               <thead><tr><th>Rule</th><th>Alarm at</th><th className="hide-sm">Last checked</th><th>Status</th><th/></tr></thead>
               <tbody>{d.rules.map((r) => <RuleRow key={r.id} r={r} brand={brand} act={act}/>)}</tbody>
             </table></div>

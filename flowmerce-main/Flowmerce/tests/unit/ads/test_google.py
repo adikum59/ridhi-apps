@@ -13,7 +13,7 @@ import pytest
 from tests.fixtures.seo import local_client
 from tests.unit.ads.test_sync_service import RATE, FakeData, Y, iso
 
-from flowmerce.modules.ads import data, google_sync, service
+from flowmerce.modules.ads import data, google_sync, metrics, service
 from flowmerce.modules.ads.config import GoogleAccount, google_account
 from flowmerce.modules.ads.google_ads import GoogleAdsClient, GoogleAdsError, counts_as_purchase
 
@@ -354,6 +354,24 @@ def test_google_not_saved_to_the_end_means_no_spend_call(
     assert o["notes"][0].startswith("Google figures are saved up to")
 
 
+def test_google_rows_have_delivery_figures_and_no_funnel_steps(gfake: FakeData) -> None:
+    # Team feedback, 12 Dec 2026: the Campaigns table's Delivery and Funnel columns. Google gives no
+    # landing-page views, add to cart or checkouts, so those show as "—", never as 0.
+    pmax = service.campaigns("ridhi", "google", None, None, None)["campaigns"][0]
+    assert pmax["impressions"] > 0
+    assert pmax["ctr"] == metrics.pct(pmax["clicks"], pmax["impressions"])
+    assert pmax["cpc"] == metrics.ratio(pmax["spend"], pmax["clicks"])
+    assert all(pmax[k] is None for k in metrics.FUNNEL_FIGURES)
+    group = pmax["groups"][0]
+    assert group["clicks"] == pmax["clicks"] and group["atc"] is None
+    # The comparison days too (a None compare means "previous"), as for Meta's ad sets.
+    assert group["prev"] is not None and pmax["prev"] is not None
+    # The fake gives the same figures every day, so equal spend proves the right group was read.
+    assert group["prev"]["spend"] == group["spend"] > 0
+    none = service.campaigns("ridhi", "google", None, None, "none")["campaigns"][0]
+    assert none["prev"] is None and none["groups"][0]["prev"] is None
+
+
 def test_google_campaigns_with_their_groups(gfake: FakeData) -> None:
     rows = service.campaigns("ridhi", "google", None, None, None)["campaigns"]
     assert [r["id"] for r in rows] == ["g_pmax", "g_brand"]  # by spend
@@ -420,7 +438,7 @@ def test_google_not_set_says_which_key(
         o["platforms"][1]["account"] == "Not connected yet"
         and o["metrics"]["spend"]["value"] == 7000
     )
-    r = local_client(app).get("/api/ads/search-terms?brand=ridhi")
+    r = local_client(app).get("/api/ads/overview?brand=ridhi&platform=google")
     assert r.status_code == 503 and r.json()["code"] == "google_not_connected"
 
 
@@ -463,6 +481,13 @@ def test_only_passing_failures_bring_the_next_round_forward() -> None:
     assert not needs_retry({"ridhi": ok, "ridhi:google": {"state": "waiting"}})
     assert not needs_retry({"cpc:google": {"state": "failed", "reason": "permission"}})
     assert not needs_retry({"ridhi": {"state": "failed", "reason": "token_expired"}})
+    # A reached request limit waits for the hourly round: retries kept Meta's limit full (9 Dec).
+    assert not needs_retry({"ridhi": {"state": "failed", "reason": "rate_limited"}, "cpc": ok})
+    assert not needs_retry({"ridhi:google": {"state": "failed", "reason": "rate_limited"}})
     assert needs_retry({"ridhi": {"state": "failed", "reason": "connection_failed"}})
+    # Another account's passing failure still brings the round forward.
+    assert needs_retry(
+        {"ridhi": {"state": "failed", "reason": "rate_limited"}, "cpc": {"state": "locked"}}
+    )
     assert needs_retry({"ridhi": {"state": "locked"}})
     assert needs_retry({"ridhi": {"state": "failed", "error": "database down"}})  # no reason given

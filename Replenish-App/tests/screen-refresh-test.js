@@ -148,6 +148,8 @@ async function suite(S, loud) {
       FGI, ptGet: async n => (n === 'pt_fgiLedger' ? { a: { id: 'new' } } : null), ptList: v => Object.values(v || {}), ptStamp: () => 'now',
       ptReadReg: async r => { W.regs.push(r); }, renderFgi: () => { W.drawn.push(FGI.rows[0].id); },
       ptRefreshButton: async (b, w) => w(), $: () => ({}),
+      /* fgiRefresh (4 Dec) also calls its sibling fgiSrvStale (the server-list cache's own code, not sliced in here). */
+      fgiSrvStale: () => {},
     };
     const code = cut(S.fg, 'fgiRefresh') + '\nreturn { fgiRefresh, pick: () => FGI_PICK };';
     const api = new Function('FGI_PICK', ...Object.keys(ctx), code)({ stock: new Set(['x']), ledger: new Set() }, ...Object.values(ctx));

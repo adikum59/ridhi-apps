@@ -258,11 +258,24 @@ async function shpbFillSave(r, v) {
     rec: Object.assign({}, was.rec || {}, rq > 0 ? { [id + 'r']: { qty: rq, date: day, by, at: now } } : {}) };
   return shpbSetReady(key, { fill: next });
 }
-function shpbCell(a, w, d, act, label, key, title) {
+function shpbCell(a, w, d, act, label, key, title, fmt) {
+  const f = fmt || nf;
   if (!a && !d) return '<td class="num" style="' + SHPB_STAGE_BG + ';' + SHPB_PAD + '"><span class="muted">—</span></td>';
   return '<td class="num" style="' + SHPB_STAGE_BG + ';' + SHPB_PAD + 'white-space:nowrap;line-height:1.25" title="' + esc(title || '') + '">'
-    + (w ? '<b style="color:#b45309">' + nf(w) + '</b>' : '<b style="color:#166534">0</b>') + '<span class="muted" style="font-size:11px"> − (' + nf(d) + ' moved)</span>'
+    + (w ? '<b style="color:#b45309">' + f(w) + '</b>' : '<b style="color:#166534">0</b>') + '<span class="muted" style="font-size:11px"> − (' + f(d) + ' moved)</span>'
     + (w && shpbMay(act) ? '<div><button type="button" class="ghost" data-shpb-act="' + act + '" data-key="' + esc(key) + '" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px">' + esc(label) + '</button></div>' : '') + '</td>';
+}
+/* RUNNING CLOTH AT THE PRINTER, NOT PIECES (Ravi, 6 Dec: "aise article jinme running me se article bante h uske liye required fabric
+ * dikhe n ki orders pcs"): for an article printed on running cloth (same rule the board-report PDF and the Printing demand report
+ * already use — ordPrintAsPcs), the printer is holding running cloth, not cut pieces, until Cut happens — so the Printer receive
+ * cell shows the fabric still owed, in metres. A cut-piece article (sent to the printer already cut) keeps showing pieces. Only
+ * the display changes here: the piece counts underneath (and the Receive action) are unchanged. */
+function shpbPrcvFmt(r) {
+  try {
+    const m = typeof mdbOf === 'function' ? mdbOf(r.sku) : null, cons = m ? parseFloat(m.consumption) || 0 : 0;
+    if (m && cons > 0 && typeof ordPrintAsPcs === 'function' && !ordPrintAsPcs(m)) return n => nf(Math.round(n * cons * 10) / 10) + ' m';
+  } catch (e) { /* no master row — pieces, as before */ }
+  return null;
 }
 const shpbLineOf = key => { const [o, k] = String(key).split('__'); return ordLines().find(r => r.orderNo === obUC(o) && r.sku === obUC(k)) || null; };
 const shpbPlanOf = r => ((typeof FLOW !== 'undefined' && FLOW && FLOW.ppc) || {})[typeof flowKey === 'function' ? flowKey(r.orderNo, r.sku) : ''] || null;
@@ -340,7 +353,7 @@ function shpbRow(r) {
     + shpbFabric(r)
     + `<td style="${SHPB_PAD}text-align:left;font-size:11.5px;white-space:nowrap;line-height:1.25">${prn ? '<b>' + esc(prn) + '</b>' : (shpbPlanOf(r) ? '<span class="muted">no printer</span>' : '<b style="color:#b91c1c">not planned</b>')}`
     + (!shpbMay('print') ? '' : `<div><button type="button" class="ghost" data-shpb-act="print" data-key="${esc(k)}" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="${shpbIsShp() ? 'The plan of this line: printer, fabric, accessories, dates — planned here, not in PPC' : 'The plan of this line — the same plan PPC raises; the line stays in PPC too'}">${shpbPlanOf(r) ? (prn ? 'Change' : 'Plan') : 'Plan'}</button></div>`) + '</td>'
-    + shpbCell(s.prcA, s.prcW, s.prcD, 'prcv', 'Receive', k, tips.prcv)
+    + shpbCell(s.prcA, s.prcW, s.prcD, 'prcv', 'Receive', k, tips.prcv, shpbPrcvFmt(r))
     + (!r.cutReq ? `<td class="num" style="${SHPB_STAGE_BG};${SHPB_PAD}"><span class="muted" style="font-size:11px">not needed</span></td>` : shpbCell(s.cutA, s.cutW, s.cutD, 'cut', 'Cut', k, tips.cut))
     + shpbCell(s.issA, s.issW, s.issD, 'issue', 'Issue', k, tips.issue)
     + shpbCell(s.recA, s.recW, s.recD, 'receive', 'Receive', k, tips.receive)
@@ -621,26 +634,34 @@ function shpbOwnFabric(r) { try { return String(((shpbPlanOf(r) || {}).fabric ||
  *  then ask for that many fewer) and shipping is handed the pieces (shpReceive, the real hand-over). The ledger row and the note are ONE write.
  *  Finished Goods issues a Custom Shopify order through the same write (inventory/fg-custom-issue.js, Ravi 2 Dec). */
 async function shpbStockSave(r, v) {
-  if (!(parseInt(v.pcs, 10) > 0)) return 'Type how many pieces come from stock.';
+  const pcs = parseInt(v.pcs, 10);
+  if (!(pcs > 0)) return 'Type how many pieces come from stock.';
   if (!shpCanReceive()) return 'Handing pieces to shipping needs the Shopify tab.';
+  const line = await shpbStockLine(r); if (line.err) return line.err;
+  if (pcs > line.need) return `Only ${nf(line.need)} piece(s) of this line still need to be made.`;
   const err = await shpbStockWrite(r, v);
   if (!err) shpbAfter();
   return err;
 }
-/** The write itself, for a screen that has already checked who may make it. v: { pcs, note, reason? }. '' when the store gave the
- *  pieces up, else why not (nothing saved). The line's own board record is read fresh first: Finished Goods has not loaded the board,
- *  and another PC may have completed pieces of it a moment ago. */
-async function shpbStockWrite(r, v) {
-  const pcs = parseInt(v.pcs, 10), key = shpbKey(r.orderNo, r.sku);
-  if (!(pcs > 0)) return 'Type how many pieces come from stock.';
+/** The line's own board record, read fresh (Finished Goods has not loaded the board, and another PC may have completed pieces of
+ *  it a moment ago), and what it still needs made: { key, own, stk, need } or { err }. */
+async function shpbStockLine(r) {
+  const key = shpbKey(r.orderNo, r.sku);
   let own;
   try { own = await ptGetFresh(SHPB_NODE + '/' + key); }
-  catch (e) { return `Nothing was saved — ${r.orderNo}'s board record could not be read (${e.message || e}). Check the connection and try again.`; }
+  catch (e) { return { err: `Nothing was saved — ${r.orderNo}'s board record could not be read (${e.message || e}). Check the connection and try again.` }; }
   SHPB.ready = Object.assign({}, SHPB.ready);
   if (own) SHPB.ready[key] = own; else delete SHPB.ready[key];
   const s = shpbStages([r]);
-  const need = Math.max(0, (+r.qty || 0) - s.stk - s.prsD);
-  if (pcs > need) return `Only ${nf(need)} piece(s) of this line still need to be made.`;
+  return { key, own, stk: s.stk, need: Math.max(0, (+r.qty || 0) - s.stk - s.prsD) };
+}
+/** The write itself, for a screen that has already checked who may make it. v: { pcs, note, reason? }. '' when the store gave the
+ *  pieces up, else why not (nothing saved). The Custom box may give pieces for a line whose own pieces are already made or
+ *  pressed (as ordStockWrite does): the issue row carries all of them, the line is told only about what it still needed made. */
+async function shpbStockWrite(r, v) {
+  const pcs = parseInt(v.pcs, 10);
+  if (!(pcs > 0)) return 'Type how many pieces come from stock.';
+  const line = await shpbStockLine(r); if (line.err) return line.err;
   /* asked before the store gives anything up: the hand-over below refuses more than shipping is still owed */
   const owed = Math.max(0, (+r.qty || 0) - (Number((spOf(r.orderNo, r.sku) || {}).handedQty) || 0));
   if (pcs > owed) return `Only ${nf(owed)} piece(s) of this line are still to go to shipping.`;
@@ -651,14 +672,28 @@ async function shpbStockWrite(r, v) {
   const issue = { _id: fgiNewId('ISS'), txnType: 'ISSUE', sku: obUC(r.sku), qty: pcs, date: p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(),
     issuedFor: 'Shopify order ' + (r.shopOrderNo || r.orderNo), reason: v.reason || 'SHP board — completed from ready stock', remarks: String(v.note || '').trim(), shpOrderNo: r.orderNo,
     createdAt: now, createdBy: ME.email };
-  const next = Object.assign({}, own || {}, { orderNo: r.orderNo, sku: r.sku, stockQty: s.stk + pcs, by: ME.email, at: now });
-  try { await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue, [SHPB_NODE + '/' + key]: next }); } catch (x) { return 'Not saved: ' + (x.message || x); }
-  FGI.rows = (FGI.rows || []).concat(issue); SHPB.ready = Object.assign({}, SHPB.ready, { [key]: next });
+  const credit = Math.min(pcs, line.need), key = line.key;
+  const next = Object.assign({}, line.own || {}, { orderNo: r.orderNo, sku: r.sku, stockQty: line.stk + credit, by: ME.email, at: now });
+  const saves = { write: () => ptPatch(Object.assign({ ['pt_fgiLedger/' + issue._id]: issue }, credit ? { [SHPB_NODE + '/' + key]: next } : {})),
+    undo: () => ptPatch(shpbStockUndo(issue, line, credit)) };
+  try {
+    const lost = await fgigIssue(issue, saves);
+    if (lost) return lost;
+  } catch (x) { return 'Not saved: ' + (x.message || x); }
+  FGI.rows = (FGI.rows || []).concat(issue);
+  if (credit) SHPB.ready = Object.assign({}, SHPB.ready, { [key]: next });
   /* The pieces have left the store, so the save is done whatever happens next: a refused hand-over is said, not returned, or the
    * dialog would stay open and a second press would issue the pieces twice. Accept on the line finishes it. */
   const err = await shpReceiveWrite([{ orderNo: r.orderNo, sku: r.sku, qty: pcs }]);
   if (err) shpbHandOverFailed(pcs, err);
   return '';
+}
+/** The writes that put the board back as it was when another PC took the pieces first: the issue row away, the line's count as read. */
+function shpbStockUndo(issue, line, credit) {
+  const undo = { ['pt_fgiLedger/' + issue._id]: null };
+  if (!credit) return undo;
+  const board = SHPB_NODE + '/' + line.key;
+  return Object.assign(undo, line.own ? { [board + '/stockQty']: line.stk } : { [board]: null });
 }
 /** Pieces left the store but shipping was not handed them: said on the Order Console and as a note on whatever screen is open. */
 function shpbHandOverFailed(pcs, err) {

@@ -5,7 +5,10 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { REDIRECTS } from '../redirects.mjs';
-import { NAV, NAV_ITEMS, SETTINGS, hrefOf, itemActive, moduleOf, parentOf, pathMatches, showsSearch, tabLabel, usesRange } from '../src/lib/routes.mjs';
+import {
+  NAV, NAV_ITEMS, SECTION_MODULES, SETTINGS, defaultTab, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable,
+  moduleLists, moduleOf, navItemShown, pageAllowed, parentOf, pathMatches, settingsItems, showsSearch, tabLabel, usesRange,
+} from '../src/lib/routes.mjs';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'app');
 const pageExists = (path) => existsSync(join(APP, path.replace(/^\//, '').replace(/:id/g, '[id]').replace(/:brand/g, '[brand]'), 'page.jsx'));
@@ -15,13 +18,136 @@ test('the menu has exactly the agreed modules and pages, in order, with rarely u
     const labels = (list) => (list ?? []).map((i) => i.label);
     assert.deepEqual(NAV.map((e) => [e.label, e.kind === 'module' ? labels(e.items) : null, e.kind === 'module' ? labels(e.advanced) : null]), [
         ['Home', null, null],
-        ['SEO & Blog', ['Overview', 'Blog pipeline', 'Content calendar', 'Publishing', 'Articles'], ['Topics', 'Keywords', 'Search Console', 'GA4 traffic', 'Traffic by article', 'Automation']],
-        ['Shipping', ['Overview', 'Shipments', 'Hand checks'], ['Analytics']],
-        ['Conversion (CRO)', ['Overview', 'Action plan', 'Experiments', 'Conversion', 'Landing pages', 'Cart & checkout', 'Products', 'Sales'], ['Site health', 'Alarms', 'Change log']],
-        ['Ads', ['Overview', 'Campaigns', 'Creatives', 'Funnel', 'Actions'], ['Search terms', 'ABO to CBO gap', 'Rules']],
-        ['Creative Strategist', ['Insights', 'Concepts', 'AI pack', 'Ad tags', 'Product context'], []],
+        ['SEO & Blog', ['Overview', 'Blog pipeline', 'Content calendar', 'Publishing', 'Articles', 'Article scorecard'], ['Topics', 'Keywords', 'Search Console', 'GA4 traffic', 'Automation', 'Learning']],
+        ['Shipping', ['Overview', 'In production', 'Shipments', 'Hand checks'], ['Analytics']],
+        ['Conversion (CRO)', ['Overview', 'Site health', 'Action plan', 'Team tasks', 'Experiments', 'Drop points', 'Visitor journey', 'Page attention', 'Homepage ideas', 'Conversion', 'Landing pages', 'Cart & checkout', 'Products', 'Sales', 'Competitors'], ['Alarms', 'Change log']],
+        ['Ads', ['Today', 'Checks', 'Overview', 'Campaigns', 'Creatives', 'ABO → CBO', 'Audiences'], ['Diagnosis', 'Rules']],
+        ['Creative Strategist', ['Insights', 'This week', 'Concepts', 'Video hooks', 'AI pack', 'Ad tags', 'Competitor ads', 'Product context', 'Video briefs', 'Static briefs'], []],
     ]);
-    assert.deepEqual(SETTINGS.items.map((i) => i.label), ['Integrations', 'Brands', 'Data management', 'Audit log']);
+    assert.deepEqual(SETTINGS.items.map((i) => i.label), ['Integrations', 'Brands', 'Data management', 'Team', 'Audit log']);
+});
+
+test('Team is for administrators and only where people sign in (the online workspace)', () => {
+    const team = SETTINGS.items.find((i) => i.label === 'Team');
+    assert.equal(team.to, '/settings/team');
+    assert.equal(team.perm, 'users:manage');
+    assert.equal(team.hosted, true);
+    assert.deepEqual(SETTINGS.items.filter((i) => i.hosted).map((i) => i.label), ['Team']);
+});
+
+test('with Supabase sign-in, Settings is for owners and admins; Data management follows SEO & Blog', () => {
+    const anything = () => true;   // permissions that allow every page, so only the sign-in rule can hide one
+    const pages = (access, can = anything, signIn = true) => settingsItems(can, { signIn, access }).map((i) => i.label);
+    const all = ['Integrations', 'Brands', 'Data management', 'Team', 'Audit log'];
+    assert.deepEqual(pages({ role: 'owner', sections: [] }), all);
+    assert.deepEqual(pages({ role: 'admin', sections: ['home'] }), all);
+    assert.deepEqual(pages({ role: 'viewer', sections: ['shipping'] }), []);           // the Shipping team: no Settings link
+    assert.deepEqual(pages({ role: 'viewer', sections: ['ads', 'shipping'] }), []);    // the Meta ads team
+    assert.deepEqual(pages({ role: 'viewer', sections: ['seo'] }), ['Data management']);
+    assert.deepEqual(pages({ role: 'manager', sections: ['seo', 'ads'] }), ['Data management']);   // not an admin either
+    // The Settings link opens the first page the person sees.
+    assert.equal(settingsItems(anything, { signIn: true, access: { role: 'viewer', sections: ['seo'] } })[0].to, '/settings/data');
+});
+
+test('with Supabase sign-in a typed Settings address opens only when the menu offers that page', () => {
+    const opens = (path, access) => pageAllowed(path, { access, settingsPages: settingsItems(() => true, { signIn: true, access }) });
+    const shippingTeam = { role: 'viewer', sections: ['shipping'] };
+    const seoTeam = { role: 'viewer', sections: ['seo'] };
+    assert.equal(opens('/settings/integrations', shippingTeam), false);
+    assert.equal(opens('/settings/brands', shippingTeam), false);   // its data is open to all, the page is still not theirs
+    assert.equal(opens('/settings/audit', seoTeam), false);
+    assert.equal(opens('/settings/data', seoTeam), true);
+    assert.equal(opens('/settings/data', shippingTeam), false);
+    assert.equal(opens('/settings/team', { role: 'admin', sections: [] }), true);
+    assert.equal(opens('/shipping', shippingTeam), true);
+    assert.equal(opens('/ads', shippingTeam), false);
+    // A mistyped Settings address is left to the "page not found" page, for owners and everyone else alike.
+    assert.equal(opens('/settings/xyz', { role: 'owner', sections: [] }), true);
+    assert.equal(opens('/settings/xyz', shippingTeam), true);
+});
+
+test('without Supabase sign-in every page opens and Settings pages keep their own permission checks', () => {
+    for (const path of ['/settings/audit', '/settings/team', '/ads', '/'])
+        assert.equal(pageAllowed(path, { access: null, settingsPages: [] }), true, path);
+});
+
+test('without Supabase sign-in (own computer, local sign-in, demo) the role and the place decide, as before', () => {
+    const pages = (can, signIn) => settingsItems(can, { signIn, access: null }).map((i) => i.label);
+    assert.deepEqual(pages(() => true, true), ['Integrations', 'Brands', 'Data management', 'Team', 'Audit log']);
+    assert.deepEqual(pages(() => true, false), ['Integrations', 'Brands', 'Data management', 'Audit log']);   // no Team
+    assert.deepEqual(pages((p) => p === 'view', true), ['Integrations', 'Brands', 'Data management']);
+});
+
+test('a person only gets the modules of the sections they may open; Home is one of them, Settings is not', () => {
+    const open = (sections) => ['home', 'seo', 'shipping', 'cro', 'settings', null].filter((m) => moduleAllowed(m, sections));
+    assert.deepEqual(open(undefined), ['home', 'seo', 'shipping', 'cro', 'settings', null]);   // your own computer, the demo
+    assert.deepEqual(open(null), ['home', 'seo', 'shipping', 'cro', 'settings', null]);
+    assert.deepEqual(open(['home', 'shipping']), ['home', 'shipping', 'settings', null]);
+    assert.deepEqual(open([]), ['settings', null]);
+    assert.deepEqual(open(['shipping']), ['shipping', 'settings', null]);   // the Shipping team: no Home
+    assert.ok(moduleAllowed('creative', ['creative']) && !moduleAllowed('creative', ['ads']));   // Creative is its own section
+    assert.ok(!moduleAllowed('ads', ['home', 'cro']));
+    // Every module is a section, and so is Home (owner, 11 Dec 2026).
+    assert.deepEqual(SECTION_MODULES, ['home', ...NAV.filter((e) => e.kind === 'module').map((e) => e.id)]);
+});
+
+test('only a "full" level lets a person change things in a module; no levels means your own computer', () => {
+    const adsTeam = { ads: 'full', shipping: 'view', home: 'hidden' };
+    assert.ok(moduleChangeable('ads', adsTeam));
+    assert.ok(!moduleChangeable('shipping', adsTeam));
+    assert.ok(!moduleChangeable('cro', adsTeam));       // left out = hidden
+    assert.ok(!moduleChangeable('creative', adsTeam));  // Creative does not follow Ads any more
+    assert.ok(moduleChangeable('ads', undefined) && moduleChangeable('ads', null));
+    assert.ok(moduleChangeable('settings', adsTeam));   // not a section: its own permissions decide
+});
+
+test('a person without Home lands on the first module of the menu they may open', () => {
+    assert.equal(firstAllowedPath(['shipping']), NAV.find((e) => e.id === 'shipping').to);
+    assert.equal(firstAllowedPath(['shipping', 'ads']), NAV.find((e) => e.id === 'shipping').to);   // menu order
+    assert.equal(firstAllowedPath(['ads', 'creative']), NAV.find((e) => e.id === 'ads').to);
+    assert.equal(firstAllowedPath(['home']), null);   // only Home: nowhere else to go
+    assert.equal(firstAllowedPath([]), null);
+});
+
+const adsMenu = (pagesOff) => {
+    const { items, advanced } = moduleLists(NAV.find((e) => e.id === 'ads'), () => true, pagesOff);
+    return [items.map((i) => i.label), advanced.map((i) => i.label)];
+};
+
+test('Today leads the Ads menu and Diagnosis sits under Advanced, whatever the switches (owner, 11 Dec 2026)', () => {
+    const menu = [['Today', 'Checks', 'Overview', 'Campaigns', 'Creatives', 'ABO → CBO', 'Audiences'], ['Diagnosis', 'Rules']];
+    assert.deepEqual(adsMenu([]), menu);
+    assert.deepEqual(adsMenu(undefined), menu, 'before the frame has loaded');
+    assert.deepEqual(adsMenu(['adsToday', 'adsBuyerPlan', 'adsBeforeToday']), menu, 'the retired switches change nothing');
+});
+
+test('the pages Today replaced are gone from the Ads menu', () => {
+    const tabs = NAV_ITEMS.filter((i) => i.to === '/ads').map((i) => i.tab);
+    for (const gone of ['actions', 'tests', 'search', 'funnel', 'start', 'fix', 'retests', 'launch', 'copytests', 'audtests', 'losing'])
+        assert.ok(!tabs.includes(gone), gone);
+});
+
+test('Overview stays the Ads page\'s default tab, so /ads opens as before and Today has its own address', () => {
+    assert.equal(defaultTab('/ads'), 'overview');
+    assert.equal(hrefOf(NAV.find((e) => e.id === 'ads').items.find((i) => i.tab === 'today')), '/ads?tab=today');
+});
+
+const croMenu = (pagesOff) => moduleLists(NAV.find((e) => e.id === 'cro'), () => true, pagesOff).items.map((i) => i.label);
+
+test('Team tasks shows under the Action plan only while CRO_TEAM_TASKS is on', () => {
+    // Managers, 10 Dec 2026: the server lists croTeamTasks in pagesOff while the switch is off.
+    assert.equal(croMenu(['croTeamTasks']).includes('Team tasks'), false);
+    const on = croMenu([]);
+    assert.equal(on[on.indexOf('Action plan') + 1], 'Team tasks');
+});
+
+test('Competitors and Competitor ads show only while their own switches are on', () => {
+    // Owner, 10 Dec 2026: the server lists croCompetitors / creativeCompetitorAds in pagesOff while each switch is off.
+    assert.equal(croMenu(['croCompetitors']).includes('Competitors'), false);
+    assert.equal(croMenu(['creativeCompetitorAds']).includes('Competitors'), true, 'the other switch leaves CRO alone');
+    const creativeMenu = (off) => moduleLists(NAV.find((e) => e.id === 'creative'), () => true, off).items.map((i) => i.label);
+    assert.equal(creativeMenu(['creativeCompetitorAds']).includes('Competitor ads'), false);
+    assert.equal(creativeMenu(['croCompetitors']).includes('Competitor ads'), true);
 });
 
 test('Automation lives inside SEO & Blog (Advanced), and Shipping and CRO open their own page', () => {
@@ -42,6 +168,15 @@ test('a tab in the menu links to that tab and is highlighted only while it is op
     assert.ok(itemActive(NAV.find((e) => e.id === 'seo').items.find((i) => i.to === '/articles'), '/articles/4', ''));
 });
 
+test('the Article scorecard sits under Articles while Search Console stays the analytics page default (owner, 10 Dec 2026)', () => {
+    const scorecard = NAV.find((e) => e.id === 'seo').items.find((i) => i.label === 'Article scorecard');
+    assert.equal(hrefOf(scorecard), '/analytics?tab=articles');
+    assert.equal(defaultTab('/analytics'), 'gsc');
+    assert.ok(itemActive(scorecard, '/analytics', 'articles') && !itemActive(scorecard, '/analytics', ''));
+    assert.equal(tabLabel('/analytics', ''), 'Search Console');
+    assert.equal(tabLabel('/analytics', 'articles'), 'Article scorecard');
+});
+
 test('a page with tabs opens on its first listed tab, and the menu names the tab on screen (no tab strips on pages)', () => {
     const seo = NAV.find((e) => e.id === 'seo');
     const topics = seo.advanced.find((i) => i.tab === 'topics');
@@ -58,7 +193,7 @@ test('a page with tabs opens on its first listed tab, and the menu names the tab
 });
 
 test('each page belongs to one module, so the sidebar can expand and highlight the right parent', () => {
-    for (const p of ['/blog', '/pipeline', '/articles', '/articles/42', '/topics', '/calendar', '/publishing', '/analytics', '/automation'])
+    for (const p of ['/blog', '/pipeline', '/articles', '/articles/42', '/topics', '/calendar', '/publishing', '/analytics', '/automation', '/learning'])
         assert.equal(moduleOf(p), 'seo', p);
     assert.equal(moduleOf('/'), 'home');
     assert.equal(moduleOf('/shipping'), 'shipping');
@@ -112,6 +247,24 @@ test('the audit log is offered only to roles that may view it', () => {
     assert.equal(NAV_ITEMS.find((i) => i.label === 'Audit log').perm, 'audit:view');
 });
 
+test('In production is left out of the sidebar while its setting is off, and shown once it is on', () => {
+    const production = NAV_ITEMS.find((i) => i.label === 'In production');
+    const everyone = () => true;
+    assert.equal(navItemShown(production, everyone, ['shippingProduction']), false);
+    assert.equal(navItemShown(production, everyone, []), true);
+    assert.equal(navItemShown(production, everyone), true, 'before the frame has loaded, nothing is hidden by a switch');
+});
+
+test('a switched-off page hides only its own item, and a role check still applies to switchable items', () => {
+    const off = ['shippingProduction'];
+    const shown = NAV_ITEMS.filter((i) => navItemShown(i, () => true, off)).map((i) => i.label);
+    assert.deepEqual(NAV_ITEMS.filter((i) => !shown.includes(i.label)).map((i) => i.label), ['In production']);
+    const auditLog = NAV_ITEMS.find((i) => i.label === 'Audit log');
+    assert.equal(navItemShown(auditLog, () => false, []), false);
+    assert.equal(navItemShown({ ...auditLog, switch: 'x' }, () => true, ['x']), false);
+    assert.equal(navItemShown({ ...auditLog, switch: 'x' }, () => false, []), false);
+});
+
 test('active-link matching treats a section and its children as one place, but Home only matches itself', () => {
     assert.ok(pathMatches('/articles/42', '/articles'));
     assert.ok(!pathMatches('/articles', '/articles/42'));
@@ -137,4 +290,15 @@ test('Shipping has no date range or article search', () => {
     assert.equal(showsSearch('/cro'), false);
     assert.equal(showsSearch('/ads'), false);
     assert.equal(showsSearch('/creative'), false);
+});
+
+test('Visitor journey and Page attention are their own CRO pages, right after Drop points (owner, 11 Dec 2026)', async () => {
+    const { TABS } = await import('../src/lib/cro.js');
+    const items = NAV.find((e) => e.id === 'cro').items.map((i) => i.tab);
+    const at = items.indexOf('drop-points');
+    assert.deepEqual(items.slice(at, at + 3), ['drop-points', 'journey', 'attention']);
+    assert.equal(tabLabel('/cro', 'journey'), 'Visitor journey');
+    assert.equal(tabLabel('/cro', 'attention'), 'Page attention');
+    // The CRO page knows both tabs, so the sidebar link does not fall back to the Overview.
+    assert.ok(TABS.some((t) => t.key === 'journey') && TABS.some((t) => t.key === 'attention'));
 });

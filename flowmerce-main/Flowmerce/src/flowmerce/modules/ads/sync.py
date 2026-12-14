@@ -10,6 +10,10 @@ Days are read 7 at a time, oldest first, and each span replaces the stored rows 
 so a failed run leaves complete days behind. Rows the database could not keep per ad (an ad it does
 not know) are counted as `dropped` and logged. Two processes never sync one account at once
 (database lock).
+Once a day it also reads the 7-day snapshot for the Diagnosis page (reach, frequency, ThruPlays,
+Meta's rankings, ad set learning status; `snapshot`). A problem there is logged and never fails the
+run. So is every run's picture step for Ads > Checks (`ad_media`): the images and videos of live
+ads, and of ads built but not yet spending, that are not read yet, with their sizes.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from ..shipping.supabase import SupabaseClient, SupabaseError
 from . import data
+from .audiences import AUDIENCE_DAYS
 from .config import (
     FIRST_LOAD_DAYS,
     FULL_EVERY_HOURS,
@@ -28,9 +33,13 @@ from .config import (
     QUICK_RELOAD_DAYS,
     MetaAccount,
     ads_config,
+    light_creatives_on,
     meta_account,
 )
-from .meta import MetaClient, MetaError, ad_copy, ad_row, minor_to_major
+from .diagnosis import SETTLE_DAYS
+from .light_ads import ads_to_read, full_rows, light_row
+from .meta import MetaClient, MetaError, media_of, minor_to_major
+from .setup_checks import is_planned
 
 log = logging.getLogger(__name__)
 SPAN_DAYS = 7
@@ -196,10 +205,7 @@ def _sync(
             ],
             c,
         )
-        data.save_ads(
-            [{**ad_row(key, a), **ad_copy(a), "synced_at": now.isoformat()} for a in meta.ads()],
-            c,
-        )
+        save_ads(key, meta, c, full, now)
         for a, b in spans(since, today):
             got = meta.daily(a, b)
             n = data.replace_daily(key, a, b, got, c)
@@ -218,6 +224,9 @@ def _sync(
             )
         if full:
             data.save_lifetime(key, meta.lifetime(), now, c)
+        snapshot(key, meta, today, c)
+        audiences(key, meta, today, c)
+        ad_media(key, meta, today, c)
     except MetaError as e:
         # A first load that stopped part-way still counts when the days it saved reach into the
         # last FULL_RELOAD_DAYS: the next run is a full one and re-reads those days, closing the
@@ -249,6 +258,156 @@ def _sync(
         "rows": rows_written,
         "dropped": dropped,
     }
+
+
+def snapshot(key: str, meta: MetaClient, today: date, c: SupabaseClient | None) -> int:
+    """Read and save the 7 days ending SETTLE_DAYS ago (the Diagnosis page's default window) once a
+    day. Returns the rows saved (0 when already saved, on the old database, or when it failed: Meta
+    or the database problems are only logged, so the run itself still counts)."""
+    until = today - timedelta(days=SETTLE_DAYS)
+    since = until - timedelta(days=6)
+    try:
+        if data.snapshot_saved(key, until, c):
+            return 0
+        return data.save_snapshot(key, since, until, meta.snapshot(since, until), c)
+    except MetaError as e:
+        log.warning("Ads: the 7-day snapshot of %s was not read: %s", key, e.message)
+    except SupabaseError as e:
+        if e.state == "schema_missing":
+            log.info("Ads: no ads_snapshot table yet (new-database-sql/ads_snapshot.sql).")
+        else:
+            log.warning("Ads: the 7-day snapshot of %s was not saved: %s", key, e.message)
+    return 0
+
+
+def audiences(key: str, meta: MetaClient, today: date, c: SupabaseClient | None) -> int:
+    """Read and save the 30 days ending SETTLE_DAYS ago by age and gender, and by placement, once a
+    day (Ads > Audiences). Returns the rows saved (0 when already saved, on the old database, or
+    when it failed: problems are only logged, so the run itself still counts)."""
+    until = today - timedelta(days=SETTLE_DAYS)
+    since = until - timedelta(days=AUDIENCE_DAYS - 1)
+    try:
+        if data.audience_saved(key, until, c):
+            return 0
+        return data.save_audience(key, since, until, meta.audience(since, until), c)
+    except MetaError as e:
+        log.warning("Ads: the audience read of %s was not done: %s", key, e.message)
+    except SupabaseError as e:
+        if e.state == "schema_missing":
+            log.info("Ads: no ads_audience table yet (new-database-sql/ads_audience.sql).")
+        else:
+            log.warning("Ads: the audience read of %s was not saved: %s", key, e.message)
+    return 0
+
+
+# Ads whose pictures one run reads at most (two of Meta's costly creative requests); the rest wait
+# for the next run, so the first day after ads_media.sql catches up over a few runs.
+MEDIA_ADS_PER_RUN = 100
+
+
+def ad_media(key: str, meta: MetaClient, today: date, c: SupabaseClient | None) -> int:
+    """Read and save the pictures of live and planned ads not read yet (Ads > Checks, point 7).
+    Returns the rows saved (0 when nothing is new, on the old database, or when it failed: problems
+    are only logged, so the run itself still counts)."""
+    try:
+        if not data.keeps_ad_media(c):
+            return 0  # the old database keeps no pictures: Meta's costly read is not made
+        known = data.ad_media(key, c)
+        ids = ads_to_size(data.structure(key, c, fresh=True)["ads"], known, today)
+        if not ids:
+            return 0
+        rows = media_rows(meta.ads(ids[:MEDIA_ADS_PER_RUN]), known, meta)
+        unsized = sum(1 for r in rows if r["kind"] != "none" and not r.get("width"))
+        if unsized:
+            log.info("Ads: Meta gave no size for %d picture(s) of %s's ads.", unsized, key)
+        return data.save_ad_media(key, rows, c)
+    except MetaError as e:
+        log.warning("Ads: the pictures of %s's ads were not read: %s", key, e.message)
+    except SupabaseError as e:
+        if e.state == "schema_missing":
+            log.info("Ads: no ads_ad_media table yet (new-database-sql/ads_media.sql).")
+        else:
+            log.warning("Ads: the pictures of %s's ads were not saved: %s", key, e.message)
+    return 0
+
+
+def ads_to_size(
+    ads: list[dict[str, Any]], known: dict[str, list[dict[str, Any]]], today: date
+) -> list[str]:
+    """Live and planned ads (Ads > Checks' own rule) whose pictures are not read yet; newest
+    first. The day an ad was made is read in UTC here, a few hours off the store's day at most."""
+    wanted = [
+        a
+        for a in ads
+        if str(a["id"]) not in known
+        and (a.get("status") == "ACTIVE" or is_planned(a, _made(a), today))
+    ]
+    wanted.sort(key=lambda a: str(a.get("created_time") or ""), reverse=True)
+    return [str(a["id"]) for a in wanted]
+
+
+def _made(ad: dict[str, Any]) -> date | None:
+    made = str(ad.get("created_time") or "")[:10]
+    return date.fromisoformat(made) if made else None
+
+
+def media_rows(
+    read: list[dict[str, Any]], known: dict[str, list[dict[str, Any]]], meta: MetaClient
+) -> list[dict[str, Any]]:
+    """One row per picture of each ad read, with its size (sizes already saved for another ad are
+    reused; the rest are asked of Meta once). An ad with no pictures of its own gets one "none"
+    row, so it is not read again."""
+    sized = {
+        m["media_key"]: (m["width"], m["height"])
+        for ms in known.values()
+        for m in ms
+        if m.get("width") and m.get("height")
+    }
+    used = {str(a["id"]): media_of(a.get("creative")) for a in read}
+    keys = {m for ms in used.values() for m in ms}
+    images = sorted(k for kind, k in keys if kind == "image" and k not in sized)
+    videos = {k for kind, k in keys if kind == "video" and k not in sized}
+    sized |= meta.image_sizes(images) if images else {}
+    sized |= meta.video_sizes(videos)
+    out = []
+    for ad_id, media in used.items():
+        if not media:
+            out.append({"ad_id": ad_id, "media_key": "", "kind": "none"})
+        for kind, k in media:
+            w, h = sized.get(k, (None, None))
+            out.append({"ad_id": ad_id, "media_key": k, "kind": kind, "width": w, "height": h})
+    return out
+
+
+def save_ads(
+    key: str, meta: MetaClient, c: SupabaseClient | None, full: bool, now: datetime
+) -> None:
+    """Save the account's ads. With ADS_LIGHT_CREATIVES on, an hourly round reads the creative of
+    new and changed ads only (`light_ads`); the full round, and every round with the switch off,
+    reads every ad's creative as before. The old database keeps no creative ids, so there every
+    ad is read the old way too."""
+    saved = (
+        {a["id"]: a for a in data.structure(key, c, fresh=True)["ads"]}
+        if light_creatives_on() and not full
+        else {}
+    )
+    knows_creatives = any(a.get("creative_id") for a in saved.values())
+    if not knows_creatives:  # switch off, full round, old database or nothing saved yet
+        data.save_ads(full_rows(key, meta.ads(), now), c)
+        return
+    listed = meta.ad_list()
+    ids = ads_to_read(listed, saved)
+    read = full_rows(key, meta.ads(ids), now) if ids else []
+    got = {r["id"] for r in read}
+    data.save_ads(read, c)
+    data.save_ads(
+        [
+            light_row(key, a, saved[str(a["id"])], now)
+            for a in listed
+            if str(a["id"]) not in got and str(a["id"]) in saved
+        ],
+        c,
+    )
 
 
 def _record_failure(acc: MetaAccount, e: MetaError, c: SupabaseClient | None) -> None:

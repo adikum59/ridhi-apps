@@ -20,7 +20,7 @@ import { BrandTag, Button, ErrorState, Field, LoadingBlock, PageHead, Paged, Pil
 import { ConfirmDialog, Dialog, useToast } from '../components/overlays';
 import { Icon } from '../components/Icon';
 import { AutoBlogSwitch, BudgetLine, WriteBlog, usd } from '../components/claude';
-import { ACTION, MonthNav, MonthPicker, ScheduleDialog, WEEKDAYS, addDays, addMonths, iso, mondayOf, useWheelMonths } from '../components/calendar';
+import { ACTION, MonthNav, MonthPicker, PlanAgainButton, ScheduleDialog, WEEKDAYS, addDays, addMonths, iso, mondayOf, useWheelMonths } from '../components/calendar';
 
 const TONE = { planned: 'info', done: 'ok', skipped: 'neutral', failed: 'crit' };
 /** Colour lane, label and icon of each kind of calendar item (CSS classes .lane-*). */
@@ -236,7 +236,8 @@ export default function Calendar() {
           </div>
           <DaySide day={day} today={today} items={byDay[day] ?? []} all={cal.data?.schedule ?? []} upcoming={cal.data?.upcoming ?? []} canRun={can('workflow:run')} brands={me.brands}
             budget={cal.data?.budget} brand={brand} onAdd={(initial) => setAdding(initial)} onBudgetSaved={cal.reload} canEditBudget={can('integrations:manage')}
-            onSkip={(s) => setStatus(s, s.replan ? 'planned' : 'skipped')} onRemove={removeEntry} onCancelSlot={cancelSlot}/>
+            onSkip={(s) => setStatus(s, s.replan ? 'planned' : 'skipped')} onRemove={removeEntry} onCancelSlot={cancelSlot}
+            onPlanned={reload} estimateUsd={cal.data?.blogEstimateUsd}/>
         </div>)}
         </div>
       </section>
@@ -245,7 +246,7 @@ export default function Calendar() {
       {addingEvent ? <EventDialog onClose={() => setAddingEvent(false)} onSaved={() => { setAddingEvent(false); cal.reload(); }}/> : null}
       {planning ? (<ConfirmDialog title="Plan upcoming events" confirmLabel="Add to the schedule" onClose={() => setPlanning(false)} onConfirm={plan}>
           For every event in the next 90 days that has no plan yet, Flowmerce adds two tasks: topic research about three weeks before its publish-by date, then a draft three days later.
-          It puts at most one Claude task on any day, so the work stays inside the daily limit ({usd(cal.data?.budget?.dailyLimitUsd)} a day). Topics still need your approval before they are drafted, and nothing is published without a reviewer.
+          It puts at most one Claude task on any day, so the work stays inside the weekly limit ({usd(cal.data?.budget?.dailyLimitUsd)} a week). Topics still need your approval before they are drafted, and nothing is published without a reviewer.
         </ConfirmDialog>) : null}
     </div>);
 }
@@ -330,7 +331,7 @@ function Agenda({ days, byDay, today, day, onPick, isHidden, hover, onHover }) {
  * Flowmerce does then, with Cancel / Stop on each blog and task, and "Add a blog or task" for that day), the events
  * coming up (with Ask Claude and "Blog for this"), and the daily Claude limit.
  */
-function DaySide({ day, today, items, all, upcoming, canRun, brands, budget, brand, onAdd, onBudgetSaved, canEditBudget, onSkip, onRemove, onCancelSlot }) {
+function DaySide({ day, today, items, all, upcoming, canRun, brands, budget, brand, onAdd, onBudgetSaved, canEditBudget, onSkip, onRemove, onCancelSlot, onPlanned, estimateUsd }) {
     const [tab, setTab] = useState('day');
     const order = ['event', 'deadline', 'auto', 'research', 'draft', 'publish', 'live'];
     const sorted = [...items].sort((a, b) => order.indexOf(laneOf(a)) - order.indexOf(laneOf(b)));
@@ -347,7 +348,8 @@ function DaySide({ day, today, items, all, upcoming, canRun, brands, budget, bra
           {sorted.length ? (<div className="dtimeline mt-12">
               {sorted.map((it, i) => (<div key={`${day}-${i}`} className={`dtl-item ${LANE[laneOf(it)].cls}`} style={{ animationDelay: `${i * 60}ms` }}>
                 <span className="dtl-time">{timeOf(it)}</span>
-                <DayDetail it={it} brands={brands} canRun={canRun} onSkip={onSkip} onRemove={onRemove} onCancelSlot={onCancelSlot} all={all}/>
+                <DayDetail it={it} brands={brands} canRun={canRun} onSkip={onSkip} onRemove={onRemove} onCancelSlot={onCancelSlot} all={all}
+                  today={today} onPlanned={onPlanned} estimateUsd={estimateUsd}/>
               </div>))}
             </div>) : <div className="daypanel-empty mt-8">{day > today ? 'Nothing planned. Add a blog for this day.' : day === today ? 'Nothing planned today.' : 'Nothing happened on this day.'}</div>}
         </>) : null}
@@ -410,7 +412,7 @@ function chainSteps(it, all) {
     return [['Research', done('research')], ['Draft', done('draft')], ['Live', done('publish')]];
 }
 
-function DayDetail({ it, brands, canRun, onSkip, onRemove, onCancelSlot, all = [] }) {
+function DayDetail({ it, brands, canRun, onSkip, onRemove, onCancelSlot, all = [], today, onPlanned, estimateUsd }) {
     const lane = LANE[laneOf(it)];
     const b = brandOf(it);
     let state = null;
@@ -438,7 +440,8 @@ function DayDetail({ it, brands, canRun, onSkip, onRemove, onCancelSlot, all = [
         const cancel = canRun && ['planned', 'writing'].includes(s.status)
             ? <Button size="xs" variant="secondary" icon="x" onClick={() => onCancelSlot(s)} title={s.status === 'writing' ? 'Stop Claude writing this blog; no blog for this day' : 'Claude will not write a blog for this day'}>
                 {s.status === 'writing' ? 'Stop writing' : 'Cancel this blog'}</Button> : null;
-        actions = <>{cancel}{s.article_id ? <Link className="btn ghost xs" href={`/articles/${s.article_id}`}>Open article</Link> : null}</>;
+        actions = <>{cancel}{canRun ? <PlanAgainButton slot={s} today={today} estimateUsd={estimateUsd} onDone={onPlanned}/> : null}
+          {s.article_id ? <Link className="btn ghost xs" href={`/articles/${s.article_id}`}>Open article</Link> : null}</>;
     }
     else if (it.kind === 'live') {
         const at = new Date(it.a.publish_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -493,7 +496,7 @@ function BudgetForm({ budget, onSaved, canEdit }) {
     };
     return (<div className="col gap-12">
       <BudgetLine budget={budget}/>
-      <div className="small muted">{usd(budget.monthlyBudgetUsd)} a month ÷ {budget.daysInMonth} days = <b>{usd(budget.dailyLimitUsd)} a day</b>. Unused money does not carry over, so spending stays even across the month.
+      <div className="small muted">{usd(budget.monthlyBudgetUsd)} a month, split by week: at most <b>{usd(budget.dailyLimitUsd)} a week</b> (Monday to Sunday), no daily limit. Unused money does not carry over to the next week.
         A draft costs about {usd(budget.estimates?.content_generation)}, topic research about {usd(budget.estimates?.topic_research)}, an Ask Claude suggestion about {usd(budget.estimates?.assist)}.</div>
       {canEdit ? (<div className="row" style={{ gap: 6 }}>
           <input className="input sm" inputMode="decimal" placeholder={`Monthly budget, up to ${usd(budget.maxMonthlyUsd)} (now ${usd(budget.monthlyBudgetUsd)})`} value={v} onChange={(e) => setV(e.target.value.replace(/[^0-9.]/g, ''))}/>

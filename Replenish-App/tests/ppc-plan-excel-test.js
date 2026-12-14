@@ -37,6 +37,7 @@ const lot = (gk, xs) => { const lines = xs.map(asLine); return { gk, lot: null, 
   orders: new Set(xs.map(xx => xx.r.orderNo)), lines: xs, ln: lines, stg: stages, D: {}, holds: [], at: 'plan', due: '', over: 0, stuck: 0,
   chans: ['Amazon'], printers: [], kars: [], find: xs[0].r.sku }; };
 ctx.p1ViewSeg = () => ''; ctx.p1Local = () => '2026-12-02';
+ctx.pslFill = () => {};   // printers' stock under open lines (orders/printer-stock-lines.js); not what this suite checks
 
 console.log('== nothing waiting for a plan: no toolbar ==');
 {
@@ -57,6 +58,8 @@ console.log('== something waiting for a plan: the toolbar, on exactly those line
   const h = page.innerHTML;
   ok('Download and Import buttons, and the hidden file input, are on the page', /data-p1xlout/.test(h) && /data-p1xlin/.test(h) && /id="p1XlFile"/.test(h) && /id="p1XlMsg"/.test(h));
   ok('p1Waiting(\'PLAN\') is exactly the bucket \'ppc\' lines (what "To plan" already counts)', ctx.__t.p1Waiting('PLAN').length === 2 && ctx.__t.p1Waiting('PLAN').every(x => x.s.bucket === 'ppc'));
+  const bar = (h.match(/<div class="p1-bar"[\s\S]*?id="p1XlMsg"/) || [''])[0];
+  ok('a Refresh button sits in the same bar as Download / Import plan (Ravi, 9 Dec)', /<button[^>]*data-p1r[^>]*>↻ Refresh<\/button>/.test(bar));
 
   /* re-run through the real wiring (the `on` helper inside p1DrawInv), capturing what it attaches */
   const captured = {};

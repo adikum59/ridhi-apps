@@ -16,11 +16,12 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { api, qs, useApi } from '../lib/api';
+import { api, qs, useBatch } from '../lib/api';
 import { useApp, useBrandParam } from '../lib/app';
 import { fmtDate, fmtZoned, timeAgo } from '../lib/format';
 import { BrandTag, Button, ErrorState, Field, LoadingBlock, PageHead, Paged, Pill, StatusPill } from '../components/ui';
 import { Dialog, useToast } from '../components/overlays';
+import { BackToTopicDialog, canGoBack } from '../components/BackToTopic';
 import { Icon } from '../components/Icon';
 import { Journey } from '../components/dash';
 import { WriteBlog } from '../components/claude';
@@ -41,18 +42,22 @@ export default function BlogPipeline() {
     const brand = useBrandParam();
     const { can, me } = useApp();
     const toast = useToast();
-    const topics = useApi(`/topics${qs({ brand })}`);
-    const arts = useApi(`/articles${qs({ brand, limit: 200, sort: 'updated', dir: 'desc' })}`);
-    const jobs = useApi(`/ai/jobs${qs({ brand })}`);
-    const runs = useApi(`/autopilot${qs({ brand })}`);
-    const pub = useApi(`/publishing${qs({ brand })}`);
-    const ov = useApi(`/blog/overview${qs({ brand })}`);
+    // Two requests (GET /api/batch, the "Light pages" rule): what moves while Claude writes, looked at again every
+    // 8 seconds then, and what does not.
+    const { topics, arts, jobs, runs } = useBatch({
+        topics: `/topics${qs({ brand })}`,
+        arts: `/articles${qs({ brand, limit: 200, sort: 'updated', dir: 'desc' })}`,
+        jobs: `/ai/jobs${qs({ brand })}`,
+        runs: `/autopilot${qs({ brand })}`,
+    });
+    const { pub, ov } = useBatch({ pub: `/publishing${qs({ brand })}`, ov: `/blog/overview${qs({ brand })}` });
     const [busy, setBusy] = useState('');
     const [scheduling, setScheduling] = useState(null);
     const [authorizing, setAuthorizing] = useState(null);
     const [asking, setAsking] = useState(false);
     const [dating, setDating] = useState(null);
-    const reloadAll = () => { topics.reload(); arts.reload(); jobs.reload(); runs.reload(); pub.reload(); ov.reload(); };
+    const [unstart, setUnstart] = useState(null);
+    const reloadAll = () => { topics.reload(); pub.reload(); };   // each reload brings its whole request again
 
     const d = useMemo(() => build(topics.data, arts.data, jobs.data, runs.data, pub.data, ov.data), [topics.data, arts.data, jobs.data, runs.data, pub.data, ov.data]);
     // While Claude is writing, look again every 8 seconds so finished blogs move on by themselves.
@@ -60,7 +65,7 @@ export default function BlogPipeline() {
     useEffect(() => {
         if (!writing)
             return undefined;
-        const t = setInterval(() => { jobs.reload(); runs.reload(); topics.reload(); arts.reload(); }, 8000);
+        const t = setInterval(topics.reload, 8000);   // topics, articles, jobs and runs together
         return () => clearInterval(t);
     }, [writing]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -132,6 +137,7 @@ export default function BlogPipeline() {
                   {a.status === 'in_review' && can('article:review') ? <Button size="xs" variant="primary" icon="check" loading={busy === `ar${a.id}`} title={`Approve version ${a.version} as it is. Open it to read it first or to request changes.`}
                       onClick={() => act(`ar${a.id}`, () => api.post(`/articles/${a.id}/review`, { decision: 'approve', version: a.version, note: '' }), 'Approved. It is now under “Ready to schedule”.')}>Approve</Button> : null}
                   <Link className="btn ghost xs" href={`/articles/${a.id}${a.status === 'in_review' ? '?tab=review' : ''}`}>Open</Link>
+                  {canGoBack(a) && can('article:write') ? <Button size="xs" variant="ghost" icon="undo" title="Started by mistake? Put it back under Topics" onClick={() => setUnstart(a)}>Back to topics</Button> : null}
                 </div></td>
               </>)} empty="No drafts waiting."/>
 
@@ -167,6 +173,7 @@ export default function BlogPipeline() {
       {scheduling ? <ScheduleBlogDialog article={scheduling} onClose={() => setScheduling(null)} onDone={(o) => { if (!o?.keepOpen) setScheduling(null); reloadAll(); }}/> : null}
       {authorizing ? <AuthorizeDialog req={authorizing} onClose={() => setAuthorizing(null)} onDone={() => { setAuthorizing(null); reloadAll(); }}/> : null}
       {dating ? <TopicDayDialog topic={dating} onClose={() => setDating(null)} onDone={() => { setDating(null); reloadAll(); }}/> : null}
+      {unstart ? <BackToTopicDialog article={unstart} onClose={() => setUnstart(null)} onDone={() => { setUnstart(null); reloadAll(); }}/> : null}
       {asking ? <AskTopics brand={brand} onClose={() => setAsking(false)} onDone={() => { setAsking(false); reloadAll(); }}/> : null}
     </>);
 }

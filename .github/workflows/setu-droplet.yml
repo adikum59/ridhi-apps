@@ -1,0 +1,96 @@
+# CREATOR SETU ON THE DIGITALOCEAN DROPLET, at https://erp.ridhiblockprint.info/setu (same IP as R-one, Flowmerce and RidhiHR360).
+# Source: Creator-Setu/. Server files: Creator-Setu/droplet/ (README.md has the order of work).
+#
+# STARTS BY ITSELF when a merge into main changes the app in Creator-Setu/. Changes only to its docs/, README.md, the droplet/
+# server files, the Netlify files or these workflows start nothing, because they don't change the image. It can still be
+# started by hand (Run workflow on main). Netlify is not touched by it.
+#   1. checks  lint, types, the Setu tests and the /setu build (setu-checks.yml). Nothing is built if they fail.
+#   2. build   builds the image with NEXT_PUBLIC_BASE_PATH=/setu and stores it privately at ghcr.io/ravikumar7357/creator-setu,
+#              tagged with this commit. Nothing is sent to the Droplet.
+#   3. deploy  waits for a person to approve in the setu-production environment, then makes the Droplet switch to that image
+#              (it goes back by itself if the app isn't healthy in time). The approval is kept on purpose: a merge starts the deploy,
+#              a person still says when it goes live. If several merges arrive while one waits, only the newest waits after it.
+#              A release with a new database migration: run the migration first (droplet/README.md, "Database changes").
+#
+# What the deploy needs (GitHub -> Settings -> Environments -> setu-production, with a required reviewer, branch main only):
+#   DEPLOY_HOST         the Droplet's address
+#   DEPLOY_SSH_KEY      the private setu_deploy key. It can only run /opt/setu/deploy-setu.sh <tag> as user deploy-setu
+#   DEPLOY_KNOWN_HOSTS  the Droplet's ssh host key line, so the deploy can't be sent to a stranger
+# Without them the image is still built and nothing is deployed. The app's own keys (Supabase, Auth.js, Amazon, Meta, Dropbox, ...)
+# never pass through GitHub: they live in /opt/setu/.env on the Droplet. The image holds no secrets (Creator-Setu/.dockerignore).
+name: Creator Setu on the Droplet — build, deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Creator-Setu/**'
+      - '!Creator-Setu/docs/**'
+      - '!Creator-Setu/README.md'
+      - '!Creator-Setu/droplet/**'
+      - '!Creator-Setu/netlify/**'
+      - '!Creator-Setu/netlify.toml'
+  workflow_dispatch:
+
+concurrency:
+  group: setu-droplet
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/setu-checks.yml
+
+  build:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/ravikumar7357/creator-setu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sign in to GitHub's image store
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and store the image (tagged with this commit, built to live under /setu)
+        uses: docker/build-push-action@v6
+        with:
+          context: Creator-Setu
+          push: true
+          build-args: |
+            NEXT_PUBLIC_BASE_PATH=/setu
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: setu-production
+    env:
+      HAS_KEYS: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_KNOWN_HOSTS != '' }}
+    steps:
+      - name: No deploy keys
+        if: env.HAS_KEYS != 'true'
+        run: echo "::warning::DEPLOY_HOST, DEPLOY_SSH_KEY or DEPLOY_KNOWN_HOSTS is missing in setu-production — the image was built, nothing was deployed."
+      - name: Switch the Droplet to this image (it goes back by itself if the app isn't healthy)
+        if: env.HAS_KEYS == 'true'
+        shell: bash
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/setu_deploy && chmod 600 ~/.ssh/setu_deploy
+          printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -i ~/.ssh/setu_deploy deploy-setu@"$HOST" "${{ github.sha }}"
+          rm -f ~/.ssh/setu_deploy

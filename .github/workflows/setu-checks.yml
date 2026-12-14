@@ -1,0 +1,56 @@
+# CREATOR SETU CHECKS (7 Dec 2026). On every pull request that touches Creator-Setu/ (or these workflows) and every such push to
+# dev: lint, the type check, the tests and the build under /setu, all blocking. The Droplet deploy (setu-droplet.yml) runs this
+# same file first on main and builds nothing unless it passes.
+#
+# The tests need no service and no real key: they start a throwaway in-memory Postgres (PGlite) and local stand-ins for Meta,
+# YouTube, the AI scoring and Amazon. Not here: `pnpm test:isolation` (it starts the built app as a Windows process; it is run
+# on the office PC before a release).
+name: Creator Setu — checks
+
+on:
+  pull_request:
+    paths: ['Creator-Setu/**', '.github/workflows/setu-checks.yml', '.github/workflows/setu-droplet.yml']
+  push:
+    branches: [dev]
+    paths: ['Creator-Setu/**', '.github/workflows/setu-checks.yml', '.github/workflows/setu-droplet.yml']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, types, tests and the /setu build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Creator-Setu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: Creator-Setu/package.json   # the pnpm version in "packageManager", as in the Dockerfile
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22   # as in the Dockerfile and on Netlify
+          cache: pnpm
+          cache-dependency-path: Creator-Setu/pnpm-lock.yaml
+      - name: Install (exactly what pnpm-lock.yaml specifies)
+        run: pnpm install --frozen-lockfile
+      - name: Database client
+        run: pnpm exec prisma generate
+      - name: Lint
+        run: pnpm lint
+      - name: Types
+        run: pnpm exec tsc --noEmit
+      - name: Tests (no network, no real keys)
+        run: pnpm test
+      - name: Build, under /setu as on the Droplet
+        env:   # the same build settings as Creator-Setu/Dockerfile, so this checks the build that ships. No secrets.
+          NEXT_PUBLIC_BASE_PATH: /setu
+          NEXT_OUTPUT_STANDALONE: '1'
+          NEXT_TELEMETRY_DISABLED: '1'
+          APP_TIME_ZONE: Asia/Kolkata
+        run: pnpm build

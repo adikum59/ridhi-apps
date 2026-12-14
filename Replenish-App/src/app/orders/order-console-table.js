@@ -249,7 +249,8 @@ function renderOrdShopify(bySku, done) {
           (ORD.pick || new Set()).has(pk) ? ' checked' : ''} style="width:auto;margin:0"></td>` : '')
       + ordOrderCell(r, !spPick)
       + ordItemCell(r, ptImgSpanSrc(r.sku, r.shopImg, 42),
-        r.needsSku ? '<div><span class="st st-pending" title="Not in the Master Database yet — it is on the Custom SKUs list.">custom</span></div>' : '')
+        (r.needsSku ? '<div><span class="st st-pending" title="Not in the Master Database yet — it is on the Custom SKUs list.">custom</span></div>' : '')
+        + (r.open ? pslSlot({ orderNo: r.orderNo, sku: r.sku, size: r.size, qty: r.qty }) : ''))
       + `<td class="num" style="font-weight:700">${nf(r.qty)}${r.pcsPer > 1 ? `<div class="muted" style="font-size:10px;font-weight:400">${nf(r.packs)} × ${nf(r.pcsPer)}</div>` : ''}</td>`
       /* WHO IS PRINTING IT, AND HOW MUCH OF IT. A line nobody prints says so plainly rather than
        * showing a nought that reads like work nobody has started. */
@@ -311,6 +312,7 @@ function renderOrdShopify(bySku, done) {
   })()).join('');
 
   $('odTable').innerHTML = thead + '<tbody>' + body + '</tbody>';
+  pslFill($('odTable'));   // the printers' stock under each open line (orders/printer-stock-lines.js); nothing while its switch is off
   /* A BOX THAT IS NEITHER ON NOR OFF. Some of a SKU's orders ticked and some not is a real state,
    * and an empty box would say the opposite of what is true. It cannot be set from markup. */
   (document.querySelectorAll('#odTable [data-spskupick][data-part]') || [])

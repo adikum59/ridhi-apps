@@ -197,17 +197,18 @@ $('voReserve').onclick = () => resOpen();
 
 function voDraft() {
   const unit = VOF.kind === 'running' ? 'm' : 'pcs';
-  $('vof_table').innerHTML = '<thead><tr><th>Item</th><th class="num">Qty</th><th>Delivery</th><th>Priority</th><th>Notes</th><th></th></tr></thead><tbody>'
+  $('vof_table').innerHTML = '<thead><tr><th>Item</th><th class="num">Qty</th><th>Order Number</th><th>Delivery</th><th>Priority</th><th>Notes</th><th></th></tr></thead><tbody>'
     + (VOF.lines.length ? VOF.lines.map(l => '<tr>'
       + `<td style="text-align:left">${esc(voKind(l) === 'running'
         ? (l.sku ? '[' + l.sku + '] ' : '') + [l.fabricType, l.color, l.printDirection ? 'print ' + l.printDirection : ''].filter(Boolean).join(' · ')
         : '[' + l.sku + '] ' + [l.articleType, l.articleSubtype, l.color, l.size].filter(Boolean).join(' · '))}</td>`
       + `<td class="num" style="font-weight:700">${nf(voKind(l) === 'running' ? l.meters : l.qty)} <span class="muted" style="font-size:11px">${unit}</span></td>`
+      + `<td>${esc((l.forOrders || []).map(f => f && f.orderNo).filter(Boolean).join(', ')) || '<span class="muted">—</span>'}</td>`
       + `<td>${esc(l.deliveryDate) || '<span class="muted">—</span>'}</td>`
       + `<td>${esc(l.priority) || '<span class="muted">—</span>'}</td>`
       + `<td style="text-align:left;font-size:11.5px" class="muted">${esc(l.notes)}</td>`
       + `<td><button class="ghost" data-vofdel="${esc(l.lineId)}" style="padding:2px 8px;color:var(--bad)">✕</button></td></tr>`).join('')
-      : '<tr><td colspan="6" class="muted" style="padding:14px">No lines added yet.</td></tr>')
+      : '<tr><td colspan="7" class="muted" style="padding:14px">No lines added yet.</td></tr>')
     + '</tbody>';
   const tot = VOF.lines.reduce((s, l) => s + (parseFloat(voKind(l) === 'running' ? l.meters : l.qty) || 0), 0);
   const to = (($('vof_vendor') || {}).selectedOptions || [])[0];

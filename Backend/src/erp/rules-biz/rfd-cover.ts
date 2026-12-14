@@ -17,7 +17,7 @@ const list = <T>(x: unknown): T[] => (Array.isArray(x) ? x as T[] : isObj(x) ? O
 
 export interface ChallanLine { fabric?: string; metres?: number }
 export interface Challan {
-  no?: string; date?: string; at?: string; cancelled?: boolean; standing?: boolean; fromCut?: boolean; recordOnly?: boolean; deduct?: boolean;
+  no?: string; date?: string; at?: string; cancelled?: boolean; standing?: boolean; fromCut?: boolean; fromPrinterStock?: boolean; recordOnly?: boolean; deduct?: boolean;
   lines?: ChallanLine[];
   moved?: Record<string, { fabric?: string; settles?: Record<string, { how?: string; as?: string; metres?: number }> }>;
 }
@@ -60,7 +60,8 @@ export function rfdChallanMoves(name: string, fromDay: string, challans: unknown
     }));
     if (fromDay && d < fromDay) return;
     let m = 0;
-    if (!c.standing && !c.fromCut && !(c.recordOnly && !c.deduct)) {
+    // …nor a challan made from cloth the printer already held (page flowChFromShelf: !c.fromPrinterStock)
+    if (!c.standing && !c.fromCut && !c.fromPrinterStock && !(c.recordOnly && !c.deduct)) {
       list<ChallanLine>(c.lines).forEach(l => { if (isObj(l) && fabKey(l.fabric) === k) m += num(l.metres); });
     }
     if (m) out.push({ no: String(c.no || ''), date: d, metres: R2(m) });

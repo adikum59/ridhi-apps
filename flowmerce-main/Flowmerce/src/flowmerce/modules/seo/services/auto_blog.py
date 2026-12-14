@@ -13,10 +13,13 @@ Every 15 minutes (services/scheduler.py) and whenever a Claude job finishes (ser
              once as a revision request.
   schedule   the draft is approved as "Flowmerce (auto)" (it stays in Flowmerce) and a publish request for the slot's day
              is placed on the content calendar. It goes to Shopify only when a reviewer authorizes that request.
+  publish    with SEO_AUTO_PUBLISH on (owner, 9 Dec 2026), a blog whose final check found nothing open is sent to Shopify
+             at once by Flowmerce, hidden until 10:00 on its day (or live straight away if that time has passed): see
+             publishes_itself(). A blog with open checks still waits for a reviewer.
 
 A slot whose day passes before its blog was written (Claude limit used up, automation paused) is marked missed. A person
 can cancel a slot (cancel()): one not started yet is skipped, one being written is stopped (autopilot.stop) and skipped.
-Nothing else is ever deleted. Pausing automation for a brand stops new slots from starting.
+A stopped, missed or cancelled slot whose day is still ahead can be planned again (plan_again()). Nothing is ever deleted. Pausing automation for a brand stops new slots from starting.
 
 The pipeline is OFF until an admin switches it on (SEO & Blog overview, "Start automatic blogs"): this computer's copy and
 the hosted copy each keep their own database, and only one of them should write blogs.
@@ -31,10 +34,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ..audit import audit
-from ..config import BRAND_IDS, is_brand
+from ..config import BRAND_IDS, config, is_brand
 from ..db import all_rows, get, now, run
 from ..util import HttpError, norm_keyword, page_path, s, similarity
-from . import ai_budget, answer_checks
+from . import ai_budget, analytics, answer_checks, blog_orders
 from .articles import content_of, hash_content
 from .brands import brand
 
@@ -188,9 +191,7 @@ def schedule_topic(user: Row, body: dict[str, Any]) -> Row:
     topic = _topic_for(user, brand_id, body)
     if get("SELECT 1 FROM articles WHERE topic_id = ? AND status IN ('publish_requested','scheduled','published')", topic["id"]):
         raise HttpError(409, "This topic's article is already scheduled or live.", "already_published")
-    other = get("SELECT publish_on FROM auto_blogs WHERE topic_id = ? AND status IN ('planned','writing','ready')", topic["id"])
-    if other:
-        raise HttpError(409, f"This topic is already on the calendar for {other['publish_on']}.", "already_scheduled")
+    _refuse_if_on_calendar(topic["id"])
     slot = get("SELECT * FROM auto_blogs WHERE brand_id = ? AND publish_on = ?", brand_id, day)
     if slot and (slot["status"] in ("writing", "ready") or (slot["topic_id"] and slot["status"] == "planned")):
         raise HttpError(409, f"{day} already has a blog for this brand. Pick another day, or cancel that one first.", "day_taken")
@@ -204,12 +205,49 @@ def schedule_topic(user: Row, body: dict[str, Any]) -> Row:
         sid = run("""INSERT INTO auto_blogs (brand_id, publish_on, status, topic_id, message, created_at, updated_at)
                      VALUES (?, ?, 'planned', ?, ?, ?, ?)""", brand_id, day, topic["id"], msg, ts, ts).last_id
     audit(user, "auto_blog.schedule_topic", "auto_blog", sid, brand_id, f"{topic['title']} on {day}")
-    if d <= _today() + timedelta(days=int(settings()["leadDays"])):
-        try:
-            start_due()   # due already: start writing now instead of at the next 15-minute tick
-        except Exception:  # noqa: BLE001 — the scheduler tries again on its next tick; the slot shows why it waits
-            log.exception("Starting the scheduled blog at once failed")
+    _start_if_due(d)
     return slots_by_id([sid])[0]
+
+
+def plan_again(user: Row, slot_id: int) -> Row:
+    """Put a blog that did not happen back on the calendar for its own day (owner, 8 Dec 2026): "Try again" for one that
+    stopped or was missed, "Plan again" for one that was cancelled. It keeps its topic (an automatic one has none, so
+    Claude picks one again) and starts at once if its day is near. The day must still be ahead, and a blog that was
+    already written is finished from its article instead. Spends Claude money like any blog."""
+    slot = get("SELECT * FROM auto_blogs WHERE id = ?", slot_id)
+    if not slot:
+        raise HttpError(404, "That blog is no longer on the calendar. Reload the page.")
+    if slot["status"] not in ("failed", "missed", "skipped"):
+        raise HttpError(409, f"The blog for {slot['publish_on']} is {slot['status']}; only a stopped, missed or cancelled one can be planned again.")
+    if slot["article_id"]:
+        raise HttpError(409, f"The blog for {slot['publish_on']} was already written. Open its article to finish it.", "already_written")
+    day = date.fromisoformat(slot["publish_on"])
+    if day <= _today():
+        raise HttpError(409, f"{slot['publish_on']} has passed. Use \"Blog on a day\" to put this topic on a later day.", "day_passed")
+    if slot["topic_id"]:
+        _refuse_if_on_calendar(int(slot["topic_id"]))
+    who = user.get("name") or user.get("email") or "a person"
+    _set(slot_id, status="planned", run_id=None, checks_json="{}", message=f"Planned again by {who}.")
+    audit(user, "auto_blog.plan_again", "auto_blog", slot_id, slot["brand_id"], f"{slot['publish_on']} (was {slot['status']})")
+    _start_if_due(day)
+    return slots_by_id([slot_id])[0]
+
+
+def _refuse_if_on_calendar(topic_id: int) -> None:
+    """One blog per topic: refuse a second day while the topic is planned, being written or ready on another."""
+    other = get("SELECT publish_on FROM auto_blogs WHERE topic_id = ? AND status IN ('planned','writing','ready')", topic_id)
+    if other:
+        raise HttpError(409, f"This topic is already on the calendar for {other['publish_on']}.", "already_scheduled")
+
+
+def _start_if_due(day: date) -> None:
+    """Start writing now instead of at the next 15-minute tick when the day is within the writing lead time."""
+    if day > _today() + timedelta(days=int(settings()["leadDays"])):
+        return
+    try:
+        start_due()
+    except Exception:  # noqa: BLE001 — the scheduler tries again on its next tick; the slot shows why it waits
+        log.exception("Starting the blog for %s at once failed", day.isoformat())
 
 
 def _topic_for(user: Row, brand_id: str, body: dict[str, Any]) -> Row:
@@ -342,26 +380,62 @@ def after_draft(r: Row, article_id: int) -> str | None:
 
 
 def finish(r: Row, article_id: int) -> str:
-    """Approve (the blog stays in Flowmerce) and place the publish request for the slot's day on the calendar."""
+    """Approve (the blog stays in Flowmerce) and place the publish request for the slot's day on the calendar; a blog that
+    publishes itself is sent to Shopify straight away instead of waiting for the next scheduler tick."""
     from . import autopilot, calendar_plan
     result = check_article(article_id)
     _record(r, article_id, result, "Final check")
     approved = autopilot.approve_article(article_id, f"written by the automatic blog pipeline (quality score {result['score']}/100)")
     outcome = "Approved and kept in Flowmerce." if approved else autopilot.NOT_APPROVED
     slot = get("SELECT * FROM auto_blogs WHERE id = ?", r.get("slot_id")) if r.get("slot_id") else None
-    if slot and approved:
-        user = autopilot._acting_user(r["created_by"])
-        if user and not get("SELECT 1 FROM content_schedule WHERE article_id = ? AND action = 'publish' AND status = 'planned'", article_id):
-            try:
-                calendar_plan.add_entry(user, {"brand": slot["brand_id"], "action": "publish", "run_on": slot["publish_on"], "article_id": article_id})
-            except HttpError as e:
-                outcome += f" It could not be put on the calendar: {e.message}"
-        open_ = len(result["failures"])
-        _set(slot["id"], status="ready", article_id=article_id,
-             message=f"{outcome} Publish request for {slot['publish_on']} waits for a reviewer." + (f" {open_} check(s) still open." if open_ else ""))
-    elif slot:
+    if not slot:
+        return outcome
+    if not approved:
         _set(slot["id"], status="failed", article_id=article_id, message=outcome)
+        return outcome
+    entry = None
+    user = autopilot._acting_user(r["created_by"])
+    if user and not get("SELECT 1 FROM content_schedule WHERE article_id = ? AND action = 'publish' AND status = 'planned'", article_id):
+        try:
+            entry = calendar_plan.add_entry(user, {"brand": slot["brand_id"], "action": "publish", "run_on": slot["publish_on"], "article_id": article_id})
+        except HttpError as e:
+            outcome += f" It could not be put on the calendar: {e.message}"
+    open_ = len(result["failures"])
+    then = (f"Flowmerce sends it to Shopify for {slot['publish_on']}." if not open_ and config.seo_auto_publish
+            else f"Publish request for {slot['publish_on']} waits for a reviewer.")
+    _set(slot["id"], status="ready", article_id=article_id,
+         message=f"{outcome} {then}" + (f" {open_} check(s) still open." if open_ else ""))
+    if entry and publishes_itself(article_id):
+        _send_now(entry)
     return outcome
+
+
+def publishes_itself(article_id: int) -> bool:
+    """True for a blog Flowmerce may send to Shopify with no person (owner, 9 Dec 2026): SEO_AUTO_PUBLISH is on, the
+    automatic pipeline wrote it for a calendar slot, and its final quality check found nothing open."""
+    if not config.seo_auto_publish:
+        return False
+    slot = get("SELECT checks_json FROM auto_blogs WHERE article_id = ? AND status = 'ready'", article_id)
+    if not slot:
+        return False
+    checks = json.loads(slot["checks_json"] or "{}")
+    return "failures" in checks and not checks["failures"]
+
+
+def _send_now(entry: Row) -> None:
+    """Send a finished blog that publishes itself at once. If the request cannot even be made, the calendar entry stays
+    planned and the next scheduler tick tries again; the slot says why."""
+    from . import calendar_plan
+    try:
+        calendar_plan.run_publish_entry(entry)
+    except HttpError as e:
+        log.warning("Publish request for article %s not made yet: %s", entry["article_id"], e.message)
+        note_on_slot(int(entry["article_id"]), f"Approved; sending to Shopify is waiting: {e.message} Flowmerce tries again within 15 minutes.")
+
+
+def note_on_slot(article_id: int, message: str) -> None:
+    """Show what happened to a blog's publishing on its calendar slot."""
+    run("UPDATE auto_blogs SET message = ?, updated_at = ? WHERE article_id = ?", s(message, 500), now(), article_id)
 
 
 def _record(r: Row, article_id: int, result: dict[str, Any], label: str) -> None:
@@ -455,6 +529,8 @@ def overview(brand_id: str | None) -> dict[str, Any]:
     scores = [x["checks"]["score"] for x in rows if x["checks"]["score"] is not None]
     by_status = {k: sum(1 for x in upcoming if x["status"] == k) for k in SLOT_STATUSES}
     budget = ai_budget.status()
+    brands = [brand_id] if brand_id else list(BRAND_IDS)
+    revenue = blog_orders.revenue(brands)
     return {
         "brand": brand_id, "today": t.isoformat(), "from": start, "to": end, "settings": {**st, "weekdayNames": [WEEKDAY_NAMES[d] for d in st["weekdays"]]},
         "slots": rows,
@@ -466,6 +542,8 @@ def overview(brand_id: str | None) -> dict[str, Any]:
             "averageQuality": round(sum(scores) / len(scores)) if scores else None,
         },
         "budget": budget,
+        "blogRevenue": revenue,
+        "results": analytics.blog_results(brands, t.isoformat(), (revenue or {}).get("byArticle", {})),
         "events": _events(brand_id, t.isoformat(), end),
     }
 

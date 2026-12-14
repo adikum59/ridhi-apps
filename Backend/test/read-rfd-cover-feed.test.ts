@@ -100,7 +100,7 @@ function pageSandbox(regsIn: Record<string, any>) {
     fn(src('vendors/greige/fabric-flow.js'), 'function fabStockOf(fabricType, state)'),
     line(src('flow/flow-ppc.js'), 'const flowR2 = n'), line(dem, 'const flowFabKey = n'), fn(dem, 'function flowGdState()'), fn(dem, 'function flowLedgerStart(name)'),
     fn(dem, 'function flowRfdChallanOut(name, fromDay)'), fn(dem, 'function flowRfdChallanMoves(name, fromDay)'), fn(dem, 'function flowRfdStock(name)'),
-    fn(dem, 'function flowLedgerAfter(name, day)'),
+    fn(dem, 'function flowLedgerAfter(name, day)'), line(src('flow/flow-challan.js'), 'const flowChFromShelf = c'),
     'var FLOW_ON = true; var FAB = { rows: null }; var FAB_AUTO = { err: "", start: "" }; var RFD = { decisions: null }; var FLOW = { ch: null };'].join('\n'), P);
   P.__l = JSON.parse(JSON.stringify(regsIn.pt_fabInvLedger)); P.__d = JSON.parse(JSON.stringify(regsIn.pt_rfdDecisions)); P.__c = JSON.parse(JSON.stringify(regsIn.pt_flowChallans));
   vm.runInContext('FAB.rows = ptList(__l); RFD.decisions = __d; FLOW.ch = __c;', P);

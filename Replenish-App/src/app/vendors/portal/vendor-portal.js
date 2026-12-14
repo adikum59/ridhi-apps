@@ -62,8 +62,11 @@ function vpHistRows() {
 /** Shopify work, which the buyer's side writes as one standing order per printer. */
 const vpIsShop = o => String((o && o.demandSource) || '') === 'shopify';
 /* A PPC ORDER FOR A SHOPIFY / ONLINE ORDER IS CUSTOM WORK TOO (Ravi, 15 Oct: "shopify wale order custom field me dikhne
- * chahiye"): it sits under Custom orders, not Bulk — drawn the way every PPC order is (colour board, table or cards). */
-const vpIsPpcShop = o => String((o && o.demandSource) || '') === 'ppc' && (/shopify/i.test(String(o.channel || ''))
+ * chahiye"): it sits under Custom orders, not Bulk — drawn the way every PPC order is (colour board, table or cards).
+ * AN ORDER PLACED BY HAND IS THE SAME (Ravi, 7 Dec: "custom orders me dikhe yadi me shopify select karu to") — the
+ * Vendor Portal's own "+ New order" always marks a cut order demandSource 'bulk' (reserve.js voPlace), whoever placed
+ * it, so the channel picked on the form, or a line typed with a Shopify/online order number, decides it here instead. */
+const vpIsPpcShop = o => ['ppc', 'bulk'].indexOf(String((o && o.demandSource) || '')) >= 0 && (/shopify/i.test(String(o.channel || ''))
   || voLines(o).some(l => (l && l.forOrders || []).some(x => /^(SHP|ONL)-/i.test(String((x && x.orderNo) || '')))));
 const vpIsCustom = o => vpIsShop(o) || vpIsPpcShop(o);
 /* COMPLETED (Ravi, 2026-09-28): a line sent in full, or cancelled, or on an order closed as Received or Cancelled, is
@@ -82,13 +85,18 @@ const vpFullOf = (o, l) => Math.max(vpQty(o, l), +(l && l.orderedTotal) || 0);
  * that is not done yet leaves Bulk / Custom orders for its own tab, "Vendor sent", until it is received. Part-sent stays pending.
  * PART-SENT TOO (Ravi, 24 Nov: "jese bagru se mal bheja to ye bulk orders me nhi dikhna chahiye — vendor sent me jo item receive nhi hue
  * abhi receive ke liye pending h top me dikhne chahiye"): ANY line with goods sent that we have not taken in yet (sent − received > 0) is in
- * Vendor sent, not Bulk — 8 of 10 sent: the line sits in Vendor sent until the 8 are received, then goes back to Bulk for the 2 still owed. */
+ * Vendor sent — 8 of 10 sent: the 8 wait there until received (the 2 still to send also stay in Bulk, see vpLineIsOpen). */
 const vpPendingRecv = (o, l) => vpVsRound(Math.max(0, vpSentKept(o, l) - vpRecvOf(l, o).qty));
 const vpLineIsVs = (o, l) => !!(l && !vpLineIsDone(o, l) && !vpLineIsHist(o, l) && vpQty(o, l) > 0 && vpPendingRecv(o, l) > 0.01);
+/* PART-SENT STAYS IN BULK TOO (Ravi, 7 Dec: a printer sent a few of an order and the whole line went to Vendor sent, hiding what was still to send):
+ * a line with goods waiting to be received shows in Vendor sent, and ALSO stays in Bulk / Custom while the printer still has some to send —
+ * 8 of 10 sent: the 8 wait in Vendor sent, the 2 left keep their Send box in Bulk. Sent in full, it leaves Bulk as before. */
+const vpStillToSend = (o, l) => Math.max(0, vpVsRound(vpOrdOf(o, l) - vpSentKept(o, l)));
+const vpLineIsOpen = (o, l) => !!(l && !vpLineIsDone(o, l) && !vpLineIsHist(o, l) && (!vpLineIsVs(o, l) || vpStillToSend(o, l) > 0.01));
 /* 'hist' (16 Nov): Custom orders → History, every line received in full (vpLineIsHist). */
 const vpPartOk = (o, l) => !VP_PART || (VP_PART === 'done' ? vpLineIsDone(o, l)
   : VP_PART === 'vsent' ? vpLineIsVs(o, l) : VP_PART === 'hist' ? vpLineIsHist(o, l)
-  : (!vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l)));
+  : vpLineIsOpen(o, l));
 /** True when this account signs in with a cellphone and a PIN rather than a real email address. */
 const vpOnPin = () => String(ME.email || '').toLowerCase().indexOf('@vendors-tfr.app') >= 0;
 
@@ -322,8 +330,8 @@ const vpForOrders = l => ((l && l.forOrders) || []).map(x => x && x.orderNo).fil
 let VP_QX = { q: null, map: new WeakMap() };
 function vpQOk(o, l, f, everyDue) {
   /* "Show late only" (3 Nov) narrows every view to lines past their due date with the cloth already given; the strip counts all. */
-  /* Not on Custom orders: that tab has no strip, so no button to undo it there. */
-  if (!everyDue && VP.dueOnly && VP.tab !== 'shop' && !vpDueOnlyOk(o, l)) return false;
+  /* Custom orders has the boxes too since 12 Dec; only its History, lines already all in, is never narrowed. */
+  if (!everyDue && VP.dueOnly && VP_PART !== 'hist' && !vpDueOnlyOk(o, l)) return false;
   const q = f && f.q; if (!q || !o) return true;
   if (VP_QX.q !== q) VP_QX = { q, map: new WeakMap() };
   let hits = VP_QX.map.get(o);
@@ -337,16 +345,60 @@ const VP_DUE_ONLY = {
   soon: x => x.st === 'today' || x.st === 'soon',
   wait: x => x.st === 'wait',
   nodate: (x, l) => x.st !== 'wait' && !voProm(l),
+  /* voDueOf gives nothing for a line with nothing left, so every line it does give is still to be sent. */
+  left: () => true,
 };
 function vpDueOnlyOk(o, l) {
   const x = voDueOf(o, l), ok = VP_DUE_ONLY[VP.dueOnly];
   return !ok || !!(x && ok(x, l));
 }
-/** One figure of the strip as a button: it filters to its lines, and shows they are filtered. */
-function vpDueChip(kind, n, text, colour) {
+/* THE STRIP AS FIGURE BOXES (Ravi, 12 Dec: "it does not look good and nothing to view from here … also it is not actionable").
+ * The figures were already buttons, but drawn as plain text nobody thought to press. Each is now a box that looks pressable:
+ * pressing it shows only its lines (VP.dueOnly), and it carries its own Excel of those lines. Past the due date also carries a
+ * WhatsApp of the late list to the printer, in the office's Printer's view only; a printer has no one to send it to.
+ * Downloads and the WhatsApp link only read what is on screen, so nothing here can fail a save; a box with no lines is not drawn. */
+function vpFigBox(kind, n, big, label, tone) {
   if (!n && VP.dueOnly !== kind) return '';
   const on = VP.dueOnly === kind;
-  return `<span class="sep"></span><button type="button" data-vpdue="${kind}" class="${on ? '' : 'ghost'}" title="${on ? 'Show every line' : 'Show only these lines'}" style="width:auto;padding:2px 10px;font-size:12.5px;font-weight:700;${on ? '' : `color:${colour};border-color:transparent;background:transparent`}">${text}${on ? ' ✕' : ''}</button>`;
+  const wa = kind === 'late' && vpViewAll() ? `<a class="vpfig-act" href="${esc(vpLateWaUrl())}" target="_blank" rel="noopener" title="Send this late list to the printer on WhatsApp">WhatsApp</a>` : '';
+  return `<div class="vpfig vpfig-${tone}${on ? ' on' : ''}">`
+    + `<button type="button" data-vpdue="${kind}" title="${on ? 'Show every line' : 'Show only these lines'}"><b>${big}</b><span>${label}${on ? ' ✕' : ' ▸'}</span></button>`
+    + `<span class="vpfig-acts"><button type="button" class="vpfig-act" data-vpduexl="${kind}" title="Download these lines (Excel)">Excel</button>${wa}</span></div>`;
+}
+/** A box that only tells: the printer's name, how many orders are open, what has been sent. */
+const vpFigInfo = (big, label, tone) => `<div class="vpfig vpfig-${tone} vpfig-info"><b>${big}</b><span>${label}</span></div>`;
+/** The lines one box stands for, on the orders on screen and counted the way the strip counts them: [{ o, l, x }]. */
+function vpDueLines(kind) {
+  const fq = vpF(), ok = VP_DUE_ONLY[kind], out = [];
+  (VP.shown || []).forEach(o => voLines(o).forEach(l => {
+    if (!vpPartOk(o, l) || !vpQOk(o, l, fq, true)) return;   // voDueOf gives nothing for a cancelled line
+    const x = voDueOf(o, l);
+    if (x && ok(x, l)) out.push({ o, l, x });
+  }));
+  return out;
+}
+const VP_DUE_FILE = { late: 'past-due', soon: 'due-soon', wait: 'waiting-for-cloth', nodate: 'no-date', left: 'left-to-send' };
+/** One box's lines as an Excel file (the CSV every Download Excel on this app makes). */
+function vpDueExcel(kind) {
+  const lines = vpDueLines(kind);
+  if (!lines.length) return;   // a box with no lines is not drawn, so only a click from a stale screen lands here
+  const head = ['Order no', 'SKU', 'Fabric', 'Colour', 'Ordered', 'Back', 'Left', 'Unit', 'Due date', 'Days late', 'Printer date'];
+  /* Fabric as the order sheet shows it: a cut-piece line has no fabric of its own, so it comes from the SKU's master row (Ravi, 14 Dec: Sheeting 62 was blank). */
+  const rows = lines.map(({ o, l, x }) => [o.orderNo || o.id, l.sku, vprFabricOf(o, l).cloth, l.color, x.ord, x.back, x.left, x.unit,
+    x.due ? dShow(x.due) : '', x.days || '', voProm(l) ? dShow(voProm(l)) : '']);
+  ptDownload(VP_DUE_FILE[kind] + '-' + String(VP.code || 'all').replace(/[^\w-]+/g, ''), [head, ...rows].map(r => r.map(csvCell).join(',')));
+}
+/** The late list as a WhatsApp message, one line per order line, ending with what we ask for. */
+function vpLateWaText(lines) {
+  const NL = '\n';
+  return `${VP.name} — ${nf(lines.length)} line${lines.length === 1 ? '' : 's'} past the due date:` + NL
+    + lines.map(({ o, l, x }, i) => `${i + 1}. ${o.orderNo || o.id} · ${l.sku || ''} · ${nf(x.left)} ${x.unit} left · due ${dShow(x.due)} (${nf(x.days)} day${x.days === 1 ? '' : 's'} late)`).join(NL)
+    + NL + NL + 'Please send these, or give us a new date.';
+}
+/** wa.me on the printer's number from the vendor master; with no number WhatsApp asks whom to send it to. */
+function vpLateWaUrl() {
+  const v = voVendors().find(r => r && r.code === VP.code);
+  return 'https://wa.me/' + waNum(v && v.phone) + '?text=' + encodeURIComponent(vpLateWaText(vpDueLines('late')));
 }
 /** Does this order survive the order-level filters? */
 function vpOrderMatches(o, f) {
@@ -399,7 +451,7 @@ function renderVp() {
   const matched = all.filter(o => vpOrderMatches(o, f));
   /* THE TABS ARE COUNTED BEFORE THE SPLIT, so a printer can see there is Shopify work waiting even
    * while they are looking at the bulk orders. A tab with nothing behind it is not drawn at all. */
-  const hasOpen = o => voLines(o).some(l => l && !vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l));
+  const hasOpen = o => voLines(o).some(l => l && vpLineIsOpen(o, l));
   const hasDone = o => voLines(o).some(l => l && vpLineIsDone(o, l));
   const hasVs = o => voLines(o).some(l => l && vpLineIsVs(o, l));
   const hasHist = o => voLines(o).some(l => l && vpLineIsHist(o, l));
@@ -445,13 +497,16 @@ function renderVp() {
   /* Over the live lines of the orders on screen, in one pass: what is still owed, and — the thing
    * this strip never said — what has already gone out. A printer wants to know what they have got
    * through as much as what is left. */
-  const tot = { owedPcs: 0, owedM: 0, sentPcs: 0, sentM: 0, late: 0, soon: 0, wait: 0, noDate: 0 }, fq = vpF();
+  const tot = { owedPcs: 0, owedM: 0, sentPcs: 0, sentM: 0, onWayPcs: 0, onWayM: 0, recvPcs: 0, recvM: 0, late: 0, soon: 0, wait: 0, noDate: 0 }, fq = vpF();
   rows.forEach(o => {
     const run = o.orderType === 'running';
     voLines(o).filter(l => !l.cancelled && vpPartOk(o, l) && vpQOk(o, l, fq, true)).forEach(l => {
       const left = Math.max(0, vpQty(o, l) - vpDone(l));
       if (run) { tot.owedM += left; tot.sentM += vpDone(l); }
       else { tot.owedPcs += left; tot.sentPcs += vpDone(l); }
+      /* VENDOR SENT (Ravi, 14 Dec: the strip said "0 pcs sent" above lines the printer had sent): there every line is goods already sent and not yet
+       * received, so the strip counts those, and what Ridhi has accepted, instead of Bulk's sent and left to send. */
+      if (vsTab) { const onWay = vpPendingRecv(o, l), got = vpRecvOf(l, o).qty; if (run) { tot.onWayM += onWay; tot.recvM += got; } else { tot.onWayPcs += onWay; tot.recvPcs += got; } }
       /* THE DUE DATE, TO THE PRINTER TOO (Ravi, 3 Nov): what is past it, what falls due in the next days, and what waits for our cloth. */
       const x = voDueOf(o, l);
       if (x) {
@@ -466,21 +521,20 @@ function renderVp() {
 
   /* One strip, not a card of four nineteen-pixel figures. Everything a printer needs to know about
    * where they stand, in the space the old heading alone used to take. */
-  const amt = (p, m) => [p ? nf(p) + ' pcs' : '', m ? nf(m) + ' m' : ''].filter(Boolean).join(' · ') || '—';
+  /* "0 pcs" rather than a dash (Ravi, 12 Dec): nothing sent yet is a figure, not a blank. */
+  const amt = (p, m) => [p ? nf(p) + ' pcs' : '', m ? nf(m) + ' m' : ''].filter(Boolean).join(' · ') || '0 pcs';
   /* CUSTOM ORDERS: Sent, Received, Waiting approval and History (Ravi, 16 Nov, the mockup), over every custom order line. */
-  if (VP.tab === 'shop') $('vpKpis').innerHTML = vpCustKpis(matched.filter(vpIsCustom), histOrders, histOn); else $('vpKpis').innerHTML = `<div class="vpbar">
-    <span><b>${esc(VP.name)}</b> <span class="muted">· ${esc(VP.code)}</span></span>
-    <span class="sep"></span>
-    <span><b>${nf(open)}</b> open<span class="muted">${done ? ' · ' + nf(done) + ' done' : ''} of ${nf(rows.length)}</span></span>
-    <span class="sep"></span>
-    <span class="muted">Sent</span> <span style="color:#166534;font-weight:700">${amt(tot.sentPcs, tot.sentM)}</span>
-    <span class="sep"></span>
-    <span class="muted">Left to send</span> <span style="color:var(--bad);font-weight:700">${amt(tot.owedPcs, tot.owedM)}</span>
-    ${tot.late || VP.dueOnly === 'late' ? vpDueChip('late', tot.late, nf(tot.late) + ' past the due date', 'var(--bad)') : '<span class="sep"></span><span style="color:#166534;font-weight:700">nothing past the due date</span>'}
-    ${vpDueChip('soon', tot.soon, `${nf(tot.soon)} due in the next ${VO_SOON} days`, '#b45309')}
-    ${vpDueChip('wait', tot.wait, nf(tot.wait) + ' waiting for cloth from us', '#92400e')}
-    ${vpViewAll() ? '' : vpDueChip('nodate', tot.noDate, nf(tot.noDate) + ' with no date from you', '#7f6000')}
+  if (VP.tab === 'shop') $('vpKpis').innerHTML = vpCustKpis(matched.filter(vpIsCustom), histOrders, histOn); else $('vpKpis').innerHTML = `<div class="vpbar vpfigs">
+    ${vpFigInfo(esc(VP.name), esc(VP.code), 'name')}
+    ${vpFigInfo(`${nf(open)} of ${nf(rows.length)}`, 'open' + (done ? ' · ' + nf(done) + ' done' : ''), 'plain')}
+    ${vsTab ? vpFigInfo(amt(tot.onWayPcs, tot.onWayM), 'sent, waiting to be received', 'warn') + vpFigInfo(amt(tot.recvPcs, tot.recvM), 'received by Ridhi', 'good')
+      : vpFigInfo(amt(tot.sentPcs, tot.sentM), 'sent', 'good') + vpFigBox('left', tot.owedPcs + tot.owedM, amt(tot.owedPcs, tot.owedM), 'left to send', 'bad')}
+    ${tot.late || VP.dueOnly === 'late' ? vpFigBox('late', tot.late, nf(tot.late), 'past the due date', 'bad') : vpFigInfo('0', 'past the due date', 'good')}
+    ${vpFigBox('soon', tot.soon, nf(tot.soon), `due in the next ${VO_SOON} days`, 'warn')}
+    ${vpFigBox('wait', tot.wait, nf(tot.wait), 'waiting for cloth from us', 'warn')}
+    ${vpViewAll() ? '' : vpFigBox('nodate', tot.noDate, nf(tot.noDate), 'with no date from you', 'warn')}
     <span style="flex:1"></span>
+    ${!doneTab && vpVsCan() ? `<button type="button" id="vpVsAll" style="width:auto;padding:4px 14px;font-size:12.5px" title="Type pcs/m into any Send now boxes below, then press this once to send all of them">Send all</button>` : ''}
     <span class="muted" style="font-size:11px">your orders only${VP.at ? ' · ' + esc(VP.at) : ''}</span>
   </div>`;
 
@@ -507,6 +561,7 @@ function renderVp() {
   ['vpView', 'vpStatus', 'vpType', 'vpQ', 'vpExport'].forEach(id => { if ($(id)) $(id).classList.toggle('hide', rfdTab || dchTab || ((VP.tab === 'shop' || office) && (id === 'vpView' || id === 'vpType'))); });
   vprBarSync(); vprTabSync();
   if (typeof vsxSync === 'function') vsxSync();   // Sent sheet / Upload sent sheet (vendor-sent-excel.js)
+  if (typeof prpSync === 'function') prpSync();   // Printer report, the office's Excel (printer-report.js)
   if (rfdTab) { vpRfdRender(matched, nag); return; }
   /* DAILY CHALLAN (4 Nov, daily-challan.js): the printer's own delivery challan, and theirs by date */
   if (dchTab && typeof vpDchRender === 'function') { vpDchRender(); return; }
@@ -556,7 +611,7 @@ function renderVp() {
   const cloth = VP.tab === 'bulk' && typeof pclSection === 'function' ? pclSection(f.q) : '';
   body.innerHTML = nag + cloth + (rows.length
     ? office ? vprSheet(rows, f)
-    : doneTab ? (rows.some(o => !vpIsShop(o)) ? vpViewOf(rows.filter(o => !vpIsShop(o)), f) : '') + (rows.some(vpIsShop) ? vpShopTable(rows.filter(vpIsShop), f) : '')
+    : doneTab ? (rows.some(o => !vpIsShop(o)) ? vpViewOf(rows.filter(o => !vpIsShop(o)), f) + (vpViewDropsCancelled() ? vpCancelledTable(rows.filter(o => !vpIsShop(o)), f) : '') : '') + (rows.some(vpIsShop) ? vpShopTable(rows.filter(vpIsShop), f) : '')
     : (VP.tab === 'shop' ? vpCustomSheet(rows, f)
       : vpViewOf(rows, f))
     : empty);
@@ -729,11 +784,18 @@ function vpCustKpis(orders, histOrders, histOn) {
   orders.forEach(o => { const k = o.orderType === 'running' ? 1 : 0;
     voLines(o).forEach(l => { if (!l || l.cancelled) return; const list = vpVsOf(o, l);
       t.sent[k] += vpVsSum(list); t.recv[k] += vpRecvOf(l, o).qty; t.wait[k] += vpVsWait(list); }); });
-  const amt = ([p, m]) => [p ? nf(vpVsRound(p)) + ' pcs' : '', m ? nf(vpVsRound(m)) + ' m' : ''].filter(Boolean).join(' · ') || '0';
-  const chip = (label, v) => `<span class="pill" style="background:var(--card,#fff);border:1px solid var(--line,#e3e6ed);color:var(--muted);font-weight:500">${label} <b style="color:var(--ink,#17202b)">${v}</b></span>`;
+  const amt = ([p, m]) => [p ? nf(vpVsRound(p)) + ' pcs' : '', m ? nf(vpVsRound(m)) + ' m' : ''].filter(Boolean).join(' · ') || '0 pcs';
   const nHist = histOrders.reduce((a, o) => a + voLines(o).filter(l => l && vpLineIsHist(o, l)).length, 0);
-  return `<div class="vpbar" style="gap:8px">${chip('Sent', amt(t.sent))}${chip('Received', amt(t.recv))}${chip('Waiting approval', amt(t.wait))}`
-    + `<span style="flex:1"></span><button type="button" data-vphist="1" class="${histOn ? '' : 'ghost'}" style="width:auto;padding:4px 14px;font-size:12.5px" title="Every line that has reached Ridhi in full">${histOn ? '← Back to my orders' : `History (${nf(nHist)})`}</button></div>`;
+  /* THE SAME BOXES AS BULK ORDERS (Ravi, 12 Dec: "its not on this page"): its own figures, then past the due date, due soon and
+   * waiting for cloth from us, each pressable with its Excel. Not in History: every line there is already all in. */
+  const n = kind => vpDueLines(kind).length, late = n('late');
+  const due = histOn ? '' : (late || VP.dueOnly === 'late' ? vpFigBox('late', late, nf(late), 'past the due date', 'bad') : vpFigInfo('0', 'past the due date', 'good'))
+    + vpFigBox('soon', n('soon'), nf(n('soon')), `due in the next ${VO_SOON} days`, 'warn')
+    + vpFigBox('wait', n('wait'), nf(n('wait')), 'waiting for cloth from us', 'warn');
+  const hist = `<div class="vpfig vpfig-plain${histOn ? ' on' : ''}"><button type="button" data-vphist="1" title="${histOn ? 'Back to the orders still open' : 'Every line that has reached Ridhi in full'}">`
+    + (histOn ? '<b>History</b><span>back to my orders ✕</span>' : `<b>${nf(nHist)}</b><span>in History ▸</span>`) + '</button></div>';
+  return `<div class="vpbar vpfigs">${vpFigInfo(amt(t.sent), 'sent', 'good')}${vpFigInfo(amt(t.recv), 'received by Ridhi', 'plain')}`
+    + `${vpFigInfo(amt(t.wait), 'waiting approval', 'warn')}${due}<span style="flex:1"></span>${!histOn && vpVsCan() ? `<button type="button" id="vpVsAll" style="width:auto;padding:4px 14px;font-size:12.5px" title="Type pcs/m into any Send now boxes below, then press this once to send all of them">Send all</button>` : ''}${hist}</div>`;
 }
 /** A row's colour for its due date (voDueTone, vendor-orders.js): 'vo-late' red, 'vo-near' yellow, '' white. */
 const vpDueClass = x => { const t = voDueTone(x); return t ? 'vo-' + t : ''; };
@@ -808,7 +870,7 @@ function vpSheetCells(o, l, note) {
     + pic
     + `<td style="text-align:left;font-weight:700;font-size:12.5px">${vpOrderLabel(o, l)}${note || ''}${typeof pclLineHtml === 'function' ? pclLineHtml(o, l) : ''}</td>`
     + `<td style="text-align:left;font-size:12.5px;line-height:1.35">${esc(what) || '<span class="muted">—</span>'}${sub ? `<div class="muted" style="font-size:11px">${esc(sub)}</div>` : ''}</td>`
-    + `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}</td>`
+    + `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}${vpFabricPendingNote(l)}</td>`
     + (sent => `<td class="num">${nf(sent)}${sent > rc.qty + 0.01 && rc.qty > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">${nf(vpOnTheWay(sent, rc.qty))} on the way</div>` : ''}</td>`)(vpSentKept(o, l))
     + vpToReceiveCell(ord, rc, unit)
     + `<td style="text-align:left;font-size:12px;white-space:nowrap">${voDueHtml(due, voWant(l))}</td>`;
@@ -819,6 +881,9 @@ function vpTotalNote(l, ord, unit) {
   const full = l && +l.orderedTotal;
   return full > ord + 0.01 ? `<div title="The whole order is ${nf(Math.round(full * 100) / 100)} ${unit}; the fabric for ${nf(ord)} ${unit} has come so far" style="font-size:10.5px;font-weight:700;color:#B45309;margin-top:2px;white-space:nowrap">of ${nf(Math.round(full * 100) / 100)} ${unit} total</div>` : '';
 }
+/* THE ORDER SHOWS, BUT SAYS THE FABRIC HASN'T COME (Ravi, 6 Dec): a line still waiting on its RFD challan (awaitRfd — flow-printorder.js
+ * hold(), flow-vendor.js flowVpGate) shows its full ordered quantity as always, with this note alongside it instead of being hidden. */
+const vpFabricPendingNote = l => (l && l.awaitRfd ? '<div style="font-size:10.5px;color:#92400e">fabric not received yet for this</div>' : '');
 /** THE REAL ORDER FIRST (Ravi, 25 Nov: "vendor portal par real order show hona chahiye like AMZ-24112026-AIR not VPO-261124-IB6"): a line placed from PPC names
  * the sales orders it is for (forOrders); those are the order number on the sheet and the VPO is the small line under it. A Shopify line keeps its own reference. */
 function vpOrderLabel(o, l) {
@@ -1053,7 +1118,7 @@ function vpRawCtx(o) {
   const items = o && o.flowProg && o.flowProg.items;
   if (items) {
     const cnt = {}, keyOf = p => { const [k, part] = String(p || '').split('|'); return part === 'ruffle' ? k + FLOW_RUF : k; };
-    voLines(o).forEach(l => (Array.isArray(l.parts) ? l.parts : (l.flowPart ? [l.flowPart] : [])).forEach(p => { const k = keyOf(p); cnt[k] = (cnt[k] || 0) + 1; }));
+    voLines(o).forEach(l => voParts(l).forEach(p => { const k = keyOf(p); cnt[k] = (cnt[k] || 0) + 1; }));
     ctx.flow = { items, cnt, keyOf };
   }
   (typeof rfdReqsOf === 'function' ? rfdReqsOf(o) : []).forEach(r => {
@@ -1070,7 +1135,9 @@ function vpRawCtx(o) {
 function vpLineRaw(o, l, ctx) {
   if (ctx.flow) {
     let given = 0, back = 0;
-    (Array.isArray(l.parts) ? l.parts : (l.flowPart ? [l.flowPart] : [])).forEach(p => {
+    /* A line that stands for several sizes keeps them in flowPart joined by "+" (4 Dec, Vishesh: a held challan for the 20x20 of a
+     * four-size cloth line showed the printer nothing — only the first size was ever looked up). */
+    voParts(l).forEach(p => {
       const k = ctx.flow.keyOf(p), it = ctx.flow.items[k], n = ctx.flow.cnt[k] || 1;
       if (it) { given += (+it.given || 0) / n; back += (+it.back || 0) / n; }
     });
@@ -1167,6 +1234,43 @@ async function vpVsAdd(id, i) {
 }
 /** How a typed figure divides: what fits in what is still open on the order counts now; the rest is extra, waiting for approval. */
 const vpVsSplit = (typed, room) => { const counts = vpVsRound(Math.min(typed, Math.max(0, room))); return { counts, extra: vpVsRound(typed - counts) }; };
+let VP_VS_RECORDING = false;
+/** SEND ALL AT ONCE (Ravi, 8 Dec: "1 1 pcs sent me add krke one time me sabhi ko sent me bhej sake") — type into several rows'
+ *  boxes on the Custom orders sheet, then one click saves every one of them, instead of a Send click per row. Every box is read
+ *  before the first write, so an earlier row's save (and the redraw after it all) cannot lose a later row's typed figure. */
+async function vpVsAddAll() {
+  if (VP_VS_RECORDING) return;
+  const plan = Array.from(document.querySelectorAll('[data-vsq]')).map(el => ({
+    id: el.getAttribute('data-vsq'), i: el.getAttribute('data-i'), raw: el.value,
+  })).filter(p => parseFloat(p.raw) > 0);
+  if (!plan.length) return vpSay('', 'Type how much in at least one row\'s box first.', true);
+  VP_VS_RECORDING = true;
+  plan.forEach(p => { const el = document.querySelector(`[data-vsq="${p.id}"][data-i="${p.i}"]`); if (el) el.disabled = true; });
+  const done = [], bad = [];
+  try {
+    for (const p of plan) {
+      const o = (VP.rows || []).find(x => x && x.id === p.id), l = o && voLines(o)[+p.i];
+      if (!o || !l || l.cancelled || !vpVsCan()) continue;
+      const run = o.orderType === 'running', unit = run ? 'm' : 'pcs';
+      const typed = run ? vpVsRound(parseFloat(p.raw)) : Math.floor(parseFloat(p.raw));
+      if (!(typed > 0)) continue;
+      const list = vpVsOf(o, l), room = Math.max(0, vpVsRound(vpOrdOf(o, l) - vpSentKept(o, l) - vpVsWait(list)));
+      const now = vpVsSplit(typed, room), at = new Date().toISOString();
+      const base = { lineId: l.lineId || '', sku: l.sku || '', color: l.color || '', fabricType: l.fabricType || '', printDirection: l.printDirection || '', unit, at, by: ME.email || '' };
+      const recs = [now.counts > 0 && Object.assign({ qty: now.counts }, base), now.extra > 0 && Object.assign({ qty: now.extra, ask: true }, base)].filter(Boolean);
+      let ok = true;
+      for (const rec of recs) {
+        const key = 'vs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        try { await ptPut('pt_vendorOrders/' + VP.code + '/' + o.id + '/vSent/' + key, rec); }
+        catch (e) { ok = false; bad.push(`${l.sku || l.fabricType || o.orderNo || o.id}: ${e.message || e}`); break; }
+        o.vSent = Object.assign({}, o.vSent, { [key]: rec });
+      }
+      if (ok) done.push(`${nf(typed)} ${unit} of ${l.sku || l.fabricType || ''}`.trim());
+    }
+  } finally { VP_VS_RECORDING = false; }
+  renderVp();
+  vpSay('', [done.length ? `Sent: ${done.join(', ')}.` : '', bad.length ? `Not saved — ${bad.join(' · ')}` : ''].filter(Boolean).join(' ') || 'Nothing to send.', !done.length || !!bad.length);
+}
 async function vpVsDel(id, key) {
   const o = (VP.rows || []).find(x => x && x.id === id), b = o && o.vSent && o.vSent[key];
   if (!b || b.removed || !vpVsCan() || !confirm(`Strike off ${nf(+b.qty || 0)} ${b.unit || ''} of ${b.sku || ''} sent ${vpVsWhen(b.at)}?`)) return;
@@ -1265,6 +1369,10 @@ function vpBoard(rows, f) {
  * fabric SKU, direction and colour for running cloth — make one card: what it is, Ordered / Raw / Sent / Balance added up,
  * and a dropdown of the vendor orders it stands for (each with its customer order, dates, quantity, raw and sent). Nothing is
  * merged in the data: every vendor order keeps its own lines, deliveries and payout. Sending stays on By order / Every line. */
+/** Done / Not sent / Partial, the same pill classes and wording the rest of this screen already uses for a
+ * line's balance (vpTable's Balance column, the order bar's Placed/Dispatched pill) — no new colour scheme. */
+const vpSentStatus = (ord, sent) => Math.max(0, ord - sent) <= 0 ? '<span class="pill pill-ok">Done</span>'
+  : sent > 0 ? '<span class="pill pill-low">Partial</span>' : '<span class="pill pill-low">Not sent</span>';
 function vpProductBoard(rows, f) {
   const day = d => esc(typeof dShow === 'function' ? dShow(d) : d), q = n => nf(Math.round((+n || 0) * 100) / 100);
   const groups = new Map();
@@ -1274,7 +1382,7 @@ function vpProductBoard(rows, f) {
     if (!keep.length) return;
     const ctx = vpRawCtx(o);
     keep.forEach(({ l, i }) => {
-      const key = (run ? 'R|' + [obUC(l.sku || l.fabricType), String(l.printDirection || '').toLowerCase(), vpColour(l).toLowerCase()].join('|') : 'C|' + obUC(l.sku));
+      const key = (run ? 'R|' + [obUC(l.fabricType || l.sku), String(l.printDirection || '').toLowerCase(), vpColour(l).toLowerCase()].join('|') : 'C|' + obUC(l.sku));
       const g = groups.get(key) || { key, run, l, items: [], pri: 9, want: '' };
       const rw = vpLineRaw(o, l, ctx), w = voWant(l);
       g.items.push({ o, l, i, st, ord: vpQty(o, l), raw: rw.raw, sent: rw.sent, vs: vpVsSum(vpVsOf(o, l)), want: w, due: voDueOf(o, l) });
@@ -1289,25 +1397,63 @@ function vpProductBoard(rows, f) {
     const l = g.l, run = g.run, unit = run ? 'm' : 'pcs';
     const sum = k => g.items.reduce((t, x) => t + (+x[k] || 0), 0), ord = sum('ord'), sent = sum('sent'), vs = sum('vs'), rawKnown = g.items.some(x => x.raw != null), raw = sum('raw');
     const orders = [...new Set(g.items.map(x => x.o.orderNo || x.o.id))];
+    const skus = [...new Set(g.items.map(x => obUC(x.l.sku)))];
     const pic = run ? vpRunPic(l, 44) : ptImgSpan(l.sku, 44);
     const what = run ? [l.fabricType, l.printDirection].filter(Boolean).join(' · ') : [l.articleSubtype || l.articleType, l.size].filter(Boolean).join(' · ');
     const pri = String(l.priority || '').toUpperCase();
     const forOf = x => [...new Set((x.l.forOrders || []).map(fo => fo && fo.orderNo).filter(Boolean))].join(', ') || (x.o.channel ? 'For ' + x.o.channel : '');
-    const rowsH = g.items.slice().sort((a, b) => String(a.want || '9').localeCompare(String(b.want || '9')) || String(a.o.orderNo).localeCompare(String(b.o.orderNo))).map(x => {
+    /* SAME SKU ACROSS ORDERS, ONE ROW (Ravi, 11 Dec: "same sku... wo 1 sath dikhe"): within this fabric card, items for the
+     * same SKU are grouped again. A SKU with one order renders exactly as before (the per-order line, with its own "record a
+     * send" box). A SKU with several gets a combined totals line above its own order lines — nothing is merged in the data,
+     * "record a send" stays on each order's own line so it is never ambiguous which order it is recorded against. */
+    const bySku = new Map();
+    g.items.forEach(x => { const k = obUC(x.l.sku); if (!bySku.has(k)) bySku.set(k, []); bySku.get(k).push(x); });
+    const orderLine = x => {
       const chip = x.raw == null ? '' : x.raw <= 0 ? '<span class="vpb-no">no raw yet</span>' : `<span class="vpb-raw">raw ${q(x.raw)}</span>`;
       return `<div class="vpb-line ${vpDueClass(x.due)}" style="align-items:flex-start"><div class="vpb-what"><b style="font-size:12.5px">${esc(x.o.orderNo || x.o.id)}</b>`
         + `<span class="muted">${esc(forOf(x))}${forOf(x) ? ' · ' : ''}raised ${esc(x.o.orderDate || '—')}</span></div>`
         + (x.want ? `<div class="vpb-n" style="font-size:12px">${voDueHtml(x.due, x.want)}<span class="muted">due date</span></div>` : '')
-        + `<div class="vpb-n"><b>${q(x.ord)}</b><span class="muted">${x.sent > 0 ? 'sent ' + q(x.sent) : 'none sent'}</span>${chip}</div></div>`
+        + `<div class="vpb-n"><b>${q(x.ord)}</b><span class="muted">${x.sent > 0 ? 'sent ' + q(x.sent) : 'none sent'}</span><span class="muted">remaining ${q(Math.max(0, x.ord - x.sent))}</span>${chip}</div>`
+        + `<div class="vpb-n">${vpSentStatus(x.ord, x.sent)}</div></div>`
         + vpVsHtml(x.o, x.l, x.i, x.ord, unit, 'flat');
+    };
+    const rowsH = [...bySku.values()].sort((a, b) => String(a[0].want || '9').localeCompare(String(b[0].want || '9')) || String(a[0].o.orderNo).localeCompare(String(b[0].o.orderNo))).map(items => {
+      const sorted = items.slice().sort((a, b) => String(a.want || '9').localeCompare(String(b.want || '9')) || String(a.o.orderNo).localeCompare(String(b.o.orderNo)));
+      if (sorted.length === 1) return orderLine(sorted[0]);
+      const sOrd = sorted.reduce((t, x) => t + x.ord, 0), sSent = sorted.reduce((t, x) => t + x.sent, 0);
+      const skuOrders = [...new Set(sorted.map(x => x.o.orderNo || x.o.id))].join(', ');
+      const head = skus.length > 1 ? `<div class="vpb-line" style="align-items:flex-start;padding-top:2px"><div class="vpb-what"><b style="font-size:12.5px">${esc(sorted[0].l.sku || '')}</b>`
+        + `<span class="muted">${esc(skuOrders)}</span></div><div class="vpb-n"><b>${q(sOrd)}</b><span class="muted">${sSent > 0 ? 'sent ' + q(sSent) : 'none sent'}</span>`
+        + `<span class="muted">remaining ${q(Math.max(0, sOrd - sSent))}</span></div><div class="vpb-n">${vpSentStatus(sOrd, sSent)}</div></div>` : '';
+      return head + sorted.map(orderLine).join('');
     }).join('');
-    return `<div class="vpb-card"><div class="vpb-line" style="border-top:0;padding-top:0">${pic}<div class="vpb-what"><span class="vpb-sku">${esc(run ? (l.sku || l.fabricType) : l.sku)}</span>`
-      + `<span class="muted">${esc(what)}</span><b style="font-size:13.5px">${esc(vpColour(l) || '')}</b></div>${pri ? `<span class="vpb-pri">${esc(pri)}</span>` : ''}</div>`
+    return `<div class="vpb-card"><div class="vpb-line" style="border-top:0;padding-top:0">${pic}<div class="vpb-what"><span class="vpb-sku">${skus.length > 1 ? nf(skus.length) + ' SKUs' : esc(run ? (l.sku || l.fabricType) : l.sku)}</span>`
+      + `<span class="muted">${esc(what)}</span><b style="font-size:13.5px">${esc(vpColour(l) || '')}</b></div>${pri ? `<span class="vpb-pri">${esc(pri)}</span>` : ''}${vpSentStatus(ord, sent)}</div>`
       + `<div class="vpb-tot"><div><span>Ordered</span><b>${q(ord)}</b></div><div class="r"><span>Raw</span><b>${rawKnown ? q(raw) : '—'}</b></div>`
-      + `<div class="s"><span>Sent</span><b>${q(sent)}</b></div><div class="v"><span>Vendor sent</span><b>${q(vs)}</b></div><div class="b"><span>Balance</span><b>${q(Math.max(0, ord - sent))}</b></div></div>`
-      + `<details${orders.length === 1 ? '' : ''}><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(orders.length)} order${orders.length === 1 ? '' : 's'} · ${unit}${g.want ? ' · first due ' + day(g.want) : ''}${(n => n ? ` · <span style="color:var(--bad)">${nf(n)} late</span>` : '')(g.items.filter(x => x.due && x.due.st === 'late').length)}</summary>${rowsH}</details></div>`;
+      + `<div class="s"><span>Sent</span><b>${q(sent)}</b></div><div class="v"><span>Vendor sent</span><b>${q(vs)}</b></div><div class="b"><span>Remaining</span><b>${q(Math.max(0, ord - sent))}</b></div></div>`
+      + `<details${orders.length === 1 ? '' : ''}><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(skus.length)} SKU${skus.length === 1 ? '' : 's'} · ${nf(orders.length)} order${orders.length === 1 ? '' : 's'} · ${unit}${g.want ? ' · first due ' + day(g.want) : ''}${(n => n ? ` · <span style="color:var(--bad)">${nf(n)} late</span>` : '')(g.items.filter(x => x.due && x.due.st === 'late').length)}</summary>${rowsH}</details></div>`;
   }).join('');
   return `<div class="card vpb-wrap"><div class="vpb-order"><b style="font-size:15px">By product</b><span class="muted" style="font-size:12px">${nf(list.length)} product(s) across ${nf(rows.length)} order(s) — open a card's list to see which orders it is for.${vpViewAll() ? '' : ' Record a send on "By order" or "Every line".'}</span></div><div class="vpb-grid">${cards}</div></div>`;
+}
+/* CANCELLED LINES, IN EVERY VIEW OF COMPLETED (Ravi, 14 Dec: A R Textile Printer's Completed tab counted one cancelled line and drew
+ * nothing, because the order sheet, By product and Colour board all leave cancelled lines out). Completed counts them as finished
+ * (vpLineIsDone), so these three views end with a plain list of them; By order and Every line already show them in place. */
+const VP_VIEWS_WITHOUT_CANCELLED = ['sheet', 'product', 'board'];
+const vpViewDropsCancelled = () => VP_VIEWS_WITHOUT_CANCELLED.includes(($('vpView') || {}).value);
+function vpCancelledTable(rows, f) {
+  const on = !!(f && vpLineOn(f)), items = [];
+  rows.forEach(o => voLines(o).forEach(l => {
+    if (l && l.cancelled && (!on || voLineMatches(l, f)) && vpQOk(o, l, f)) items.push({ o, l });
+  }));
+  if (!items.length) return '';
+  const body = items.map(({ o, l }) => {
+    const run = o.orderType === 'running';
+    return `<tr style="opacity:.6"><td>${esc(o.orderNo || o.id)}</td><td>${esc(run ? (l.sku || l.fabricType) : l.sku)}</td><td>${esc(vpColour(l))}</td>`
+      + `<td>${esc(run ? (l.printDirection || '') : [l.articleSubtype || l.articleType, l.size].filter(Boolean).join(' · '))}</td>`
+      + `<td class="num">${nf(vpQty(o, l))} ${run ? 'm' : 'pcs'}</td><td>${esc(voWant(l) ? dShow(voWant(l)) : '')}</td><td><span class="pill pill-out">cancelled</span></td></tr>`;
+  }).join('');
+  return `<div class="muted" style="margin:12px 2px 6px;font-size:12.5px"><b>${nf(items.length)} cancelled line${items.length === 1 ? '' : 's'}</b> — nothing more to send on these</div>`
+    + vpSheetTable(['Order', 'SKU / fabric', 'Colour', 'Article / direction', 'Ordered', 'Due date', 'Status'], body);
 }
 function vpTable(rows, f) {
   /* Ten columns, not thirteen. The colour and the priority moved up into the group heading, and the
@@ -1429,7 +1575,7 @@ function vpCard(o, f) {
         + `<td style="text-align:left;font-size:11.5px">${esc([l.articleType, l.articleSubtype, l.color, l.size].filter(Boolean).join(' · '))}</td>`;
     return `<tr${dead ? ' style="opacity:.5"' : ` class="${vpDueClass(voDueOf(o, l))}"`}>` + lead
       + `<td>${esc(l.priority) || '<span class="muted">—</span>'}</td>`
-      + `<td class="num" style="font-weight:700">${nf(ord)}</td>`
+      + `<td class="num" style="font-weight:700">${nf(ord)}${vpFabricPendingNote(l)}</td>`
       + `<td class="num" style="color:#166534">${done ? nf(done) : '<span class="muted">—</span>'}`
       /* The rounds themselves, so a vendor can see what they have already told us. */
       + `${dels.length ? `<div class="muted" style="font-size:10px">${dels.map(d => nf(parseFloat(d.qty) || 0) + (d.date ? ' @ ' + esc(d.date) : '')).join(' · ')}</div>` : ''}</td>`
@@ -1726,7 +1872,10 @@ $('vpBody').addEventListener('click', e => {
 });
 if ($('vpKpis') && typeof $('vpKpis').addEventListener === 'function') $('vpKpis').addEventListener('click', e => {
   const h = e.target && e.target.closest && e.target.closest('[data-vphist]');
-  if (h) { e.preventDefault(); VP.shopHist = !VP.shopHist; renderVp(); return; }
+  if (h) { e.preventDefault(); VP.shopHist = !VP.shopHist; VP.dueOnly = ''; renderVp(); return; }
+  if (e.target && e.target.closest && e.target.closest('#vpVsAll')) { e.preventDefault(); return vpVsAddAll(); }
+  const xl = e.target && e.target.closest && e.target.closest('[data-vpduexl]');
+  if (xl) { e.preventDefault(); return vpDueExcel(xl.dataset.vpduexl); }
   const b = e.target && e.target.closest && e.target.closest('[data-vpdue]'); if (!b) return;
   e.preventDefault(); VP.dueOnly = VP.dueOnly === b.dataset.vpdue ? '' : b.dataset.vpdue; renderVp();
 });
@@ -1744,13 +1893,16 @@ $('vpClear').onclick = () => {
   });
   renderVp();
 };
-$('vpTabBulk').onclick = () => { VP.tab = 'bulk'; renderVp(); };
-$('vpTabShop').onclick = () => { VP.tab = 'shop'; renderVp(); };
-$('vpTabDone').onclick = () => { VP.tab = 'done'; renderVp(); };
-if ($('vpTabVs')) $('vpTabVs').onclick = () => { VP.tab = 'vsent'; renderVp(); };
+/* A pressed box belongs to the tab it was pressed on (12 Dec): changing tab shows every line again, so no list is
+ * narrowed by a box that is not on screen. */
+const vpShowTab = tab => { VP.tab = tab; VP.dueOnly = ''; renderVp(); };
+$('vpTabBulk').onclick = () => vpShowTab('bulk');
+$('vpTabShop').onclick = () => vpShowTab('shop');
+$('vpTabDone').onclick = () => vpShowTab('done');
+if ($('vpTabVs')) $('vpTabVs').onclick = () => vpShowTab('vsent');
 ['vpFrom', 'vpTo'].forEach(id => { if ($(id)) $(id).onchange = renderVp; });
-$('vpTabHist').onclick = () => { VP.tab = 'hist'; renderVp(); };
-$('vpTabRfd').onclick = () => { VP.tab = 'rfd'; renderVp(); };
+$('vpTabHist').onclick = () => vpShowTab('hist');
+$('vpTabRfd').onclick = () => vpShowTab('rfd');
 $('vpGo').onclick = async () => { VP.rows = null; if (typeof PCL !== 'undefined') PCL.code = null; vprRefresh(); await ensureVp(); };
 // Only an account that signs in with a PIN has one to change.
 $('vpPinBtn').onclick = pinOpenChange;

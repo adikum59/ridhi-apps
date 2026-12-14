@@ -65,6 +65,10 @@ function voAddLine() {
   const priRaw = String(($('vof_pri') || {}).value || '').toUpperCase();
   const priority = /^P[1-4]$/.test(priRaw) ? priRaw : '';
   const notes = String(($('vof_lnotes') || {}).value || '').trim();
+  /* TYPED BY HAND (Ravi, 2026-12-07): a line not fetched from a channel's open orders still names the
+   * sales order it is for, in the same shape (forOrders) that a fetched/placed line is stamped with
+   * elsewhere — so this order number shows up on the Vendor Portal and search exactly like a stamped one. */
+  const orderNo = String(($('vof_orderno') || {}).value || '').trim().toUpperCase();
   const id = 'ln_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   const say = m => { $('vof_info').className = 'err'; $('vof_info').textContent = m; };
 
@@ -86,8 +90,9 @@ function voAddLine() {
     }
     VOF.lines.push(Object.assign({ lineId: id, kind: 'running', fabricType: fab, color: col, printDirection: pd,
       meters: qty, deliveryDate: deliv, priority, notes, dispatchedQty: 0 },
-      fr ? { sku: fr.sku, img: fr.imageUrl || '', brand: fr.brandName || '' } : {}));
-    ['vof_qty', 'vof_lnotes', 'vof_fsku'].forEach(i => { if ($(i)) $(i).value = ''; });
+      fr ? { sku: fr.sku, img: fr.imageUrl || '', brand: fr.brandName || '' } : {},
+      orderNo ? { forOrders: [{ orderNo, qty }] } : {}));
+    ['vof_qty', 'vof_lnotes', 'vof_fsku', 'vof_orderno'].forEach(i => { if ($(i)) $(i).value = ''; });
     $('vof_info').className = 'muted'; $('vof_info').textContent = '';
   } else {
     const m = voSkuInfo();
@@ -105,8 +110,9 @@ function voAddLine() {
     }
     VOF.lines.push(Object.assign({ lineId: id, kind: 'cut', sku, articleType: m.articleType || '', articleSubtype: m.subtype || '',
       color: m.color || '', size: m.size || '', brand: m.brand || '', qty, deliveryDate: deliv, priority, notes, dispatchedQty: 0 },
-      m.isCustomNew ? { customNew: true } : {}));
-    ['vof_sku', 'vof_qty', 'vof_lnotes'].forEach(i => { $(i).value = ''; });
+      m.isCustomNew ? { customNew: true } : {},
+      orderNo ? { forOrders: [{ orderNo, qty }] } : {}));
+    ['vof_sku', 'vof_qty', 'vof_lnotes', 'vof_orderno'].forEach(i => { if ($(i)) $(i).value = ''; });
     $('vof_info').className = 'muted'; $('vof_info').textContent = '';
   }
   voDraft();

@@ -4,16 +4,16 @@ import Link from 'next/link';
 import { More } from '../components/More';
 import { useApp } from '../lib/app';
 import { useNavigate } from '../lib/nav';
-import { useApi, qs } from '../lib/api';
-import { HOME_PERIODS, useHomeAds, useHomeData, useHomePeriod } from '../lib/home';
+import { moduleAllowed } from '../lib/routes.mjs';
+import { HOME_PERIODS, useHomeAds, useHomePage, useHomePeriod } from '../lib/home';
 import { conversionScale } from '../lib/cro';
 import { fmtCompact, fmtInt, timeAgo } from '../lib/format';
 import { BrandTag, Card, Empty, ErrorState, LoadingBlock, PageHead, Paged, Pill } from '../components/ui';
 import { BRAND_COLOR } from '../components/metrics';
 import { LineChart } from '../components/charts';
-import { AdsTile, GoalTile, ListCard, ListRow, MixTile, OpsRow, SalesHero, StoreTiles, brandLabel } from '../components/home';
+import { AdFunnelTile, AdsTile, GoalTile, HomeStrip, ListCard, ListRow, MixTile, OpsRow, SalesHero, StoreTiles, brandLabel } from '../components/home';
 import { ExplainedError, Seg } from '../components/cro';
-import { Journey, MiniGrid, MiniStat, RingCard, SectionHead, TodoRow } from '../components/dash';
+import { MiniGrid, MiniStat, RingCard, SectionHead, TodoRow } from '../components/dash';
 
 const SEVERITY = {
     critical: { tone: 'crit', label: 'Critical' },
@@ -57,13 +57,23 @@ export default function Home() {
     const oneBrand = brand !== 'all';
     const showBrand = !oneBrand;
     const [period, setPeriod] = useState('yesterday');
-    const q = useHomePeriod(brand, period);
+    // A person signed in through Supabase sees only the sections they may open: no sales figures without CRO, no ad
+    // figures without Ads (owner, 11 Dec 2026). On your own computer everything is open.
+    const croOpen = moduleAllowed('cro', me.access?.sections);
+    const adsOpen = moduleAllowed('ads', me.access?.sections);
+    // The strip's own Day / Week / Month switch (owner, 7 Dec 2026), as on the CRO and Ads Overviews.
+    const [unit, setUnit] = useState('day');
+    // A tile clicked on the strip ({ from, to }): its days replace the period until a period button is pressed, or the
+    // same tile is clicked again (owner, 7 Dec 2026).
+    const [picked, setPicked] = useState(null);
+    const { h: q, strip } = useHomePeriod(brand, period, { unit, picked, open: croOpen });
+    const pickPeriod = (p) => { setPicked(null); setPeriod(p); };
+    const pickTile = (from, to) => setPicked((cur) => (cur && cur.from === from && cur.to === to ? null : { from, to }));
     const h = q.data;
-    const ads = useHomeAds(brand, h?.from, h?.to);
-    const { data, loading, error, reload } = useHomeData(brand);
-    const counts = useApi(`/articles/counts${qs({ brand: oneBrand ? brand : undefined })}`);
-    // Same address as the Shipping page's overview, so either page shows the other's answer at once.
-    const shipSummary = useApi(`/shipping/summary${qs({ brand: oneBrand ? brand : undefined })}`);
+    const ads = useHomeAds(brand, { from: h?.from, to: h?.to, open: adsOpen });
+    // One request for the SEO & Blog summary, the article counts and the shipping summary. The shipping summary is
+    // also remembered under the Shipping page's address, so either page shows the other's answer at once.
+    const { data, loading, error, reload, counts, shipSummary } = useHomePage(brand);
 
     const scope = oneBrand ? brands.find((b) => b.id === brand)?.short ?? brand : 'both brands';
     const days = (h?.days ?? []).filter((d) => d.date <= (h?.to ?? ''));
@@ -71,21 +81,27 @@ export default function Home() {
     const sub = h ? `${brandLabel(brand, brands)} · ${h.period_label}${h.baseline_label ? `, ${h.baseline_label}` : ''}` : brandLabel(brand, brands);
 
     return (<>
-      <PageHead title="Home" sub={sub} actions={<Seg label="Period" options={HOME_PERIODS} value={period} onChange={setPeriod}/>}/>
+      <PageHead title="Home" sub={sub} actions={<Seg label="Period" options={HOME_PERIODS} value={picked ? null : period} onChange={pickPeriod}/>}/>
 
-      {q.error && !h ? <ExplainedError error={q.error} onRetry={q.reload}/> : !h ? <LoadingBlock rows={8}/> : (<>
+      {!croOpen ? null : q.error && !h ? <ExplainedError error={q.error} onRetry={q.reload}/> : !h ? <LoadingBlock rows={8}/> : (<>
+        <HomeStrip q={strip} unit={unit} onUnit={setUnit} scope={scope} picked={picked} onPick={pickTile}/>
         <div className="hb-grid">
           <SalesHero h={h} scope={scope}/>
           <StoreTiles h={h} scale={scale}/>
-          <AdsTile ads={ads.data} error={ads.error} scope={scope} today={h.period === 'today'}/>
-          <MixTile h={h} ads={ads.data} brands={brands} oneBrand={oneBrand} today={h.period === 'today'}/>
+          {adsOpen ? <AdsTile ads={ads.data} error={ads.error} scope={scope} h={h} today={h.period === 'today' || (h.from === h.to && h.to === h.today)}/> : null}
+          <MixTile h={h} ads={ads.data} brands={brands} oneBrand={oneBrand} today={h.period === 'today' || (h.from === h.to && h.to === h.today)}/>
           <GoalTile goal={h.goal} oneBrand={oneBrand}/>
         </div>
         {h.cvr_error ? <div className="hb-note"><ExplainedError error={{ code: h.cvr_error.state, message: h.cvr_error.message }}/></div> : null}
       </>)}
 
-      <OpsRow shipProblems={data.shipping?.all?.problems} shipSummary={shipSummary.data} waiting={loading ? null : data.approvalsTotal}
+      <OpsRow shipProblems={data.shipping?.all?.problems} shipSummary={shipSummary.data} waiting={loading ? null : data.approvalsTotal} blogRevenue={loading ? null : data.blogRevenue}
         ordersSyncedAt={h?.orders_synced_at} adsBrands={ads.data?.brands}/>
+
+      {/* The ad funnel moved here from Ads when Ads > Today replaced its page (owner, 11 Dec 2026). */}
+      {/* Without the Ads section the funnel is left out: the server would refuse /api/ads/funnel (team sign-in, 11 Dec 2026). */}
+      {h && adsOpen ? (<div className="mt-16"><AdFunnelTile brand={brand} brands={brands} from={h.from} to={h.to}
+        sub={`${brandLabel(brand, brands)} · ${h.period_label} · Meta and Google, from impression to purchase`}/></div>) : null}
 
       {loading || error ? (<More id="home" label="Show the to-do list, content pipeline and brand report">
           {error ? <ErrorState error={error} onRetry={reload}/> : <LoadingBlock rows={6}/>}
@@ -134,11 +150,11 @@ function HomeDetails({ data, counts, brand, brands, showBrand, setBrand, nav }) 
         action={<Link className="btn sm" href="/publishing">All decisions</Link>}/>
       <Card flush className="triage">
         {!todo.length ? <Empty icon="checkCircle" title="Nothing to do">No decisions, alerts or problems are waiting.</Empty> : (
-            <Paged rows={todo} size={8}>{(page) => page.map((t) => (<TodoRow key={t.id} tone={t.tone} icon={t.icon} title={t.title}
+            <Paged rows={todo} size={8}>{(page) => (<div className="triage-list">{page.map((t) => (<TodoRow key={t.id} tone={t.tone} icon={t.icon} title={t.title}
                 onTitle={t.to ? () => nav(t.to) : undefined}
                 meta={<>{t.meta}{showBrand && t.brand ? <> · {brands.find((b) => b.id === t.brand)?.short ?? t.brand}</> : null}</>}
                 detail={t.detail} tags={<Pill tone={t.tone === 'crit' ? 'crit' : t.tone === 'info' ? 'info' : 'warn'}>{t.tag}</Pill>}
-                action={t.to ? <Link className="btn sm dark" href={t.to}>{t.action}</Link> : null}/>))}</Paged>)}
+                action={t.to ? <Link className="btn sm dark" href={t.to}>{t.action}</Link> : null}/>))}</div>)}</Paged>)}
       </Card>
 
       <SectionHead title="SEO &amp; Blog" note="Content pipeline and blog search clicks."
@@ -153,22 +169,17 @@ function HomeDetails({ data, counts, brand, brands, showBrand, setBrand, nav }) 
             foot={data.approvalsTotal ? 'Reviews, publish requests, topics' : 'Nothing waiting'} onClick={() => nav('/publishing')}/>
           <MiniStat label="Blog search clicks" value={oneBrand ? fmtCompact(clicks(brand)?.value) : `${fmtCompact(clicks('ridhi')?.value)} / ${fmtCompact(clicks('cpc')?.value)}`}
             foot={oneBrand ? `Search Console, last ${data.window?.days ?? 28} days` : 'Ridhi / CPC, kept separate'} onClick={() => nav('/analytics')}/>
+          <MiniStat label="Sent back or failed" value={fmtInt(sentBack + failedPublish)} tone={failedPublish ? 'crit' : sentBack ? 'warn' : undefined}
+            foot={`${fmtInt(sentBack)} sent back to the writer · ${fmtInt(failedPublish)} failed to publish`}
+            onClick={() => toArticles(failedPublish ? ['failed'] : ['changes_requested'])}/>
         </MiniGrid>
       </div>
 
-      <Journey label="Article journey" steps={CONTENT_STAGES.map((s) => ({
-          key: s.key, label: s.label, value: counts.data ? n(s.statuses) : '…', done: s.key === 'published', onClick: () => toArticles(s.statuses),
-          calm: s.key === 'published' ? 'Live on the blog' : 'Nothing stuck',
-          flags: s.key === 'drafts' && sentBack ? [{ label: 'sent back', value: sentBack, tone: 'warn', onClick: () => toArticles(['changes_requested']) }]
-              : s.key === 'review' && data.approvalsTotal ? [{ label: 'waiting for you', value: data.approvalsTotal, tone: 'info', onClick: () => nav('/publishing') }]
-                  : s.key === 'published' && failedPublish ? [{ label: 'failed to publish', value: failedPublish, tone: 'crit', onClick: () => toArticles(['failed']) }] : [],
-      }))}/>
-
       <Card title="Blog search clicks" sub="Daily clicks from Google search to blog pages, by brand" actions={<Link className="btn ghost sm" href="/analytics">Open SEO & traffic</Link>}>
-        {data.trend?.length ? <LineChart ariaLabel="Daily blog search clicks by brand" height={230} series={data.trend.map((t) => ({ key: t.brand, label: brands.find((b) => b.id === t.brand)?.name ?? t.brand, color: BRAND_COLOR[t.brand], points: t.points }))}/>
+        {data.trend?.length ? <LineChart ariaLabel="Daily blog search clicks by brand" height={150} series={data.trend.map((t) => ({ key: t.brand, label: brands.find((b) => b.id === t.brand)?.name ?? t.brand, color: BRAND_COLOR[t.brand], points: t.points }))}/>
           : <Empty icon="analytics" title="No trend yet">Daily figures appear once Search Console data is available.</Empty>}
       </Card>
-      <h2 className="section-title">Report by brand</h2>
+      <SectionHead title="Report by brand" note="Ridhi and CPC are separate businesses and are never added together here."/>
       <div className="card flush">
         <div className="table-wrap">
           <table className="t">
@@ -191,11 +202,10 @@ function HomeDetails({ data, counts, brand, brands, showBrand, setBrand, nav }) 
             </tbody>
           </table>
         </div>
-        <div className="card-foot muted xs">Ridhi and CPC are separate businesses and are never added together in this table.</div>
       </div>
       <div className="mt-16">
-        <ListCard title="Automation and recent runs" sub="Latest pipeline runs." to="/automation" linkLabel="Open Automation" icon="clock" emptyTitle="No runs recorded" emptyText="Pipeline runs appear here once they exist.">
-          {data.jobs.length ? data.jobs.map((j) => (<ListRow key={`job-${j.id}`} icon={runInfo(j.status).icon} tone={runInfo(j.status).tone} title={j.name} brand={j.brand} {...common} meta={`started ${ago(j.startedAt, 'at an unknown time')} · last success: ${ago(j.lastSuccessAt, 'none recorded')}`} trailing={<Pill tone={runInfo(j.status).tone ?? 'neutral'}>{runInfo(j.status).label}</Pill>}/>)) : null}
+        <ListCard title="Automation and recent runs" sub="The 6 latest pipeline runs." to="/automation" linkLabel="Open Automation" icon="clock" emptyTitle="No runs recorded" emptyText="Pipeline runs appear here once they exist.">
+          {data.jobs.length ? data.jobs.slice(0, 6).map((j) => (<ListRow key={`job-${j.id}`} icon={runInfo(j.status).icon} tone={runInfo(j.status).tone} title={j.name} brand={j.brand} {...common} meta={`started ${ago(j.startedAt, 'at an unknown time')} · last success: ${ago(j.lastSuccessAt, 'none recorded')}`} trailing={<Pill tone={runInfo(j.status).tone ?? 'neutral'}>{runInfo(j.status).label}</Pill>}/>)) : null}
         </ListCard>
       </div>
     </More>);

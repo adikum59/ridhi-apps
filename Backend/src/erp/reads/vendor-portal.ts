@@ -18,7 +18,7 @@
  * this. Never throws; a broken figure refuses the whole answer. */
 
 import { ptList, vendorOfEmail, mustBeFinite, todayIst, voLines, voDone, voDueOf, voQty, voUnit, type Obj } from '../rules-biz/vendor-orders.ts';
-import { vpPortalRows, vpVisible, portalTab, portalPickers, vpHistRows, vpIsCustom, vpLineIsDone, vpLineIsVs, vpLineIsHist, vpPartOk, searchHits, vpQOk,
+import { vpPortalRows, vpVisible, portalTab, portalPickers, vpHistRows, vpIsCustom, vpLineIsDone, vpLineIsVs, vpLineIsHist, vpLineIsOpen, vpPartOk, searchHits, vpQOk,
   TABS, type Tab, type PortalFilter } from '../rules-biz/vendor-portal.ts';
 import { FreshRegs, whole, textIn, isoDay, deadline, type KitDeps } from './vendor-read-kit.ts';
 
@@ -92,7 +92,7 @@ export function buildPortal(rows: readonly Obj[], q: PortalQuery, todayIso: stri
     const late = live.filter(l => { const x = voDueOf(o, l, todayIso); return !!x && x.st === 'late'; }).length;
     const row = { id: String(o.id ?? ''), orderNo: String(o.orderNo || o.id || ''), status: String(o.status || 'Placed'), orderType: String(o.orderType || 'cut'),
       orderDate: String(o.orderDate || ''), unit: voUnit(o), custom: vpIsCustom(o),
-      lines: { total: lines.length, open: lines.filter(l => !vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l)).length,
+      lines: { total: lines.length, open: lines.filter(l => vpLineIsOpen(o, l)).length,
         vsent: lines.filter(l => vpLineIsVs(o, l)).length, done: lines.filter(l => vpLineIsDone(o, l)).length, hist: lines.filter(l => vpLineIsHist(o, l)).length },
       ordered, sent, left: Math.max(0, ordered - sent), late };
     mustBeFinite(`order ${row.orderNo.slice(0, 40)}`, row.ordered, row.sent, row.left, row.late);

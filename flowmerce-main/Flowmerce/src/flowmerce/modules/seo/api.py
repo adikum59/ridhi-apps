@@ -7,13 +7,14 @@ import hashlib
 import hmac
 import json
 import re
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Body, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from . import auth
+from . import accounts, auth, section_access
 from .audit import audit
 from .config import BRAND_IDS, config, is_brand
 from .db import all_rows, get, now, run
@@ -22,11 +23,11 @@ from .integrations.google import check_access, ga4_configured, gsc_configured, s
 from .integrations.shopify_public import fetch_public_articles
 from .integrations.status import all_statuses, mark_error, mark_success, record_check, status_of
 from .permissions import PERMISSIONS, ROLE_LABELS, is_role, perms_for
-from .services import ai_budget, ai_images, ai_jobs, analytics, articles, auto_blog, autopilot, blog_scenes, calendar_plan, dropbox_picker, excel, home, image_prompts, images, keyword_file, publishing, workflow
+from .services import ai_budget, ai_images, ai_jobs, analytics, articles, auto_blog, autopilot, blog_scenes, calendar_plan, dropbox_picker, excel, home, image_prompts, images, keyword_file, learning, picture_studio, publishing, scorecard, workflow
 from .services.brands import all_brands, brand, brand_public, brand_settings, update_brand_settings
 from .services.demo import clear_demo, demo_loaded, load_demo
 from .services.sync import products_for, sync_ga4, sync_gsc, sync_shopify
-from .util import HttpError, add_days, days_between, norm_keyword, s, safe_json, today
+from .util import HttpError, add_days, days_between, norm_keyword, read_limited, s, safe_json, today
 
 api = APIRouter(prefix="/api")
 JSONBody = Body(default_factory=dict)
@@ -85,32 +86,227 @@ def ip(request: Request) -> str | None:
 
 # ---------------- auth ----------------
 
+def _client_address(body: dict) -> str:
+    """The browser's address as reported by the hosted frontend (for throttling and the audit log only)."""
+    return s(body.get("address"), 60).strip() or "unknown"
+
+
 @api.post("/auth/login")
 def login(body: dict = JSONBody):
-    """Obsolete in local operator mode: nothing is verified, no session is created, no user record is read."""
-    raise HttpError(410, "Sign-in is turned off: Flowmerce runs in local operator mode on this computer.", "login_disabled")
+    """Hosted mode only: check one person's email and password and start their session.
+
+    Called by the frontend gate, never by a browser (app.py's guard requires the internal secret). Returns
+    the session token for the frontend to keep in its cookie. The username FLOWMERCE_LOGIN_USER with
+    FLOWMERCE_LOGIN_PASSWORD is the owner key and signs in as the first administrator.
+    In local operator mode nothing is verified, no session is created and no user record is read."""
+    if not config.hosted:
+        raise HttpError(410, "Sign-in is turned off: Flowmerce runs in local operator mode on this computer.", "login_disabled")
+    username = s(body.get("username"), 200).strip().lower()
+    password = body.get("password") if isinstance(body.get("password"), str) else ""
+    address = _client_address(body)
+    if accounts.enabled():
+        return _own_login(username, password, address, bool(body.get("remember")))
+    owner = username == config.login_user.lower()
+    # The owner key is a long generated secret, so it is not paused per name: nobody can lock the owner out.
+    keys = [(f"{username}|{address}", 8), (address, 40)] + ([] if owner else [(username, 20)])
+    for key, limit in keys:
+        auth.login_throttle(key, limit)
+
+    user = None
+    if username and password and len(password) <= 200:
+        if owner:
+            user = auth.local_operator() if auth.is_owner_key(username, password) else None
+        else:
+            user = auth.check_credentials(username, password)
+    if not user:
+        for key, _limit in keys:
+            auth.login_failed(key)
+        # Only a real account's failures are logged: what was typed for an unknown name is never stored (it may be
+        # a password in the wrong box), and a flood of made-up names cannot fill the audit log.
+        known = owner or get("SELECT 1 FROM users WHERE email = ?", username)
+        if known:
+            audit(None, "auth.login_failed", "user", summary=f"{'owner key' if owner else username}: wrong password", ip=address)
+        raise HttpError(401, "That email and password do not match.", "invalid")
+
+    auth.login_succeeded(keys[0][0])
+    seconds = auth.LONG_SESSION_SECONDS if body.get("remember") else config.session_hours * 3600
+    token = auth.issue_session(user["id"], seconds)
+    run("UPDATE users SET last_login_at = ? WHERE id = ?", now(), user["id"])
+    audit(user, "auth.login", "user", user["id"], summary="Signed in with the owner key" if owner else "Signed in", ip=address)
+    return {"token": token, "seconds": seconds, "user": _public_user(user)}
+
+
+def _public_user(u: dict) -> dict:
+    """What a response may say about a person. Never their tokens; their access is reported separately."""
+    return {"id": u["id"], "email": u["email"], "name": u["name"], "role": u["role"],
+            "roleLabel": u.get("role_label") or ROLE_LABELS.get(u["role"], u["role"])}
+
+
+OWN_SIGN_IN_REFUSALS = {
+    "invalid": (401, "That email and password do not match."),
+    "paused": (429, "Too many failed sign-in attempts. Try again in 15 minutes."),
+    "no_access": (403, "This account has no access to Flowmerce. Ask the owner to add you."),
+    "owner_key_retired": (401, "The owner key no longer signs in. Sign in with your own email."),
+}
+
+
+def _own_login(email: str, password: str, address: str, remember: bool) -> dict:
+    """Sign-in against Flowmerce's own table (accounts.py): Flowmerce checks the password, the table says what the
+    person may open. The owner key signs in only until an owner has a password of their own."""
+    owner_key = email == config.login_user.lower()
+    keys = [(f"{email}|{address}", 8), (address, 40)] + ([] if owner_key else [(email, 20)])
+    for key, limit in keys:
+        auth.login_throttle(key, limit)
+    try:
+        person = _own_person(email, password, owner_key)
+    except accounts.SignInRefusedError as e:
+        if e.code == "invalid":
+            # Not logged here: what was typed for an unknown name may be a password in the wrong box. A real
+            # account's wrong passwords are counted in its own row (failed_sign_ins).
+            for key, _limit in keys:
+                auth.login_failed(key)
+        else:
+            audit(None, "auth.login_refused", "user", summary=f"{'owner key' if owner_key else email}: {e.code}",
+                  ip=address)
+        status, message = OWN_SIGN_IN_REFUSALS[e.code]
+        raise HttpError(status, message, "throttled" if e.code == "paused" else e.code) from None
+    except accounts.SignInTableError:
+        raise HttpError(503, "Sign-in is not answering right now. Try again in a minute.", "unavailable") from None
+    access = accounts.access_of(person)
+    if access is None:
+        raise HttpError(403, OWN_SIGN_IN_REFUSALS["no_access"][1], "no_access")
+    auth.login_succeeded(keys[0][0])
+    user = accounts.mirror(person, access)
+    seconds = auth.LONG_SESSION_SECONDS if remember else config.session_hours * 3600
+    token = auth.issue_session(user["id"], seconds)
+    accounts.start_session(auth.sha256(token), person, access)
+    shown = accounts.person_view(user, access)
+    how = "with the owner key" if owner_key else f"({access['db_role']})"
+    audit(shown, "auth.login", "user", user["id"], summary=f"Signed in {how}", ip=address)
+    return {"token": token, "seconds": seconds, "user": _public_user(shown)}
+
+
+def _own_person(email: str, password: str, owner_key: bool) -> dict:
+    """The person these details sign in as. Raises accounts.SignInRefusedError."""
+    if not (email and password and len(password) <= 200):
+        raise accounts.SignInRefusedError("invalid")
+    if owner_key:
+        if not auth.is_owner_key(email, password):
+            raise accounts.SignInRefusedError("invalid")
+        return accounts.owner_for_owner_key()
+    return accounts.check_password(email, password, datetime.now(timezone.utc))
 
 
 @api.post("/auth/logout")
-def logout(response: Response):
-    """Harmless: there is no session to end. It only clears a leftover cookie from before local operator
-    mode; no session record is deleted and nothing is written to the audit log."""
+def logout(request: Request, response: Response):
+    """Hosted mode: end this session. Local operator mode: harmless, there is no session to end; it only
+    clears a leftover cookie from before local operator mode, deletes no session record and writes nothing
+    to the audit log."""
+    if config.hosted:
+        u = auth.require_user(request)
+        if auth.end_session(request):
+            audit(u, "auth.logout", "user", u["id"], summary="Signed out")
+        return {"ok": True}
     response.delete_cookie(auth.COOKIE, path="/", httponly=True, samesite="strict", secure=config.cookie_secure)
     return {"ok": True}
 
 
 @api.get("/auth/me")
 def me(request: Request):
-    """The local operator: the administrator record every local request acts as, with its permissions."""
+    """Who this request acts as, with their permissions: the signed-in person (hosted mode) or the local
+    operator, the administrator record every local request acts as."""
     u = auth.require_user(request)
-    return {"user": {**u, "roleLabel": ROLE_LABELS[u["role"]]}, "permissions": perms_for(u["role"]), "brands": all_brands(),
-            "livePublishing": config.allow_live_publish, "demoLoaded": demo_loaded(), "demoMode": config.demo_mode, "localOperator": True}
+    brands = all_brands()
+    access = u.get("access")
+    if access:
+        # Only the stores this person was given. (The menu and brand switch follow this; data the database serves
+        # is limited by the database itself.)
+        allowed = {accounts.STORE_BRANDS.get(code) for code in access["stores"]}
+        brands = [b for b in brands if b["id"] in allowed]
+    return {"user": _public_user(u), "permissions": perms_for(u["role"]), "brands": brands,
+            "livePublishing": config.allow_live_publish, "demoLoaded": demo_loaded(), "demoMode": config.demo_mode,
+            "localOperator": not config.hosted, "pagesOff": pages_off(),
+            "identity": _sign_in_kind(access),
+            "access": _access_view(access) if access else None}
+
+
+def _sign_in_kind(access: dict | None) -> str:
+    """Where this person's password lives: Flowmerce's own table, or the local records."""
+    return "flowmerce" if access else "local"
+
+
+def _access_view(access: dict) -> dict:
+    """What the screens may know of a person's access; `db_role` is their role in Flowmerce's own table."""
+    return {"role": access["db_role"], "sections": access["sections"],
+            "stores": access["stores"], "levels": access.get("levels", {}), "accessRole": access.get("access_role"),
+            "canSeeCosts": access["can_see_costs"], "workspace": access["workspace"],
+            "hasPassword": bool(access.get("has_password", True))}
+
+
+def pages_off() -> list[str]:
+    """Pages a setting has switched off, so the sidebar leaves them out (owner, 7 Dec 2026). Each name matches a
+    sidebar item's `switch` in frontend/src/lib/routes.mjs. An empty list means every page is on."""
+    from ..creative.config import competitor_ads_on  # each module's own switch reader; they only read the environment
+    from ..cro.config import competitors_on, team_tasks_on
+    from ..shipping.config import order_journey_on, production_page_on
+    off = [] if production_page_on() else ["shippingProduction"]
+    off = off if order_journey_on() else [*off, "shippingJourney"]
+    off = off if competitors_on() else [*off, "croCompetitors"]
+    off = off if competitor_ads_on() else [*off, "creativeCompetitorAds"]
+    return off if team_tasks_on() else [*off, "croTeamTasks"]
 
 
 @api.post("/auth/password")
-def change_password(body: dict = JSONBody):
-    """Obsolete in local operator mode: passwords no longer protect anything, so none is verified or changed."""
-    raise HttpError(410, "Password changes are turned off: Flowmerce runs in local operator mode on this computer.", "password_disabled")
+def change_password(request: Request, body: dict = JSONBody):
+    """Hosted mode only: a signed-in person changes their own password. Their other sessions are ended.
+
+    The current password is required, except for the first administrator record while it still has no
+    password at all (it can then only have been reached with the owner key).
+    In local operator mode passwords protect nothing, so none is verified or changed."""
+    if not config.hosted:
+        raise HttpError(410, "Password changes are turned off: Flowmerce runs in local operator mode on this computer.", "password_disabled")
+    u = auth.require_user(request)
+    key = f"password|{u['id']}"
+    auth.login_throttle(key)
+    if accounts.enabled():
+        return _own_change_password(request, u, body, key)
+    stored = get("SELECT password_hash FROM users WHERE id = ?", u["id"])["password_hash"]
+    current = body.get("current") if isinstance(body.get("current"), str) else ""
+    if stored != auth.LOCAL_OPERATOR_PASSWORD_HASH and not auth.verify_password(current[:200], stored):
+        auth.login_failed(key)
+        raise HttpError(400, "The current password is not right.", "wrong_password")
+    err = auth.validate_password(body.get("next"))
+    if err:
+        raise HttpError(400, err)
+    auth.login_succeeded(key)
+    run("UPDATE users SET password_hash = ? WHERE id = ?", auth.hash_password(body["next"]), u["id"])
+    token = auth.session_token(request)
+    run("DELETE FROM sessions WHERE user_id = ? AND id != ?", u["id"], auth.sha256(token) if token else "")
+    audit(u, "auth.password_change", "user", u["id"], summary="Changed their own password")
+    return {"ok": True}
+
+
+def _own_change_password(request: Request, u: dict, body: dict, key: str) -> dict:
+    """The password lives in Flowmerce's own table (accounts.py). The current one is needed whenever the person has
+    one; this session stays signed in and every other session of theirs ends."""
+    err = auth.validate_password(body.get("next"))
+    if err:
+        raise HttpError(400, err)
+    current = body.get("current") if isinstance(body.get("current"), str) else ""
+    token = auth.session_token(request) or ""
+    try:
+        accounts.change_password(auth.sha256(token), current[:200], body["next"], datetime.now(timezone.utc))
+    except accounts.SignInRefusedError as e:
+        if e.code != "invalid":
+            raise HttpError(403, OWN_SIGN_IN_REFUSALS["no_access"][1], "no_access") from None
+        auth.login_failed(key)
+        raise HttpError(400, "The current password is not right.", "wrong_password") from None
+    except accounts.SignInTableError:
+        raise HttpError(503, "The password could not be changed right now. Try again in a minute.", "unavailable") from None
+    auth.login_succeeded(key)
+    run("DELETE FROM sessions WHERE user_id = ? AND id != ?", u["id"], auth.sha256(token))
+    audit(u, "auth.password_change", "user", u["id"], summary="Chose their own password")
+    return {"ok": True}
 
 
 # ---------------- brands ----------------
@@ -245,8 +441,12 @@ def home_data(request: Request):
     """Read-only summary for the Home page: real SEO & Blog records only, never synthetic figures (see services/home.py)."""
     u = auth.require_perm(request, "view")
     bl = brands_for(request)
+    access = u.get("access")
     from ..shipping import service as shipping_service  # optional module: Home still works if Shipping is down
-    return home.build_home(bl, _alerts(bl), _tasks_for(u), shipping_service.home_snapshot(bl))
+    shipping = shipping_service.home_snapshot(bl) if section_access.can_open(access, "shipping") else None
+    if not section_access.can_open(access, "seo"):
+        return home.build_home([], [], [], shipping)  # SEO & Blog hidden: none of its figures, alerts or tasks
+    return home.build_home(bl, _alerts(bl), _tasks_for(u), shipping)
 
 
 # ---------------- articles ----------------
@@ -306,6 +506,12 @@ def revision(aid: str, rid: str, request: Request):
 def restore(aid: str, rid: str, request: Request):
     u = auth.require_perm(request, "article:write")
     return articles.decorate(articles.restore_revision(u, to_int(aid), to_int(rid)))
+
+
+@api.post("/articles/{aid}/back-to-topic")
+def back_to_topic(aid: str, request: Request):
+    u = auth.require_perm(request, "article:write")
+    return articles.back_to_topic(u, to_int(aid))
 
 
 @api.post("/articles/{aid}/submit")
@@ -555,6 +761,22 @@ def analytics_articles(request: Request):
     return {"range": {"from": frm, "to": to}, "brands": [analytics.article_performance(b, frm, to) for b in brands_for(request)]}
 
 
+@api.get("/analytics/scorecards")
+def analytics_scorecards(request: Request):
+    """The article scorecard list (owner, 10 Dec 2026): traffic and sales per published article, with what it is made of."""
+    auth.require_perm(request, "view")
+    frm, to = date_range(request)
+    return {"range": {"from": frm, "to": to}, "brands": [scorecard.scorecard_list(b, frm, to) for b in brands_for(request)]}
+
+
+@api.get("/articles/{aid}/scorecard")
+def article_scorecard(aid: str, request: Request):
+    """One published article's scorecard in full, for the drawer; asked for only when the drawer opens."""
+    auth.require_perm(request, "view")
+    frm, to = date_range(request)
+    return scorecard.article_scorecard(to_int(aid), frm, to)
+
+
 @api.post("/analytics/sync")
 def analytics_sync(request: Request, body: dict = JSONBody):
     u = auth.require_perm(request, "analytics:sync")
@@ -681,6 +903,40 @@ def ai_assist(request: Request, body: dict = JSONBody):
     return {"suggestion": data, "model": model, "costUsd": cost, "budget": ai_budget.status()}
 
 
+# ---------------- learning from the team (services/learning.py) ----------------
+
+@api.get("/learning")
+def learning_overview(request: Request):
+    """The lessons Flowmerce learned from the team's choices, waiting and in use, for one brand or both."""
+    auth.require_perm(request, "view")
+    b = brand_q(request)
+    return learning.overview([b] if b else list(BRAND_IDS))
+
+
+@api.post("/learning/run")
+def learning_run(request: Request, body: dict = JSONBody):
+    """Look at the team's choices now instead of waiting for the weekly run (one Claude call, about $0.40)."""
+    u = auth.require_perm(request, "workflow:run")
+    b = brand_param(body.get("brand"))
+    r = learning.run_now(b, u, "manual")
+    return {"run": r, **learning.overview([b])}
+
+
+@api.post("/learning/lessons")
+def learning_add(request: Request, body: dict = JSONBody):
+    """A lesson a person writes: in use at once."""
+    u = auth.require_perm(request, "topic:decide")
+    return learning.add(u, brand_param(body.get("brand")), s(body.get("area"), 20), s(body.get("lesson"), 400))
+
+
+@api.post("/learning/lessons/{lid}")
+def learning_decide(lid: str, request: Request, body: dict = JSONBody):
+    """approve | reject | retire | restore one lesson, optionally with edited text."""
+    u = auth.require_perm(request, "topic:decide")
+    text = body.get("lesson")
+    return learning.decide(u, to_int(lid), s(body.get("decision"), 20), s(text, 400) if isinstance(text, str) else None)
+
+
 # ---------------- content calendar ----------------
 
 @api.get("/calendar")
@@ -695,7 +951,7 @@ def calendar_view(request: Request):
     # `slots`: the blogs Flowmerce writes for a day in this range (automatic ones and topics a person put on a day), so any
     # month or year can be shown, not only the weeks the SEO & Blog overview covers.
     return {"from": start, "to": end, "events": calendar_plan.events_between(b, start, end), "schedule": calendar_plan.list_schedule(b, start, end),
-            "slots": auto_blog.slots(b, start, end), "today": ai_budget.today(),
+            "slots": auto_blog.slots(b, start, end), "today": ai_budget.today(), "blogEstimateUsd": round(auto_blog.BLOG_ESTIMATE_USD, 2),
             "upcoming": calendar_plan.upcoming(b), "budget": ai_budget.status(),
             "scheduledPublishes": all_rows("SELECT id, brand_id, title, publish_at, status FROM articles WHERE publish_at IS NOT NULL AND substr(publish_at,1,10) BETWEEN ? AND ?"
                                            + (" AND brand_id = ?" if b else ""), start, end, *([b] if b else []))}
@@ -792,6 +1048,12 @@ def blog_slot_cancel(sid: str, request: Request):
     return auto_blog.cancel(auth.require_perm(request, "workflow:run"), to_int(sid))
 
 
+@api.post("/blog/slots/{sid}/plan-again")
+def blog_slot_plan_again(sid: str, request: Request):
+    """Put a stopped, missed or cancelled blog back on the calendar for its own day ("Try again" / "Plan again")."""
+    return auto_blog.plan_again(auth.require_perm(request, "workflow:run"), to_int(sid))
+
+
 @api.get("/articles/{aid}/answer-checks")
 def article_answer_checks(aid: str, request: Request):
     """Required fields, SEO, AEO, GEO and LLMO checks for one article (services/answer_checks.py)."""
@@ -804,7 +1066,7 @@ async def image_upload(request: Request):
     """A featured image from the person's computer: the raw file is the request body (?brand=&filename=&alt=). It is
     stored in the brand's Shopify Files and its URL is returned for the article's image field."""
     u = auth.require_perm(request, "article:write")
-    data = await _read_limited(request, images.MAX_BYTES)
+    data = await read_limited(request, images.MAX_BYTES)
     return await run_in_threadpool(images.upload, u, str(q(request, "brand") or ""), data, s(q(request, "filename"), 200), s(q(request, "alt"), 500))
 
 
@@ -866,6 +1128,34 @@ def article_scenes_retry(aid: str, request: Request):
     u = auth.require_perm(request, "workflow:run")
     blog_scenes.retry(u, articles.get_article(to_int(aid))["id"])
     return blog_scenes.public(to_int(aid))
+
+
+@api.post("/articles/{aid}/scenes/{sid}/discard")
+def article_scene_discard(aid: str, sid: str, request: Request):
+    """Throw away one made (or failed, or waiting) lifestyle picture that is not in the text."""
+    u = auth.require_perm(request, "article:write")
+    a = articles.get_article(to_int(aid))
+    blog_scenes.discard(u, a["id"], to_int(sid))
+    return blog_scenes.public(a["id"])
+
+
+@api.get("/articles/{aid}/studio")
+def picture_studio_state(aid: str, request: Request):
+    """The picture studio (services/picture_studio.py): whether a picture can be made now, its cost, and every picture made before."""
+    auth.require_perm(request, "view")
+    a = articles.get_article(to_int(aid))
+    out = picture_studio.state(a["id"])
+    slot = s(q(request, "slot"), 300)
+    if slot:      # the products Flowmerce would use for this place, for the studio's product chooser
+        out["suggested"] = picture_studio.suggested(a["id"], slot)
+    return out
+
+
+@api.post("/articles/{aid}/studio/make")
+def picture_studio_make(aid: str, request: Request, body: dict = JSONBody):
+    """Make ONE picture for a place in the article: again from its plan, or changed by the person's words. Made in the background."""
+    u = auth.require_perm(request, "article:write")
+    return picture_studio.make(u, articles.get_article(to_int(aid))["id"], body)
 
 
 @api.get("/articles/{aid}/image-prompt")
@@ -931,21 +1221,6 @@ def image_prompts_style(request: Request, body: dict = JSONBody):
     return image_prompts.refresh_style(u, brand_param(body.get("brand")))
 
 
-async def _read_limited(request: Request, limit: int) -> bytes:
-    """The request body, read in chunks and refused as soon as it passes `limit` bytes. Content-Length is not trusted:
-    a missing, wrong or chunked-encoding length cannot get more than `limit` bytes into memory."""
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > limit:
-        raise HttpError(413, f"The request body is larger than {limit // 1024} KB.", "payload_too_large")
-    chunks, total = [], 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            raise HttpError(413, f"The request body is larger than {limit // 1024} KB.", "payload_too_large")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 def _reject_constant(name: str) -> None:
     raise ValueError(f"{name} is not valid JSON")
 
@@ -967,7 +1242,7 @@ async def hook(request: Request):
     given = request.headers.get("X-Workflow-Secret", "")
     if not hmac.compare_digest(hashlib.sha256(secret.encode()).digest(), hashlib.sha256(given.encode()).digest()):
         raise HttpError(401, "Bad secret.")
-    raw = await _read_limited(request, ai_jobs.WEBHOOK_MAX_BYTES)
+    raw = await read_limited(request, ai_jobs.WEBHOOK_MAX_BYTES)
     try:
         body = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
     except (ValueError, UnicodeDecodeError, RecursionError) as e:
@@ -1213,15 +1488,29 @@ def audit_log(request: Request):
 def users(request: Request):
     u = auth.require_user(request)
     full = "users:manage" in perms_for(u["role"])
-    rows = all_rows("SELECT id, email, name, role, active, created_at, last_login_at FROM users ORDER BY active DESC, name")
+    rows = all_rows("SELECT id, email, name, role, active, created_at, last_login_at, password_hash FROM users ORDER BY active DESC, name")
+    extra: dict[str, Any] = {}
+    if accounts.enabled():
+        # People are kept in Flowmerce's own sign-in table and managed on Settings → Team (team.py, GET /api/users/team).
+        # `users` stays the local records work is assigned to: only people who have signed in.
+        rows = [x for x in rows if x["password_hash"] == accounts.MIRROR_PASSWORD_HASH]
+        extra = {"managedBy": "flowmerce"}
+    rows = [{k: v for k, v in x.items() if k != "password_hash"} for x in rows]
     return {"users": rows if full else [{k: x[k] for k in ("id", "name", "role", "active")} for x in rows],
             "roles": [{"key": k, "label": v, "permissions": perms_for(k)} for k, v in ROLE_LABELS.items()],
-            "permissions": PERMISSIONS}
+            "permissions": PERMISSIONS, **extra}
+
+
+def _people_are_managed_here() -> None:
+    if accounts.enabled():
+        raise HttpError(409, "People are added and changed on Settings → Team, each with their own sign-in.",
+                        "managed_elsewhere")
 
 
 @api.post("/users")
 def create_user(request: Request, body: dict = JSONBody):
     u = auth.require_perm(request, "users:manage")
+    _people_are_managed_here()
     email = s(body.get("email"), 200).strip().lower()
     name = s(body.get("name"), 120).strip()
     role = body.get("role")
@@ -1244,6 +1533,7 @@ def create_user(request: Request, body: dict = JSONBody):
 @api.patch("/users/{uid}")
 def patch_user(uid: str, request: Request, body: dict = JSONBody):
     u = auth.require_perm(request, "users:manage")
+    _people_are_managed_here()
     target = get("SELECT * FROM users WHERE id = ?", to_int(uid))
     if not target:
         raise HttpError(404, "User not found.")
@@ -1262,14 +1552,26 @@ def patch_user(uid: str, request: Request, body: dict = JSONBody):
     name = (s(body["name"], 120).strip() or target["name"]) if "name" in body else target["name"]
     if name != target["name"]:
         changes.append("name")
-    run("UPDATE users SET role = ?, active = ?, name = ? WHERE id = ?", role, active, name, target["id"])
+    email = s(body["email"], 200).strip().lower() if "email" in body else target["email"].lower()
+    if email != target["email"].lower():
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            raise HttpError(400, "Enter a valid email.")
+        if get("SELECT 1 FROM users WHERE email = ? AND id != ?", email, target["id"]):
+            raise HttpError(409, "A user with this email exists.")
+        changes.append(f"email {target['email']}→{email}")
+    else:
+        email = target["email"]
     if body.get("password"):
         err = auth.validate_password(body["password"])
         if err:
             raise HttpError(400, err)
+    run("UPDATE users SET role = ?, active = ?, name = ?, email = ? WHERE id = ?", role, active, name, email, target["id"])
+    if body.get("password"):
         run("UPDATE users SET password_hash = ? WHERE id = ?", auth.hash_password(body["password"]), target["id"])
         changes.append("password reset")
-    if not active or role != target["role"] or body.get("password"):
-        run("DELETE FROM sessions WHERE user_id = ?", target["id"])
+    if not active or role != target["role"] or body.get("password") or email != target["email"]:
+        # Sign that person out everywhere. An administrator editing their own record keeps the session in use.
+        own = auth.session_token(request) if target["id"] == u["id"] and active and role == target["role"] else None
+        run("DELETE FROM sessions WHERE user_id = ? AND id != ?", target["id"], auth.sha256(own) if own else "")
     audit(u, "user.update", "user", target["id"], summary=f"{target['email']}: {', '.join(changes) or 'no change'}")
     return {"ok": True}

@@ -287,7 +287,7 @@ function soDlgRow(o, g, opt) {
     + `<td style="font-family:ui-monospace,monospace;text-align:left">${esc(g.sku)}`
     + `${g.lines > 1 ? ` <span class="muted" style="font-size:11px">${nf(g.lines)} lines</span>` : ''}`
     + `${g.adjusted ? ' <span class="pill pill-low">qty changed</span>' : ''}`
-    + `${changed ? ' <span class="pill pill-low">changed</span>' : ''}</td>`
+    + `${changed ? ' <span class="pill pill-low">changed</span>' : ''}${b2bpsSlot(o, g)}</td>`
     + soMarkTd(ptImgCell(g.sku), 'so.dlg.order.col.image')
     + (b2b ? `<td${soDlgColPart('Article')} style="text-align:left">${esc(d.itemName) || '<span class="muted">—</span>'}</td>` + cell('size') + cell('color') + cell('material') : '')
     + `<td class="num" style="font-weight:700">${nf(g.qty)}</td>`
@@ -421,6 +421,7 @@ function soOpen(id, msg) {
         + '</tbody></table></div>' : ''),
   });
   ptImgFill(shown.map(g => g.sku), false, ptImgPatch);
+  b2bpsFill(o);
   const box = $('sxDlgTable');
   if (!box || !b2b || !mayEdit) return;
   /* Only the row clicked opens or closes — the rest of the order, and where it is scrolled to, stay put. */

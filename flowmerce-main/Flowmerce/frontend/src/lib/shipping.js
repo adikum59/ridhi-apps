@@ -1,4 +1,5 @@
 /* Shipping page helpers: category names and tones, filter chips, and plain-words text for the data source. */
+import { fmtDate } from './format.js';
 
 /** Category -> label and pill tone. The server computes the category; the browser only displays it. */
 export const CAT = {
@@ -8,17 +9,37 @@ export const CAT = {
     on_track: { label: 'On track 0-3 days', tone: 'ok' },
     tracking_missing: { label: 'Tracking missing', tone: 'crit' },
     invalid: { label: 'Invalid tracking', tone: 'info' },
-    checks: { label: 'Fix in Shopify', tone: 'warn' },
+    checks: { label: 'Needs checks', tone: 'warn' },
     delivered: { label: 'Delivered', tone: 'ok' },
     reshipped: { label: 'Reshipped (old parcel)', tone: 'info' },
     resolved: { label: 'Resolved', tone: 'neutral' },
 };
 
+/* The active sections; a parcel listed with the rest of its order may itself be in a calmer one. */
+const SECTIONS = ['tracking_missing', 'invalid', 'checks', 'red', 'orange', 'yellow', 'on_track'];
+const HAND_CHECKS = ['tracking_missing', 'invalid', 'checks'];
+
+/**
+ * What one row of the Shipments list says about its own parcel. An order is listed in its worst parcel's section,
+ * with every parcel, so a parcel that is moving fine shows its own state and why it is listed; in an order of several
+ * parcels, the one that needs a hand check says so (owner, 11 Dec 2026: "Invalid tracking" showed numbers that scan).
+ */
+export function parcelStatus({ cat, ownCat, packages }) {
+    if (ownCat && ownCat !== cat && SECTIONS.includes(cat))
+        return { cat: ownCat, note: `Listed with its order: another parcel is in ${CAT[cat]?.label ?? cat}` };
+    if (packages > 1 && HAND_CHECKS.includes(cat))
+        return { cat, note: 'This parcel needs the check' };
+    return { cat, note: '' };
+}
+
 /** Outcomes the team can record for an order Shopify does not know about. */
-export const OUTCOMES = [['delivered', 'Delivered'], ['lost', 'Lost'], ['returned', 'Returned'], ['refunded', 'Refunded']];
+export const OUTCOMES = [['delivered', 'Delivered'], ['lost', 'Lost'], ['returned', 'Returned'], ['refunded', 'Refunded'],
+    ['reshipped', 'Reshipped'], ['claim_filed', 'Claim filed']];
+/** Outcomes that carry a reference number: what the box asks for. */
+export const OUTCOME_REF = { reshipped: 'New tracking number', claim_filed: 'Claim number' };
 
 /** Quick filters above the shipment list. Keys are the `cat` values the API understands. Every active order is in
- *  exactly one of the sections (Critical ... Fix in Shopify), so no order is listed under two of them. */
+ *  exactly one of the sections (Critical ... Needs checks), so no order is listed under two of them. */
 export const CHIPS = [
     { key: '', label: 'All active' },
     { key: 'red', label: 'Critical' },
@@ -27,10 +48,12 @@ export const CHIPS = [
     { key: 'on_track', label: 'On track' },
     { key: 'tracking_missing', label: 'Tracking missing' },
     { key: 'invalid', label: 'Invalid tracking' },
-    { key: 'checks', label: 'Fix in Shopify' },
+    { key: 'checks', label: 'Needs checks' },
     { key: 'reshipped', label: 'Reshipped' },
     { key: 'resolved', label: 'Resolved' },
+    { key: 'lost', label: 'Lost' },
     { key: 'flagged', label: 'Flagged by team' },
+    { key: 'delivered', label: 'Delivered', journey: true },   // owner, 12 Dec 2026: only here and in the search; the window comes from the server
 ];
 
 export const SORTS = [
@@ -38,6 +61,16 @@ export const SORTS = [
     { key: 'oldest', label: 'Longest without an update' },
     { key: 'order', label: 'Order number' },
 ];
+
+/**
+ * How many of the Shipments drop-down filters are set (carrier, sales channel, tracking status, order date). On a phone
+ * these fold behind one Filters button (owner, 8 Dec 2026), so the button shows this count: a filtered list never looks
+ * like the full one. The sort folds there too but is not counted, because it never hides an order. The status chips
+ * and the search box stay in view and are not counted.
+ */
+export function activeFilterCount({ carrier, channel, status, days }) {
+    return [carrier, channel, status, days].filter(Boolean).length;
+}
 
 export const AGE_FILTERS = [
     { key: '', label: 'Any order date' },
@@ -47,7 +80,7 @@ export const AGE_FILTERS = [
     { key: '60', label: 'Last 60 days' },
 ];
 
-export const TEAM_LABEL = { delivered: 'Marked delivered', lost: 'Marked lost', failed: "Marked couldn't deliver", in_transit: 'Marked in transit' };
+export const TEAM_LABEL = { delivered: 'Marked delivered', lost: 'Marked lost', failed: "Marked couldn't deliver", in_transit: 'Marked in transit', checked: 'Checked – number is correct' };
 
 export const PART_LABEL = {
     shipments: 'Shipments',
@@ -111,7 +144,7 @@ const BANDS = ['on_track', 'yellow', 'orange', 'red', 'tracking_missing', 'inval
 const BAND_COLOUR = { on_track: 'var(--theme-good)', yellow: 'var(--theme-usual)', orange: 'var(--theme-peach)', red: 'var(--theme-low-strong)',
     tracking_missing: 'var(--theme-primary)', invalid: 'var(--theme-primary-soft)', checks: 'var(--theme-neutral)' };
 const BAND_NAME = { tracking_missing: ['Tracking missing', 'no number'], invalid: ['Invalid tracking', 'no carrier word'],
-    checks: ['Fix in Shopify', 'data to correct'] };
+    checks: ['Needs checks', 'a person must check'] };
 function splitLabel(label) {
     const m = /^(.*?)\s*\(?(\d+\s*[–-]\s*\d+\s*days|\d+\+\s*days)\)?$/.exec(label ?? '');
     return m ? [m[1], m[2]] : [label, ''];
@@ -128,4 +161,66 @@ export function ageSegments(kpis, go) {
         return { key: k, name, range, value: by[k].value, color: BAND_COLOUR[k], onClick: go ? () => go(k) : undefined };
     });
     return { total, onTrack, segments };
+}
+
+/* ------------------------------------------------------------------ In production (owner, 7 Dec 2026) */
+/** Colour of each "days waiting" group: the server decides the group, the browser only colours it. */
+export const PRODUCTION_GROUP_TONE = { '0_4': 'ok', '5_8': 'warn', '9_12': 'warn', '13_plus': 'crit' };
+/** Colour of each stage label. */
+export const PRODUCTION_STAGE_TONE = { not_sent: 'neutral', with_amazon: 'info' };
+/** Colour of each ERP production step (phase 2): made and handed to the shop is good news, the rest is in progress. */
+export const PRODUCTION_STEP_TONE = { no_step: 'neutral', planned: 'neutral', fabric_ready: 'info', cutting: 'info',
+    stitching: 'info', qc: 'info', press: 'info', ready: 'ok' };
+
+/** The orders of one group ('' = every order waiting). */
+export const ordersInGroup = (orders, group) => (group ? orders.filter((o) => o.group === group) : orders);
+
+/** The orders of one group and one stage filter (owner, 12 Dec 2026); '' = no filter. The server decides each order's filters. */
+export const ordersShown = (orders, group, filter) =>
+    ordersInGroup(orders, group).filter((o) => !filter || (o.filters ?? []).includes(filter));
+
+/* What the team records on an order not dispatched yet (owner, 12 Dec 2026), in Flowmerce only. Moved and On hold
+ * must say where or why; the server refuses them without it. */
+export const PRODUCTION_OUTCOMES = [['cancelled', 'Cancelled'], ['refunded', 'Refunded'], ['moved', 'Moved to another process'], ['on_hold', 'On hold']];
+export const PRODUCTION_ASK = { moved: 'Where did it go? For example: sent from stock, merged into #1234', on_hold: 'Why is it on hold?' };
+
+/** Whether the order desk (unsent orders' panel, Delivered, order search) is on: SHIPPING_ORDER_JOURNEY on the server. */
+export const journeyOn = (me) => !(me?.pagesOff ?? []).includes('shippingJourney');
+
+/** An order item's stock in India, in plain words with the date of the copy (owner, 12 Dec 2026: the India list is
+ *  not live, so every figure says how old it is). "Not in the India stock list" is not the same as none in stock. */
+export function indiaStockText(india) {
+    if (!india)
+        return 'Not in the India stock list';
+    const sets = india.pack > 1 ? ` (sets of ${india.pack}, ${india.pieces} pieces)` : '';
+    const listing = india.status ? ` · listing: ${india.status}` : '';   // the listing state, not a stock state
+    return `${india.qty} in stock${sets}${listing}${rowsText(india.rows)}${asOfText(india.asOf)}`;
+}
+
+/** An order item's Amazon (FBA) stock in the order's own store, with Amazon's own date. */
+export function amazonStockText(amazon) {
+    if (!amazon)
+        return 'Not found in Amazon stock';   // no row matched: not the same as none at Amazon
+    return `${amazon.fulfillable} ready to send · ${amazon.inbound} on the way · ${amazon.reserved} reserved${rowsText(amazon.rows)}${asOfText(amazon.asOf)}`;
+}
+
+const rowsText = (rows) => (rows > 1 ? ` · added up from ${rows} stock rows` : '');
+
+const asOfText = (iso) => (iso ? ` · as of ${fmtDate(iso)}` : ' · date unknown');
+
+// A parcel's tracking history in the order panel shows its newest scans only (owner, 12 Dec 2026: some parcels have
+// dozens); "Show all" opens the rest.
+export const SCANS_SHOWN = 5;
+
+/** A parcel's scans newest first (`events` come oldest first); the panel shows the first SCANS_SHOWN until opened. */
+export function newestFirst(events) {
+    return [...(events ?? [])].reverse();
+}
+
+/** The Journey card's line for a dispatched order (owner, 12 Dec 2026: followed by its carrier, not production):
+ *  each parcel's carrier and its word, e.g. "FedEx: in transit · USPS: delivered". '' with no parcel. */
+export function carrierWord(packages) {
+    return (packages ?? [])
+        .map((p) => `${p.carrier || 'Unknown carrier'}: ${(p.status || '').replace(/_/g, ' ') || 'no scan yet'}`)
+        .join(' · ');
 }

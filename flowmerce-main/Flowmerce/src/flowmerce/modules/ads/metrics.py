@@ -8,7 +8,9 @@ Units: money in US dollars, rates in percent (3.6 means 3.6%), ROAS and MER as p
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, fields
+from datetime import date, timedelta
 from typing import Any
 
 # The rule set from the Daily sheet's Rules tab (24 Oct 2026). Every value is editable per brand on
@@ -20,6 +22,9 @@ DEFAULT_RULES: dict[str, float] = {
     "target_roas": 2.2,
     "target_mer": 2.5,
     "mer_floor": 2.2,
+    # The store's sales per $1 of all ad spend (bulk orders left out) at which the brand breaks
+    # even (owner, 11 Dec 2026: "above 3"). Ads > Today's top line is judged against it.
+    "break_even_mer": 3.0,
     "gate_green_3d": 2.2,
     "gate_green_7d": 2.0,
     "gate_red": 1.8,
@@ -37,6 +42,47 @@ DEFAULT_RULES: dict[str, float] = {
     "graduate_min_purchases": 3,
     "cbo_min_ads": 4,
     "cbo_max_ads": 8,
+    # ABO to CBO (team feedback, 12 Dec 2026; owner chose them for this page only): a test ad still
+    # running with at least this many lifetime purchases and a lifetime ROAS above this moves to its
+    # product's scaling campaign.
+    "move_cbo_purchases": 8,
+    "move_cbo_roas": 1.9,
+    # Audiences (team feedback, 12 Dec 2026, point 5; owner chose "figures plus flags"): a segment
+    # is judged once it has spent this many times its product line's cost per purchase, and flagged
+    # when it sold nothing or its ROAS is under this % of the line's.
+    "segment_spend_x": 1.5,
+    "segment_weak_pct": 50,
+    # Ads > Checks (team feedback, 12 Dec 2026, point 7; owner chose them): a live scaling ad set
+    # holds at least this many live ads; each product line gets a new ad at least every
+    # fresh_ad_days; an ad with page_load_min_clicks clicks in 7 days is looked at when under
+    # page_load_min_pct % of them reach the page (a rule of thumb, Meta sets none).
+    "scale_set_min_ads": 3,
+    "fresh_ad_days": 30,
+    "page_load_min_clicks": 30,
+    "page_load_min_pct": 70,
+    # The highest discount the store offers now (owner, 9 Dec 2026: "up to 70%" on both stores). An
+    # ad claiming more gets an Old sale text card on Today; 0 turns that check off.
+    "max_offer_pct": 70,
+    # The media buyer's sheet (owner, 9 Dec 2026; used while ADS_SHEET_TEST_RULE is on): after the
+    # test spend, ROAS at least win_roas wins, from extend_roas gets extend_days more days, below is
+    # turned off.
+    "win_roas": 2.2,
+    "extend_roas": 1.8,
+    "extend_days": 2,
+    # Copy test: the same winning ad with 3 texts. Only winners with this many lifetime purchases
+    # (Flowmerce's starting value: the sheet named 6 winners without a number), judged after
+    # copy_test_days; the best ROAS wins if it has at least copy_min_purchases.
+    "copy_winner_purchases": 20,
+    "copy_test_days": 3,
+    "copy_min_purchases": 5,
+    # Audience test: a CONTROL and a TEST copy of a proven winner's ad set at the same daily budget.
+    "audience_min_purchases": 30,
+    "audience_min_roas": 2.2,
+    "audience_daily_budget": 50,
+    "audience_test_days": 5,
+    "audience_win_pct": 15,
+    "audience_test_purchases": 10,
+    "audience_max_running": 2,
 }
 # Cotton Print Club's own starting goal; everything else starts as Ridhi's.
 BRAND_DEFAULTS: dict[str, dict[str, float]] = {"cpc": {"goal_daily_sales": 8000}}
@@ -47,6 +93,24 @@ RULE_LIMITS: dict[str, tuple[float, float]] = {
     "budget_step_pct": (1, 50),
     "cbo_min_ads": (1, 50),
     "cbo_max_ads": (1, 50),
+    "move_cbo_purchases": (1, 1000),
+    "segment_spend_x": (0.5, 10),
+    "segment_weak_pct": (1, 100),
+    "scale_set_min_ads": (1, 50),
+    "fresh_ad_days": (7, 180),
+    "page_load_min_clicks": (10, 1000),
+    "page_load_min_pct": (1, 100),
+    "max_offer_pct": (0, 100),
+    "extend_days": (1, 14),
+    "copy_winner_purchases": (1, 1000),
+    "copy_test_days": (1, 30),
+    "copy_min_purchases": (1, 100),
+    "audience_min_purchases": (1, 1000),
+    "audience_daily_budget": (1, 10000),
+    "audience_test_days": (1, 30),
+    "audience_win_pct": (1, 200),
+    "audience_test_purchases": (1, 100),
+    "audience_max_running": (1, 10),
 }
 DEFAULT_LIMITS = (0.1, 100000.0)
 
@@ -95,7 +159,20 @@ def check_rule_changes(changes: dict[str, Any], current: dict[str, float]) -> di
     merged = {**current, **out}
     if merged["cbo_min_ads"] > merged["cbo_max_ads"]:
         raise ValueError("The smallest number of ads in a CBO cannot be above the largest.")
+    if merged["extend_roas"] > merged["win_roas"]:
+        raise ValueError("'More days: ROAS at least' cannot be above 'Win: ROAS at least'.")
+    if extended_spend(merged) >= merged["proven_spend"]:
+        raise ValueError(
+            f"The test spend plus {merged['extend_days']:g} more days "
+            f"(${extended_spend(merged):,.0f}) must stay under the proven spend "
+            f"(${merged['proven_spend']:g}): give fewer days or raise the proven spend."
+        )
     return out
+
+
+def extended_spend(r: dict[str, float]) -> float:
+    """The test spend plus the extra days the media buyer's rule gives an ad between the lines."""
+    return r["test_spend"] + r["test_spend"] * r["extend_days"] / FAIR_TEST_DAYS
 
 
 # ------------------------------------------------------------------ small helpers
@@ -124,6 +201,63 @@ def block(value: float | None, base: float | None) -> dict[str, float | None]:
         "baseline_value": None if base is None else round(base, 2),
         "change_pct": change,
     }
+
+
+# ------------------------------------------------------------------ the media buyer's sheet
+# Hook and hold rate as the media buyer's sheet defines them (owner, 10 Dec 2026: "the sheet's
+# formulas"). Both are shares of the ad's impressions, so they can be read side by side. The older
+# Ads pages' "hook" (3-second views of video impressions) is a different figure and stays there.
+def hook_rate(watched_25: float | None, impressions: float | None) -> float | None:
+    """Watched 25% of the video ÷ impressions, in percent; None without impressions."""
+    return pct(watched_25 or 0, impressions)
+
+
+def hold_rate(thruplays: float | None, impressions: float | None) -> float | None:
+    """ThruPlays ÷ impressions, in percent. None without impressions, and None when ThruPlays were
+    not read for these days (Flowmerce keeps them from 10 Dec 2026 on): never a guess."""
+    return None if thruplays is None else pct(thruplays, impressions)
+
+
+def has_video(fmt: str | None, watched_25: float | None) -> bool:
+    """A video ad, or a carousel of videos (Meta files it as an image) that someone watched to 25%.
+    Plays alone are not enough: Meta counts plays on some image ads, which then showed a 0% hook
+    rate (seen on Ridhi and CPC statics, 10 Dec 2026)."""
+    return fmt == "video" or bool(watched_25)
+
+
+# The funnel of the Daily sheet. Link clicks, not outbound clicks: outbound clicks can be below the
+# landing page views.
+FUNNEL_STEPS: tuple[tuple[str, str], ...] = (
+    ("impressions", "Impressions"),
+    ("link_clicks", "Link clicks"),
+    ("lpv", "Landing page views"),
+    ("atc", "Add to cart"),
+    ("ic", "Checkout started"),
+    ("purchases", "Purchases"),
+)
+
+
+def funnel_drops(sums: dict[str, float], spend: float) -> list[dict[str, Any]]:
+    """Each funnel step: the people who reached it, the share kept from the step before and the
+    share lost, and what one person reaching it cost (spend ÷ people; owner, 10 Dec 2026: a fact,
+    never an estimate of lost sales). A step nobody reached has no cost and no shares after it."""
+    out: list[dict[str, Any]] = []
+    before: float | None = None
+    for key, label in FUNNEL_STEPS:
+        people = float(sums.get(key) or 0)
+        kept = pct(people, before) if before is not None else None
+        out.append(
+            {
+                "key": key,
+                "label": label,
+                "people": people,
+                "kept_pct": kept,
+                "lost_pct": None if kept is None else round(100 - kept, 1),
+                "cost_each": ratio(spend, people),
+            }
+        )
+        before = people
+    return out
 
 
 def product_line(name: str) -> str:
@@ -167,11 +301,68 @@ class Totals:
     lpv: int = 0
     atc: int = 0
     v3: int = 0
+    ic: int = 0  # checkouts started (12 Dec 2026, for the Campaigns table's funnel columns)
 
     @property
     def roas(self) -> float:
         """Purchase value per dollar spent (0 without spend)."""
         return self.value / self.spend if self.spend else 0.0
+
+
+def add_up(items: Iterable[Totals]) -> Totals:
+    """Several ads' figures as one (a campaign or an ad set is the sum of its ads)."""
+    rows = list(items)
+    return Totals(**{f.name: sum(getattr(t, f.name) for t in rows) for f in fields(Totals)})
+
+
+# The funnel figures only Meta reports; a Google row has them as None ("—" on the screen).
+FUNNEL_FIGURES = (
+    "lpv",
+    "atc",
+    "ic",
+    "atc_rate",
+    "ic_rate",
+    "checkout_buy_rate",
+    "cost_per_atc",
+)
+
+
+def row_figures(t: Totals) -> dict[str, float | None]:
+    """What the team judges a campaign's or ad set's health by (team feedback, 12 Dec 2026):
+    money, delivery and the steps from page view to purchase, each rate of the step before it.
+    No click-to-page rate: Meta counts more page views than outbound clicks (108% on live Ridhi
+    data, 12 Dec 2026)."""
+    out: dict[str, float | None] = {
+        "spend": round(t.spend, 2),
+        "value": round(t.value, 2),
+        "purchases": t.purchases,
+        "roas": ratio(t.value, t.spend),
+        "cpa": ratio(t.spend, t.purchases),
+        "aov": ratio(t.value, t.purchases),
+        "impressions": t.impressions,
+        "cpm": ratio(t.spend * 1000, t.impressions),
+        "clicks": t.clicks,
+        "ctr": pct(t.clicks, t.impressions),
+        "cpc": ratio(t.spend, t.clicks),
+        "hook_rate": pct(t.v3, t.vimp),
+    }
+    return {
+        **out,
+        "lpv": t.lpv,
+        "atc": t.atc,
+        "ic": t.ic,
+        "atc_rate": pct(t.atc, t.lpv),
+        "ic_rate": pct(t.ic, t.atc),
+        # Purchases of checkouts; an ad row's purchase_rate is purchases of add to cart.
+        "checkout_buy_rate": pct(t.purchases, t.ic),
+        "cost_per_atc": ratio(t.spend, t.atc),
+    }
+
+
+def figures_without_funnel(t: Totals) -> dict[str, float | None]:
+    """A Google row's figures: Google gives no page views, add to cart or checkouts, so those show
+    as "—", never as 0."""
+    return {**row_figures(t), **dict.fromkeys(FUNNEL_FIGURES)}
 
 
 def verdict(
@@ -233,6 +424,36 @@ def verdict(
     return "hold", f"Lifetime ROAS {life.roas:.2f}; nothing to change."
 
 
+def verdict_by_sheet(
+    t3: Totals, t7: Totals, life: Totals, is_test: bool, r: dict[str, float]
+) -> tuple[str, str]:
+    """The media buyer's sheet's answer (owner, 9 Dec 2026): an ad is judged once it has had its
+    test spend. Under the test spend and from the proven spend on, the Daily sheet's rules stand,
+    because the sheet changes only the test itself. A 1.8-2.2 ad gets 2 more days of its test
+    budget (test spend / 3 a day); still in between after that, it needs a new version."""
+    if life.spend < r["test_spend"] or life.spend >= r["proven_spend"]:
+        return verdict(t3, t7, life, is_test, r)
+    after = f"after ${round(life.spend):,}"
+    if life.roas >= r["win_roas"]:
+        if is_test:
+            return "graduate", (
+                f"ROAS {life.roas:.2f} {after}: a win. Copy the same post into the scaling "
+                "campaign."
+            )
+        return "continue", f"ROAS {life.roas:.2f} {after}: a win; keep it running."
+    if life.roas < r["extend_roas"]:
+        return "stop", f"ROAS {life.roas:.2f} {after} (off below {r['extend_roas']:g})."
+    if life.spend < extended_spend(r):
+        return "continue", (
+            f"ROAS {life.roas:.2f} {after}: give it {r['extend_days']:g} more days "
+            f"(about ${round(extended_spend(r) - r['test_spend']):,} more)."
+        )
+    return "iterate", (
+        f"ROAS {life.roas:.2f} {after}, still between {r['extend_roas']:g} and "
+        f"{r['win_roas']:g} after the extra days: make a new version."
+    )
+
+
 def weakest(is_video: bool, t: Totals) -> dict[str, str]:
     """Where the ad loses people first: hook, click, landing page or checkout ('none', or 'early' if
     too new)."""
@@ -250,12 +471,47 @@ def weakest(is_video: bool, t: Totals) -> dict[str, str]:
 
 
 def proven(life: Totals, r: dict[str, float]) -> bool:
-    """The ABO to CBO gap's rule: spend, ROAS and purchases since the ad started."""
+    """A proven test ad (Creatives' benchmark): spend, ROAS and purchases since the ad started."""
     return (
         life.spend >= r["proven_spend"]
         and life.roas >= r["scale_roas"]
         and life.purchases >= r["graduate_min_purchases"]
     )
+
+
+def ready_for_cbo(life: Totals, r: Mapping[str, float]) -> bool:
+    """ABO to CBO's rule (team feedback, 12 Dec 2026): purchases and ROAS since the ad started. The
+    page asks it only of ads still running in testing (owner)."""
+    return life.purchases >= r["move_cbo_purchases"] and life.roas > r["move_cbo_roas"]
+
+
+def cbo_move(
+    adds: Sequence[Mapping[str, Any]],
+    delivering: Sequence[Mapping[str, Any]],
+    daily_budget: float | None,
+    r: Mapping[str, float],
+) -> dict[str, Any]:
+    """What to change in one scaling campaign to take its proven test ads (owner, 12 Dec 2026):
+    when the winners would take it past its most delivering ads, its weakest by 7-day ROAS are
+    paused first; the budget rises by at most one budget step. `adds` and `delivering` are ad rows
+    (id, name, roas_7d, spend_7d); delivering means it spent in the last 3 days."""
+    most = int(r["cbo_max_ads"])
+    over = max(0, len(delivering) + len(adds) - most)
+    # Lowest 7-day ROAS first; among equals (often no sale at all) the one that spent most.
+    weakest = sorted(
+        delivering,
+        key=lambda a: (a.get("roas_7d") or 0, -(a.get("spend_7d") or 0), str(a["name"])),
+    )
+    step = r["budget_step_pct"]
+    return {
+        "add": [dict(a) for a in adds],
+        "pause": [dict(a) for a in weakest[: min(over, len(weakest))]],
+        "delivering": len(delivering),
+        "max_ads": most,
+        "budget": None
+        if not adds or daily_budget is None
+        else {"now": daily_budget, "to": round(daily_budget * (1 + step / 100), 2), "pct": step},
+    }
 
 
 # ------------------------------------------------------------------ budgets and the scaling gate
@@ -338,3 +594,89 @@ def day_colour(mer: float | None, r: dict[str, float]) -> str | None:
     if mer is None:
         return None
     return "green" if mer >= r["gate_green_3d"] else "amber" if mer >= r["gate_red"] else "red"
+
+
+# ------------------------------------------------- old sale text and fair tests (9 Dec 2026)
+# After the Black Friday sale, live ads still said "Black Friday", "Thanksgiving" and "Up to 75%
+# off" when the store offered up to 70%, and nine new versions never got their $110 test. These two
+# rules find both, so the team does not have to search Ads Manager by hand (owner, 9 Dec 2026).
+# Errors: nothing here fails loudly; the checks only add cards to Ads > Today and write nothing. An
+# ad with no saved words simply gets no "Old sale text" card; when no live ad has words at all,
+# service.py logs why the group is empty.
+
+# An event's words are out of date from the day after it until this many days before it comes round
+# again: a Christmas ad from late September on is current, one from last year is not.
+SEASON_LEAD_DAYS = 90
+# A test ad is given this many days to reach the test spend before it is called starved.
+STARVED_DAYS = 3
+# The spend a starved ad is still owed is spread over this many days ("$110 over 3 days").
+FAIR_TEST_DAYS = 3
+
+
+def _thanksgiving(year: int) -> date:
+    """The fourth Thursday of November."""
+    first = date(year, 11, 1)
+    return first + timedelta(days=(3 - first.weekday()) % 7 + 21)
+
+
+def _black_friday(year: int) -> date:
+    return _thanksgiving(year) + timedelta(days=1)
+
+
+def _cyber_monday(year: int) -> date:
+    return _thanksgiving(year) + timedelta(days=4)
+
+
+def _boxing_day(year: int) -> date:
+    """Christmas words are current up to 26 December."""
+    return date(year, 12, 26)
+
+
+# (name, words in the ad, the event's last day in a year)
+SALE_EVENTS: list[tuple[str, re.Pattern[str], Callable[[int], date]]] = [
+    ("Thanksgiving", re.compile(r"thanksgiving", re.I), _thanksgiving),
+    ("Black Friday", re.compile(r"black\s*friday", re.I), _black_friday),
+    ("Cyber Monday", re.compile(r"cyber\s*monday", re.I), _cyber_monday),
+    ("Christmas", re.compile(r"christmas|\bx-?mas\b", re.I), _boxing_day),
+]
+# A discount the ad offers: "46% off", "save up to 75%", "upto 75% OFF". Never "100% cotton".
+_DISCOUNT = re.compile(
+    r"(?:save|up\s*to|upto)\s*(\d{1,3})\s*%|(\d{1,3})\s*%\s*(?:off\b|discount|savings?\b)", re.I
+)
+
+
+def discounts_in(text: str) -> list[int]:
+    """The discounts, in percent, a text offers ("46% off", "save up to 75%"), in order."""
+    return [int(a or b) for a, b in _DISCOUNT.findall(text)]
+
+
+def is_event_over(last_day: date, today: date) -> bool:
+    """Whether words about an event whose last day this year is `last_day` are out of date today."""
+    return today > last_day or (last_day - today).days > SEASON_LEAD_DAYS
+
+
+def stale_offer_reasons(text: str, today: date, max_offer_pct: float) -> list[str]:
+    """Why an ad's words are out of date: past sale days it names, and discounts above the store's
+    highest live one (max_offer_pct; 0 skips that). Empty when the words are fine."""
+    reasons = []
+    for name, words, last_day in SALE_EVENTS:
+        if words.search(text) and is_event_over(last_day(today.year), today):
+            reasons.append(f'Says "{name}", which is over.')
+    claimed = discounts_in(text)
+    if max_offer_pct > 0 and claimed and max(claimed) > max_offer_pct:
+        reasons.append(
+            f"Offers {max(claimed)}% off; the store's highest live discount is {max_offer_pct:g}%."
+        )
+    return reasons
+
+
+def is_starved(
+    status: str, days_live: int | None, lifetime_spend: float, test_spend: float
+) -> bool:
+    """Whether a live test ad has run STARVED_DAYS or more and still has not had its test spend."""
+    return (
+        status == "ACTIVE"
+        and days_live is not None
+        and days_live >= STARVED_DAYS
+        and lifetime_spend < test_spend
+    )

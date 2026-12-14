@@ -86,6 +86,25 @@ class Config:
     cookie_secure = flag("COOKIE_SECURE", env("APP_ENV", env("NODE_ENV")) == "production")
     session_hours = int(env("SESSION_HOURS", "12"))
 
+    # Hosted mode (the cloud copy, started by scripts/run_hosted.py): each person signs in with their own
+    # account and every /api call needs their session (docs/decisions/0011-hosted-team-sign-in.md).
+    # Off on your own computer, where the app stays in local operator mode with no sign-in.
+    hosted = flag("FLOWMERCE_HOSTED", False)
+    # Shared only between the hosted frontend and this API, generated at every start by run_hosted.py.
+    internal_secret = env("FLOWMERCE_INTERNAL_SECRET")
+    # The owner key: this username and password sign in as the first administrator (hosted mode only).
+    login_user = env("FLOWMERCE_LOGIN_USER", "admin")
+    login_password = env("FLOWMERCE_LOGIN_PASSWORD")
+    # Flowmerce's own sign-in (owner, 12 Dec 2026; ADR 0014; accounts.py): people and their passwords are in the
+    # locked table flowmerce.auth on the ERP's Supabase project, read only by this server with the project's
+    # *secret* key. With both set on the hosted copy each person signs in from that table; without them the owner
+    # key and the server's local accounts sign in (ADR 0011). The key lives only in the host's settings: never in
+    # the browser, the code or a log.
+    # (FLOWMERCE_SIGN_IN chose between this and the Supabase Auth sign-in until 14 Dec 2026; it is no longer read.)
+    identity_url = env("FLOWMERCE_SUPABASE_URL").rstrip("/")
+    identity_schema = env("FLOWMERCE_SUPABASE_SCHEMA", "flowmerce")
+    identity_secret_key = env("FLOWMERCE_SUPABASE_SECRET_KEY")
+
     # Safety switch. Until an admin sets this, the server refuses every request that would make an
     # article visible on a storefront, whoever asks. Hidden Shopify drafts are still allowed.
     allow_live_publish = flag("ALLOW_LIVE_PUBLISH", False)
@@ -105,12 +124,9 @@ class Config:
     claude_timeout = int(env("CLAUDE_TIMEOUT_SECONDS", "600"))      # one Claude request, end to end
     claude_max_retries = int(env("CLAUDE_MAX_RETRIES", "2"))        # rate limits, 5xx and connection errors only
 
-    # AI image generation for featured images (integrations/image_gen.py). A key from Google AI Studio (Gemini) or the
-    # OpenAI API platform; a ChatGPT or Gemini app subscription does not include one. IMAGE_PROVIDER picks one when both
-    # keys are set (default: gemini). IMAGE_MODEL overrides the provider's default model.
+    # AI pictures (integrations/image_gen.py): Google Gemini only, with a key from Google AI Studio (a Gemini app
+    # subscription does not include one). IMAGE_MODEL overrides the default model. OpenAI was removed 2026-12-02.
     gemini_api_key = env("GEMINI_API_KEY")
-    openai_api_key = env("OPENAI_API_KEY")
-    image_provider = env("IMAGE_PROVIDER").lower()
     image_model = env("IMAGE_MODEL")
     image_timeout = int(env("IMAGE_TIMEOUT_SECONDS", "240"))
 
@@ -139,6 +155,15 @@ class Config:
     ai_retry_base_seconds = int(env("AI_RETRY_BASE_SECONDS", "5"))
     ai_retry_max_seconds = int(env("AI_RETRY_MAX_SECONDS", "300"))
     scheduler = flag("SCHEDULER", True)
+    # Copy SEO data into the ERP database every 15 minutes (services/erp_copy.py). On in ONE Flowmerce only.
+    seo_erp_copy = flag("SEO_ERP_COPY", False)
+    # Read Shopify orders every 6 hours to count revenue from blog readers (services/blog_orders.py). Owner, 7 Dec 2026:
+    # off by default, switched on locally first, then on Render.
+    seo_blog_orders = flag("SEO_BLOG_ORDERS", False)
+    # Calendar blogs publish themselves (owner, 9 Dec 2026): a blog the automatic pipeline wrote, pictured and checked is
+    # sent to Shopify with no person authorizing it (services/auto_blog.publishes_itself). ALLOW_LIVE_PUBLISH must be on
+    # too. Off by default, switched on locally first, then on the Droplet. Off again = blogs wait for a reviewer.
+    seo_auto_publish = flag("SEO_AUTO_PUBLISH", False)
     admin_email = env("ADMIN_EMAIL")
     admin_password = env("ADMIN_PASSWORD")
 
@@ -151,6 +176,12 @@ class Config:
 
 
 config = Config()
+
+def own_sign_in_on() -> bool:
+    """True when the hosted copy signs people in against Flowmerce's own table (accounts.py). The one place that
+    decides it."""
+    return bool(config.hosted and config.identity_url and config.identity_secret_key)
+
 
 
 def is_brand(v: object) -> bool:

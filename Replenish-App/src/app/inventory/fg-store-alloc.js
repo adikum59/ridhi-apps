@@ -1,6 +1,6 @@
 /* ================= INDIA STORE: WHO EACH PIECE IS FOR =================
- * Business rule (27 Nov, agreed): each SKU's stock in the India store is shared in this order — Photoshoot (no figures yet,
- * always 0), Custom (open orders other than Amazon, and what website orders need), FBA Air, FBA Sea, FBA AWD; the rest is
+ * Business rule (27 Nov, agreed): each SKU's stock in the India store is shared in this order — Photoshoot (the pieces kept for the
+ * photo shoot, fg-photoshoot.js, 3 Dec), Custom (open orders other than Amazon, and what website orders need), FBA Air, FBA Sea, FBA AWD; the rest is
  * Excess. New receipts follow the same order by themselves.
  *   Custom  = order-book lines still open (not a Shopify order's own line, not closed, not handed over), less pieces already
  *             issued to each, plus the Shopify website hold (fg-shop-hold.js).
@@ -224,7 +224,7 @@ function fgaBook(without, lists = shpListsOn() ? fblLists() : {}) {
   const rows = without && without.size ? (FGI.rows || []).filter(r => !without.has(r._id || r.id)) : (FGI.rows || []);
   const lines = fgaSplitNewDev(ordLines()), open = fgaOpenLines(lines.rest), newDevLines = lines.newDev.filter(fgaIsOpen);
   const allotted = shpListsOn() ? fblAllotted(lists) : {}, newDev = fgaNewDevOrders(newDevLines, rows, allotted);
-  return { rows, open, need, onTheWay: fgaOnTheWay(rows, need), allotted,
+  return { rows, open, need, onTheWay: fgaOnTheWay(rows, need), allotted, issued: fgaIssuedBySku(rows),
     ordered: shpHoldBuild(fgaBookClaims(open), rows), newDev, fromLists: fgaListMet(newDevLines, { rows, need, newDev }) };
 }
 
@@ -243,15 +243,15 @@ function fgaReplLanes(sku, book, stores) {
 }
 
 /** A SKU's stock shared out: { photo, custom, air, sea, awd, excess }, and with FBA lists on { listed }, the pieces they
- *  keep, taken first (the stock list shows them in their lanes, fgaShowLists). The shares add up to the stock (never below 0).
+ *  keep, taken after the Photoshoot pieces and before the rest (the stock list shows them in their lanes, fgaShowLists). The shares add up to the stock (never below 0).
  *  stores narrows the FBA lanes for viewing; a save is always judged on both. */
 function fgaShares(sku, current, hold, book, stores = SHP_HOLD_STORES) {
   let left = Math.max(0, current);
   const take = wanted => { const n = Math.min(left, Math.max(0, wanted)); left -= n; return n; };
+  const photo = take(typeof shootPcs === 'function' ? shootPcs(sku) : 0);   // kept for the photo shoot (fg-photoshoot.js); 0 with its switch off. First of all (Ravi, 5 Dec): a SKU whose whole stock sat on an open FBA list had no shoot pieces (CPCN003)
   const kept = shpListsOn() ? { listed: take((book.allotted[shpHoldKey(sku)] || {}).total || 0) } : {};
   const lanes = fgaJoinLanes(fgaNewDevLanes(sku, book), fgaReplLanes(sku, book, stores));
-  const photo = take(0);                                  // no Photoshoot figures yet
-  const custom = take((book.ordered[shpHoldKey(sku)] || 0) + fgiHeld(sku, hold));
+  const custom = take((book.ordered[shpHoldKey(sku)] || 0) + fgaHeldNow(sku, hold, book));
   const air = take(lanes.air), sea = take(lanes.sea), awd = take(lanes.awd);
   return Object.assign({ photo, custom, air, sea, awd, excess: left }, kept);
 }
@@ -293,14 +293,20 @@ function fgaBySku(wants) {
     const key = shpHoldKey(w.sku), had = out.get(key) || { sku: obUC(w.sku), current: w.current, qty: 0, orders: new Map() };
     had.qty += fgiNum(w.qty);
     (w.orders || []).forEach(p => had.orders.set(obUC(p.orderNo), (had.orders.get(obUC(p.orderNo)) || 0) + fgiNum(p.qty)));
+    had.shoot = had.shoot || w.shoot === true;
     out.set(key, had);
   });
   return [...out.values()];
 }
+const shootIssueExcessWhy = (w, excess) => (w.qty <= excess ? ''
+  : `${w.sku} has ${nf(excess)} piece(s) free for the photo shoot, not ${nf(w.qty)} (the rest is kept for orders). Ask for fewer.`);
 /** Why one SKU's issue cannot be made, or ''. */
 function fgaIssueShortWhy(w, hold, book) {
   const current = w.current === undefined ? fgiOf(w.sku).current : w.current;
   const shares = fgaShares(w.sku, current, hold, book), old = fgiFbaAgeWhy(hold);
+  /* Pieces issued for the shoot come out of its own set-aside pieces. With requests on (fg-shoot-requests.js) nothing is set aside, so
+   * they come out of the Excess pieces, and, as the shoot always did, an old copy of the website orders does not stop them. */
+  if (w.shoot) return (typeof shrOn === 'function' && shrOn()) ? shootIssueExcessWhy(w, shares.excess) : shootIssueWhy(w.sku, w.qty, shares.photo);
   const forOrders = [...w.orders].reduce((n, [orderNo, qty]) => n + Math.min(qty, fgaPendingOf(orderNo, w.sku, book, hold)), 0);
   const own = Math.min(forOrders, shares.custom), excess = old ? 0 : shares.excess;
   if (w.qty <= own + excess) return '';
@@ -322,10 +328,10 @@ function fgaIssueEditWants(was, now) {
   const named = qty => shpHoldPartsOf(now).map(p => ({ orderNo: p.orderNo, qty }));
   if (sameSku && was.txnType === 'ISSUE') {
     const more = fgiNum(now.qty) - fgiNum(was.qty);
-    return more > 0 ? [{ sku, qty: more, orders: named(more), current: fgiOf(sku).current }] : [];
+    return more > 0 ? [{ sku, qty: more, orders: named(more), current: fgiOf(sku).current, shoot: now.forShoot === true }] : [];
   }
   const qty = fgiNum(now.qty);
-  return [{ sku, qty, orders: named(qty), current: fgiOf(sku).current - (sameSku ? fgiEffect(was) : 0), without: was._id || was.id }];
+  return [{ sku, qty, orders: named(qty), current: fgiOf(sku).current - (sameSku ? fgiEffect(was) : 0), without: was._id || was.id, shoot: now.forShoot === true }];
 }
 
 /* ---- on the Finished Goods stock list ---- */
@@ -346,7 +352,7 @@ function fgaWithDispatched(stock) {
   return new Map([...stock].map(([sku, b]) => [sku, Object.assign({}, b, { dispatched: sent.get(sku) || 0 })]));
 }
 /** Does the stock list hold this SKU? A count below nought is held too, so that it is seen. */
-const fgaListed = b => b.current !== 0 || b.dispatched > 0;
+const fgaListed = b => b.current !== 0 || b.dispatched > 0 || (typeof shrOutAlone === 'function' && shrOutAlone(b.sku));   // pieces all at the photo shoot (fg-shoot-requests.js) keep the SKU listed
 /** What the count above the list counts: SKUs in stock, and apart from them those listed only for FBA Packed pieces. */
 function fgaCountWords(rows) {
   const sentOnly = rows.filter(r => r.current === 0).length;
@@ -395,14 +401,17 @@ function fgaFigureButton(r, share, inner) {
   if (fgaOpensOrders(share, r.alloc[share])) return fgaOrdersButton(r.sku, inner);
   return fgaOpensNewDev(r, share) ? fgaNewDevButton(r.sku, share, inner) : '';
 }
+/** The figure a share column shows. The Photoshoot column shows the pieces out at the shoot when requests are on (fg-shoot-requests.js);
+ *  every other column, and Photoshoot with requests off, shows its share of the stock. */
+const fgaShown = (r, share) => (share === 'photo' && typeof shrOn === 'function' && shrOn() ? shrOutPcs(r.sku) : r.alloc[share]);
 function fgaCells(r) {
   const tone = r.current > 0 ? 'var(--accent)' : (r.current < 0 ? 'var(--bad)' : 'var(--muted)');
   return `<td class="num">${fgaNum(r.dispatched)}</td>`
     + `<td class="num" style="font-weight:700;color:${tone}">${nf(Math.max(0, r.current))}</td>`
-    + FGA_SHARES.map(([k]) => `<td class="num">${fgaFigureButton(r, k, nf(r.alloc[k])) || fgaNum(r.alloc[k])}</td>`).join('');
+    + FGA_SHARES.map(([k]) => `<td class="num">${fgaFigureButton(r, k, nf(fgaShown(r, k))) || fgaNum(fgaShown(r, k))}</td>`).join('');
 }
 const fgaCardFigs = r => `<span>FBA Packed <b>${nf(r.dispatched)}</b></span>` + FGA_SHARES.map(([k, label]) => {
-  const figure = `${label} <b>${nf(r.alloc[k])}</b>`;
+  const figure = `${label} <b>${nf(fgaShown(r, k))}</b>`;
   return fgaFigureButton(r, k, figure) || `<span>${figure}</span>`;
 }).join('');
 /** Is some of this stock kept from FBA, so a release would mean something? */
@@ -433,7 +442,7 @@ function fgaBookOrders(key, book) {
 }
 /** One store's website orders waiting for a SKU, as noted with its figure. A figure whose orders are not noted, or do not
  *  add up to it, is one line with no order details, so the pieces still match the figure. */
-function fgaWebOrders(key, store, hold) {
+function fgaWebOrders(key, store, hold, rows = FGI.rows) {
   const figure = (hold || {})[store] || {}, total = Number((figure.skus || {})[key]) || 0;
   if (!total) return [];
   const channel = 'Shopify ' + soAcctName(store);
@@ -441,8 +450,25 @@ function fgaWebOrders(key, store, hold) {
     .map(o => ({ no: o.no, channel, on: o.on || '', ordered: Number(o.of || o.pcs), pending: Number(o.pcs), web: true }));
   if (fgaSum(noted, 'pending') !== total) return [{ no: FGA_NO_DETAIL, channel, on: '', ordered: null, pending: total }];
   /* Pieces issued to an order since the figure was noted are not in it yet: take them off, so a second press cannot issue them again. */
-  const since = shpHoldIssued((FGI.rows || []).filter(r => r && Date.parse(r.createdAt) > (Number(figure.at) || 0)));
+  const since = shpHoldIssued((rows || []).filter(r => r && Date.parse(r.createdAt) > (Number(figure.at) || 0)));
   return noted.map(o => Object.assign({}, o, { pending: Math.max(0, o.pending - (since.get(obUC(o.no) + '|' + key) || 0)) })).filter(o => o.pending > 0);
+}
+/** The issues of each SKU key, from one pass over the ledger, so a stock list of many SKUs does not read it once per SKU. */
+function fgaIssuedBySku(rows) {
+  const out = new Map();
+  (rows || []).forEach(r => {
+    if (!r || r.txnType !== 'ISSUE') return;
+    const key = shpHoldKey(r.sku);
+    if (!out.has(key)) out.set(key, []);
+    out.get(key).push(r);
+  });
+  return out;
+}
+/** Pieces the website orders still hold of a SKU: the noted figure less what was issued to those orders after it was noted. The
+ *  figure is only noted again when Shopify Orders is opened, so until then an issued piece would still be held back from Custom. */
+function fgaHeldNow(sku, hold, book) {
+  const key = shpHoldKey(sku), issues = (book.issued || new Map()).get(key) || [];
+  return SHP_HOLD_STORES.reduce((n, store) => n + fgaSum(fgaWebOrders(key, store, hold, issues), 'pending'), 0);
 }
 /** The orders behind a SKU's Custom figure, oldest first, each with the pieces of today's stock counted for it. */
 function fgaCustomOrders(sku, current, hold = fgiHoldNode(), book = fgaBook()) {

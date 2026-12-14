@@ -26,7 +26,7 @@ function load(opts) {
     vpRawCtx: () => ({}), vpLineRaw: (o, l) => ({ raw: (opts.given || {})[l.lineId] || 0 }),
     ptList: x => x || [], ptGet: async () => opts.branch || null, flowTestsOn: () => false, flowMay: () => false, nf: v => String(v), $: () => null,
   };
-  const api = new Function(...Object.keys(ctx), FLOW_SRC + '\n;return { flowHoldOn, flowVoLines, flowVoSync, flowVoRelease, flowVpAfterLoad, flowVpHoldApply, flowHoldSaveFlag, held:()=>FLOW_VP_HELD, VO:()=>VO, VP:()=>VP, setAs:v=>{FLOW_VP_AS=v}, ls:()=>ls };')(...Object.values(ctx));
+  const api = new Function(...Object.keys(ctx), FLOW_SRC + '\n;return { flowHoldOn, flowVoLines, flowVoSync, flowVoRelease, flowVpAfterLoad, flowVpHoldApply, flowHoldSaveFlag, VO:()=>VO, VP:()=>VP, setAs:v=>{FLOW_VP_AS=v}, ls:()=>ls };')(...Object.values(ctx));
   return api;
 }
 const printOrder = items => ({ no: 'PRN-1', orderNo: 'AMZ-1', printer: { code: 'P1', name: 'Sanganer Prints' }, items: Object.fromEntries(items.map(([k, it]) => [k, it])) });
@@ -112,15 +112,14 @@ console.log('The printer\'s portal');
   await printer.flowVpAfterLoad();
   {
     const P = printer.VP().rows;
-    ok('printer sign-in: held line hidden', P.find(o => o.id === 'a').lines.length === 1 && P.find(o => o.id === 'a').lines[0].lineId === '2');
-    ok('printer sign-in: order with every line held is gone', !P.some(o => o.id === 'b'));
+    ok('printer sign-in: held line shown too, still marked awaitRfd', P.find(o => o.id === 'a').lines.length === 2 && P.find(o => o.id === 'a').lines[0].lineId === '1' && P.find(o => o.id === 'a').lines[0].awaitRfd === true);
+    ok('printer sign-in: order with every line held is shown too', P.some(o => o.id === 'b') && P.find(o => o.id === 'b').lines[0].awaitRfd === true);
     ok('printer sign-in: old order untouched', P.find(o => o.id === 'c').lines.length === 1);
     const admin = load({ me: { admin: true }, vp: { code: 'P1', name: 'Sanganer', rows: [] }, branch: rows() });
     admin.setAs({ code: 'P1', name: 'Sanganer' });
     await admin.flowVpAfterLoad();
     const V = admin.VP().rows, a = V.find(o => o.id === 'a');
-    ok('View as printer (24 Nov) = what the printer sees: held line hidden, all-held order gone', a.lines.length === 1 && a.lines[0].lineId === '2' && !V.some(o => o.id === 'b'));
-    ok('…and how many lines are held is counted for the bar', admin.held().lines === 2 && admin.held().orders === 2);
+    ok('View as printer = what the printer sees: held line shown too, all-held order shown too', a.lines.length === 2 && V.some(o => o.id === 'b'));
   }
 }
 
@@ -137,7 +136,7 @@ async function gateTests() {
   const L = (P.VP().rows[0] || { lines: [] }).lines, by = id => L.find(l => l.lineId === id);
   ok('400 ordered, 100 pieces given → the printer sees 100', by('1') && by('1').qty === 100 && by('1').orderedTotal === 400 && /Given so far: 100 pcs of 400 pcs/.test(by('1').notes));
   ok('all the metres given → the line as ordered', by('2') && by('2').meters === 120 && by('2').notes === 'n2');
-  ok('a gated line with nothing given yet stays hidden', !by('3'));
+  ok('a gated line with nothing given yet stays visible, at its full ordered quantity, still marked awaitRfd', !!by('3') && by('3').qty === 50 && by('3').awaitRfd === true);
   ok('an old line (no gate) is untouched', by('4') && by('4').qty === 30);
   const A = load({ me: { admin: true }, vp: { code: 'P1', name: 'Sanganer', rows: [] }, branch: rows(), given: { 1: 100 } });
   A.setAs({ code: 'P1', name: 'Sanganer' }); await A.flowVpAfterLoad();
@@ -173,9 +172,35 @@ async function gateTests() {
     const none = []; T(none, {}).vpPartPop([{ id: 'o2', orderNo: 'VPO-2', lines: [by('4')] }]);
     ok('a line given in full: no pop-up', none.length === 0); }
   ok('a newly held line carries the gate for good', runningLines(held)[0].awaitRfd === true && runningLines(held)[0].rfdGate === true);
+  {
+    const vp = read('vendors/portal/vendor-portal.js');
+    const note = new Function(vp.slice(vp.indexOf('function vpTotalNote'), vp.indexOf('function vpOrderLabel')) + '\n;return vpFabricPendingNote;')();
+    ok('a line waiting on its RFD challan: the inline note, not a popup', /fabric not received yet for this/.test(note({ awaitRfd: true })));
+    ok('a line with its fabric already in: no note', note({}) === '' && note(null) === '');
+    ok('the note is wired into both portal layouts (sheet cells, the orders card)', (vp.match(/vpFabricPendingNote\(l\)/g) || []).length === 2);
+  }
 }
 
 function afterPortal() {
+console.log('A cloth line standing for several sizes, only one sent (4 Dec, Vishesh: RPC9 20x20 held challan, printer saw nothing)');
+{
+  /* the portal's own what-was-given lookup (vpRawCtx / vpLineRaw), not a fake: a merged line keeps its sizes in flowPart joined by "+" */
+  const vp = read('vendors/portal/vendor-portal.js'), fn = vp.slice(vp.indexOf('function vpRawCtx'), vp.indexOf('/* WHAT THE PRINTER SAYS IT SENT'));
+  const key = s => 'AMZ-1__RPC9-' + s, sizes = ['1616', '1818', '2020', '2424'];
+  const voParts = l => (Array.isArray(l.parts) ? l.parts : String(l.flowPart || '').split('+').filter(Boolean));
+  const raw = new Function('voLines', 'voParts', 'rfdReqsOf', 'obUC', 'FLOW_RUF', fn + '\n;return { vpRawCtx, vpLineRaw };')(
+    o => o.lines, voParts, () => [], s => String(s).toUpperCase(), '~ruffle');
+  const order = flowProg => ({ id: 'o', vendorCode: 'P1', orderType: 'running', flowProg,
+    lines: [{ lineId: 'a', sku: 'RBP-CANVAS-9', meters: 419, rfdGate: true, flowPart: sizes.map(s => key(s) + '|body').join('+') }] });
+  const sent = which => order({ items: { [key(which)]: { given: 194.6, back: 0 } } });
+  ['1616', '2020', '2424'].forEach(s => {
+    const o = sent(s), r = raw.vpLineRaw(o, o.lines[0], raw.vpRawCtx(o));
+    ok(`only the ${s} size sent: the line counts the ${s} metres given, whichever size comes first in the line`, r.raw === 194.6, JSON.stringify(r));
+  });
+  const o2 = order({ items: { [key('1616')]: { given: 42.92 }, [key('2020')]: { given: 194.6 } } });
+  ok('two sizes sent: both are added up', raw.vpLineRaw(o2, o2.lines[0], raw.vpRawCtx(o2)).raw === 237.52);
+}
+
 console.log('Releasing the hold');
 {
   const A = load({ ls: { printerHold: '1' } });
@@ -187,9 +212,13 @@ console.log('Releasing the hold');
   ok('VO.rows shows the line open now, the other still held', !A.VO().rows[0].lines[0].awaitRfd && A.VO().rows[0].lines[1].awaitRfd === true);
   const merged = load({ ch: { [K1]: { no: 'R1' } } }); merged.VO().rows = [{ id: 'm', vendorCode: 'P1', lines: [{ flowPart: [K1 + '|body', K2 + '|body'].join('+'), awaitRfd: true }] }];
   const p2 = {}; merged.flowVoRelease([], p2);
-  ok('a merged line is released only when ALL its parts have a challan', Object.keys(p2).length === 0);
-  merged.flowVoRelease([K2], p2);
-  ok('...and is released once the last part is challaned', p2['pt_vendorOrders/P1/m/lines/0/awaitRfd'] === null);
+  ok('a merged line is released as soon as ANY of its parts has a challan (the portal then shows what was given)', p2['pt_vendorOrders/P1/m/lines/0/awaitRfd'] === null && Object.keys(p2).length === 1, JSON.stringify(p2));
+  const none = load({}); none.VO().rows = [{ id: 'm', vendorCode: 'P1', lines: [{ flowPart: [K1 + '|body', K2 + '|body'].join('+'), awaitRfd: true }] }];
+  const p3 = {}; none.flowVoRelease([], p3);
+  ok('...but a merged line with no challan on any part stays held', Object.keys(p3).length === 0 && none.VO().rows[0].lines[0].awaitRfd === true);
+  const ruf = load({ ch: {} }); ruf.VO().rows = [{ id: 'r', vendorCode: 'P1', lines: [{ flowPart: K1 + '|ruffle', awaitRfd: true }] }];
+  const p4 = {}; ruf.flowVoRelease([K1 + '~ruffle'], p4);
+  ok('a ruffle part is released by the ruffle challan (its own key)', p4['pt_vendorOrders/P1/r/lines/0/awaitRfd'] === null);
 }
 
 console.log('Access right');

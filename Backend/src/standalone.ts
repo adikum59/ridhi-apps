@@ -344,6 +344,27 @@ const invPieces = wireInventoryPieces({
   coreDb: () => new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'core'),
   alert: async text => { await sendAlert(text); },
 });
+/* MIS (src/mis, jobs/mis-live.ts and jobs/mis-feeds.ts): Sellora's two ticks, moved off Firebase into this backend.
+ * Each is scheduled only when its own switch is "on", and never on the test server (TIMERS=off) — only ONE copy may
+ * run them, or Amazon is asked for everything twice. The jobs check the same switch themselves, so a task queued by
+ * hand while the switch is off does nothing either.
+ *
+ * Both schedules must stay in the "every N minutes" form: the durable queue turns that into cron, and the in-memory
+ * queue only understands that form (local-queue.ts, everyMs) and would skip a plain cron string. They coincide on the
+ * hour, which is safe: every step catches its own errors, and the feeds run paces itself inside (feeds.ts, due()). */
+if (!timersOff && env('MIS_LIVE') === 'on') {
+  timerList.push({ name: 'mislive', schedule: 'every 30 minutes', tasks: () => [{ job: 'mis-live' }] });
+}
+if (!timersOff && env('MIS_FEEDS') === 'on') {
+  timerList.push({ name: 'misfeeds', schedule: 'every 60 minutes', tasks: () => [{ job: 'mis-feeds' }] });
+}
+// The fast sales tick (jobs/mis-sales.ts): the two cheap steps only, so the dashboard's sales are minutes old
+// instead of up to half an hour. It has NO switch of its own to turn on — it follows MIS_LIVE, so that blanking
+// MIS_LIVE (the rollback for the whole MIS move) stops this too instead of leaving it calling Amazon beside the
+// Firebase functions. MIS_SALES=off stops only this one; nothing is lost, mis-live still does both steps.
+if (!timersOff && env('MIS_LIVE') === 'on' && env('MIS_SALES') !== 'off') {
+  timerList.push({ name: 'missales', schedule: 'every 5 minutes', tasks: () => [{ job: 'mis-sales' }] });
+}
 const runOne = (t: Task) => runTask(t, { jobs, env, db, gateway });
 const qOpts = { concurrency: Number(env('QUEUE_CONCURRENCY')) || 2, log };
 const runAtStart = env('RUN_AT_START') !== 'no';

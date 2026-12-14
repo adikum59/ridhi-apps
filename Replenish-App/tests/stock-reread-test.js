@@ -39,7 +39,7 @@ function app(file, name, world, extra) {
   ctx.fgiOf = () => ({ current: ctx.FGI.rows.reduce((t, r) => t + (r.txnType === 'OPENING' ? r.qty : -r.qty), 0) });
   vm.createContext(ctx);
   vm.runInContext([cut('core/history.js', 'lineHoldOn'), cut('inventory/finished-goods.js', 'fgiStockReread'),
-    cut('inventory/fg-other-movements.js', 'fgiOutCheck'), file ? [].concat(name).map(n => cut(file, n)).join('\n') : ''].join('\n'), ctx);
+    cut('inventory/fg-other-movements.js', 'fgiOutCheck'), src('inventory/fg-issue-guard.js'), file ? [].concat(name).map(n => cut(file, n)).join('\n') : ''].join('\n'), ctx);
   return { ctx, writes, box };
 }
 
@@ -62,11 +62,11 @@ const SAVES = [
     return { a, said: await a.ctx.fgiEntrySave() };
   } },
   { title: 'Excel issue', run: async w => {
-    const a = app('inventory/fg-receive-excel.js', 'fgiRecvXlSave', w, { FGI_XL: { kind: 'ISSUE', bad: [], good: [{ rec: row('ISS-xl', 'ISSUE', 4) }] } });
+    const a = app('inventory/fg-receive-excel.js', ['fgiRecvXlSave', 'fgiXlUnsaved', 'fgiXlMerge', 'fgiXlWrite', 'fgiXlPartWhy'], w, { FGI_XL_CHUNK: 400, fgiRowId: r => r._id, FGI_XL: { kind: 'ISSUE', bad: [], good: [{ rec: row('ISS-xl', 'ISSUE', 4) }] } });
     return { a, said: await a.ctx.fgiRecvXlSave() };
   } },
   { title: 'Scan out — entered as scanned', run: async w => {
-    const a = app('inventory/fg-scanning.js', 'fgiScanFlush', w, { FGS: { rows: new Map([[SKU, { sku: SKU, qty: 4 }]]) },
+    const a = app('inventory/fg-scanning.js', ['fgiScanFlush', 'fgiScanAdopt', 'fgiScanIssueMore'], w, { FGS: { rows: new Map([[SKU, { sku: SKU, qty: 4 }]]) },
       fgiScanHead: () => head, PTG: { mdb: [{ sku: SKU }] }, fgiRowId: r => r._id });
     return { a, said: await a.ctx.fgiScanFlush(SKU) };
   } },
@@ -76,21 +76,25 @@ const SAVES = [
     return { a, said: await a.ctx.fgiScanSave() };
   } },
   { title: 'Order Console — complete from stock', run: async w => {
-    const a = app('orders/complete-from-stock.js', ['ordStockSave', 'ordStockWrite'], w, { ordStockCan: () => true, ordIsMto: () => false, ordStockOwed: () => 10,
+    const a = app('orders/complete-from-stock.js', ['ordStockSave', 'ordStockWrite', 'ordStockCredit', 'ordStockAdd', 'ordStockLog'], w, { ordStockCan: () => true, ordIsMto: () => false, ordStockOwed: () => 10, ORD_STOCK_TRIES: 4, ptGetFresh: async () => null, ptCas: async () => '',
       ordStockRows: () => [{ id: 'row1' }], PTG: { ob: [] } });
     return { a, said: await a.ctx.ordStockSave({ orderNo: 'OC-1', sku: SKU }, { pcs: '4' }) };
   } },
   { title: 'Customer Orders — send from India', run: async w => {
-    const a = app('orders/customer-orders.js', 'cxFromIndia', w, { CX: { rows: [{ id: 'c1', sku: SKU, qty: 4, orderNo: 'CX-1' }] }, renderCx: () => {} });
+    const a = app('orders/customer-orders.js', ['cxFromIndia', 'cxClaim'], w, { CX: { rows: [{ id: 'c1', sku: SKU, qty: 4, orderNo: 'CX-1' }] }, renderCx: () => {},
+      ptGetFresh: async () => ({ id: 'c1', sku: SKU, qty: 4, orderNo: 'CX-1' }), ptCas: async () => '' });
     a.ctx.cxIndia = sku => a.ctx.fgiOf(sku).current;
     return { a, said: await a.ctx.cxFromIndia('c1') };
   } },
   { title: 'SHP board — from ready stock', run: async w => {
-    const a = app('orders/shp-board.js', ['shpbStockSave', 'shpbStockWrite'], w, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), SHPB: { ready: {} }, SHPB_NODE: 'pt_made_up',
+    const a = app('orders/shp-board.js', ['shpbStockSave', 'shpbStockLine', 'shpbStockWrite', 'shpbStockUndo'], w, { shpbKey: () => 'k', shpbStages: () => ({ stk: 0, prsD: 0 }), SHPB: { ready: {} }, SHPB_NODE: 'pt_made_up',
       shpReceiveWrite: async () => '', shpCanReceive: () => true, shpbAfter: () => {}, spOf: () => null, ptGetFresh: async () => null, shpbHandOverFailed: () => {} });
     return { a, said: await a.ctx.shpbStockSave({ orderNo: 'SH-1', sku: SKU, qty: 4 }, { pcs: '4' }) };
   } },
 ];
+
+/** How many issue rows were written: the order line's own count and log are written beside the issue, and are not issues. */
+const issueWrites = a => a.writes.filter(w => Object.keys(w).some(k => k.startsWith("pt_fgiLedger/"))).length;
 
 (async () => {
   console.log('== the re-read itself ==');
@@ -110,13 +114,13 @@ const SAVES = [
     r = await s.run({ on: true, fail: true });
     ok('ledger cannot be read: nothing written, says so', /could not be read/.test(r.said) && r.a.writes.length === 0, JSON.stringify(r.said));
     r = await s.run({ on: true, stale: true });
-    ok('the pieces are still there: saved', r.said === '' && r.a.writes.length === 1, JSON.stringify(r.said));
+    ok('the pieces are still there: saved', r.said === '' && issueWrites(r.a) === 1, JSON.stringify(r.said));
     r = await s.run({ on: false });
-    ok('switch off: saved as it always was', r.said === '' && r.a.writes.length === 1, JSON.stringify(r.said));
+    ok('switch off: saved as it always was', r.said === '' && issueWrites(r.a) === 1, JSON.stringify(r.said));
   }
   console.log('== Save all while a scan is still being entered ==');
   for (const on of [true, false]) {
-    const a = app('inventory/fg-scanning.js', 'fgiScanFlush', { on, stale: true }, { FGS: { rows: new Map([[SKU, { sku: SKU, qty: 4 }]]), unknown: new Map() },
+    const a = app('inventory/fg-scanning.js', ['fgiScanFlush', 'fgiScanAdopt', 'fgiScanIssueMore'], { on, stale: true }, { FGS: { rows: new Map([[SKU, { sku: SKU, qty: 4 }]]), unknown: new Map() },
       fgiScanAuto: () => true, fgiScanHead: () => head, PTG: { mdb: [{ sku: SKU }] }, fgiRowId: r => r._id, fgiScanRender: () => {} });
     vm.runInContext(cut('inventory/fg-scanning.js', 'fgiScanSave'), a.ctx);
     a.ctx.FGS.q = Promise.resolve().then(() => a.ctx.fgiScanFlush(SKU));        // the scan, as fgiScanAdd queues it

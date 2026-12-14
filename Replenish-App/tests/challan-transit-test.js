@@ -2,7 +2,7 @@
  *   - every RFD challan to a printer leaves the printer its own copy (pt_vendorChallans/<code>/<no>, kind 'cloth'); a test
  *     order, cloth already standing with the printer and a record of cloth given earlier leave none
  *   - the printer's portal lists them above the Bulk orders: in transit ones with nothing searched, every match when searched
- *     (our order no., SKU, challan no.); "Cloth received" marks the copy, once, only for the printer (or an admin looking as it)
+ *     (our order no., SKU, challan no.); "Cloth received" marks the copy, once, only for the printer's own sign-in — never an admin
  *   - the portal's search finds a printer's order by OUR order number (AMZ-…), from the lines' forOrders
  *   - the printer's own Daily challan list does not show our copies
  *   - Greige Desk → Inventory: RFD on shelf gets a small "+ N m in transit to printers" line; the RFD drop-down lists them
@@ -38,12 +38,17 @@ console.log('== the printer gets its own copy of each RFD challan ==');
   ok('a test order gets no copy (no cloth travels)', C.flowClothFor(ch, { isTest: true }) === null);
   ok('cloth already standing with the printer gets no copy', C.flowClothFor(Object.assign({}, ch, { standing: true }), {}) === null);
   ok('a record of cloth given earlier gets no copy', C.flowClothFor(Object.assign({}, ch, { recordOnly: true }), {}) === null);
+  const heldCh = Object.assign({}, ch, { no: 'RFD-202612-009', fromPrinterStock: true, lines: [{ key: 'AMZ-1__S1', sku: 'S1', fabric: 'Cambric', pcs: 8, metres: 2, sizeKey: '60×90' }] });
+  const hc = C.flowClothFor(heldCh, { isTest: false });
+  ok('a held challan (use the fabric you already hold) leaves a copy of kind held, with the size', hc && hc.kind === 'held' && hc.lines[0].sizeKey === '60×90' && hc.lines[0].pcs === 8, JSON.stringify(hc));
 
   ctx.FLOW.cloth = { P1: { 'RFD-202611-455': cp, 'RFD-202611-300': Object.assign({}, cp, { no: 'RFD-202611-300', date: '2026-11-02', received: { at: '2026-11-03T09:00:00Z', by: 'p1@x' } }) },
     P2: { 'DC-P2-23112026-01': { no: 'DC-P2-23112026-01', lines: [{ fabric: 'Cambric', metres: 999 }] }, 'RFD-202611-400': Object.assign({}, cp, { no: 'RFD-202611-400', date: '2026-10-30' }) } };
   const t = C.flowClothInTransit('cambric', '2026-11-01');
   ok('in transit: only copies not yet received, of that fabric, since the day counting began (not the printer\'s own daily challan, not before 1 Nov)',
     t.length === 2 && t.every(x => x.no === 'RFD-202611-455') && t.reduce((a, x) => a + x.metres, 0) === 115.1 && t[0].vendor === 'Sanganer Prints', JSON.stringify(t));
+  ctx.FLOW.cloth.P1['RFD-202612-009'] = hc;
+  ok('a held copy is never in transit: the figure above does not change', C.flowClothInTransit('cambric', '2026-11-01').length === 2 && C.flowClothInTransit('cambric', '2026-11-01').reduce((a, x) => a + x.metres, 0) === 115.1 && C.flowClothInTransit('cambric', '2026-11-01').every(x => x.no !== 'RFD-202612-009'));
   ctx.FLOW.ch = { 'RFD-202611-455': { cancelled: true } };
   ok('a cancelled challan is not in transit', C.flowClothInTransit('Cambric', '2026-11-01').length === 0);
   ctx.ptGet = async () => { throw new Error('permission denied'); };
@@ -72,6 +77,8 @@ async function portal() {
       ptList: o => Object.keys(o || {}).map(k => Object.assign({ id: k }, o[k])),
       ptGet: async p => (p === 'pt_vendorChallans/P1' ? JSON.parse(JSON.stringify(branch)) : null),
       ptPut: async (p, v) => { writes.push([p, v]); }, renderVp: () => drawn.push(1), toast() {}, document: undefined };
+    /* the real check-and-write (plCopyMark) is tested in printer-copy-race-test.js; here it only writes the mark where it belongs */
+    ctx.plCopyMark = async (code, no, what, stamp) => { await ctx.ptPut(`pt_vendorChallans/${code}/${no}/${what}`, stamp); return ''; };
     vm.createContext(ctx);
     vm.runInContext(src + '\n;globalThis.__P = { pclSection, pclShown, pclReceive, pclLoad, pclMayReceive, pclLineHtml, pclForLine, PCL, listOn: v => { PCL_LIST_SHOWN = v; } };', ctx);
     ctx.__P.listOn(true);   // the checks of the old list (off on the page since 24 Nov) see it
@@ -121,7 +128,8 @@ async function portal() {
     !/data-pclrecv/.test(office.P.pclSection('')) && /Only the printer/.test(await office.P.pclReceive('RFD-202611-455')) && writes.length === 1);
   const admin = make({ admin: true, email: 'ravi@x' }, false);
   await admin.P.pclLoad('P1');
-  ok('an admin looking as the printer may press it', /data-pclrecv="RFD-202611-455"/.test(admin.P.pclSection('')));
+  ok('an admin looking at the portal as the printer does NOT see the button — only the printer knows what reached them',
+    !/data-pclrecv="RFD-202611-455"/.test(admin.P.pclSection('')) && /Only the printer/.test(await admin.P.pclReceive('RFD-202611-455')));
   const refused = make({ admin: false, email: 'p1@x' }, true);
   await refused.P.pclLoad('P1'); refused.ctx.ptPut = async () => { throw new Error('permission denied'); };
   ok('a refused save says so and marks nothing', /was not marked received: permission denied/.test(await refused.P.pclReceive('RFD-202611-455')) && !refused.P.PCL.rows.find(c => c.no === 'RFD-202611-455').received);
@@ -138,10 +146,11 @@ async function daily() {
   const src = fs.readFileSync(path.join(APP, 'vendors', 'portal', 'daily-challan.js'), 'utf8');
   const m = src.match(/async function dchLoad\(force\) \{[\s\S]*?\n\}/);
   const ctx = { DCH: {}, VP: { code: 'P1' }, ptList: o => Object.keys(o || {}).map(k => Object.assign({ id: k }, o[k])),
-    ptGet: async () => ({ 'DC-P1-1': { no: 'DC-P1-1', at: '2026-11-23T09:00:00Z' }, 'RFD-202611-455': { kind: 'cloth', no: 'RFD-202611-455', at: '2026-11-23T10:00:00Z' } }) };
+    ptGet: async () => ({ 'DC-P1-1': { no: 'DC-P1-1', at: '2026-11-23T09:00:00Z' }, 'RFD-202611-455': { kind: 'cloth', no: 'RFD-202611-455', at: '2026-11-23T10:00:00Z' }, 'RFD-202612-009': { kind: 'held', no: 'RFD-202612-009', at: '2026-12-03T10:00:00Z' } }) };
   vm.createContext(ctx); vm.runInContext(m[0] + '\n;globalThis.__d = dchLoad;', ctx);
   await ctx.__d(true);
   ok('Daily challan lists only the printer\'s own challans, not the cloth we sent', ctx.DCH.saved.map(c => c.no).join() === 'DC-P1-1');
+  ok('…nor a held copy ("use the fabric you already hold")', !ctx.DCH.saved.some(c => c.kind === 'held'));
 
   const vp = fs.readFileSync(path.join(APP, 'vendors', 'portal', 'vendor-portal.js'), 'utf8');
   const hay = vp.match(/const vpLineHay = [^\n]*\n/)[0], fo = vp.match(/const vpForOrders = [^\n]*\n/)[0];

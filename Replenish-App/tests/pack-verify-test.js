@@ -31,7 +31,7 @@ function load(o) {
     pkTotals: p => ({ boxes: (p.boxes || []).length, qty: (p.boxes || []).reduce((s, b) => s + (b.items || []).reduce((t, i) => t + i.qty, 0), 0) }),
     ptImgOf: () => '', ptImgShared: async () => {}, pkMsg: () => {},
     PK: o.PK || [], PK_LOADED: true, loadPk: async () => {}, loadPkWt: async () => {}, PK_WT: o.wt || { RTC136060: 0.42 }, PK_WT_LOADED: true, savePkWt: async m => { ctx.learned = m; }, PK_DEF: { L: 56, W: 43, H: 28, pkgWt: 1.5, volDiv: 5000, material: '100% COTTON' },
-    savePkOne: async p => { if (o.saveFails && o.saveFails()) throw new Error('offline'); saved.push(JSON.parse(JSON.stringify(p))); },
+    savePkOne: async p => { if (o.saveFails && o.saveFails()) throw new Error('offline'); const held = o.saveGate && o.saveGate(); if (held) await held; saved.push(JSON.parse(JSON.stringify(p))); },
     pkToday: () => '2026-10-12', pkId: () => 'PKV1', renderPack: () => {}, renderFgi: () => { ctx.rendered = (ctx.rendered || 0) + 1; },
     ptOpenDialog: cfg => { dialogs.push(cfg); }, ptDlgClose: () => {},
     FGI: { rows: o.rows || [], err: '' }, fgiLoad: async () => {}, fgiCanEntry: () => o.right !== false, FGI_NO_ENTRY: 'Only somebody with "Can add stock entries"…', FGI_FBA_ACCOUNTS: ['Ridhi FBA', 'CPC FBA'],
@@ -145,6 +145,21 @@ async function start(A, fields) {
   ok('the rows written but the list not saved: says so, keeps the ids', S.patches.length === 1 && /did not save/.test(S.els.pkvFbMsg.innerHTML) && S.PKV().scan.ledgerIds.length === 1);
   await S.pkvFinish();
   ok('Finish again: only the save is retried, nothing written twice', S.patches.length === 1 && S.saved[S.saved.length - 1].scan.ledgerIds.length === 1 && /Packing list saved/.test(S.els.pkvFbMsg.innerHTML));
+
+  console.log('== Finish while an automatic save is still running ==');
+  /* The scans of the last seconds are saved by a timer; Finish pressed in that moment used to say Packed with them still unsaved. */
+  { let release, gateOn = false, finished = false;
+    const W = load({ saveGate: () => (gateOn ? new Promise(r => { release = r; }) : null) });
+    await start(W); W.pkvOnCode('X0045G8P3B');
+    gateOn = true; const automatic = W.pkvSaveNow();      // the timer's save starts and is held up on the network
+    gateOn = false; W.pkvOnCode('X0045G8P3B');            // one more scan while it runs
+    const finishing = W.pkvFinish().then(() => { finished = true; });
+    await wait(30);
+    ok('Finish does not say Packed while the earlier save is still running', !finished && !/Packing list built/.test(W.els.pkvFbMsg.innerHTML));
+    release(); await automatic; await finishing;
+    const lastSaved = W.saved[W.saved.length - 1];
+    ok('…then the latest scans are saved, and only then Packed', finished && /Packing list built/.test(W.els.pkvFbMsg.innerHTML) && lastSaved.boxes[0].items[0].qty === 2, JSON.stringify(lastSaved.boxes));
+    ok('a save asked for with nothing running or unsaved does nothing', (await W.pkvSaveNow()) === undefined && W.saved.length === 3); }
 
   console.log('== resume and a pasted plan ==');
   const open = { id: 'OLD1', title: 'Scan 2026-10-11', account: 'CPC FBA', date: '2026-10-11', status: 'progress', boxes: [{ n: 1, items: [{ sku: 'RTC136060', qty: 1 }] }], scan: { orders: ['OC-1'], plan: [], planNo: '', handoverTo: '', packed: { RTC136060: { 'OC-1': 1 } }, wrong: [], ledgerIds: [], done: false } };

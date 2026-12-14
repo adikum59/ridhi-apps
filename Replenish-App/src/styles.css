@@ -226,6 +226,24 @@
     font-size:12.5px;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
   #paneVend .vpbar b{font-size:15px;font-weight:700}
   #paneVend .vpbar .sep{width:1px;height:20px;background:var(--line)}
+  /* THE PRINTER'S FIGURE BOXES (Ravi, 12 Dec): one row, office style; colour on the number only, and the boxes that
+     can be pressed look pressable (border, hover, ▸). Kept low so the first order line stays above the fold. */
+  #paneVend .vpfigs{gap:8px;padding:8px}
+  #paneVend .vpfig{display:flex;flex-direction:column;justify-content:center;min-width:96px;padding:6px 12px;
+    border:1px solid var(--line);border-radius:8px;background:var(--card)}
+  #paneVend .vpfig b{font-size:17px;line-height:1.2}
+  #paneVend .vpfig span{font-size:11.5px;color:var(--muted)}
+  #paneVend .vpfig-name{border-color:transparent;padding-left:4px}
+  #paneVend .vpfig-name b{font-size:15px}
+  #paneVend .vpfig-good b{color:#166534}
+  #paneVend .vpfig-bad b{color:var(--bad)}
+  #paneVend .vpfig-warn b{color:#b45309}
+  #paneVend .vpfig > button{all:unset;cursor:pointer;display:flex;flex-direction:column}
+  #paneVend .vpfig:not(.vpfig-info):hover{border-color:var(--muted);background:var(--hover)}
+  #paneVend .vpfig.on{border:2px solid currentColor;padding:5px 11px}
+  #paneVend .vpfig-acts{display:flex;gap:10px;margin-top:3px}
+  #paneVend .vpfig .vpfig-act{all:unset;cursor:pointer;font-size:11px;color:var(--muted);text-decoration:underline}
+  #paneVend .vpfig .vpfig-act:hover{color:var(--ink)}
   .muted{color:var(--muted)}
   /* A BAR DOWN THE SIDE, not a slab of colour. The fill is lighter and the edge carries the weight,
      which is what lets a long notice stay readable — and the notices on this app do get long. */
@@ -2671,3 +2689,40 @@ html.mob #paneFgi .fgt-panel{position:fixed;inset:0;z-index:940;margin:0;border-
 html.mob .fgt-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
 html.mob .fgt-tab{flex:0 0 auto;min-height:44px}
 html.mob .fgt-p-acts button,html.mob .fgt-views button{flex:1 1 calc(50% - 8px);min-height:44px}
+/* FBA Dispatch tabs + "Amazon orders to send" (fba-amazon-orders.js, 12 Dec) */
+.fbt-off{display:none!important}
+.fbt-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.fbt-tabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--muted);padding:10px 14px;font-size:14px;width:auto}
+.fbt-tabs button.on{border-bottom-color:var(--accent);color:var(--ink,inherit);font-weight:700}
+.fbao-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;font-size:12.5px}
+.fbao-chip{width:auto;border-radius:999px;padding:5px 14px;font-size:13px}
+.fbao-t th[scope=row]{text-align:left;white-space:nowrap}
+.fbao-t .num{text-align:right}
+.fbao-t small{display:block;font-size:11.5px;color:var(--muted)}
+.fbao-pend{color:#b45309}
+.fbao-ok,.fbao-done b{color:#15803d}
+.fbao-done{display:flex;flex-direction:column;gap:4px;min-width:120px}
+.fbao-bar{display:flex;height:7px;background:var(--line);border-radius:99px;overflow:hidden}
+.fbao-bar i{display:block;background:#15803d}
+.fbao-bar i.fbao-ready{background:#93c5a8}
+.fbao-acts{white-space:nowrap}
+.fbao-acts button{width:auto;padding:5px 10px;font-size:12.5px;margin-left:6px}
+/* Replenishment: MSL column (msl.js) + Range gaps window (range-gaps.js), 12 Dec 2026 */
+#rTable input.mslin{width:72px;padding:3px 6px;font-size:12.5px;text-align:right;border:1px solid var(--line);border-radius:6px;background:var(--card,#fff)}
+.msl-low{color:var(--bad);font-weight:700;white-space:nowrap}
+.msl-ok{color:#166534;white-space:nowrap}
+.rg-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px}
+.rg-bar label{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.rg-bar input[type=number]{width:64px;padding:4px 6px}
+.rg-sum{font-size:12.5px;margin-bottom:8px}
+.rg-wrap{max-height:56vh;border:1px solid var(--line);border-radius:10px}
+.rg-t th small,.rg-t td small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.rg-t th[scope=row]{text-align:left}
+.rg-t td.rg-gap{background:#fff7ed;color:#9a3412;font-size:12.5px}
+.rg-t td.rg-gap.rg-done{background:#f8fafc;color:var(--muted)}
+.rg-t td.rg-gap button{width:auto;padding:2px 10px;font-size:12px;margin-top:4px}
+.rg-t .rg-acts{white-space:nowrap}
+.rg-t .rg-acts button{width:auto;padding:5px 10px;font-size:12.5px}
+.rg-t tr.rg-form td{background:var(--hover,#f1f5f9)}
+.rg-t tr.rg-form textarea{width:100%;min-height:54px;font:inherit}
+.rg-t tr.rg-form button{width:auto;padding:6px 14px}

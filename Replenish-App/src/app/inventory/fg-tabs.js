@@ -18,12 +18,13 @@ const FGT_MOVES = 10;   // the article panel shows this many of the latest movem
 /** The tabs. views: the old page's views (the fgView choices) a tab holds. controls: the ids of the old page's controls it
  *  keeps. kpi: the movements it narrows to (FGI_KPI_ROWS). entry: the kind of stock entry its entry button opens on. */
 const FGT_TABS = [
-  { key: 'stock', label: 'Stock', views: ['stock'], controls: ['fgQ', 'fgBrand', 'fgFilters', 'fgaView', 'fgExport', 'fgRefresh'] },
+  { key: 'stock', label: 'Stock', views: ['stock'], controls: ['fgQ', 'fgBrand', 'fgFilters', 'fgaView', 'fgShootAllot', 'fgShoot', 'fgExport', 'fgRefresh'] },
   { key: 'receive', label: 'Receive', views: ['flow', 'pending'], controls: ['fgQ', 'fgEntry', 'fgScan', 'fgOpening', 'fgExport', 'fgRefresh'] },
   { key: 'issue', label: 'Issue', views: ['ledger'], kpi: 'out', entry: 'ISSUE',
-    controls: ['fgQ', 'fgFilters', 'fgD1', 'fgD2', 'fgEntry', 'fgScan', 'fgPack', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
+    controls: ['fgQ', 'fgFilters', 'fgD1', 'fgD2', 'fgEntry', 'fgShootIssue', 'fgScan', 'fgPack', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
   { key: 'send', label: 'Send to FBA', views: ['stock'], entry: 'FBA',
     controls: ['fgQ', 'fgBrand', 'fgFilters', 'fgaView', 'fgFbaList', 'fgEntry', 'fgScan', 'fgPack', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
+  { key: 'shoot', label: 'Photoshoot', views: ['shoot'], controls: ['fgQ', 'fgExport', 'fgRefresh'] },
   { key: 'todo', label: 'To do', views: ['alerts', 'corr', 'fbarep', 'over'], controls: ['fgQ', 'fgLstRefresh', 'fgExport', 'fgRefresh'] },
   { key: 'history', label: 'History', views: ['ledger'],
     controls: ['fgQ', 'fgFilters', 'fgD1', 'fgD2', 'fgKpis', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
@@ -31,7 +32,7 @@ const FGT_TABS = [
 /** Every control a tab may keep or leave out. fgFilters stands for the Filters button (core/filter-by.js). */
 const FGT_CONTROLS = ['fgView', 'fgPendBadge', 'fgAlerts', 'fgKpis', ...new Set(FGT_TABS.flatMap(t => t.controls))];
 /** The old page's count badge of each view that has work waiting. */
-const FGT_BADGES = { flow: 'flFgBadge', pending: 'fgPendBadge', alerts: 'fgiLstBadge', corr: 'fgiCorrBadge', fbarep: 'fapBadge', over: 'fgiOverBadge' };
+const FGT_BADGES = { flow: 'flFgBadge', pending: 'fgPendBadge', alerts: 'fgiLstBadge', corr: 'fgiCorrBadge', shoot: 'shrBadge', fbarep: 'fapBadge', over: 'fgiOverBadge' };
 
 /** The tab on screen, the SKU whose panel is open, and where the brand box sits on the old page. */
 let FGTAB = { tab: 'stock', open: '', brandHome: null };
@@ -130,17 +131,21 @@ function fgtCount(tab) {
 }
 /** The views of a tab this screen offers now: "From QC" with the production flow only, repeat requests with their switch. */
 const fgtViewsOf = tab => tab.views.filter(v => (v !== 'flow' || (typeof FLOW_ON !== 'undefined' && FLOW_ON))
-  && (v !== 'fbarep' || (typeof fapOn === 'function' && fapOn())));
+  && (v !== 'fbarep' || (typeof fapOn === 'function' && fapOn())) && (v !== 'shoot' || (typeof shrOn === 'function' && shrOn())));
 const fgtViewName = view => $('fgView').querySelector(`option[value="${view}"]`).textContent;
 const fgtCountTag = count => (count ? ` <b class="fgt-count">${esc(count)}</b>` : '');
+
+/** The Photoshoot tab (photoshoot requests, fg-shoot-requests.js) is offered only with that switch on. It is a screen like the other tabs
+ *  (12 Dec, Ravi: not a pop-up card). */
+const fgtTabOffered = t => t.key !== 'shoot' || (typeof shrOn === 'function' && shrOn());
 
 /** The tabs, and under them the choice of list for a tab that holds more than one. */
 function fgtDrawBar() {
   const bar = $('fgtBar'), choice = $('fgtViews'); if (!bar || !choice) return;
   const on = fgtShown();
   bar.classList.toggle('hide', !on);
-  bar.innerHTML = on ? FGT_TABS.map(t => `<button type="button" role="tab" aria-selected="${t.key === FGTAB.tab}" class="fgt-tab${t.key === FGTAB.tab ? ' on' : ''}" data-fgttab="${t.key}">`
-    + `${t.label}${['receive', 'todo'].includes(t.key) ? fgtCountTag(fgtCount(t)) : ''}</button>`).join('') : '';
+  bar.innerHTML = on ? FGT_TABS.filter(fgtTabOffered).map(t => `<button type="button" role="tab" aria-selected="${t.key === FGTAB.tab}" class="fgt-tab${t.key === FGTAB.tab ? ' on' : ''}" data-fgttab="${t.key}">`
+    + `${t.label}${['receive', 'shoot', 'todo'].includes(t.key) ? fgtCountTag(fgtCount(t)) : ''}</button>`).join('') : '';
   const views = on ? fgtViewsOf(fgtTab()) : [];
   choice.classList.toggle('hide', views.length < 2);
   choice.innerHTML = views.length < 2 ? '' : views.map(v => `<button type="button" class="ghost${v === $('fgView').value ? ' on' : ''}" aria-pressed="${v === $('fgView').value}" data-fgtview="${v}">`
@@ -196,7 +201,7 @@ function fgtDrawList(rows, sought) {
 function fgtRow(r) {
   const open = `data-fgtopen="${esc(r.sku)}" title="Open this article"`;
   return `<tr${r.sku === FGTAB.open ? ' class="fgt-sel"' : ''}>`
-    + `<td class="frz" style="text-align:left"><button type="button" class="ghost fgt-sku" ${open}>${esc(r.sku)}</button></td>`
+    + `<td class="frz" style="text-align:left"><button type="button" class="ghost fgt-sku" ${open}>${esc(r.sku)}</button>${typeof shrSkuTag === 'function' ? shrSkuTag(r.sku) : ''}</td>`
     + ptImgCell(r.sku)
     + `<td style="text-align:left"><button type="button" class="fgt-art" ${open}>${fgtItemName(r)}<span class="muted">${fgtItemWhat(r)}</span></button></td>`
     + fgaCells(r) + '</tr>';
@@ -254,6 +259,7 @@ function fgtPanelHtml(row) {
     + `<div class="fgt-p-figs"><span>In Stock <b>${nf(Math.max(0, row.current))}</b></span>${fgaCardFigs(row)}</div>`
     + `<h4>Orders counted against it</h4>${fgtOrdersHtml(row.sku)}`
     + `<h4>Recent movements</h4>${fgtMovesHtml(row.sku)}`
+    + (typeof shrPanelHtml === 'function' ? shrPanelHtml(row.sku) : '')
     + `<h4>Tag and re-order level</h4>${fgtTagHtml(row.sku)}`
     + `<div class="fgt-p-acts">${fgtActionsHtml(row)}</div>`;
 }

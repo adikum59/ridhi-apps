@@ -106,10 +106,26 @@ function fsShim(names) {
   if (has('deleteDoc')) L.push(`const deleteDoc = async ref => __r1IsKeyDoc(ref) ? __real_deleteDoc(ref) : __r1FsSave([{ k: 'delete', p: 'fs/' + ref.path, v: null, t: ${now} }]);`);
   if (has('updateDoc')) L.push(`const updateDoc = async (ref, data) => { if (__r1IsKeyDoc(ref)) return __real_updateDoc(ref, data); const t = ${now};
   await __r1FsSave(Object.keys(data || {}).map(k => ({ k: 'patch', p: 'fs/' + ref.path + '/' + k.split('.').join('/'), v: __r1Plain(data[k]), t }))); };`);
+  /* runTransaction (Sellora on dev/devA: Action Tracker tasks, Search Term review moves): read each document from ERP data,
+   * run the screen's function, then send ALL its writes in ONE save (core.rt_save takes a list, in one database call).
+   * Firestore would run the function again when a document changed in between; ERP data has no lock for Firestore
+   * documents, so here the last save wins — the same as the plain setDoc these screens used before (12 Dec 2026).
+   * config/* (the API keys) is never read or written inside a transaction: the build-time rule stays "keys in Firebase". */
+  if (has('runTransaction')) L.push(`const runTransaction = async (db, fn) => { const ch = [], t = ${now};
+  const key = ref => { if (__r1IsKeyDoc(ref)) throw new Error('R1 on ERP data: config/* in a transaction'); return 'fs/' + ref.path; };
+  const tx = {
+    get: async ref => { key(ref); return __r1Doc(ref, await __r1Rpc('fs_get', { p_coll: ref.parent.id, p_id: ref.id })); },
+    set: (ref, data, opts) => { const b = key(ref); if (opts && opts.merge) __r1Leaves(data || {}, b, ch, t); else ch.push({ k: 'put', p: b, v: __r1Plain(data), t }); return tx; },
+    update: (ref, data) => { const b = key(ref); Object.keys(data || {}).forEach(k => ch.push({ k: 'patch', p: b + '/' + k.split('.').join('/'), v: __r1Plain(data[k]), t })); return tx; },
+    delete: ref => { ch.push({ k: 'delete', p: key(ref), v: null, t }); return tx; },
+  };
+  const out = await fn(tx);
+  if (ch.length) await __r1FsSave(ch);
+  return out; };`);
   return L.join('\n');
 }
-const FS_TAKEN = ['getDoc', 'getDocs', 'getDocsFromServer', 'onSnapshot', 'query', 'orderBy', 'limit', 'where', 'setDoc', 'addDoc', 'deleteDoc', 'updateDoc'];
-const FS_NOT_SUPPORTED = ['writeBatch', 'runTransaction'];
+const FS_TAKEN = ['getDoc', 'getDocs', 'getDocsFromServer', 'onSnapshot', 'query', 'orderBy', 'limit', 'where', 'setDoc', 'addDoc', 'deleteDoc', 'updateDoc', 'runTransaction'];
+const FS_NOT_SUPPORTED = ['writeBatch'];
 
 function firestore(html, label) {
   return must(html, /import\s*\{([^}]*)\}\s*from\s*"(https:\/\/www\.gstatic\.com\/firebasejs\/[^"]+\/firebase-firestore\.js)";/g, (all, names, url) => {

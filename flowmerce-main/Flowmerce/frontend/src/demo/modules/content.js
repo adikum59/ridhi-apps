@@ -441,6 +441,33 @@ function articlePerformance(db, brand, r) {
   return { brand, sources: { gsc: s('gsc'), ga4: s('ga4') }, rows };
 }
 
+/** The article scorecard (services/scorecard.py, owner 10 Dec 2026) in demo form: the traffic rows above, each with a
+ * made-up make-up and made-up sales. `full` gives the drawer's lists; otherwise the list's few figures. */
+const DEMO_FEATURED = ['ai_banner', 'catalogue', 'not_recorded', 'not_recorded'];
+function demoMadeOf(a, arts) {
+  const others = arts.filter((o) => o.id !== a.id);
+  const linksTo = others.filter((o) => mix(a.id, o.id) < 0.25).map((o) => ({ path: new URL(o.live_url).pathname, id: o.id, title: o.title }));
+  const linkedFrom = others.filter((o) => mix(o.id, a.id) < 0.25).map((o) => ({ id: o.id, title: o.title }));
+  const products = productsFor(a.brand_id).slice(0, 1 + Math.floor(mix(a.id, 31) * 3)).map((x) => ({ handle: x.handle, title: x.title, url: x.url }));
+  const lifestyle = Math.floor(mix(a.id, 32) * 5);
+  return { featured: DEMO_FEATURED[a.id % DEMO_FEATURED.length], featuredUrl: null,
+    inline: { ai_banner: 0, ai_lifestyle: lifestyle, catalogue: products.length, not_recorded: a.id % 3 }, inlinePictures: [],
+    products, linksTo, linkedFrom, productLinks: products.length, otherPages: 2, outsideLinks: a.id % 2,
+    words: 600 + Math.round(mix(a.id, 33) * 1400), headings: 4 + Math.floor(mix(a.id, 34) * 6) };
+}
+const demoSummary = (m) => ({ featured: m.featured, inline: m.inline, products: m.products.length, linksOut: m.linksTo.length + m.productLinks,
+  linksIn: m.linkedFrom.length, words: m.words, headings: m.headings });
+function articleScorecards(db, brand, r, full = false) {
+  const arts = liveArticles(db, brand);
+  const perf = articlePerformance(db, brand, r);
+  const rows = perf.rows.map((row) => {
+    const made = demoMadeOf(arts.find((x) => x.id === row.id), arts);
+    const orders = Math.floor(mix(row.id, 35) * 3);
+    return { ...row, orders, revenueCents: orders * 8900, madeOf: full ? made : demoSummary(made) };
+  });
+  return { ...perf, rows, salesOn: true, ordersMeasured: true };
+}
+
 /** Totals and daily clicks for Home, from the same generator the SEO & traffic page uses. */
 export function trafficSummary(db, brandId, from, to) {
   const arts = liveArticles(db, brandId);
@@ -562,6 +589,15 @@ export const routes = [
     const v = db.articleVersions.find((x) => x.id === Number(params.rev) && x.article_id === Number(params.id));
     need(v, 404, 'Version not found.', 'not_found');
     return v;
+  }],
+  ['GET', '/articles/:id/scorecard', ({ params, query, db }) => {
+    const a = getArticle(db, params.id);
+    need(a.shopify_published && a.live_url && a.published_at, 404, `Article ${a.id} is not published, so it has no scorecard yet.`, 'not_found');
+    const r = resolveRange(query);
+    const card = articleScorecards(db, a.brand_id, r, true);
+    const row = card.rows.find((x) => x.id === a.id);
+    need(row, 404, `Article ${a.id} was published after this date range, so it has no scorecard for it.`, 'not_found');
+    return { range: { from: r.from, to: r.to }, brand: a.brand_id, sources: card.sources, salesOn: true, ordersMeasured: true, article: row };
   }],
   ['GET', '/articles/:id', ({ params, db }) => {
     tick(db);
@@ -789,6 +825,19 @@ export const routes = [
     if (ai) addAudit(db, { action: 'workflow.draft', brand: t.brand_id, entity: { type: 'article', id: a.id }, detail: { summary: `Simulated AI draft created for "${t.title}" (demo placeholder text)`, simulated: true }, userId: user.id });
     return { articleId: a.id, simulated: ai };
   }],
+  ['POST', '/articles/:id/back-to-topic', ({ params, db }) => {
+    const user = actorOf(db);
+    const a = getArticle(db, params.id);
+    const t = db.topics.find((x) => x.id === a.topic_id);
+    need(a.topic_id, 409, 'This article was not started from a topic, so there is no topic to go back to.', 'bad_state');
+    need(['idea', 'draft', 'changes_requested'].includes(a.status) && !a.shopify_published && !a.approved_hash, 409, 'Only a draft that has not been approved or sent to Shopify can go back to topics.', 'bad_state');
+    need(!db.publishRequests.some((r) => r.article_id === a.id), 409, "This article has publish requests, so it can't go back to topics.", 'bad_state');
+    db.articles = db.articles.filter((x) => x.id !== a.id);
+    if (db.articleVersions) db.articleVersions = db.articleVersions.filter((x) => x.article_id !== a.id);
+    if (t) { t.status = 'approved'; t.article_id = null; t.updated_at = nowIso(); }
+    addAudit(db, { action: 'article.back_to_topic', brand: a.brand_id, entity: { type: 'article', id: a.id }, detail: `"${a.title}" back to topics`, userId: user.id });
+    return { topicId: a.topic_id, title: a.title };
+  }],
   ['GET', '/keywords', ({ query, db }) => filterKeywords(db, query)],
   ['POST', '/keywords', ({ body, db }) => {
     const user = actorOf(db);
@@ -822,7 +871,7 @@ export const routes = [
   /* ----- analytics ----- */
   ['GET', '/analytics/:kind', ({ params, query, db }) => {
     const r = resolveRange(query);
-    const fn = { gsc: gscReport, ga4: ga4Report, articles: articlePerformance }[params.kind];
+    const fn = { gsc: gscReport, ga4: ga4Report, articles: articlePerformance, scorecards: articleScorecards }[params.kind];
     need(fn, 404, 'Unknown report.', 'not_found');
     return { range: { from: r.from, to: r.to }, brands: brandsFor(query).map((b) => fn(db, b, r)) };
   }],

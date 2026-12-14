@@ -103,7 +103,7 @@ function pageFns() {
     extract('day', ['voDayOf', 'voDayKey']),
     extract('vo', ['voMasterRow', 'voName', 'voLines', 'voRunning', 'voDels', 'voDone', 'voParts']),
     'const fabKey = v => String(v || \'\').trim().toUpperCase();',
-    extract('portal', ['vpHistRows', 'vpIsShop', 'vpIsPpcShop', 'vpIsCustom', 'vpLineIsDone', 'vpFullOf', 'vpPendingRecv', 'vpLineIsVs', 'vpPartOk', 'vpPortalRows', 'vpQty', 'vpDone',
+    extract('portal', ['vpHistRows', 'vpIsShop', 'vpIsPpcShop', 'vpIsCustom', 'vpLineIsDone', 'vpFullOf', 'vpPendingRecv', 'vpLineIsVs', 'vpStillToSend', 'vpLineIsOpen', 'vpPartOk', 'vpPortalRows', 'vpQty', 'vpDone',
       'voWhenMs', 'vpVisible', 'vpOrderIso', 'vpLineOn', 'vpLineHay', 'vpForOrders', 'VP_QX', 'vpQOk', 'vpOrderMatches', 'VP_RECV_CNT', 'vpRecvKey', 'vpRecvCnt', 'vpRecvOf', 'vpRecvAll',
       'vpLineIsHist', 'vpVsKey', 'vpVsAll', 'vpVsOf', 'vpVsRound', 'vpVsCounts', 'vpVsWaits', 'vpVsSum', 'vpVsWait', 'vpVsApproved', 'vpOrdOf', 'vpRejAll', 'vpRejOf', 'vpRejSum', 'vpSentKept']));
 }

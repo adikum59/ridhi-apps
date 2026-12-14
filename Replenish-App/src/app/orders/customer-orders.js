@@ -203,6 +203,7 @@ async function cxFromIndia(id) {
   const l = (CX.rows || []).find(x => (x.id || x._key) === id); if (!l) return 'That line is gone.';
   if ((l.status || 'Open') !== 'Open') return 'That line has already been decided.';
   const q0 = parseInt(l.qty, 10) || 0;
+  if (q0 < 1) return `${l.orderNo} · ${obUC(l.sku)} has no quantity, so there is nothing to issue. Put the quantity on the line first.`;
   const unread = await fgiStockReread(); if (unread) return unread;
   const have = cxIndia(l.sku);
   if (have < q0) return `You don't have enough stock — ${obUC(l.sku)} has ${nf(have)} piece(s) in the India Store`
@@ -216,11 +217,15 @@ async function cxFromIndia(id) {
     issuedFor: 'Customer order ' + l.orderNo, reason: l.channel || '',
     remarks: 'Issued from the Customer Orders screen', cxOrderId: l.id || l._key,
     createdAt: now, createdBy: ME.email };
-  const next = Object.assign({}, l, { status: 'Fulfilled-India', routeRef: 'issued from the store',
-    fgiIssueId: issue._id, actedBy: ME.email, actedAt: now });
-  /* Both in one write: a fulfilled line whose pieces never left, or pieces gone with no line to
-   * explain them, are each worse than the change not happening. */
-  await ptPatch({ ['pt_fgiLedger/' + issue._id]: issue, ['pt_cxOrders/' + (l.id || l._key)]: next });
+  const done = { status: 'Fulfilled-India', routeRef: 'issued from the store', fgiIssueId: issue._id, actedBy: ME.email, actedAt: now };
+  /* The issue goes first (checked against other PCs), then the line is claimed only if it is still Open in the database: of two
+   * admins pressing India on one line, one wins, and the other's issue is taken away again. A fulfilled line whose pieces never
+   * left, or pieces gone with no line to explain them, are each worse than the change not happening. */
+  const lost = await fgigIssue(issue, fgigRowSaves(issue, () => ptPatch({ ['pt_fgiLedger/' + issue._id]: issue })));
+  if (lost) return lost;
+  const claimed = await cxClaim(l, done, issue);
+  if (claimed.err) return claimed.err;
+  const next = Object.assign({}, l, claimed.line);
   FGI.rows = (FGI.rows || []).concat(issue);
   CX.rows = (CX.rows || []).map(x => ((x.id || x._key) === id ? next : x));
   renderCx();
@@ -228,6 +233,19 @@ async function cxFromIndia(id) {
   $('cxMsg').textContent = `${nf(q0)} piece(s) of ${obUC(l.sku)} issued from the store for ${l.orderNo} — `
     + `${nf(cxIndia(l.sku))} left. The issue is in Finished Goods, under this order's number.`;
   return '';
+}
+
+/** The line is marked done only if the database still has it Open. { line } as saved, or { err } (the issue row is then taken away
+ *  again, so no pieces leave for a line another admin has already decided). */
+async function cxClaim(l, done, issue) {
+  const path = 'pt_cxOrders/' + (l.id || l._key);
+  try {
+    const fresh = await ptGetFresh(path);
+    if (!fresh || (fresh.status || 'Open') !== 'Open') return { err: await fgigGiveBack(issue, 'That line has already been decided.') };
+    const line = Object.assign({}, fresh, done);
+    if (await ptCas(path, fresh, line)) return { err: await fgigGiveBack(issue, 'That line was changed by someone else just now. Press Refresh and look again.') };
+    return { line };
+  } catch (x) { return { err: await fgigGiveBack(issue, 'Not saved: ' + (x.message || x) + '.') }; }
 }
 
 async function cxDelete(id) {

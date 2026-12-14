@@ -48,4 +48,5 @@ listing/listing-errors.js
 listing/listing-content.js
 listing/bought-together.js
 ads/ppc-new.js
+mis/dashboard.js
 core/version-check.js

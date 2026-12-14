@@ -63,11 +63,13 @@ let FGI_PICK = { stock: new Set(), ledger: new Set() };
 const FGI_ON_FBA_LIST = 'this was shipped on an FBA list — undo the shipment on FBA Dispatch';
 const fgiOnFbaList = r => !!(r && r.fbaListId);
 
-function fgiDeletePlan(ids) {
+/** `extra`: more paths the delete writes in the same step (an approved correction's answer). Kept on the plan so that
+ *  fgiDeleteRun can work the plan out again from a fresh ledger without losing it. */
+function fgiDeletePlan(ids, extra) {
   const rows = FGI.rows || [];
   const byId = new Map(rows.map(r => [fgiRowId(r), r]));
   const want = new Set(ids);
-  const updates = {}, gone = new Set(), refused = [], notes = [];
+  const updates = Object.assign({}, extra), gone = new Set(), refused = [], notes = [];
   const pressBack = new Map();          // press key -> pieces given back
   const fbaBack = new Map();            // FBA dispatch id -> returned pieces removed with its return rows
   const take = id => { gone.add(id); updates['pt_fgiLedger/' + id] = null; };
@@ -130,11 +132,18 @@ function fgiDeletePlan(ids) {
     const before = (stock.get(sku) || { current: 0 }).current;
     return { sku, before, after: before + delta.get(sku) };
   });
-  return { updates, gone: [...gone], refused, notes, skus, pressBack, fbaBack, rows: [...gone].map(id => byId.get(id)) };
+  return { updates, gone: [...gone], refused, notes, skus, pressBack, fbaBack, rows: [...gone].map(id => byId.get(id)), ids, extra };
 }
 
+/** Delete what the plan says — judged on the ledger as it is NOW. The plan on the confirmation box was worked out from this
+ *  page's copy, which may be old: an FBA return the FBA team added since would be left behind with no dispatch, and a
+ *  transfer counted in on another PC would be taken for pieces that are not stock (so the below-zero check passed). The
+ *  ledger is read again and the plan worked out afresh inside this step; `plan` is updated to the fresh one so the
+ *  caller's message says what was really deleted. */
 async function fgiDeleteRun(plan) {
   if (!fgiCanEdit()) return FGI_NO_EDIT;
+  const unread = await fgiStockReread(); if (unread) return unread;
+  Object.assign(plan, fgiDeletePlan(plan.ids, plan.extra));
   if (!plan.gone.length) return plan.refused.length ? 'Nothing could be deleted: ' + plan.refused[0].why + '.' : 'Nothing is ticked.';
   /* THE STORE MAY NOT GO BELOW ZERO — this was the hole. Every other path checks it (an issue, a
    * dispatch, a scan, an edit, a count), but deleting a receipt whose pieces had already gone to FBA
@@ -144,8 +153,6 @@ async function fgiDeleteRun(plan) {
   if (short.length) return `That would take ${short.map(x => `${x.sku} to ${nf(x.after)}`).join(', ')} — below zero. `
     + `Those pieces have already left the store, so the movement that took them out has to go first `
     + `(or be corrected) — a store cannot hold less than nothing.`;
-  /* A deleted "returned from FBA" row sends pieces to FBA again, so a shared-out store (fg-store-alloc.js) is read afresh. */
-  if (typeof fgaOn === 'function' && fgaOn() && plan.rows.some(r => r.txnType === 'FBA_RETURN')) { const unread = await fgaReread(); if (unread) return unread; }
   const write = () => ptPatch(plan.updates);
   if (typeof shpHoldOn === 'function' && shpHoldOn()) {
     const refused = await fgiFbaWrite(fgiFbaReturnWants(plan.rows), write);
@@ -157,6 +164,7 @@ async function fgiDeleteRun(plan) {
   });
   const goneSet = new Set(plan.gone);
   FGI.rows = (FGI.rows || []).filter(x => !goneSet.has(fgiRowId(x)));
+  fgiSrvStale();
   plan.fbaBack.forEach((q, pid) => {
     const p = (FGI.rows || []).find(x => fgiRowId(x) === pid);
     if (p) p.fbaReturned = Math.max(0, fgiNum(p.fbaReturned) - q);
@@ -194,6 +202,7 @@ function fgiEditOpen(id) {
   const who = r.issuedFor || r.receivedFrom || '';
   const k = FGI_KINDS[r.txnType];
   const dis = full ? '' : ' disabled';
+  const edits = fgiEditsOf(r);
   ptOpenDialog({
     title: 'Edit this movement',
     subtitle: `${String(r.txnType).replace(/_/g, ' ').toLowerCase()} · ${obUC(r.sku)} · ${nf(fgiNum(r.qty))} piece(s)`,
@@ -213,9 +222,9 @@ function fgiEditOpen(id) {
         <label>Reason<input id="fgeReason" type="text" value="${esc(r.reason || '')}"></label>
         <label style="grid-column:1/-1">Note<input id="fgeRemarks" type="text" value="${esc(r.remarks || '')}"></label>
       </div>
-      <div id="fgeInfo" class="muted" style="margin-top:8px;font-size:12.5px">${(r.edits && r.edits.length)
-        ? `Changed ${nf(r.edits.length)} time(s) before — last by ${esc(String(r.edits[r.edits.length - 1].by || '').split('@')[0])}`
-          + ` on ${esc(String(r.edits[r.edits.length - 1].at || '').slice(0, 10))}.` : ''}</div>`,
+      <div id="fgeInfo" class="muted" style="margin-top:8px;font-size:12.5px">${edits.length
+        ? `Changed ${nf(edits.length)} time(s) before — last by ${esc(String(edits[edits.length - 1].by || '').split('@')[0])}`
+          + ` on ${esc(String(edits[edits.length - 1].at || '').slice(0, 10))}.` : ''}</div>`,
     onSave: () => fgiEditSave(id),
     saveLabel: 'Save the change',
   });
@@ -284,12 +293,12 @@ async function fgiBulkEditSave() {
     }
     if (!Object.keys(set).length) return;
     Object.keys(set).forEach(f => { updates['pt_fgiLedger/' + id + '/' + f] = set[f]; });
-    updates['pt_fgiLedger/' + id + '/edits'] = (Array.isArray(r.edits) ? r.edits : []).concat({ at: now, by: ME.email, was });
-    touched.push([r, set, updates['pt_fgiLedger/' + id + '/edits']]);
+    const entry = { at: now, by: ME.email, was };
+    touched.push([r, set, fgiEditAdd(updates, id, entry), entry]);
   });
   if (!touched.length) return 'Every ticked row already says that — nothing to change.';
   await ptPatch(updates);
-  touched.forEach(([r, set, edits]) => { Object.assign(r, set); r.edits = edits; });
+  touched.forEach(([r, set, key, entry]) => { Object.assign(r, set); r.edits = fgiEditsWith(r, key, entry); });
   FGI_PICK.ledger = new Set();
   renderFgi();
   $('fgMsg').className = 'muted';
@@ -372,6 +381,9 @@ function fgiSkuEditOpen(sku) {
 
 async function fgiSkuEditSave(sku) {
   if (!fgiCanEdit()) return FGI_NO_EDIT;
+  /* The correction is the DIFFERENCE between the count and the ledger, so the ledger has to be what is in the database now:
+   * with an old copy saying 10, another PC issuing 5 and 5 on the shelf, a count of 5 would be written as -5. */
+  const unread = await fgiStockReread(); if (unread) return unread;
   const s = obUC(sku), b = fgiOf(s), cur = (FGI.set || {})[s] || {};
   const v = id => String((($(id) || {}).value) == null ? '' : ($(id) || {}).value).trim();
   const count = v('fgkCount') === '' ? b.current : parseInt(v('fgkCount'), 10);
@@ -402,6 +414,7 @@ async function fgiSkuEditSave(sku) {
   await ptPatch(updates);
   if (rec) FGI.rows = (FGI.rows || []).concat(rec);
   if (row) { FGI.set = FGI.set || {}; FGI.set[s] = row; }
+  fgiSrvStale();
   renderFgi();
   $('fgMsg').className = 'muted';
   $('fgMsg').textContent = `${s}: ` + [diff ? `stock corrected by ${diff > 0 ? '+' : ''}${nf(diff)} to ${nf(fgiOf(s).current)}` : '',

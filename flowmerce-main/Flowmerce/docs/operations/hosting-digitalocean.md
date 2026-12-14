@@ -99,14 +99,19 @@ only, and no value is shown in chat. Then:
 | `FLOWMERCE_LOGIN_USER` | `admin` | The sign-in name |
 | `FLOWMERCE_LOGIN_PASSWORD` | A new random password, 24+ characters | The sign-in password. Not the Render one |
 | `CLIENT_IP_HEADER` | `do-connecting-ip` | DigitalOcean puts the visitor's real address in this header. Without it, one person's 5 wrong passwords could lock everyone out for 15 minutes |
+| `FLOWMERCE_SUPABASE_URL`, `FLOWMERCE_SUPABASE_SECRET_KEY` | Set on the Droplet since 12 Dec 2026 | Per-person sign-in against Flowmerce's own table `flowmerce.auth` (`docs/decisions/0014-flowmerce-own-sign-in.md`; in use since 12 Dec 2026). The secret key goes in the Droplet's `.env` only, never in code or chat. Without both, only the owner key and the server's local accounts sign in, and the owner key (`FLOWMERCE_LOGIN_PASSWORD`) works again as a full admin even though the owner has a password: keep both lines exactly as they are |
+| `FLOWMERCE_SIGN_IN`, `FLOWMERCE_SUPABASE_KEY` | Still in the Droplet's `.env`, no longer read | Chose between the own sign-in and the Supabase Auth sign-in until 14 Dec 2026, when the Supabase one was removed. Harmless; the owner may delete both lines. There is no quick switch back any more: going back means reverting that change and deploying again |
 | `LITESTREAM_BUCKET` | `flowmerce-data` | SEO backup (step 1) |
 | `LITESTREAM_ENDPOINT` | `https://xkpktnsdmpkwaingvdbd.storage.supabase.co/storage/v1/s3` | |
 | `LITESTREAM_REGION` | `ap-south-1` | |
 | `LITESTREAM_ACCESS_KEY_ID`, `LITESTREAM_SECRET_ACCESS_KEY` | The key from step 1.3 | |
-| `LITESTREAM_PATH` | `rehearsal/blog-ops` | Rehearsal only. Switch day sets `flowmerce/blog-ops` |
+| `LITESTREAM_PATH` | `rehearsal/blog-ops` | Rehearsal only (the 2 Dec rehearsal app actually used `flowmerce/seo-live`). Switch day sets `flowmerce/seo-main`, a folder nothing has written to. The app restores any backup it finds before it looks at the seed, so never reuse a used folder: `flowmerce/blog-ops` holds Render's (unused) SEO copy since 1 Dec, `flowmerce/seo-live` the rehearsal's |
 | `SCHEDULER` | `false` | Rehearsal: no jobs. The SEO job writes drafts into the live Shopify stores |
 | `ALLOW_LIVE_PUBLISH` | `false` | Rehearsal: nothing is published |
+| `SEO_AUTO_PUBLISH` | `false` | When `true` (with `ALLOW_LIVE_PUBLISH=true` and `SCHEDULER=true`), checked calendar blogs go to Shopify with no person authorizing them (owner, 9 Dec 2026). Switch on here only after it has run locally |
 | `FEDEX_CHECK_MINUTES` | `0` | Rehearsal |
+| `CRO_COMPETITORS`, `CREATIVE_COMPETITOR_ADS` | `false` | Competitors pages (owner, 10 Dec 2026; `docs/plans/competitors.md`). `new-database-sql/competitors.sql` was run in Supabase on 10 Dec 2026; switch each on locally first, then here. `CREATIVE_COMPETITOR_ADS` does nothing until the Creative work is in |
+| `GOOGLE_SPEED_API_KEY` | The free Google Cloud key, restricted to PageSpeed Insights and the Chrome UX Report API (Encrypt) | CRO Site health's lab tests and visitor report, and the weekly speed read for CRO > Competitors; without it nothing is read and the pages say so |
 | Everything else in Main's `.env` (Shopify, Meta, Google Ads, Anthropic, Dropbox, Gemini, …) | As it is | |
 
 **Encrypt** hides a value from logs. Anyone on the DigitalOcean team who can open the app's console or change its
@@ -147,7 +152,7 @@ These steps replace steps 3 and 6 of `SWITCH_DAY.md`. Its go/no-go list still ap
 | 2 | You | **Render → Settings → Suspend** (do not delete it). Close the local `run_seo.bat` app, so nobody edits SEO & Blog on this PC from here on |
 | 3 | Claude | Send this PC's SEO database to the paid bucket as `seed/blog-ops.sqlite` (the command in step 1.4). This is the last copy from this PC: from now on SEO & Blog work happens on the hosted app only |
 | 4 | Claude | `copy_team_data.py`: rehearsal, then `--write` |
-| 5 | You | DigitalOcean settings: `LITESTREAM_PATH=flowmerce/blog-ops` (nothing is there yet, so the app loads the fresh seed), `SCHEDULER=true`, `ALLOW_LIVE_PUBLISH` as it is today, and the job settings from `PAID_DATABASE_PLAN.md`. Save; the app redeploys |
+| 5 | You | DigitalOcean settings: `LITESTREAM_PATH=flowmerce/seo-main` (an empty folder, so the app loads the fresh seed; `flowmerce/blog-ops` holds Render's copy and `flowmerce/seo-live` the rehearsal's), `SCHEDULER=true`, `ALLOW_LIVE_PUBLISH` as it is today, and the job settings from `PAID_DATABASE_PLAN.md`. Save; the app redeploys |
 | 6 | Both | The checks in `SWITCH_DAY.md`. The logs must show the seed being loaded |
 | 7 | You | Give the team the new link |
 

@@ -5,14 +5,20 @@ import re
 from pathlib import Path
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
-SKIP = {"node_modules", ".next", ".next-preview", "out"}  # build output (.next-preview: a second preview server's)
+# build output: node_modules, out, and every .next folder (.next, .next-preview of a
+# second preview server, and any other .next-* a local check leaves behind)
+SKIP = {"node_modules", "out"}
+
+
+def _built(parts: tuple[str, ...]) -> bool:
+    return any(part in SKIP or part.startswith(".next") for part in parts)
 
 
 def frontend_files() -> list[Path]:
     return [
         p
         for p in FRONTEND.rglob("*")
-        if p.is_file() and not SKIP & set(p.relative_to(FRONTEND).parts)
+        if p.is_file() and not _built(p.relative_to(FRONTEND).parts)
     ]
 
 
@@ -68,9 +74,13 @@ def test_next_app_router_and_loopback_only_frontend() -> None:
 def test_unfinished_pages_are_not_mounted() -> None:
     app_dir = FRONTEND / "src" / "app"
     mounted = "\n".join(p.read_text(encoding="utf-8") for p in app_dir.rglob("page.jsx"))
-    for unfinished in ("Login", "Planned", "Users"):
+    for unfinished in ("Login", "Planned"):
         assert f"views/{unfinished}'" not in mounted
-    # /login is the hosted sign-in page (its own page.jsx since 18 Nov 2026), not the unfinished views/Login.jsx
+    # The read-only views/Users.jsx was replaced by Settings → Team (views/Team.jsx) on 24 Nov 2026.
+    assert not (FRONTEND / "src" / "views" / "Users.jsx").exists()
+    assert "views/Team'" in (app_dir / "settings" / "team" / "page.jsx").read_text(encoding="utf-8")
+    # /login is the hosted sign-in page (its own page.jsx since 18 Nov 2026),
+    # not the unfinished views/Login.jsx
     assert not (app_dir / "users").exists()
     assert "views/Login" not in (app_dir / "login" / "page.jsx").read_text(encoding="utf-8")
 

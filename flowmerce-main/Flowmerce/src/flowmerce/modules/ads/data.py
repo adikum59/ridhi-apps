@@ -28,7 +28,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from ..shipping.supabase import SupabaseClient, SupabaseError
@@ -234,10 +234,29 @@ def save_ads(rows: list[dict[str, Any]], c: SupabaseClient | None = None) -> Non
 
 def ad_links(key: str, c: SupabaseClient | None = None) -> dict[str, str]:
     """{ad id: link_url} for the account's ads that have a link (CRO joins ad spend with the landing
-    page it pays for). Empty until 120_creative_tags.sql has added link_url."""
+    page it pays for). Old database: ads.ads.link_url (empty until 120_creative_tags.sql has added
+    it). New database: the ad's creative, flowmerce.ads_creative.link_url, by Meta's ad id."""
+    cl = _c(c)
+    if is_new_db(cl):
+        platform, brand = _split(key)
+        rows = _all(
+            cl,
+            "ads_ad",
+            [
+                ("select", "external_id,ads_creative!inner(link_url)"),
+                ("store_id", f"eq.{_brand_store(brand, cl)['id']}"),
+                ("platform", f"eq.{platform}"),
+                ("ads_creative.link_url", "not.is.null"),
+            ],
+        )
+        return {
+            str(r["external_id"]): str(link)
+            for r in rows
+            if (link := (r.get("ads_creative") or {}).get("link_url"))
+        }
     try:
         rows = _all(
-            _c(c),
+            cl,
             "ads",
             [("select", "id,link_url"), ("account_key", f"eq.{key}"), ("link_url", "not.is.null")],
         )
@@ -288,6 +307,219 @@ def save_lifetime(
     else:
         n = cl.rpc("save_lifetime", {"p_key": key, "p_at": at.isoformat(), "p_rows": rows})
     return int(n or 0)
+
+
+# ------------------------------------------------------------------ 7-day snapshot (Diagnosis phase
+# 3, new-database-sql/ads_snapshot.sql). New database only: the old one has no such table, so it
+# reads as "nothing saved" and the sync never asks Meta for it there.
+SNAPSHOT_KEEP_DAYS = 120
+
+
+def snapshot_saved(key: str, window_to: date, c: SupabaseClient | None = None) -> bool:
+    """Whether the account's snapshot for the 7 days ending `window_to` is saved (True on the old
+    database, so nothing is read for it)."""
+    cl = _c(c)
+    if not is_new_db(cl):
+        return True
+    rows = cl.select(
+        "ads_snapshot",
+        [
+            ("select", "level"),
+            ("ad_account_id", f"eq.{_account_id(key, cl)}"),
+            ("level", "eq.account"),
+            ("window_to", f"eq.{window_to.isoformat()}"),
+        ],
+        limit=1,
+    ).rows
+    return bool(rows)
+
+
+def save_snapshot(
+    key: str,
+    window_from: date,
+    window_to: date,
+    rows: list[dict[str, Any]],
+    c: SupabaseClient | None = None,
+) -> int:
+    """Store a 7-day snapshot (replacing the same window's rows) and drop rows older than
+    SNAPSHOT_KEEP_DAYS. Returns the rows stored."""
+    cl = _c(c)
+    if not is_new_db(cl) or not rows:
+        return 0
+    _platform, brand = _split(key)
+    store = _brand_store(brand, cl)
+    acc = _account_id(key, cl)
+    ids = {
+        "workspace_id": str(store["workspace_id"]),
+        "store_id": str(store["id"]),
+        "ad_account_id": acc,
+    }
+    span = {"window_from": window_from.isoformat(), "window_to": window_to.isoformat()}
+    kept = [{**r, **ids, **span} for r in rows if r.get("external_id")]
+    for i in range(0, len(kept), 500):
+        cl.upsert(
+            "ads_snapshot",
+            kept[i : i + 500],
+            on_conflict="ad_account_id,level,external_id,window_to",
+        )
+    old = (window_to - timedelta(days=SNAPSHOT_KEEP_DAYS)).isoformat()
+    cl.delete_returning(
+        "ads_snapshot", [("ad_account_id", f"eq.{acc}"), ("window_to", f"lt.{old}")]
+    )
+    return len(kept)
+
+
+def snapshots(key: str, ends: list[date], c: SupabaseClient | None = None) -> list[dict[str, Any]]:
+    """The account's snapshot rows for the windows ending on `ends` (empty on the old database)."""
+    cl = _c(c)
+    if not is_new_db(cl) or not ends:
+        return []
+    days = ",".join(d.isoformat() for d in ends)
+    return _all(
+        cl,
+        "ads_snapshot",
+        [
+            (
+                "select",
+                "level,external_id,window_from,window_to,impressions,reach,frequency,spend,"
+                "link_clicks,video_3s,thruplays,quality_ranking,engagement_ranking,conversion_ranking,"
+                "learning_status",
+            ),
+            ("ad_account_id", f"eq.{_account_id(key, cl)}"),
+            ("window_to", f"in.({days})"),
+        ],
+    )
+
+
+# ------------------------------------------------------------------ audiences (Ads > Audiences,
+# new-database-sql/ads_audience.sql). New database only, like the snapshot: on the old one nothing
+# is read from Meta and the page says its figures are waiting.
+AUDIENCE_KEEP_DAYS = 14
+
+
+def audience_saved(key: str, window_to: date, c: SupabaseClient | None = None) -> bool:
+    """Whether the account's audience read for the window ending `window_to` is saved (True on the
+    old database, so nothing is read for it)."""
+    cl = _c(c)
+    if not is_new_db(cl):
+        return True
+    rows = cl.select(
+        "ads_audience",
+        [
+            ("select", "split"),
+            ("ad_account_id", f"eq.{_account_id(key, cl)}"),
+            ("window_to", f"eq.{window_to.isoformat()}"),
+        ],
+        limit=1,
+    ).rows
+    return bool(rows)
+
+
+def save_audience(
+    key: str,
+    window_from: date,
+    window_to: date,
+    rows: list[dict[str, Any]],
+    c: SupabaseClient | None = None,
+) -> int:
+    """Store one audience read (replacing the same window's rows) and drop reads older than
+    AUDIENCE_KEEP_DAYS. Returns the rows stored."""
+    cl = _c(c)
+    if not is_new_db(cl) or not rows:
+        return 0
+    _platform, brand = _split(key)
+    store = _brand_store(brand, cl)
+    acc = _account_id(key, cl)
+    ids = {
+        "workspace_id": str(store["workspace_id"]),
+        "store_id": str(store["id"]),
+        "ad_account_id": acc,
+    }
+    span = {"window_from": window_from.isoformat(), "window_to": window_to.isoformat()}
+    kept = [{**r, **ids, **span} for r in rows if r.get("campaign_id")]
+    for i in range(0, len(kept), 500):
+        cl.upsert(
+            "ads_audience",
+            kept[i : i + 500],
+            on_conflict="ad_account_id,window_to,campaign_id,split,segment",
+        )
+    old = (window_to - timedelta(days=AUDIENCE_KEEP_DAYS)).isoformat()
+    cl.delete_returning(
+        "ads_audience", [("ad_account_id", f"eq.{acc}"), ("window_to", f"lt.{old}")]
+    )
+    return len(kept)
+
+
+def audience_rows(key: str, c: SupabaseClient | None = None) -> list[dict[str, Any]]:
+    """The account's newest audience read (empty on the old database or before the first read)."""
+    cl = _c(c)
+    if not is_new_db(cl):
+        return []
+    acc = _account_id(key, cl)
+    newest = cl.select(
+        "ads_audience",
+        [("select", "window_to"), ("ad_account_id", f"eq.{acc}"), ("order", "window_to.desc")],
+        limit=1,
+    ).rows
+    if not newest:
+        return []
+    return _all(
+        cl,
+        "ads_audience",
+        [
+            (
+                "select",
+                "window_from,window_to,campaign_id,campaign_name,split,segment,spend,impressions,"
+                "link_clicks,purchases,purchase_value",
+            ),
+            ("ad_account_id", f"eq.{acc}"),
+            ("window_to", f"eq.{newest[0]['window_to']}"),
+        ],
+    )
+
+
+def keeps_ad_media(c: SupabaseClient | None = None) -> bool:
+    """Whether this database keeps the ads' pictures (the new one; the old one has no table)."""
+    return is_new_db(_c(c))
+
+
+def ad_media(key: str, c: SupabaseClient | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Ads > Checks (point 7, 12 Dec 2026): {ad id: [{kind, media_key, width, height}]} for every ad
+    whose pictures are read (kind "none": shown from an existing post). Empty on the old database;
+    raises SupabaseError("schema_missing") until ads_media.sql is run."""
+    cl = _c(c)
+    if not is_new_db(cl):
+        return {}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in _all(
+        cl,
+        "ads_ad_media",
+        [
+            ("select", "ad_id,media_key,kind,width,height"),
+            ("ad_account_id", f"eq.{_account_id(key, cl)}"),
+        ],
+    ):
+        out.setdefault(str(r["ad_id"]), []).append(r)
+    return out
+
+
+def save_ad_media(key: str, rows: list[dict[str, Any]], c: SupabaseClient | None = None) -> int:
+    """Store the pictures of the ads just read (ad_id, media_key, kind, width, height); the same ad
+    and picture read again replaces its row. Returns the rows stored."""
+    cl = _c(c)
+    if not is_new_db(cl) or not rows:
+        return 0
+    _platform, brand = _split(key)
+    store = _brand_store(brand, cl)
+    ids = {
+        "workspace_id": str(store["workspace_id"]),
+        "store_id": str(store["id"]),
+        "ad_account_id": _account_id(key, cl),
+    }
+    kept = [{**r, **ids} for r in rows if r.get("ad_id")]
+    for i in range(0, len(kept), 500):
+        cl.upsert("ads_ad_media", kept[i : i + 500], on_conflict="ad_account_id,ad_id,media_key")
+    return len(kept)
 
 
 def replace_daily(
@@ -452,6 +684,18 @@ def fx_rate(currency: str, on: date, c: SupabaseClient | None = None) -> float:
     return _small_read(("fx", currency, on), c, read)
 
 
+def per_dollar(currency: str, on: date) -> float | None:
+    """Units of `currency` for one US dollar on a day, from Ads > Rules, for pages that show a
+    second currency (Ads' "$ (₹)" figures, Creative in dollars). None when no rate is set (fx_rate
+    answers 1) or it cannot be read (logged), so the caller keeps its own figures."""
+    try:
+        rate = fx_rate(currency, on)
+    except SupabaseError as e:
+        log.warning("Ads: %s rate not read (%s)", currency, e.state)
+        return None
+    return rate if rate > 1 else None
+
+
 def fx_since(currency: str, c: SupabaseClient | None = None) -> str | None:
     """The day the current rate started."""
 
@@ -555,6 +799,22 @@ def save_rules(
     _changed()
 
 
+def action_marks(brand: str, c: SupabaseClient | None = None) -> dict[str, dict[str, Any]]:
+    """{action id: {status, reason, look_again, updated_at}} for the brand (Ads > Today). Every
+    column is read, so the marks still read before new-database-sql/ads_today.sql adds the reason
+    and the look-again day: they are then None."""
+    cl = _c(c)
+    if is_new_db(cl):
+        where = ("store_id", f"eq.{_brand_store(brand, cl)['id']}")
+        rows = _all(cl, "ads_action_status", [("select", "*"), where])
+    else:
+        rows = _all(cl, "action_status", [("select", "*"), ("brand", f"eq.{brand}")])
+    return {
+        r["action_id"]: {k: r.get(k) for k in ("status", "reason", "look_again", "updated_at")}
+        for r in rows
+    }
+
+
 def action_status(brand: str, c: SupabaseClient | None = None) -> dict[str, str]:
     """{action id: 'done' | 'skipped'} for the brand."""
     cl = _c(c)
@@ -572,12 +832,18 @@ def action_status(brand: str, c: SupabaseClient | None = None) -> dict[str, str]
 def set_action_status(
     brand: str, action: dict[str, Any], status: str, by: str, c: SupabaseClient | None = None
 ) -> None:
-    """Mark a suggestion done, skipped or open again, and add the change to the history."""
+    """Mark a suggestion done, skipped or open again, and add the change to the history. Ads >
+    Today also gives a reason and a look-again day (MARK_EXTRAS), saved on the new database only."""
     cl = _c(c)
     if is_new_db(cl):
         _n_set_action_status(brand, action, status, by, cl)
         _changed()
         return
+    if _mark_extras(action):
+        # Not "schema_missing": the routes would replace this with advice about the Ads tables.
+        raise SupabaseError(
+            "not_configured", "Ads > Today saves its marks on the new database only."
+        )
     if status == "open":
         cl.rpc("reopen_action", {"p_brand": brand, "p_action_id": action["id"]})
     else:
@@ -619,7 +885,8 @@ def action_history(
         table, where = "action_history", ("brand", f"eq.{brand}")
     return cl.select(
         table,
-        [("select", "id,action_id,title,grp,status,by_user,at"), where, ("order", "at.desc")],
+        # Every column: Ads > Today also shows the reason, once ads_today.sql has added it.
+        [("select", "*"), where, ("order", "at.desc")],
         limit=limit,
     ).rows
 
@@ -971,7 +1238,8 @@ def _n_structure(key: str, c: SupabaseClient) -> dict[str, Any]:
                 (
                     "select",
                     "external_id,name,status,src_created_at,post_id,lt_spend,lt_purchases,lt_value,"
-                    "ads_group(external_id,ads_campaign(external_id)),ads_creative(format,video_seconds)",
+                    "ads_group(external_id,ads_campaign(external_id)),"
+                    "ads_creative(external_id,format,video_seconds,primary_text,headline)",
                 ),
                 *mine,
             ],
@@ -1014,8 +1282,13 @@ def _n_structure(key: str, c: SupabaseClient) -> dict[str, Any]:
                 "status": r.get("status") or "",
                 "created_time": r.get("src_created_at"),
                 "post_id": r.get("post_id"),
+                # Meta's creative id, so the sync can tell a changed creative (light_ads).
+                "creative_id": creative.get("external_id"),
                 "format": creative.get("format") or "image",
                 "video_length_s": creative.get("video_seconds"),
+                # The ad's own words, for the old-sale-text check on Today (owner, 9 Dec 2026).
+                "primary_text": creative.get("primary_text") or "",
+                "headline": creative.get("headline") or "",
                 "lt_spend": r.get("lt_spend"),
                 "lt_purchases": r.get("lt_purchases"),
                 "lt_value": r.get("lt_value"),
@@ -1055,19 +1328,14 @@ def _n_set_action_status(
             [("store_id", f"eq.{ids['store_id']}"), ("action_id", f"eq.{action['id']}")],
         )
     else:
-        c.upsert(
-            "ads_action_status",
-            [
-                {
-                    **ids,
-                    "action_id": action["id"],
-                    "status": status,
-                    "updated_by": by,
-                    "updated_at": _now(),
-                }
-            ],
-            on_conflict="store_id,action_id",
-        )
+        row = {
+            **ids,
+            "action_id": action["id"],
+            "status": status,
+            "updated_by": by,
+            "updated_at": _now(),
+        }
+        _n_save_mark(c, row, _mark_extras(action))
     c.insert(
         "ads_action_history",
         {
@@ -1077,5 +1345,82 @@ def _n_set_action_status(
             "grp": action.get("group", ""),
             "status": status,
             "by_user": by,
+            **_history_extras(action),
         },
     )
+
+
+# Ads > Today's reason for a Dismiss and day for a Look again (new-database-sql/ads_today.sql).
+# Today always gives both (None clears an old reason or day).
+MARK_EXTRAS = ("reason", "look_again")
+# PostgREST's and Postgres's codes for a column the table does not have (yet).
+MISSING_COLUMN = ("PGRST204", "42703")
+# One mark per card and store.
+MARK_KEY = "store_id,action_id"
+
+
+def _n_save_mark(c: SupabaseClient, row: dict[str, Any], extras: dict[str, Any]) -> None:
+    """Upsert one mark. A mark from Actions or Diagnosis clears an older Today reason and day, so a
+    Done there after a snooze on Today is not kept as a snooze. Before ads_today.sql has added
+    those columns, such a mark is saved as before; Today's own marks need them and fail."""
+    cleared = {k: None for k in MARK_EXTRAS}
+    try:
+        c.upsert("ads_action_status", [{**row, **cleared, **extras}], on_conflict=MARK_KEY)
+    except SupabaseError as e:
+        if extras or e.code not in MISSING_COLUMN:
+            raise
+        log.info("Ads mark %s saved without Today's columns (no ads_today.sql)", row["action_id"])
+        c.upsert("ads_action_status", [row], on_conflict=MARK_KEY)
+
+
+def _mark_extras(action: dict[str, Any]) -> dict[str, Any]:
+    return {k: action[k] for k in MARK_EXTRAS if k in action}
+
+
+def _history_extras(action: dict[str, Any]) -> dict[str, Any]:
+    """The extras a history line names: only those with a value, since a new line starts empty.
+    So an Undo on Today (no reason, no day) still writes its line before ads_today.sql is run
+    (reviewer, 11 Dec 2026: it used to delete the mark, then fail on the line)."""
+    return {k: v for k, v in _mark_extras(action).items() if v is not None}
+
+
+# ------------------------------------------------------------ the live offer (Ads > Rules)
+# Its table also has the old sale codes the deleted plan pages kept; only live_offer is read now.
+OFFER_FACT_FIELDS = ("live_offer", "old_codes", "old_codes_work")
+
+
+def offer_facts(brand: str, c: SupabaseClient | None = None) -> dict[str, Any]:
+    """The brand's live offer facts (new-database-sql/ads_work_items.sql); every field None until
+    someone saves the live offer on Ads > Rules."""
+    cl = _c(c)
+    if not is_new_db(cl):
+        raise SupabaseError("schema_missing", "The live offer is kept only on the new database.")
+    rows = _all(
+        cl,
+        "ads_offer_facts",
+        [
+            ("select", ",".join(OFFER_FACT_FIELDS) + ",updated_by,updated_at"),
+            ("store_id", f"eq.{_brand_store(brand, cl)['id']}"),
+        ],
+    )
+    empty: dict[str, Any] = dict.fromkeys((*OFFER_FACT_FIELDS, "updated_by", "updated_at"))
+    return {**empty, **(rows[0] if rows else {})}
+
+
+def set_offer_facts(
+    brand: str, changes: dict[str, Any], by: str, c: SupabaseClient | None = None
+) -> dict[str, Any]:
+    """Save the changed offer facts in one step; returns the stored row. Only the changed columns
+    are sent."""
+    cl = _c(c)
+    if not is_new_db(cl):
+        raise SupabaseError("schema_missing", "The live offer is kept only on the new database.")
+    store = _brand_store(brand, cl)
+    ids = {"workspace_id": str(store["workspace_id"]), "store_id": str(store["id"])}
+    (saved,) = cl.upsert_returning(
+        "ads_offer_facts",
+        [{**ids, **changes, "updated_by": by, "updated_at": _now()}],
+        on_conflict="store_id",
+    )
+    _changed()
+    return saved

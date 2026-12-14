@@ -47,7 +47,7 @@ a route: the live Apps Script has files that aren't in the repo.
 |---|---|---|
 | `cache=<tab>`, `cache` | Nightly caches (daily, ads, weekly, …) | AS |
 | `daily:sales`, `daily:recent`, `weekly:sales`, `sales30`, `sales30:chunk`, `sales:cat`, `sales:chunk` | Sales by day / week / SKU | AS |
-| `live:yoy`, `live:range`, `live:hist`, `live:months` | Live vs last year (Sellora-Backend already has the data) | AS |
+| `live:yoy`, `live:range`, `live:hist`, `live:months` | Live vs last year (the MIS jobs already keep this data, in schema `sellora`) | AS |
 | `adState:build` | Ad state | AS |
 
 ## Wave 4 — Shopify
@@ -83,7 +83,8 @@ log a row), proves timer → queue → roneGet → `backend.job_runs` before any
 |---|---|---|---|
 | `invTick` every 10 min (+ `invKick`) | Pricing-API InvSync.gs: orders, shipments, stock, Replenish snapshot | `jobs/inventory`, `jobs/shipments`, `jobs/replenish` | AS |
 | `nightlyTick` every 10 min from 05:00 IST | Pricing-API Nightly.gs: caches | `jobs/ads`, `jobs/sales` (ask/collect) | AS |
-| `liveSnapshotJob` every 15 min | Pricing-API SalesLive.gs | Sellora-Backend `selloraLiveTick` already does this | AS (retire) |
+| `liveSnapshotJob` every 15 min | Pricing-API SalesLive.gs | `jobs/mis-live` (was Sellora-Backend `selloraLiveTick`) already does this | AS (retire) |
+| — | Sellora-Backend `selloraMisTick` | `jobs/mis-feeds`, hourly | moved here, off until the Firebase functions go |
 | `shopCacheTick` every 5 min | ShopifyCache.gs (built, off) | Shopify webhooks | AS |
 | Repl-API timers (9 AM, 5 PM, 3 h, 6 h) | Repl-API Code.js | not needed (moved to Pricing-API on 25 Oct) | turn off |
 | Backup 03:15 IST | Backup-Script | Supabase backups + `jobs/export` | AS |

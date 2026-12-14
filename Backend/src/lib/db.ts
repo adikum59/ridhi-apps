@@ -1,4 +1,4 @@
-/* Supabase through its REST API with the secret key, the same way Sellora-Backend does it. The schema is chosen per
+/* Supabase through its REST API with the secret key, the same way the MIS code does it (src/mis). The schema is chosen per
  * client: "backend" for this service's own log tables; other schemas when a route moves its data in.
  * A new sb_secret_ key goes in the apikey header only; an older service_role JWT ("eyJ…") also goes in Authorization. */
 

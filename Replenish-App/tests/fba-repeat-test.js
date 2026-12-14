@@ -42,7 +42,7 @@ function scanner(o, scanned, auto) {
   addB(S);
   Object.assign(S.ctx, { fgiNewId: p => p + '-' + (n++), FGS: { type: 'FBA', unknown: new Map(), rows: new Map(Object.entries(scanned).map(([sku, qty]) => [sku, { sku, qty }])) },
     fgiScanAuto: () => !!auto, fgiScanHead: () => scanHead('FBA'), fgiScanRender() {} });
-  S.run(whole('inventory/fg-scanning.js', 'fgiScanFlush') + whole('inventory/fg-scanning.js', 'fgiScanSave'));
+  S.run(['fgiScanFlush', 'fgiScanAdopt', 'fgiScanIssueMore', 'fgiScanSave'].map(f => whole('inventory/fg-scanning.js', f)).join(''));
   return S;
 }
 async function packer(o, items) {

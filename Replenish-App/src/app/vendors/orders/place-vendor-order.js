@@ -182,7 +182,7 @@ const voTodayDMY = () => { const d = new Date(), p = n => String(n).padStart(2, 
 /* ---- the form ---- */
 let VOF = { kind: 'running', lines: [] };
 
-async function voFormOpen(mode) {
+async function voFormOpen(mode, vendorCode) {
   if (VO.rows === null) await ensureVo();
   await ptNeed(PTG_ALL, { why: 'place-vendor-order', has: 'mdb' });
   if (SOX.rows === null) { try { SOX.rows = ptList(await ptGet('pt_salesOrders')); } catch (e) { SOX.rows = SOX.rows || []; } }
@@ -247,6 +247,9 @@ async function voFormOpen(mode) {
   $('vof_service').addEventListener('change', voOnServicePick);
   if ($('vof_channel')) $('vof_channel').addEventListener('change', voFetchLabel);
   if ($('vof_fetch')) $('vof_fetch').onclick = () => voFetchRun();
+  /* OPENED FOR ONE PRINTER ALREADY ON SCREEN (7 Dec, from the Vendor Portal's "+ New order"): the vendor
+   * is picked for you, same as choosing it by hand. */
+  if (vendorCode && [...$('vof_vendor').options].some(o => o.value === vendorCode)) { $('vof_vendor').value = vendorCode; voOnVendorPick(); }
   voOnServicePick();
   voFetchLabel();
 }
@@ -304,7 +307,8 @@ function voSetKind(k) {
         <label>Delivery<input id="vof_deliv" type="date"></label>
         <label>Priority${pri}</label>
       </div>
-      <div class="vo-entry2"><label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
+      <div class="vo-entry2"><label style="flex:1">Order number<input id="vof_orderno" type="text" placeholder="optional — the sales order this line is for"></label>
+        <label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
         <button id="vof_add">Add line</button></div>
       <div id="vof_info" class="muted" style="font-size:12px;margin-top:6px"></div>`
     : `<div class="vo-entry cut">
@@ -316,7 +320,8 @@ function voSetKind(k) {
         <label>Delivery<input id="vof_deliv" type="date"></label>
         <label>Priority${pri}</label>
       </div>
-      <div class="vo-entry2"><label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
+      <div class="vo-entry2"><label style="flex:1">Order number<input id="vof_orderno" type="text" placeholder="optional — the sales order this line is for"></label>
+        <label style="flex:1">Line note<input id="vof_lnotes" type="text" placeholder="optional"></label>
         <button id="vof_add">Add line</button><button id="vof_check" class="ghost">Check quantities</button></div>
       <div id="vof_info" class="muted" style="font-size:12px;margin-top:6px"></div>
       <div class="muted" style="font-size:11.5px;margin-top:4px">Cut fabric covers rectangular, round and square

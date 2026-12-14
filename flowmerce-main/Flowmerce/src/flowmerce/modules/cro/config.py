@@ -71,6 +71,16 @@ class CroConfig:
     warm_views: bool  # the background job reads the CRO pages' default views after each round
     cache_max: int  # ShopifyQL answers kept in memory at most
     read_workers: int  # ShopifyQL queries one report runs at the same time (traffic.run_many)
+    clarity_read: bool  # the daily Clarity read (behaviour.py); off unless CRO_CLARITY_READ=true
+    ga4_page_read: bool  # daily GA4 page report (behaviour.py); off unless CRO_GA4_PAGE_READ=true
+    gsc_page_read: bool  # daily Search Console pages (search_pages.py); CRO_GSC_PAGE_READ=true
+    lab_test_read: bool  # daily PageSpeed lab tests (speed_tests.py); CRO_LAB_TEST_READ=true
+    crux_read: bool  # daily Chrome UX Report per website (speed_tests.py); CRO_CRUX_READ=true
+    lab_pages: int  # top landing pages given a lab test each day, besides the homepage
+    journey_read: bool  # daily visitor journey (journey.py); off unless CRO_JOURNEY_READ=true
+    code_health: bool  # promo code health on Discount codes (promo_codes.py); CRO_CODE_HEALTH
+    bundles: bool  # basket analysis and bundle ideas on Products (baskets.py); CRO_BUNDLES
+    goal_pace: bool  # weekly and monthly goal pace on the Overview (goal_pace.py); CRO_GOAL_PACE
 
 
 def cro_config() -> CroConfig:
@@ -88,7 +98,41 @@ def cro_config() -> CroConfig:
         # once; the hosted copy runs 3 queries at a time per report instead of 8 to keep its memory
         # and threads down (see the Dockerfile).
         read_workers=_int_env("CRO_READ_WORKERS", 8, 1, 16),
+        # Owner, 7 Dec 2026 (docs/plans/cro-drop-points.md): off until switched on, Render first.
+        clarity_read=(os.environ.get("CRO_CLARITY_READ") or "").strip().lower()
+        in ("true", "1", "yes"),
+        # Owner, 8 Dec 2026 (phase 2 of the same plan): off until switched on.
+        ga4_page_read=(os.environ.get("CRO_GA4_PAGE_READ") or "").strip().lower()
+        in ("true", "1", "yes"),
+        # Owner, 8 Dec 2026: Search Console for every page, off until switched on (local first).
+        gsc_page_read=(os.environ.get("CRO_GSC_PAGE_READ") or "").strip().lower()
+        in ("true", "1", "yes"),
+        # Owner, 10 Dec 2026 (docs/plans/cro-site-health.md): Google's lab tests and visitor
+        # report, each off until switched on (local first, then the Droplet). Both need
+        # GOOGLE_SPEED_API_KEY.
+        lab_test_read=(os.environ.get("CRO_LAB_TEST_READ") or "").strip().lower()
+        in ("true", "1", "yes"),
+        crux_read=(os.environ.get("CRO_CRUX_READ") or "").strip().lower() in ("true", "1", "yes"),
+        lab_pages=_int_env("CRO_LAB_TEST_PAGES", 10, 1, 25),
+        # Owner, 11 Dec 2026 (docs/plans/cro-journey.md): GA4's product step and Shopify's
+        # journey once a day, off until switched on (local first, then the Droplet).
+        journey_read=(os.environ.get("CRO_JOURNEY_READ") or "").strip().lower()
+        in ("true", "1", "yes"),
+        # Managers, 10 Dec 2026: revenue, trend and unused codes per promo code; off until on.
+        code_health=(os.environ.get("CRO_CODE_HEALTH") or "").strip().lower()
+        in ("true", "1", "yes"),
+        # Managers, 10 Dec 2026: support, confidence, lift and bundle ideas; off until on.
+        bundles=(os.environ.get("CRO_BUNDLES") or "").strip().lower() in ("true", "1", "yes"),
+        # Managers, 10 Dec 2026: the monthly goal split by week with a usual-sales pattern.
+        goal_pace=(os.environ.get("CRO_GOAL_PACE") or "").strip().lower()
+        in ("true", "1", "yes"),
     )
+
+
+def speed_key() -> str:
+    """The Google Cloud API key for PageSpeed Insights and the Chrome UX Report
+    (GOOGLE_SPEED_API_KEY); empty when not set. Never logged."""
+    return (os.environ.get("GOOGLE_SPEED_API_KEY") or "").strip()
 
 
 def free_shipping_threshold(store: str) -> float | None:
@@ -100,6 +144,23 @@ def free_shipping_threshold(store: str) -> float | None:
     except ValueError:
         return None
     return value if value > 0 else None
+
+
+def team_tasks_on() -> bool:
+    """Team tasks from the Action plan (managers' request, 10 Dec 2026; see
+    docs/plans/cro-team-tasks.md): the Assign button, the Team tasks page and Done writing the
+    Change log. Off until CRO_TEAM_TASKS=on, switched on locally first, then on the live server.
+    To undo, remove the setting: the Action plan works as before and tasks already saved stay in
+    the database."""
+    return (os.environ.get("CRO_TEAM_TASKS") or "").strip().lower() in ("on", "1", "true", "yes")
+
+
+def competitors_on() -> bool:
+    """CRO > Competitors and its weekly Chrome UX Report read (owner, 10 Dec 2026; see
+    docs/plans/competitors.md). Off until CRO_COMPETITORS=on: switch it on locally first, then on
+    the Droplet, after new-database-sql/competitors.sql has run. To undo, remove the setting: the
+    tab leaves the sidebar, the weekly read stops, stored figures stay."""
+    return (os.environ.get("CRO_COMPETITORS") or "").strip().lower() in ("on", "1", "true", "yes")
 
 
 def store_for(brand: str) -> str:

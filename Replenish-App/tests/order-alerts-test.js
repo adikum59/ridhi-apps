@@ -408,12 +408,11 @@ console.log('Nothing writes to the database except the four helpers');
 /* Every place that can write: a fetch with PUT / PATCH / DELETE, or a Firestore write. The list is what exists today. */
 const WRITERS = {
   http: { 'core/history.js': 5 },                                 // ptAuditWrite (1) + ptPut, ptCas, ptPatch, ptDelete
-  post: { 'replenishment/india-usa-express.js': 1, 'vendors/portal/phone-pin.js': 2, 'core/mirror.js': 1 },      // Apps Script / sign-in PIN / the copy sent to the new database (Supabase), not Firebase
-  fire: { 'core/access-design.js': 4, 'masters/master-database-edit.js': 2, 'orders/custom-order-skus.js': 2, 'replenishment/article-review.js': 3,
-    'replenishment/fba-box-template.js': 1, 'replenishment/follow-ups.js': 3, 'replenishment/minutes-of-meeting.js': 1, 'replenishment/packing-list-labels.js': 2,
-    'replenishment/priority.js': 1, 'replenishment/purchase-orders.js': 3, 'replenishment/replenishment.js': 10, 'replenishment/revenue-target.js': 3,
-    'replenishment/top-asin.js': 4, 'shopify/shopify-orders.js': 3, 'vendors/portal/phone-pin.js': 2,
-    'core/mirror.js': 1 },   // Firestore documents (settings, requests), not the production database; core/mirror.js: only a comment naming setDoc
+  post: { 'replenishment/india-usa-express.js': 1, 'vendors/portal/phone-pin.js': 2, 'core/mirror.js': 1,        // Apps Script / sign-in PIN / the copy sent to the new database (Supabase), not Firebase
+    'core/access-shadow.js': 1, 'inventory/finished-goods.js': 1, 'orders/board-report.js': 2 },                 // the Access shadow write / a bulk read that takes a body, so POST / the board-report PDF upload + its signed link (both Supabase storage)
+  fire: { 'core/mirror.js': 9,                                    // the shared Firestore write helper itself: other screens now call it instead of writing setDoc/addDoc/deleteDoc themselves
+    'replenishment/fba-box-template.js': 1, 'replenishment/follow-ups.js': 3, 'replenishment/new-launch.js': 2, 'replenishment/packing-list-labels.js': 1,
+    'replenishment/purchase-orders.js': 3 },   // Firestore documents (settings, requests), not the production database
 };
 function srcFiles(dir, rel) { rel = rel || ''; return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap(d => d.isDirectory() ? srcFiles(dir, path.posix.join(rel, d.name)) : (d.name.endsWith('.js') ? [path.posix.join(rel, d.name)] : [])); }
 function scanWrites(files) {
@@ -438,7 +437,7 @@ function scanWrites(files) {
   ok('teeth: a stray Firestore write is caught', scanWrites(sneak2).length === 1);
   const sneak3 = Object.assign({}, files, { 'core/history.js': files['core/history.js'] + "\nawait fetch(u, { method: 'PATCH' });" });
   ok('teeth: a sixth write inside history.js is caught', scanWrites(sneak3).length === 1);
-  ok('teeth: the list keeps all of today\'s writers (an allow-list entry nobody uses is caught)', scanWrites(Object.assign({}, files, { 'replenishment/top-asin.js': '' })).length === 1); }
+  ok('teeth: the list keeps all of today\'s writers (an allow-list entry nobody uses is caught)', scanWrites(Object.assign({}, files, { 'replenishment/purchase-orders.js': '' })).length === 1); }
 
 (async () => {
   await offTests();

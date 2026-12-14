@@ -271,3 +271,37 @@ def test_network_blips_are_retried_with_pauses(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(MetaError) as e:
         meta.account_info()
     assert e.value.state == "connection_failed" and pauses == [5, 15, 45]
+
+
+def test_ads_ask_for_big_pictures_and_fall_back_when_meta_refuses() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "thumbnail_width(600)" in request.url.params["fields"]:
+            return httpx.Response(400, json={"error": {"code": 100, "message": "bad field"}})
+        return httpx.Response(200, json={"data": [{"id": "1"}]})
+
+    meta, seen = client(handler)
+    assert meta.ads() == [{"id": "1"}]
+    fields = [r.url.params["fields"] for r in seen]
+    assert "creative.thumbnail_width(600).thumbnail_height(600){id," in fields[0]
+    assert seen[0].url.params["thumbnail_width"] == "600"
+    assert len(fields) == 2 and "creative{id," in fields[1]
+    assert "thumbnail_width" not in seen[1].url.params
+
+
+def test_chosen_ads_are_read_in_groups_of_fifty_by_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        ids = json.loads(request.url.params["filtering"])[0]["value"]
+        return httpx.Response(200, json={"data": [{"id": i} for i in ids]})
+
+    meta, seen = client(handler)
+    ids = [str(n) for n in range(51)]
+    assert [a["id"] for a in meta.ads(ids)] == ids
+    assert [len(json.loads(r.url.params["filtering"])[0]["value"]) for r in seen] == [50, 1]
+    assert "thumbnail_width(600)" in seen[0].url.params["fields"]  # still the big pictures
+
+
+def test_the_ad_list_asks_for_no_picture_or_copy() -> None:
+    meta, seen = client(lambda request: httpx.Response(200, json={"data": [{"id": "1"}]}))
+    assert meta.ad_list() == [{"id": "1"}]
+    fields = seen[0].url.params["fields"]
+    assert fields.endswith("creative{id}") and "thumbnail" not in fields and "body" not in fields

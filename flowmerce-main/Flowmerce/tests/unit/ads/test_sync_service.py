@@ -13,6 +13,7 @@ from tests.fixtures.seo import local_client
 from flowmerce.modules.ads import data, service, sync
 from flowmerce.modules.ads.meta import MetaError, TokenInfo
 from flowmerce.modules.ads.metrics import Totals
+from flowmerce.modules.shipping.supabase import SupabaseError
 
 TODAY = datetime.now(UTC).date()
 CSRF = {"X-Requested-With": "blog-ops"}
@@ -270,11 +271,31 @@ class FakeData:
         ]
         return rows
 
+    def snapshots(self, key: str, ends: list[date], c: Any = None) -> list[dict[str, Any]]:
+        return []  # no 7-day snapshot (Diagnosis phase 3): test_diagnosis_phase3.py sets one
+
     def action_status(self, brand: str, c: Any = None) -> dict[str, str]:
         return dict(self.marks)
 
     def action_history(self, brand: str, limit: int = 30, c: Any = None) -> list[dict[str, Any]]:
         return list(self.history)
+
+    # The live offer (ads_offer_facts, Ads > Rules); None = the table is missing.
+    offer: dict[str, Any] | None = None
+
+    def offer_facts(self, brand: str, c: Any = None) -> dict[str, Any]:
+        if self.offer is None:
+            raise SupabaseError("schema_missing", "ads_offer_facts is missing")
+        fields = ("live_offer", "old_codes", "old_codes_work", "updated_by", "updated_at")
+        return {**dict.fromkeys(fields), **self.offer}
+
+    def set_offer_facts(
+        self, brand: str, changes: dict[str, Any], by: str, c: Any = None
+    ) -> dict[str, Any]:
+        if self.offer is None:
+            raise SupabaseError("schema_missing", "ads_offer_facts is missing")
+        self.offer = {**self.offer, **changes, "updated_by": by, "updated_at": "2026-12-11T10:00Z"}
+        return self.offer_facts(brand)
 
     # writes
     def set_action_status(
@@ -343,8 +364,11 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeData:
         "store_days",
         "ad_windows",
         "action_status",
+        "snapshots",
         "action_history",
         "set_action_status",
+        "offer_facts",
+        "set_offer_facts",
         "save_rules",
         "set_fx_rate",
         "forget",
@@ -495,25 +519,12 @@ def test_gap_matches_ads_by_post(fake: FakeData) -> None:
 
 
 # ------------------------------------------------------------------ actions and rules
-def test_actions_marked_and_reopened(fake: FakeData) -> None:
-    d = service.actions("ridhi", "all")
-    ids = [a["id"] for a in d["actions"]]
+def test_the_rules_suggest_budget_add_and_stop_cards_for_today(fake: FakeData) -> None:
+    # The suggestions Ads > Today ranks (the Actions page that listed them went on 11 Dec 2026).
+    c = service._recent("ridhi")
+    rows, _st, _w = service._ads(c)
+    ids = [a["id"] for a in service._action_cards(c, rows)]
     assert "budget:c_cbo" in ids and "add:a3" in ids and "stop:a4" in ids
-    assert service.actions("ridhi", "google")["actions"] == []
-    service.mark_action("ridhi", "add:a3", "done", "owner@example.com")
-    again = {a["id"]: a for a in service.actions("ridhi", "all")["actions"]}
-    assert (
-        again["add:a3"]["status"] == "done"
-        and service.actions("ridhi", "all")["history"][0]["status"] == "done"
-    )
-    service.mark_action("ridhi", "add:a3", "open", "owner@example.com")
-    assert {a["id"]: a for a in service.actions("ridhi", "all")["actions"]}["add:a3"][
-        "status"
-    ] == "open"
-    with pytest.raises(LookupError):
-        service.mark_action("ridhi", "nope", "done", "x")
-    with pytest.raises(service.InputError):
-        service.mark_action("ridhi", "add:a3", "maybe", "x")
 
 
 def test_rules_and_the_rupee_rate(fake: FakeData) -> None:
@@ -526,6 +537,59 @@ def test_rules_and_the_rupee_rate(fake: FakeData) -> None:
     out = service.save_rules("ridhi", {"fx_rate": 95, "stop_roas": 1.4}, "owner")
     assert fake.rates["INR"] == 95 and fake.saved_rules == {"stop_roas": 1.4}
     assert out["rules"]["fx_rate"] == 95 and out["rules"]["stop_roas"] == 1.4
+
+
+# --- the live offer on Rules (owner, 11 Dec 2026: moved there from the deleted Start here page) ---
+
+
+def test_rules_show_the_live_offer_once_saved(fake: FakeData) -> None:
+    fake.offer = {}
+    assert service.rules("ridhi")["offer"]["live_offer"] is None  # nobody has saved one yet
+    out = service.save_live_offer("ridhi", {"live_offer": "  30% off sitewide "}, "Asha")
+    assert out == {
+        "live_offer": "30% off sitewide",
+        "updated_by": "Asha",
+        "updated_at": "2026-12-11T10:00Z",
+    }
+    assert service.rules("ridhi")["offer"] == out
+
+
+def test_an_empty_live_offer_clears_it(fake: FakeData) -> None:
+    fake.offer = {"live_offer": "30% off sitewide"}
+    assert service.save_live_offer("ridhi", {"live_offer": "  "}, "Asha")["live_offer"] is None
+
+
+def test_a_live_offer_of_200_characters_saves_and_201_is_refused(fake: FakeData) -> None:
+    fake.offer = {}
+    saved = service.save_live_offer("ridhi", {"live_offer": "x" * 200}, "x")
+    assert len(saved["live_offer"]) == 200
+    with pytest.raises(service.InputError, match="longer than 200"):
+        service.save_live_offer("ridhi", {"live_offer": "x" * 201}, "x")
+
+
+@pytest.mark.parametrize(
+    "body", [{}, None, "30% off", {"old_codes": "BLACK20"}, {"live_offer": "30%", "x": 1}]
+)
+def test_only_the_live_offer_can_be_sent(fake: FakeData, body: Any) -> None:
+    fake.offer = {}
+    with pytest.raises(service.InputError, match="live_offer"):
+        service.save_live_offer("ridhi", body, "x")
+    assert fake.offer == {}
+
+
+def test_rules_still_show_when_the_live_offer_cannot_be_read(
+    fake: FakeData, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake.offer = None  # the table is missing
+    r = service.rules("ridhi")
+    assert r["offer"] is None and r["rules"]["stop_roas"]
+    assert "live offer not read (schema_missing)" in caplog.text
+
+
+def test_saving_the_live_offer_before_its_table_exists_says_what_to_run(fake: FakeData) -> None:
+    fake.offer = None
+    with pytest.raises(service.NotReadyError, match="ads_work_items.sql"):
+        service.save_live_offer("ridhi", {"live_offer": "30% off"}, "x")
     with pytest.raises(service.InputError):
         service.save_rules("ridhi", {"stop_roas": -1}, "owner")
     with pytest.raises(service.InputError):
@@ -622,6 +686,8 @@ class SyncData:
             data, "save_lifetime", lambda key, rows, at, c=None: self.log.append(("lifetime", rows))
         )
         mp.setattr(data, "forget", lambda key=None: None)
+        mp.setattr(data, "snapshot_saved", lambda key, end, c=None: True)  # read already today
+        mp.setattr(data, "audience_saved", lambda key, end, c=None: True)  # read already today
         mp.setattr(data, "account", lambda key, c=None: {"key": key})
         mp.setattr(
             data, "mark_loaded_from", lambda key, day, c=None: self.log.append(("loaded_from", day))
@@ -731,7 +797,7 @@ def test_routes_are_mounted_and_explain_what_is_missing(
     assert r.status_code == 503 and r.json()["code"] == "not_configured"
     r = c.get("/api/ads/overview?brand=nope")
     assert r.status_code == 400 and r.json()["code"] == "bad_request"
-    r = c.get("/api/ads/search-terms?brand=ridhi")  # no Meta account either: that is said first
+    r = c.get("/api/ads/gap?brand=ridhi")
     assert r.status_code == 503 and r.json()["code"] == "not_configured"
     assert c.post("/api/ads/sync?brand=ridhi").status_code == 403  # changes need the CSRF header
     assert c.post("/api/ads/sync?brand=ridhi", headers=CSRF).json()["state"] == "not_configured"
@@ -741,10 +807,33 @@ def test_routes_answer_from_the_service(app: Any, fake: FakeData) -> None:
     c = local_client(app)
     r = c.get(f"/api/ads/overview?brand=ridhi&from={iso(Y)}&to={iso(Y)}")
     assert r.status_code == 200 and r.json()["days"] == 1
-    r = c.patch("/api/ads/actions/add:a3?brand=ridhi", json={"status": "skipped"}, headers=CSRF)
-    assert r.status_code == 200 and fake.marks == {"add:a3": "skipped"}
     r = c.patch("/api/ads/rules?brand=ridhi", json={"stop_roas": 999999}, headers=CSRF)
     assert r.status_code == 400
+    fake.offer = {}
+    r = c.patch("/api/ads/rules/offer?brand=ridhi", json={"live_offer": "30% off"}, headers=CSRF)
+    assert r.status_code == 200 and fake.offer["live_offer"] == "30% off"
+    r = c.patch("/api/ads/rules/offer?brand=ridhi", json={"old_codes": "X"}, headers=CSRF)
+    assert r.status_code == 400 and r.json()["code"] == "bad_request"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/ads/actions"),
+        ("patch", "/api/ads/actions/add:a3"),
+        ("get", "/api/ads/search-terms"),
+        ("get", "/api/ads/tests"),
+        ("patch", "/api/ads/tests/copy:CR2"),
+        ("get", "/api/ads/plan"),
+        ("get", "/api/ads/plan/tests"),
+        ("patch", "/api/ads/plan/facts"),
+        ("post", "/api/ads/plan/items/fix:a1/draft"),
+    ],
+)
+def test_the_pages_today_replaced_have_no_route(app: Any, method: str, path: str) -> None:
+    # Owner, 11 Dec 2026: Actions, Search terms, Tests and the plan pages were deleted.
+    r = getattr(local_client(app), method)(f"{path}?brand=ridhi", headers=CSRF)
+    assert r.status_code in (404, 405)
 
 
 def test_funnel_starts_from_link_clicks(fake: FakeData) -> None:
@@ -977,3 +1066,48 @@ def test_flowmerce_fills_ads_on_the_new_database_when_the_setting_says_so(
     assert ads_config().first_load_days == 184
     monkeypatch.setenv("ADS_FIRST_LOAD_DAYS", "5")  # never less than a full re-read
     assert ads_config().first_load_days == 28
+
+
+# ------------------------------------------------- where the ad figures start (Home, 8 Dec 2026)
+def _ctx(platform: str, meta_first: str | None, google_first: str | None) -> service.Ctx:
+    g_row = {"first_day": google_first} if google_first else None
+    return service.Ctx(
+        "ridhi",
+        platform,
+        "meta:ridhi",
+        {"first_day": meta_first},
+        TODAY,
+        Y,
+        Y,
+        "previous",
+        {},
+        g_key="google:ridhi" if g_row else None, g_account=g_row,
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "meta_first", "google_first", "expected"),
+    [
+        ("all", "2026-06-01", None, "2026-06-01"),  # Google not connected: Meta's first day
+        ("all", "2026-06-01", "2026-06-20", "2026-06-20"),  # both shown: complete from the later
+        ("meta", "2026-06-01", "2026-06-20", "2026-06-01"),  # Google not shown
+        ("google", "2026-06-01", "2026-06-20", "2026-06-20"),  # Meta not shown
+        ("all", "2025-12-01", "2025-12-01", "2025-12-01"),  # after the back-fill
+        ("all", None, None, None),
+    ],
+)
+def test_data_from_is_the_later_first_day_of_the_accounts_shown(
+    platform: str, meta_first: str | None, google_first: str | None, expected: str | None
+) -> None:
+    assert service.data_from(_ctx(platform, meta_first, google_first)) == expected
+
+
+def test_overview_and_company_say_where_the_ad_figures_start(
+    fake: FakeData, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CPC_META_AD_ACCOUNT_ID", "456")  # the fake answers CPC the same
+    monkeypatch.setenv("CPC_META_ACCESS_TOKEN", "test-token")
+    first = fake.account_row["first_day"]  # type: ignore[index]
+    assert service.overview("ridhi", "all", None, None, None)["data_from"] == first
+    both = service.company(None, None, None)
+    assert both["data_from"] == first and [b["data_from"] for b in both["brands"]] == [first, first]

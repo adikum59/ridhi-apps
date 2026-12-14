@@ -129,11 +129,15 @@ export const vpLineIsDone = (o: Obj, l: Obj): boolean => !!(l && (l.cancelled ||
 export const vpLineIsHist = (o: Obj, l: Obj): boolean => !!(l && !l.cancelled && vpIsCustom(o) && vpRecvAll(o, l) && vpVsSum(vpVsOf(o, l)) >= vpOrdOf(o, l) - 0.01 && !vpVsWait(vpVsOf(o, l)));
 export const vpPendingRecv = (o: Obj, l: Obj): number => round2(Math.max(0, vpSentKept(o, l) - vpRecvOf(l, o).qty));
 export const vpLineIsVs = (o: Obj, l: Obj): boolean => !!(l && !vpLineIsDone(o, l) && !vpLineIsHist(o, l) && vpQty(o, l) > 0 && vpPendingRecv(o, l) > 0.01);
+/* PART-SENT STAYS IN BULK TOO (page, 7 Dec): a line with goods waiting to be received shows in Vendor sent AND stays in
+ * Bulk / Custom while the printer still has some to send; sent in full, it leaves Bulk. */
+export const vpStillToSend = (o: Obj, l: Obj): number => Math.max(0, vpVsRound(vpOrdOf(o, l) - vpSentKept(o, l)));
+export const vpLineIsOpen = (o: Obj, l: Obj): boolean => !!(l && !vpLineIsDone(o, l) && !vpLineIsHist(o, l) && (!vpLineIsVs(o, l) || vpStillToSend(o, l) > 0.01));
 
 export type Part = '' | 'open' | 'done' | 'vsent' | 'hist';
 export const vpPartOk = (part: Part, o: Obj, l: Obj): boolean => !part || (part === 'done' ? vpLineIsDone(o, l)
   : part === 'vsent' ? vpLineIsVs(o, l) : part === 'hist' ? vpLineIsHist(o, l)
-  : (!vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l)));
+  : vpLineIsOpen(o, l));
 
 export interface PortalFilter { status: string; type: string; q: string; from: string; to: string; at: string; sub: string; col: string; sz: string; pri: string }
 
@@ -214,7 +218,7 @@ export interface CustStrip { sent: [number, number]; recv: [number, number]; wai
 /** renderVp's counts and strip for one tab, from the printer's own (portal-visible) orders. */
 export function portalTab(visible: readonly Obj[], tab: Tab, shopHist: boolean, f: PortalFilter, todayIso: string, check: () => void = () => {}) {
   const matched = visible.filter(o => vpOrderMatches(o, f));
-  const hasOpen = (o: Obj) => voLines(o).some(l => l && !vpLineIsDone(o, l) && !vpLineIsVs(o, l) && !vpLineIsHist(o, l));
+  const hasOpen = (o: Obj) => voLines(o).some(l => l && vpLineIsOpen(o, l));
   const hasDone = (o: Obj) => voLines(o).some(l => l && vpLineIsDone(o, l));
   const hasVs = (o: Obj) => voLines(o).some(l => l && vpLineIsVs(o, l));
   const hasHist = (o: Obj) => voLines(o).some(l => l && vpLineIsHist(o, l));

@@ -9,20 +9,39 @@ come back with a `code`: 400 bad_request, 404 not_found, 503 for a Supabase prob
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
-from fastapi import APIRouter, Body, Request
+from fastapi import APIRouter, Body, Request, Response
+from starlette.concurrency import run_in_threadpool
 
 from ..seo.audit import audit
 from ..seo.auth import require_perm
 from ..seo.integrations.claude import ClaudeError
-from ..seo.util import HttpError
+from ..seo.util import HttpError, read_limited
 from ..shipping.supabase import SupabaseError
-from . import generate, products, review, service, tagging, taxonomy
-from .config import NEW_DB_SCHEMA, creative_schema
+from . import (
+    about_ad,
+    agent,
+    competitor_ads,
+    generate,
+    products,
+    review,
+    screenshots,
+    service,
+    tagging,
+    taxonomy,
+    tracking,
+    versions,
+)
+from .config import NEW_DB_SCHEMA, competitor_ads_on, creative_client, creative_schema, store_for
 
 creative = APIRouter(prefix="/api/creative")
+# Product fields the Products and Tags tabs never show (GET /products leaves them out; the server
+# still reads them, e.g. for tagging and the AI pack).
+_PAGE_SKIPS = frozenset(
+    {"note", "url", "workspace_id", "store_id", "synced_at", "tagged_at", "model"}
+)
 
 # One shared JSON-body marker for the write routes (FastAPI reads the request body into it).
 _BODY: Any = Body(default={})
@@ -44,6 +63,8 @@ def _call[T](fn: Callable[[], T]) -> T:
         return fn()
     except service.InputError as exc:
         raise HttpError(400, str(exc), "bad_request") from None
+    except versions.NotReadyError as exc:
+        raise HttpError(503, str(exc), "not_ready") from None
     except products.NotFoundError as exc:
         raise HttpError(404, str(exc), "not_found") from None
     except products.NotConfiguredError as exc:
@@ -118,9 +139,9 @@ def trend(request: Request, brand: str = "ridhi") -> dict[str, Any]:
 
 @creative.get("/concepts")
 def concepts(request: Request, brand: str = "ridhi") -> dict[str, Any]:
-    """The creative ideas for a store, newest first."""
+    """The creative ideas for a store, newest first, each with its stage, linked ads and result."""
     require_perm(request, "view")
-    return _call(lambda: service.concepts(brand))
+    return _call(lambda: tracking.overview(brand))
 
 
 @creative.post("/concepts")
@@ -139,6 +160,38 @@ def save_concept(
         brand,
         f"Saved concept: {str(body.get('title') or '')[:100]}",
     )
+    return out
+
+
+@creative.get("/concepts/{concept_id}/ads")
+def concept_ads(
+    request: Request, concept_id: str, brand: str = "ridhi", q: str = ""
+) -> dict[str, Any]:
+    """The Meta ads that can be linked to one idea, the likeliest first (`?q=` searches them)."""
+    require_perm(request, "view")
+    return _call(lambda: tracking.choices(brand, concept_id, q))
+
+
+@creative.patch("/concepts/{concept_id}/tracking")
+def track_concept(
+    request: Request, concept_id: str, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """One change to what became of an idea: {"link": [ad ids]}, {"unlink": ad id} or
+    {"dropped": true|false}. Answers like GET /concepts."""
+    user = require_perm(request, "view")
+    who = str(user.get("email") or user.get("name") or "team")
+    if body.get("link"):
+        out = _call(lambda: tracking.link(brand, concept_id, body["link"], who))
+        did = f"Linked {len(body['link'])} ads to an idea"
+    elif body.get("unlink"):
+        out = _call(lambda: tracking.unlink(brand, concept_id, str(body["unlink"])))
+        did = f"Took ad {str(body['unlink'])[:40]} off an idea"
+    elif isinstance(body.get("dropped"), bool):
+        out = _call(lambda: tracking.drop(brand, concept_id, body["dropped"], who))
+        did = "Dropped an idea" if body["dropped"] else "Brought an idea back"
+    else:
+        raise HttpError(400, "Send link, unlink or dropped.", "bad_request")
+    audit(user, "creative.concept.track", "creative_concept", concept_id, brand, did)
     return out
 
 
@@ -245,6 +298,40 @@ def get_patterns(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     return _call(lambda: service.creative_patterns(brand, days, since, until))
 
 
+@creative.get("/video-hooks")
+def get_video_hooks(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """Every video ad's share of people who stay through each quarter, and what the editors should
+    make next. Same period rule as `/insights`. Worked out from Meta's figures: no Claude call."""
+    require_perm(request, "view")
+    days = _int(request.query_params.get("days"), 0, 0, 400) or None
+    since = _date(request.query_params.get("from"))
+    until = _date(request.query_params.get("to"))
+    return _call(lambda: service.video_hooks(brand, days, since, until))
+
+
+@creative.get("/ad-details")
+def get_ad_details(request: Request, ad: str, brand: str = "ridhi") -> dict[str, Any]:
+    """One ad with its ad set and campaign, read when somebody opens it on Video hooks."""
+    require_perm(request, "view")
+    since = _date(request.query_params.get("from"))
+    until = _date(request.query_params.get("to"))
+    return _call(lambda: about_ad.details(brand, ad, since, until))
+
+
+@creative.get("/new-ads")
+def get_new_ads(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The ads made in the last 7 days, newest first, and how many have no tags yet."""
+    require_perm(request, "view")
+    return _call(lambda: service.new_ads(brand))
+
+
+@creative.get("/to-tag")
+def get_to_tag(request: Request, fresh: bool = False) -> list[dict[str, Any]]:
+    """New ads and products without tags, for every brand (kept 5 minutes unless `fresh`)."""
+    require_perm(request, "view")
+    return _call(lambda: service.to_tag(fresh))
+
+
 @creative.get("/rules")
 def get_rules(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     """The store's winner / loser thresholds and season calendar."""
@@ -282,7 +369,14 @@ def get_products(request: Request, brand: str = "ridhi") -> dict[str, Any]:
     def listed() -> dict[str, Any]:
         rows = products.listing(brand)
         # What the free rule check says, so the page can show why a product is still to review.
-        return {"brand": brand, "products": [{**p, "rule": review.check(p)} for p in rows]}
+        # Fields the page never shows are left out: the whole catalogue was 624 KB (2 Dec 2026).
+        return {
+            "brand": brand,
+            "products": [
+                {**{k: v for k, v in p.items() if k not in _PAGE_SKIPS}, "rule": review.check(p)}
+                for p in rows
+            ],
+        }
 
     return _call(listed)
 
@@ -369,12 +463,18 @@ def patch_product(
 def tag_ads(
     request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
 ) -> dict[str, Any]:
-    """Let Claude tag up to `limit` untagged ads (default 20), newest first."""
+    """Let Claude tag up to `limit` untagged ads (default 20), newest first; with
+    {"retag": true, "adIds": [...]} make its old, unconfirmed tags of those ads again instead."""
     user, _who = _user(request)
     limit = _int(str(body.get("limit") or ""), 20, 1, tagging.MAX_BATCH)
-    out = _call(lambda: tagging.tag_ads(brand, limit, bool(body.get("retag"))))
+    again = bool(body.get("retag"))
+    out = _call(
+        lambda: tagging.retag_ads(brand, body.get("adIds"), limit)
+        if again
+        else tagging.tag_ads(brand, limit)
+    )
     audit(user, "creative.tags.run", "creative_store", None, brand,
-          f"Claude tagged {out['tagged']} ads")
+          f"Claude {'re-tagged' if again else 'tagged'} {out['tagged']} ads")
     return out
 
 
@@ -427,6 +527,52 @@ def approve_brief(request: Request, brief_id: int, brand: str = "ridhi") -> dict
     return out
 
 
+# ---------------------------------------------------------------- video and static briefs
+@creative.get("/version-briefs")
+def version_briefs(request: Request, brand: str = "ridhi", kind: str = "video") -> dict[str, Any]:
+    """The Video briefs or Static briefs sheet (`?kind=video|static`): every winner and the versions
+    to make, with the team's status and words (owner, 9 Dec 2026)."""
+    require_perm(request, "view")
+    return _call(lambda: versions.briefs(brand, kind))
+
+
+@creative.patch("/versions/{item_id}")
+def save_version(
+    request: Request, item_id: str, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """Save one version's status, owner, due date, note or words, or approve its words."""
+    user, who = _user(request)
+    out = _call(lambda: versions.save(brand, item_id, body, who))
+    audit(user, "creative.version.save", "creative_version", item_id, brand,
+          ", ".join(sorted(body)) if isinstance(body, dict) else "")
+    return out
+
+
+@creative.post("/version-briefs/{kind}/{code}/words")
+def draft_version_words(
+    request: Request, kind: str, code: str, brand: str = "ridhi"
+) -> dict[str, Any]:
+    """Ask Claude for the words of one winner's versions that have none approved (costs money)."""
+    user, who = _user(request)
+    out = _call(lambda: versions.draft(brand, kind, code, who))
+    audit(user, "creative.version.draft", "creative_version", f"{kind}:{code}", brand,
+          "Asked Claude to draft the words")
+    return out
+
+
+@creative.put("/version-briefs/{kind}/picks/{ad_id}")
+def pick_for_briefs(
+    request: Request, kind: str, ad_id: str, brand: str = "ridhi", on: bool = True
+) -> dict[str, Any]:
+    """Put an ad on the Video or Static briefs by hand ("Brief this ad"), or take it off again
+    (`on=false`)."""
+    user, who = _user(request)
+    out = _call(lambda: versions.pick(brand, kind, ad_id, on, who))
+    audit(user, "creative.version.pick", "creative_version", f"{kind}:{ad_id}", brand,
+          "Put on the briefs by hand" if on else "Taken off the briefs")
+    return out
+
+
 # ---------------------------------------------------------------- tag all (background)
 @creative.get("/tag-all")
 def tag_all_state(request: Request, brand: str = "ridhi") -> dict[str, Any]:
@@ -443,3 +589,158 @@ def tag_all_start(request: Request, brand: str = "ridhi", kind: str = "products"
     out = _call(lambda: tagging.start_all(brand, kind, who))
     audit(user, "creative.tag_all", "creative_store", None, brand, f"Started tagging all {kind}")
     return out
+
+
+# ------------------------------------------------------------------------- the weekly agent
+@creative.get("/agent")
+def agent_state(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """This week's plan, whether the agent is on, and what it has spent. Reads only Flowmerce's own
+    database; opening the page never spends money."""
+    require_perm(request, "view")
+    return _call(lambda: agent.state(brand))
+
+
+@creative.patch("/agent")
+def agent_switch(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """Switch the Monday run on or off, for both brands (the permission automatic blogs need)."""
+    user = require_perm(request, "workflow:run")
+    on = body.get("enabled") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        raise HttpError(400, "enabled must be true or false.", "bad_request")
+    agent.set_enabled(on, str(user.get("email") or user.get("name") or "team"))
+    audit(user, "creative.agent.switch", "app_settings", agent.SETTINGS_KEY, "",
+          f"Weekly agent {'on' if on else 'off'}")
+    return _call(lambda: agent.state(brand))
+
+
+@creative.post("/agent/run")
+def agent_run(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """Write this week's plan now. Returns at once; the work runs in the background."""
+    user, who = _user(request)
+    out = _call(lambda: agent.start(brand, who))
+    audit(user, "creative.agent.run", "creative_store", None, brand, "Asked for this week's plan")
+    return out
+
+
+@creative.post("/agent/decide")
+def agent_decide(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """Approve, skip, finish or bring back one piece of work: {id, action, reason?}."""
+    user, who = _user(request)
+    item, action = str(body.get("id") or "")[:80], str(body.get("action") or "")[:20]
+    reason = str(body.get("reason") or "")[:40]
+    out = _call(lambda: agent.decide(brand, item, action, reason, who))
+    title = next((i["title"] for i in out["items"] if i["id"] == item), "")
+    audit(user, f"creative.agent.{action}", "creative_store", item, brand, title)
+    return out
+
+
+@creative.post("/agent/brief")
+def agent_brief(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:
+    """Claude writes the designer brief of one approved piece of work: {id}."""
+    user, who = _user(request)
+    item = str(body.get("id") or "")[:80]
+    out = _call(lambda: agent.write_brief(brand, item, who))
+    audit(user, "creative.agent.brief", "creative_store", item, brand, "Designer brief written")
+    return out
+
+
+# ------------------------------------------------------------------------------------------
+# Competitor ads (CREATIVE_COMPETITOR_ADS, new-database-sql/competitors.sql;
+# creative/competitor_ads.py, creative/screenshots.py)
+def _competitor_ads_on() -> None:
+    if not competitor_ads_on():
+        raise HttpError(
+            404, "Competitor ads are switched off (CREATIVE_COMPETITOR_ADS).", "switched_off"
+        )
+
+
+def _logged[T](fn: Callable[[], T]) -> T:
+    """A Competitor ads call. A value or picture that cannot be used (CompetitorAdError,
+    ScreenshotError, both ValueErrors) is _call's 400 saying what to do; a storage failure is a 503
+    naming the picture."""
+    try:
+        return _call(fn)
+    except screenshots.StorageError as exc:
+        raise HttpError(503, str(exc), "storage_error") from None
+
+
+def _client() -> Any:
+    return creative_client()
+
+
+@creative.get("/competitor-ads")
+def competitor_ads_view(request: Request, brand: str = "ridhi", page: str = "0") -> dict[str, Any]:
+    """The Competitor ads tab in one answer: a page of the log and ours-vs-theirs tag shares."""
+    require_perm(request, "view")
+    _competitor_ads_on()
+    return _logged(lambda: competitor_ads.ads_view(brand, _int(page, 0, 0, 10_000), _client()))
+
+
+@creative.get("/competitor-ads/competitors")
+def competitor_ad_choices(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """The competitors the Add form offers (loaded when the form opens)."""
+    require_perm(request, "view")
+    _competitor_ads_on()
+    _logged(lambda: store_for(brand))  # an unknown brand is a 400
+    rows = _logged(lambda: competitor_ads.competitor_choices(brand, _client()))
+    return {"brand": brand, "competitors": rows}
+
+
+@creative.post("/competitor-ads")
+def add_competitor_ad(
+    request: Request, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:  # noqa: B008
+    """Log one competitor ad (manual entry; nothing is read from the competitor's site)."""
+    user, who = _user(request)
+    _competitor_ads_on()
+    row = _logged(lambda: competitor_ads.add(brand, body, who, _client(), datetime.now(UTC)))
+    audit(user, "creative.competitor_ad_add", "creative_competitor_ad", row.get("id"), brand,
+          summary=f"Competitor ads: logged {str(row.get('ad_link'))[:120]}")
+    return row
+
+
+@creative.patch("/competitor-ads/{ad_id}")
+def change_competitor_ad(
+    request: Request, ad_id: str, brand: str = "ridhi", body: dict[str, Any] = _BODY
+) -> dict[str, Any]:  # noqa: B008
+    """Change the tags or notes of one logged competitor ad."""
+    user, who = _user(request)
+    _competitor_ads_on()
+    row = _logged(
+        lambda: competitor_ads.change(brand, ad_id, body, who, _client(), datetime.now(UTC))
+    )
+    audit(user, "creative.competitor_ad_change", "creative_competitor_ad", ad_id, brand,
+          summary=f"Competitor ads: changed {', '.join(sorted(body))}")
+    return row
+
+
+@creative.post("/competitor-ads/screenshot")
+async def save_competitor_screenshot(request: Request, brand: str = "ridhi") -> dict[str, Any]:
+    """Keep one screenshot (the request body is the picture itself) in the private bucket; returns
+    its path, which the ad is then saved with."""
+    require_perm(request, "view")
+    _competitor_ads_on()
+    store = _logged(lambda: store_for(brand))
+    # Read in chunks and stop past 2 MB, so a huge body never sits in the Droplet's memory; the
+    # upload (time limit, retries) runs off the event loop so other requests never wait on it.
+    data = await read_limited(request, screenshots.MAX_BYTES)
+    kind = request.headers.get("content-type") or ""
+    path = await run_in_threadpool(
+        _logged, lambda: screenshots.save(store, data, kind, screenshots.storage())
+    )
+    return {"path": path}
+
+
+@creative.get("/competitor-ads/screenshot/{folder}/{name}")
+def competitor_screenshot(request: Request, folder: str, name: str) -> Response:
+    """One stored screenshot, for the page (the bucket itself is private)."""
+    require_perm(request, "view")
+    _competitor_ads_on()
+    content, kind = _logged(lambda: screenshots.read(f"{folder}/{name}", screenshots.storage()))
+    return Response(content, media_type=kind, headers={"Cache-Control": "private, max-age=86400"})
