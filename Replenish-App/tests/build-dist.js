@@ -54,7 +54,7 @@ out += stripMarkup(src.slice(last));
 
 /* Everything else in public/ as it is; then the page. */
 fs.rmSync(DIST, { recursive: true, force: true });
-fs.cpSync(PUB, DIST, { recursive: true, filter: p => !path.basename(p).startsWith('.') && p !== path.join(PUB, 'index.html') });
+fs.cpSync(PUB, DIST, { recursive: true, filter: p => !path.basename(p).startsWith('.') && p !== path.join(PUB, 'index.html') && p !== path.join(PUB, 'test.html') /* the Save Lab (Backend/tools/build-test-html.mjs): local only, never deployed */ });
 fs.writeFileSync(path.join(DIST, 'index.html'), out);
 
 /* Proof it still parses: the module script, through node. */

@@ -30,7 +30,7 @@ function fakeDb(start: Record<string, any>, o: { changedBy?: string; counter?: n
   };
   return { tx, store, commits: () => commits };
 }
-const deps = (db: ReturnType<typeof fakeDb>, perms: any = { ppc: true }) => ({ tx: db.tx as any, perms: async () => perms, now: () => NOW });
+const deps = (db: ReturnType<typeof fakeDb>, perms: any = { tabs: ['flppc'] }) => ({ tx: db.tx as any, perms: async () => perms, now: () => NOW });
 
 const KEY = ppcKey('po-1', 'sku.a');
 const plan = (over: object = {}) => ({
@@ -135,7 +135,7 @@ test('a print order number that already exists is skipped, never written over', 
 
 test('the same request twice with no memory writes once (print order for items that are not lines of this plan)', async () => {
   const db = fakeTx({});
-  const d = { tx: db.tx as any, perms: async () => ({ ppc: true }), now: () => NOW };
+  const d = { tx: db.tx as any, perms: async () => ({ tabs: ['flppc'] }), now: () => NOW };
   const x = { ...base, lines: [line()], printNew: [{ orderNo: 'PO-1', printer: { code: 'P1', name: 'P' }, items: { 'PO-1__OTHER': { sku: 'OTHER' } } }] };
   const a = await savePpcPlan('ppc@x.com', x, d);
   const before = JSON.stringify(db.store);
@@ -147,7 +147,9 @@ test('the same request twice with no memory writes once (print order for items t
 test('rights: a vendor login or an account without the PPC page is refused before anything is read', async () => {
   const db = fakeDb({});
   await assert.rejects(savePpcPlan('ppc@x.com', { ...base, lines: [line()] }, deps(db, { vendor: true })), (e: any) => e.message === NO_PPC_RIGHT);
-  await assert.rejects(savePpcPlan('ppc@x.com', { ...base, lines: [line()] }, deps(db, { ppc: false })), (e: any) => e.message === NO_PPC_RIGHT);
+  await assert.rejects(savePpcPlan('ppc@x.com', { ...base, lines: [line()] }, deps(db, { tabs: ['qc'] })), (e: any) => e.message === NO_PPC_RIGHT);
+  await assert.rejects(savePpcPlan('ppc@x.com', { ...base, lines: [line()] }, deps(db, {})), (e: any) => e.message === NO_PPC_RIGHT);   // no section at all: refused (was: allowed)
+  await assert.rejects(savePpcPlan('ppc@x.com', { ...base, lines: [line()] }, deps(db, { mdbEdit: true })), (e: any) => e.message === NO_PPC_RIGHT);   // the master right alone is not the PPC page
   await assert.rejects(savePpcPlan('ppc@x.com', { ...base, lines: [line()] }, deps(db, null)), (e: any) => e.message === NO_PPC_RIGHT);
   assert.equal(db.commits(), 0);
 });
@@ -158,6 +160,6 @@ test('master data: blank fields only, and only with the Master Database right', 
   const db = fakeDb(start);
   assert.equal((await savePpcPlan('ppc@x.com', { ...base, lines: [line()], master: m }, deps(db))).master, 'no right');
   const db2 = fakeDb(start);
-  assert.equal((await savePpcPlan('ppc@x.com', { ...base, lines: [line()], master: m }, deps(db2, { ppc: true, masterDb: true }))).master, 'saved');
+  assert.equal((await savePpcPlan('ppc@x.com', { ...base, lines: [line()], master: m }, deps(db2, { tabs: ['flppc'], mdbEdit: true }))).master, 'saved');
   assert.deepEqual([db2.store['pt_masterDB/R1/fabric'], db2.store['pt_masterDB/R1/consumption'], db2.store['pt_masterDB/R1/updatedBy']], ['Old', 2.5, 'ppc@x.com · PPC']);
 });

@@ -43,6 +43,11 @@ export interface VerifyOpts {
   /** Domains whose unverified emails are fine in any mode and never reported: the made-up addresses PIN / vendor sign-in
    *  creates (Pricing-App core/auth.js: @thefabricrush.com staff PINs, @vendors-tfr.app vendors), which have no mailbox. */
   allowDomains?: string[];
+  /** true (ERP_REQUIRE_VERIFIED=on): a sign-in whose email Firebase has not verified (email_verified false or missing) is
+   *  turned away as "not signed in", whatever the domain. Default off = behaviour exactly as before. */
+  requireVerified?: boolean;
+  /** Called when requireVerified turns someone away, so the server can say why in plain words in its log. */
+  onRefusedUnverified?: (email: string) => void;
 }
 
 /** 'a.com, @B.com ,' → ['a.com','b.com'] (EMAIL_VERIFIED_ALLOW). */
@@ -89,6 +94,10 @@ export async function verifyFirebaseIdToken(token: string, projectId: string, o:
     const ok = createVerify('RSA-SHA256').update(parts[0] + '.' + parts[1]).verify(key, part(parts[2]));
     if (!ok) return null;
     const email = typeof p.email === 'string' && p.email ? p.email : null;
+    if (o.requireVerified === true && email && p.email_verified !== true) {
+      try { o.onRefusedUnverified?.(email); } catch { /* logging must never change the answer */ }
+      return null;
+    }
     if (email && p.email_verified !== true && !emailDomainAllowed(email, o.allowDomains)) {
       const mode = o.unverified === 'refuse' ? 'refuse' : 'log';
       o.onUnverified?.(email, { mode, wouldRefuse: true });

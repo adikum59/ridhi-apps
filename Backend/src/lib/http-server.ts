@@ -11,7 +11,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { handle, type Answer, type Deps, type Route } from './router.ts';
-import { erpDoor, type DoorDeps } from '../erp/door.ts';
+import { erpDoor, TX_ACTION_NAMES, type DoorDeps } from '../erp/door.ts';
 import { RepeatGuard } from '../erp/actions/rfd-challan.ts';
 import { readFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
@@ -26,12 +26,19 @@ export interface ServerDeps extends Omit<Deps, 'routes'> {
   erpFetch?: typeof fetch;
   /** The ERP rules' look at ERP data (server key). Without it the door saves with no rule notes. */
   erpRules?: DoorDeps['rules'];
+  /** ERP_RULES (notes by default, or enforce) and ERP_ACCESS (off by default, notes, enforce): see DoorDeps. */
+  erpRuleMode?: DoorDeps['ruleMode'];
+  erpAccessMode?: DoorDeps['accessMode'];
+  /** ERP_ACTIONS_OPEN=on: every registered server save has its /erp/action/<name> route. Off = only the first eleven. */
+  erpActionsOpen?: boolean;
   /** One database transaction as the signed-in person, for all-or-nothing actions (PgDb.tx). */
   erpTx?: DoorDeps['tx'];
+  /** The page's own lookups for the server saves (Job Work, Finished Goods entry, FBA lists). Without them those saves refuse in plain words. */
+  erpPages?: Pick<DoorDeps, 'jobWorkPage' | 'fgEntry' | 'fbaLists'>;
   /** The Order Console's lines worked out on the server (erp/order-lines.ts). Without it the route says it is off. */
   orderLines?: { query(raw: unknown): Promise<{ ok: boolean; [k: string]: unknown }>; book?(raw: unknown): Promise<{ ok: boolean; [k: string]: unknown }> };
   /** The fast screen reads (erp/reads/*), by screen name; a screen not in here says it is switched off. */
-  screenReads?: Record<string, { query(raw: unknown): Promise<{ ok: boolean; [k: string]: unknown }> }>;
+  screenReads?: Record<string, { query(raw: unknown, who?: string): Promise<{ ok: boolean; [k: string]: unknown }> }>;
 }
 
 // 3 Dec (security review): no '*' any more — each answer names the ERP site that asked, or no site at all (guard.ts)
@@ -109,7 +116,7 @@ export async function screenRead(d: ServerDeps, name: string, method: string, ra
   const t0 = Date.now();
   try {
     delete p.idToken;
-    const out = await svc.query(p);
+    const out = await svc.query(p, email);
     d.log?.({ read: name, who: email, ok: out.ok, total: (out as any).total, ms: Date.now() - t0 });
     return out;
   } catch (e) {
@@ -174,18 +181,22 @@ export function requestHandler(d: ServerDeps) {
         } else send(res, { status: 200, headers: JSON_HEADERS, body });
         return;
       }
-      const read = path.match(/^\/erp\/read\/(flow|finished-goods|quality-control|sales-orders|reserve|ppc)$/);
+      // the six first reads always answer (with "not switched on" while their switch is off); a newer read has a route only when its switch is on
+      const read = path.match(/^\/erp\/read\/(flow|finished-goods|quality-control|sales-orders|reserve|ppc)$/)
+        || (() => { const m = path.match(/^\/erp\/read\/([a-z][a-z0-9-]{0,40})$/); return m && d.screenReads && Object.prototype.hasOwnProperty.call(d.screenReads, m[1]) ? m : null; })();
       if (read) {
         if (req.method === 'OPTIONS') { preflight('POST'); return; }
         sendJson(req, res, await screenRead(d, read[1], req.method || 'GET', req.method === 'POST' ? await readBody(req) : ''));
         return;
       }
-      const door = path.match(/^\/erp\/(save|read|action\/rfd-challan|action\/receive-challan|action\/approve-sales-order|action\/approve-vendor-order|action\/due-receive|action\/ppc-plan|action\/place-vendor-order|action\/accept-printer-delivery|action\/qc-pass|action\/job-work-correction|action\/freeze-payout)$/);
+      const door = path.match(/^\/erp\/(save|read|action\/rfd-challan|action\/receive-challan|action\/approve-sales-order|action\/approve-vendor-order|action\/due-receive|action\/ppc-plan|action\/place-vendor-order|action\/accept-printer-delivery|action\/qc-pass|action\/job-work-correction|action\/freeze-payout)$/)
+        // ERP_ACTIONS_OPEN=on: every registered save action has its route (the door still checks sign-in, rights and its own switches); off = only the ones above
+        || (() => { const m = d.erpActionsOpen ? path.match(/^\/erp\/action\/([a-z][a-z0-9-]{0,60})$/) : null; return m && TX_ACTION_NAMES.includes(m[1]) ? [m[0], 'action/' + m[1]] : null; })();
       if (door) {
         if (req.method === 'OPTIONS') { preflight('POST'); return; }
         if (req.method !== 'POST' || !d.verifyIdToken) { send(res, { status: 200, headers: JSON_HEADERS, body: JSON.stringify({ ok: false, error: 'The ERP door takes POST only.' }) }); return; }
         const raw = await readBody(req, MAX_ERP_BODY);
-        const out = await erpDoor({ verifyIdToken: d.verifyIdToken, rules: d.erpRules, repeat, perPerson, log: d.log, now: d.now, fetch: d.erpFetch, tx: d.erpTx }, door[1], raw);
+        const out = await erpDoor({ verifyIdToken: d.verifyIdToken, rules: d.erpRules, ruleMode: d.erpRuleMode, accessMode: d.erpAccessMode, repeat, perPerson, log: d.log, now: d.now, fetch: d.erpFetch, tx: d.erpTx, ...(d.erpPages || {}) }, door[1], raw);
         send(res, { status: 200, headers: JSON_HEADERS, body: JSON.stringify(out) });
         return;
       }

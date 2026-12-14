@@ -42,6 +42,10 @@ export const OPS = {
   'outbound.getFulfillmentPreview': { api: 'sp', rate: 2, burst: 30, published: true },
   'outbound.createFulfillmentOrder': { api: 'sp', rate: 2, burst: 30, published: true },
   'outbound.getFulfillmentOrder':   { api: 'sp', rate: 2, burst: 30, published: true },
+  // Added for the MCF routes' read side (list + tracking). NOT confirmed against Amazon's models in this file's last read: kept at
+  // a careful 1 a second (burst 10) until someone checks the Fulfillment Outbound 2020-07-01 usage plan and flips `published`.
+  'outbound.listAllFulfillmentOrders':  { api: 'sp', rate: 1, burst: 10, published: false },
+  'outbound.getPackageTrackingDetails': { api: 'sp', rate: 1, burst: 10, published: false },
   // A+ content
   'aplus.searchContentDocuments': { api: 'sp', rate: 10, burst: 10, published: true },
   // Amazon Ads (our own budget; Amazon publishes none)

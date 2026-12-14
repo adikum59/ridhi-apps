@@ -42,11 +42,23 @@ function stub(): any {
 }
 const EXPORTS = ['ordLines', 'ptList', 'mdbYnFix', 'flowRows', 'flowInView', 'flowFiltPass', 'flowSrcOf', 'flowFacet', 'flowCounts',
   'flowClothOrder', 'flowTestOnly', 'flowTestsOn', 'flowEmbSplit', 'flowDropTests', 'flowDropReal',
-  'p1Board', 'p1DoneRead'];                               // the PPC board (ppc-one.js)
+  'p1Board', 'p1DoneRead',                                // the PPC board (ppc-one.js)
+  // 9 Dec: the Job Work issue's own checks (erp/job-work-page.ts): the order cap, the master row, the zipper and ruffle stock
+  'cutGuard', 'cutBelowIssued', 'flowPlanQcDirect',          // 9 Dec step 2b: the cutting entry's own checks
+  'obOrderedQty', 'obCutQty', 'flowRejOf', 'obIssueOfOrder', 'obIssueOfCut', 'obPressQty', 'stPrinterSku', 'qcScrapOrderOf',   // step 2c
+  'soGuessOf',                                               // step 2d: what a new online SKU probably is
+  'fgiOf', 'fgiOutOrders', 'fgiHoldCap', 'shpHoldOn',        // step 2g: the packing list's order lines (page: packOrderLines)
+  'fsBuiltSkus',                                           // step 2f: the fabric SKUs the catalogue builds from the master database
+  'bdGuard', 'cutSkuOf', 'ptZipCheck', 'mdbZipQty', 'accListNow', 'ptRuffleOf', 'ptIsRuffle', 'mdbOf',
+  // 9 Dec: the Finished Goods entry's order checks (erp/fg-entry-page.ts)
+  'fgiRecvOrderCheck', 'fgiOutOrderCheck', 'fgiOutTxt', 'fgaIssueRefusal', 'fgaOn',
+  // 9 Dec: the FBA lists' own limits (erp/fba-list-page.ts)
+  'shpHoldKey', 'fgiOf', 'fapRecent', 'fgiFbaAgeWhy', 'fgaBook', 'fblCapWhy', 'fblShare', 'fgiReleasePlan', 'fgiHoldRefusal', 'fgiHoldNode',
+  'fgiReleaseReturned', 'fblStockWhy', 'fblListingShipWhy', 'fgiOutAlloc', 'fblReleaseSplit', 'lstParse'];
 const FILE_MARK = '/* ============================== FILE: ';
 const EXTRA_FILES = ['src/app/core/ppc-one.js'];
 const STATES = ['PTG', 'PT', 'QC', 'SOX', 'MDBX', 'FLOW', 'ORD', 'FGI', 'VO', 'ODR', 'ORD_IX', 'FAB', 'STORE', 'FLOW_C', 'FLOW_TC',
-  'FLOW_REAL', 'FLOW_BUCKETS'];
+  'FLOW_REAL', 'FLOW_BUCKETS', 'PTE', 'ST_ACC', 'FGA_SALES', 'LST'];
 
 export function loadFlowPage(htmlPath: string, storage: Record<string, string> = {}): PageApp {
   const html = readFileSync(htmlPath, 'utf8').replace(/\r\n/g, '\n');
@@ -71,7 +83,14 @@ export function loadFlowPage(htmlPath: string, storage: Record<string, string> =
     fetch: async () => { throw new Error('flow read: no network from the server copy of the page'); },
     dToday: () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10), AUDIT_OFF: true, ME: { email: 'server@rone', admin: true },
     prompt: () => null, confirm: () => false, alert: () => {},
+    /* the page asks "is this the test website?" with window.__TEST_ERP; a stub would answer yes to everything. The server copy is
+     * never the test site, so that one name is nothing and every other name stays a harmless stub. */
+    window: new Proxy({}, { get: (_t, k) => (k === '__TEST_ERP' ? undefined : stub()), set: () => true, has: () => true }),
     // the page's own helpers from core/setup.js (outside the loaded block), exactly as written there; used while working rows out
+    // the page's date helpers (core/setup.js), as written there; the FBA repeat rule counts back 7 days with dAdd
+    dAdd: (ds: string, n: number) => { const d = new Date(ds + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); },
+    dDiff: (a: string, b: string) => Math.round((new Date(b + 'T00:00:00').getTime() - new Date(a + 'T00:00:00').getTime()) / 86400000),
+    dTodayIndia: () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10),
     nf: (v: unknown) => (v == null || v === '' ? '' : Number(v).toLocaleString('en-US')),
     esc: (s: unknown) => String(s == null ? '' : s).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' } as Record<string, string>)[c]),
   };

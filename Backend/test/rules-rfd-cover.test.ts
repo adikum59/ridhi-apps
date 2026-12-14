@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  rfdCover, rfdStock, rfdChallanOut, rfdChallanMoves, rfdLedgerAfter, lineNeed, clothOrder, coverPct, coverTone,
+  rfdCover, rfdStock, rfdChallanOut, rfdChallanMoves, istDay, rfdLedgerAfter, lineNeed, clothOrder, coverPct, coverTone,
   greigeToOrder, lineReady, R2, fabKey, type CoverRow, type LineState, type Challan, type StockResult,
 } from '../src/erp/rules-biz/rfd-cover.ts';
 
@@ -112,6 +112,32 @@ test('stock: opened desk path, ledger after the day, store returns, skipped chal
     ledgerMoves: [{ date: '2026-11-06', metres: 20 }] });
   assert.deepEqual(st, { stock: 89, known: true });
   assert.deepEqual(rfdStock({ name: 'A', deskRead: true, deskShelf: 10, openedDay: '2026-11-05', challans: [{ date: '2026-11-06', lines: [{ fabric: 'A', metres: 50 }] }] }), { stock: 0, known: true });
+});
+
+test('challan with no date of its own is dated by its time stamp (page: c.date || ptIsoDate(c.at))', () => {
+  const L = [{ fabric: 'A', metres: 10 }];
+  const moves = (cs: Challan[]) => rfdChallanMoves('A', '2026-11-05', cs).map(m => `${m.no}:${m.date}:${m.metres}`);
+  // 2026-11-05T20:00Z is 6 Nov 01:30 in India
+  assert.deepEqual(moves([{ no: 'a', at: '2026-11-05T20:00:00.000Z', lines: L }]), ['a:2026-11-06:10']);
+  assert.deepEqual(moves([{ no: 'b', at: '2026-11-05T10:00:00.000Z', lines: L }]), ['b:2026-11-05:10']);
+  assert.deepEqual(moves([{ no: 'c', at: '2026-11-04T10:00:00.000Z', lines: L }]), []);           // before the day: still left out
+  assert.deepEqual(moves([{ no: 'd', date: '2026-11-07', at: '2026-11-01T10:00:00.000Z', lines: L }]), ['d:2026-11-07:10']); // date wins
+  assert.deepEqual(moves([{ no: 'e', date: '', at: '2026-11-08T05:00:00Z', lines: L }]), ['e:2026-11-08:10']);
+  // no date and no readable time stamp: day is '' -> before any from-day (as the page), but counted when there is no from-day
+  assert.deepEqual(moves([{ no: 'f', at: 'garbage', lines: L }]), []);
+  assert.equal(rfdChallanOut('A', '', [{ no: 'f', at: 'garbage', lines: L }]), 10);
+  assert.equal(rfdChallanOut('A', '2026-11-05', [{ no: 'a', at: '2026-11-05T20:00:00.000Z', lines: L }]), 10);
+});
+
+test('istDay: ISO, date-only, dd/mm/yyyy, no-zone, number, rubbish', () => {
+  assert.equal(istDay('2026-11-05T18:29:59Z'), '2026-11-05');
+  assert.equal(istDay('2026-11-05T18:30:00Z'), '2026-11-06');
+  assert.equal(istDay('2026-11-05'), '2026-11-05');
+  assert.equal(istDay('2026-11-05T23:30:00'), '2026-11-05');         // no zone = India time
+  assert.equal(istDay('5/11/2026, 10:30'), '2026-11-05');
+  assert.equal(istDay('40/01/2026'), '');
+  assert.equal(istDay(Date.UTC(2026, 10, 5, 20, 0, 0)), '2026-11-06');
+  for (const bad of ['', '   ', 'garbage', null, undefined, {}, [], NaN, 0, '2026-13-45']) assert.equal(istDay(bad as any), '');
 });
 
 test('stock: desk not read is not known; not-opened path adds the shelf after the floor', () => {

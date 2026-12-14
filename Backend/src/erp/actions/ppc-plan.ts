@@ -215,7 +215,10 @@ const fabSig = (r: any) => JSON.stringify([UC(r?.fabric?.name), r2(r?.fabric?.me
 export interface PpcDeps {
   /** one transaction as the signed-in person (PgDb.tx with asEmail) */
   tx: <T>(work: (sql: any) => Promise<T>, asEmail: string) => Promise<T>;
-  perms: (email: string) => Promise<{ admin?: boolean; vendor?: boolean; ppc?: boolean; masterDb?: boolean } | null>;
+  /** The names are the page's own (core/auth.js, access-design.js): the PPC SECTION 'flppc' in tabs, and the RIGHT mdbEdit.
+   *  (Until 5 Dec this read "ppc" and "masterDb", which are in nobody's record: any staff could plan, and no one but an admin
+   *  could ever write the master fields.) */
+  perms: (email: string) => Promise<{ admin?: boolean; vendor?: boolean; tabs?: string[]; mdbEdit?: boolean } | null>;
   now: () => number;
 }
 
@@ -227,7 +230,7 @@ export async function savePpcPlan(email: string, x: PpcPlanInput, d: PpcDeps)
   const bad = checkPpcInput(x);
   if (bad) throw new Error(bad);
   const pr = await d.perms(email);
-  if (!pr || pr.vendor || (pr.ppc === false && !pr.admin)) throw new Error(NO_PPC_RIGHT);
+  if (!pr || pr.vendor || !(pr.admin || (Array.isArray(pr.tabs) && pr.tabs.includes('flppc')))) throw new Error(NO_PPC_RIGHT);
   const now = d.now(), nowIso = new Date(now).toISOString();
 
   const rqKey = requestKey(email, 'ppc-plan', x.requestId);
@@ -305,7 +308,7 @@ export async function savePpcPlan(email: string, x: PpcPlanInput, d: PpcDeps)
 
     let master: 'saved' | 'none' | 'no right' = 'none';
     if (x.master && x.master.length) {
-      if (!(pr.admin || pr.masterDb)) master = 'no right';
+      if (!(pr.admin || pr.mdbEdit)) master = 'no right';
       else for (const m of x.master) {
         let wrote = false;
         for (const [f, v] of Object.entries(m.fields)) {

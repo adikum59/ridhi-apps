@@ -60,7 +60,7 @@ piece is connected to it the moment it is built, so problems show up one at a ti
 
 | Item | What it means | What is needed |
 |---|---|---|
-| shopbkt rule mismatch | Database rules give Shopify access to `shopbkt`; `firestore.rules` does not. | Umesh decides which is right. |
+| shopbkt rule mismatch | Database rules gave Shopify access to `shopbkt`; `firestore.rules` did not. **12 Dec: Umesh chose to add it.** Added to `firestore.rules` and the Access screen; the access model and tests now treat both the same. | Deploy `firestore.rules` from the office PC (with the `bsrweeks` change). |
 | creatorOrders has no `core.fs_can` rule | The ERP lists it empty. | Decide whether to add a rule. |
 | bsrweeks delete | Rules say "no delete", another line lets BSR users delete. | Decide whether delete is blocked. |
 | Rights names (e.g. `vlogAccept`) | Some names were read from the page; if one is wrong the server refuses (safe, but blocks staff). | Check on the test server (phase D). |

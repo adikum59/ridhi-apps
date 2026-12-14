@@ -21,8 +21,8 @@ export interface AccessCtx {
   rtPerms?: unknown;
   fsPerms?: unknown;
   vendor?: unknown;
-  /** 'firestore' (default) = firestore.rules as deployed. 'erp-sql' = core.fs_can as installed in ERP data, which also
-   *  knows the replTabs value 'shopbkt' and has NO rule for creatorOrders (it lists empty there). */
+  /** 'firestore' (default) = firestore.rules as deployed. 'erp-sql' = core.fs_can as installed in ERP data, which has NO rule for creatorOrders (it lists empty there).
+   *  (The replTabs value 'shopbkt' is in both since 12 Dec.) */
   fsVariant?: 'firestore' | 'erp-sql';
 }
 
@@ -311,8 +311,8 @@ function rtCheck(ctx: AccessCtx, keys: { eml: string; k: string; vk: string }, s
 
 const CAN_ANY_TABS = words('new link age health lrules kw ba weekly trends deals sales plaudit shop st plc profit sa opt img lerr basket');
 const REPL_FULL_TABS = words('repl article target top prod follow india');
-const REPL_SHOP_TABS = words('shop adj shopify shopret');
-const SHOP_DATA_TABS = words('shop adj shopify shopprod shopret');
+const REPL_SHOP_TABS = words('shop adj shopify shopret shopbkt');            // 'shopbkt' (production bucket): in firestore.rules since 12 Dec, as in core.fs_can
+const SHOP_DATA_TABS = words('shop adj shopify shopprod shopret shopbkt');
 const REPL_PRIVATE = words('SP CPC projoverride revtarget');
 
 interface Fs {
@@ -336,8 +336,8 @@ function fsState(em: string, ctx: AccessCtx): Fs {
   const rt = fp && Array.isArray(fp['replTabs']) ? (fp['replTabs'] as unknown[]) : null;
   const legacy = !hasRT || rt === null || rt.length === 0;
   const hasAny = (list: string[]): boolean => rt !== null && rt.some((x) => typeof x === 'string' && list.includes(x));
-  const shopTabs = sqlVariant ? [...REPL_SHOP_TABS, 'shopbkt'] : REPL_SHOP_TABS;
-  const shopDataTabs = sqlVariant ? [...SHOP_DATA_TABS, 'shopbkt'] : SHOP_DATA_TABS;
+  const shopTabs = REPL_SHOP_TABS;
+  const shopDataTabs = SHOP_DATA_TABS;
   const canRepl = isAdmin || repl;
   return {
     em, fp, sqlVariant, hasPerms, isOwner, isAdmin,
@@ -397,6 +397,11 @@ function creatorOp(f: Fs, ref: string, kind: WriteKind, old: unknown, nu: unknow
   if (!has(amazon, 'orderId')) return { ok: true, why: '' };
   return amazon['orderId'] !== '' ? { ok: false, why: WHY.creatorDelete } : { ok: true, why: '' };
 }
+/** bsrweeks: bsr may create and update a week; nobody may delete one. */
+function bsrWeekOp(f: Fs, _doc: string, kind: WriteKind): AccessAnswer {
+  if (!f.can('bsr')) return { ok: false, why: tabWhy('bsr') };
+  return kind === 'delete' ? { ok: false, why: 'A BSR week cannot be deleted.' } : { ok: true, why: '' };
+}
 function sameValue(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
@@ -440,7 +445,7 @@ export const FS_RULES: FsRule[] = [
   RW('dealrows', undefined, anyTab('deals', 'audit'), 'deals or audit', tabWhy('deals')),
   RW('audit', 'shoporders', anyTab('shop', 'adj', 'audit'), 'shop, adj or audit', tabWhy('shop')),
   RW('audit', 'shoporders', (f) => f.canReplTab('shopret'), 'replTab shopret', tabWhy('shop')),
-  RW('audit', 'shoporders', (f) => f.canReplTab('shopbkt'), 'replTab shopbkt (ERP SQL only)', tabWhy('shop'), { sqlOnly: true }),
+  RW('audit', 'shoporders', (f) => f.canReplTab('shopbkt'), 'replTab shopbkt', tabWhy('shop')),
   R('shopify_cache', undefined, (f) => f.can('shop') || f.can('adj') || f.can('audit') || f.canReplShop, NEVER,
     'shop, adj, audit or canReplShop', 'never', tabWhy('shop'), WHY.never),
   R('shopify_cache_days', undefined, (f) => f.can('shop') || f.can('adj') || f.can('audit') || f.canReplShop, NEVER,
@@ -455,17 +460,18 @@ export const FS_RULES: FsRule[] = [
   RW('sarows', undefined, anyTab('sa', 'audit'), 'sa or audit', tabWhy('sa')),
   RW('shop', 'imported', anyTab('shop'), 'shop', tabWhy('shop')),
   R('shop', 'imported', (f) => f.canReplTab('shopret'), undefined, 'replTab shopret', '', tabWhy('shop'), tabWhy('shop')),
-  R('shop', 'imported', (f) => f.canReplTab('shopbkt'), undefined, 'replTab shopbkt (ERP SQL only)', '', tabWhy('shop'), tabWhy('shop'), { sqlOnly: true }),
+  R('shop', 'imported', (f) => f.canReplTab('shopbkt'), undefined, 'replTab shopbkt', '', tabWhy('shop'), tabWhy('shop')),
   RW('shopimp', undefined, anyTab('shop'), 'shop', tabWhy('shop')),
   R('shopimp', undefined, (f) => f.canReplTab('shopret'), undefined, 'replTab shopret', '', tabWhy('shop'), tabWhy('shop')),
-  R('shopimp', undefined, (f) => f.canReplTab('shopbkt'), undefined, 'replTab shopbkt (ERP SQL only)', '', tabWhy('shop'), tabWhy('shop'), { sqlOnly: true }),
+  R('shopimp', undefined, (f) => f.canReplTab('shopbkt'), undefined, 'replTab shopbkt', '', tabWhy('shop'), tabWhy('shop')),
   RW('audit', 'skumeta', anyTab('shop', 'adj', 'audit'), 'shop, adj or audit', tabWhy('shop')),
   R('audit', 'skumeta', (f) => f.canReplTab('shopret'), undefined, 'replTab shopret', '', tabWhy('shop'), tabWhy('shop')),
-  R('audit', 'skumeta', (f) => f.canReplTab('shopbkt'), undefined, 'replTab shopbkt (ERP SQL only)', '', tabWhy('shop'), tabWhy('shop'), { sqlOnly: true }),
+  R('audit', 'skumeta', (f) => f.canReplTab('shopbkt'), undefined, 'replTab shopbkt', '', tabWhy('shop'), tabWhy('shop')),
   RW('audit', 'skuloc', anyTab('shop', 'adj', 'audit'), 'shop, adj or audit', tabWhy('shop')),
   RW('bsr', undefined, anyTab('bsr'), 'bsr', tabWhy('bsr')),
-  // "allow delete: if false" beside "allow write: if can('bsr')" adds nothing: Firestore ORs the two, so bsr may delete.
-  RW('bsrweeks', undefined, anyTab('bsr'), 'bsr (the "delete: false" line does not take delete away)', tabWhy('bsr')),
+  // firestore.rules now names the methods (read, create, update: can('bsr')); delete has no rule, so it is refused. (Before, "allow delete: if false"
+  // beside "allow write" took nothing away: Firestore ORs allow rules, so bsr could delete.) Live only once that rule is deployed.
+  R('bsrweeks', undefined, anyTab('bsr'), undefined, 'bsr', 'bsr (create, update); delete refused', tabWhy('bsr'), tabWhy('bsr'), { writeOp: bsrWeekOp }),
   R('config', 'replapi', (f) => f.canRepl, NEVER, 'canRepl', 'never', WHY.repl, WHY.never),
   R('config', 'api', (f) => f.canAny || f.canRepl, NEVER, 'canAny or canRepl', 'never', WHY.repl, WHY.never),
   R('repl', undefined,

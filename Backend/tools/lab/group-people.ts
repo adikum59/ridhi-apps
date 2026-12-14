@@ -1,0 +1,45 @@
+import type { Group } from './types.ts';
+
+/* People and pay, accessories, replenishment status — the first 12 buttons. */
+export const peopleGroup: Group = {
+  people: [
+    { email: 'hr@lab.test', label: 'HR person (section hr)', perms: { replTabs: ['hr'] } },
+    { email: 'store@lab.test', label: 'Store person (accessories entry)', perms: { accEntry: true } },
+    { email: 'storeboss@lab.test', label: 'Store boss (accessories entry + edit)', perms: { accEntry: true, accEdit: true } },
+    { email: 'repl@lab.test', label: 'Replenishment person (section repl)', perms: { replTabs: ['repl'] } },
+    { email: 'gate@lab.test', label: 'Gate person (attendance marking)', perms: { attendMark: true } },
+  ],
+  seed: {
+    pt_empList: [[1, 'Asha', 'Stitching'], [2, 'Ravi', 'Cutting']],
+    'pt_extraHours/eh_seed1': { id: 'eh_seed1', date: '2026-12-01', empName: 'Ravi', department: 'Cutting', hours: 2, fromTime: '18:00', toTime: '20:00', remarks: 'sample',
+      status: 'pending', enteredBy: 'hr@lab.test', enteredByName: 'hr@lab.test', enteredAt: '2026-12-01T13:00:00.000Z', authorizedBy: '', authorizedByName: '', authorizedAt: '' },
+    'pt_masters/accessories': [{ code: '30', name: 'Zipper 30', category: 'Zipper', unit: 'pcs', reorderLevel: 10 }, { code: 'CUT-1', name: 'Cutter', category: 'Tool', unit: 'pcs', reorderLevel: null }],
+    'pt_accLedger/seed1': { _id: 'seed1', txnType: 'OPENING', itemCode: '30', qty: 10, date: '2026-12-01', issuedTo: '' },
+  },
+  presets: [
+    { g: 'People and pay', t: 'Log extra hours', a: 'log-extra-hours', who: 'hr@lab.test', d: 'Asha (Stitching) worked 18:00–20:30. Should save one pending entry, 2.5 hours.',
+      b: { requestId: '{rid}', date: '2026-12-02', dept: 'Stitching', name: 'asha', from: '18:00', to: '20:30', remarks: 'late order' } },
+    { g: 'People and pay', t: 'Log extra hours — wrong department', a: 'log-extra-hours', who: 'hr@lab.test', d: 'Ravi is in Cutting, not Stitching. Must be refused, nothing written.',
+      b: { requestId: '{rid}', date: '2026-12-02', dept: 'Stitching', name: 'Ravi', from: '18:00', to: '20:00' } },
+    { g: 'People and pay', t: 'Authorise extra hours', a: 'authorise-extra-hours', who: 'admin@lab.test', d: 'Authorise the sample entry eh_seed1. Only an admin may: switch “Signed in as” to HR person and press Save — it must be refused.',
+      b: { requestId: '{rid}', ids: ['eh_seed1'], on: true } },
+    { g: 'People and pay', t: 'Set an advance (pay)', a: 'set-advance', who: 'admin@lab.test', d: 'Advances are pay data: admin only. Try it as HR: refused.',
+      b: { requestId: '{rid}', name: 'Asha', ym: '2026-12', amount: 2000, remarks: 'festival' } },
+    { g: 'People and pay', t: 'Add an employee', a: 'save-employee', who: 'hr@lab.test', d: 'Adds Meena (Press) to the employee list.',
+      b: { requestId: '{rid}', op: 'add', name: 'Meena', type: 'Company Contractor', dept: 'Press', phone: '' } },
+    { g: 'People and pay', t: 'Mark attendance (punch in)', a: 'mark-attendance', who: 'gate@lab.test', d: 'Clock-in for Asha today.',
+      b: { requestId: '{rid}', day: '{today}', name: 'Asha', punch: 'in', inAt: '09:30' } },
+    { g: 'People and pay', t: 'Punch out with no punch in', a: 'mark-attendance', who: 'gate@lab.test', d: 'Ravi was never punched in today. Must be refused. (Punch Asha in first, then Asha out, to see the happy path.)',
+      b: { requestId: '{rid}', day: '{today}', name: 'Ravi', punch: 'out', outAt: '18:00' } },
+    { g: 'Accessories', t: 'Receive zippers (IN)', a: 'accessory-movement', who: 'store@lab.test', d: '5 zippers in. Shelf goes 10 → 15.',
+      b: { requestId: '{rid}', op: 'add', txnType: 'IN', itemCode: '30', qty: 5, date: '{today}' } },
+    { g: 'Accessories', t: 'Issue too many zippers (OUT 99)', a: 'accessory-movement', who: 'store@lab.test', d: 'Only 10 on the shelf. Must be refused with the shelf figure.',
+      b: { requestId: '{rid}', op: 'add', txnType: 'OUT', itemCode: '30', qty: 99, issuedTo: 'Asha', date: '{today}' } },
+    { g: 'Accessories', t: 'Delete a ledger row', a: 'accessory-movement', who: 'store@lab.test', d: 'Delete needs the edit right: the Store person is refused, the Store boss is allowed (it would leave the shelf at 0).',
+      b: { requestId: '{rid}', op: 'delete', id: 'seed1' } },
+    { g: 'Replenishment', t: 'Set a SKU status', a: 'repl-status', who: 'repl@lab.test', d: 'Status for SKU AB-1 becomes “Listed” (stored upper-case, stamped with who and when).',
+      b: { requestId: '{rid}', op: 'status', sku: 'ab-1', value: 'listed' } },
+    { g: 'Replenishment', t: 'Set a SKU status — not a real status', a: 'repl-status', who: 'repl@lab.test', d: '“Maybe” is not a status. Must be refused.',
+      b: { requestId: '{rid}', op: 'status', sku: 'ab-1', value: 'Maybe' } },
+  ],
+};

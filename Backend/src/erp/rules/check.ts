@@ -22,8 +22,35 @@ export interface CheckDeps {
   now: number;
 }
 
+/** The notes that REFUSE a save when the door runs with ERP_RULES=enforce. month_lock_admin is not one of them: an admin may change a closed month. */
+export const REFUSING: ReadonlySet<RuleName> = new Set<RuleName>(['add_only', 'no_new', 'admin_only', 'admin_value', 'required', 'range', 'month_lock', 'vendor_field']);
+
+const REFUSAL_WORDS: Record<RuleName, string> = {
+  add_only: 'A history record cannot be changed or deleted.',
+  no_new: 'This list takes no new records.',
+  admin_only: 'Only an admin can change this.',
+  admin_value: 'Only an admin can set that value.',
+  required: 'A field that must be filled in is empty',
+  range: 'A number is outside the allowed range',
+  month_lock: 'That month is closed — only an admin can change it.',
+  month_lock_admin: 'That month is closed.',
+  vendor_field: 'A vendor can change only their own fields.',
+};
+
+/** One plain sentence for the notes that refused a save (first three kinds, each once). Always ends with "Nothing was saved." */
+export function refusalText(notes: RuleNote[]): string {
+  const seen = new Set<RuleName>(), parts: string[] = [];
+  for (const n of notes) {
+    if (seen.has(n.rule) || seen.size >= 3) continue;
+    seen.add(n.rule);
+    const w = REFUSAL_WORDS[n.rule];
+    parts.push(n.rule === 'required' || n.rule === 'range' ? `${w} (${n.detail.slice(0, 80)}).` : w);
+  }
+  return (parts.join(' ') + ' Nothing was saved.').trim();
+}
+
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === 'object' && !Array.isArray(x);
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const same =(a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const empty = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 
 export async function checkSave(email: string, changes: Change[], d: CheckDeps): Promise<RuleNote[]> {

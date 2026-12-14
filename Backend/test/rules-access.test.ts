@@ -172,7 +172,11 @@ test('firestore tabs, perms and config', () => {
   assert.equal(canRead({ email: 'v@x.com' }, 'config/flags').ok, false);
   assert.equal(canRead({ email: 'w@x.com', fsPerms: { tabs: ['weekly'] } }, 'audit/weekly').ok, true);
   assert.equal(canRead({ email: 'w@x.com', fsPerms: { tabs: ['weekly'] } }, 'audit/RIDHI').ok, false);
-  assert.equal(canSave({ email: 'b@x.com', fsPerms: { tabs: ['bsr'] } }, 'bsrweeks/2026-W40', {}, null).ok, true);
+  assert.equal(canSave({ email: 'b@x.com', fsPerms: { tabs: ['bsr'] } }, 'bsrweeks/2026-W40', null, { a: 1 }).ok, true);
+  // a bsr week is created and updated, never deleted (firestore.rules names the methods; delete has no rule)
+  assert.equal(canSave({ email: 'b@x.com', fsPerms: { tabs: ['bsr'] } }, 'bsrweeks/2026-W40', { a: 1 }, { a: 2 }).ok, true);
+  assert.equal(canSave({ email: 'b@x.com', fsPerms: { tabs: ['bsr'] } }, 'bsrweeks/2026-W40', { a: 1 }, null).ok, false);
+  assert.equal(canSave({ email: 'n@x.com', fsPerms: { tabs: ['shop'] } }, 'bsrweeks/2026-W40', null, { a: 1 }).ok, false);
   assert.deepEqual(canRead(h, 'nothere/doc'), { ok: false, why: 'No rule allows this path.' });
   assert.equal(canRead(h, 'health').ok, false);
   assert.equal(canRead(h, 'health/RIDHI/sub').ok, false);
@@ -213,14 +217,41 @@ test('creatorOrders: create, update, delete', () => {
   assert.equal(canRead({ ...s, fsVariant: 'erp-sql' }, 'creatorOrders/X').ok, false);
 });
 
-test('shopbkt counts only in the ERP SQL mirror', () => {
+test('shopbkt counts the same in firestore.rules and in the ERP SQL mirror (since 12 Dec)', () => {
   const b: AccessCtx = { email: 'b@x.com', fsPerms: { repl: true, replTabs: ['shopbkt'] } };
-  assert.equal(canRead(b, 'stock/RIDHI').ok, false);
-  assert.equal(canRead({ ...b, fsVariant: 'erp-sql' }, 'stock/RIDHI').ok, true);
-  assert.equal(canRead(b, 'audit/shoporders').ok, false);
-  assert.equal(canRead({ ...b, fsVariant: 'erp-sql' }, 'audit/shoporders').ok, true);
-  assert.equal(canRead(b, 'replslim/RIDHI').ok, true);                                 // not shop-data-only in the rules
-  assert.equal(canRead({ ...b, fsVariant: 'erp-sql' }, 'replslim/RIDHI').ok, false);   // shop-data-only in SQL
+  for (const v of [undefined, 'firestore', 'erp-sql'] as const) {
+    const c: AccessCtx = v ? { ...b, fsVariant: v } : b;
+    assert.equal(canRead(c, 'stock/RIDHI').ok, true, String(v));
+    assert.equal(canRead(c, 'audit/shoporders').ok, true, String(v));
+    assert.equal(canRead(c, 'replslim/RIDHI').ok, false, String(v));                  // shop-data-only: no copy with sales in it
+  }
+});
+
+// The shopbkt right is exactly the production-bucket scope in core.fs_can (and in the dev branch's firestore.rules): the order notes
+// (read and write), the imported orders, the SKU notes (read only) and the Shopify cache / stock reads. Nothing else opens, nothing is written elsewhere.
+test('shopbkt in the ERP SQL mirror opens only the production-bucket paths', () => {
+  const s: AccessCtx = { email: 'b@x.com', fsPerms: { repl: true, replTabs: ['shopbkt'] }, fsVariant: 'erp-sql' };
+  const doc = { a: 1 };
+  assert.equal(canSave(s, 'audit/shoporders', doc, doc).ok, true);
+  assert.equal(canRead(s, 'shop/imported').ok, true);
+  assert.equal(canSave(s, 'shop/imported', doc, doc).ok, false);
+  assert.equal(canRead(s, 'shopimp/X').ok, true);
+  assert.equal(canSave(s, 'shopimp/X', doc, doc).ok, false);
+  assert.equal(canRead(s, 'audit/skumeta').ok, true);
+  assert.equal(canSave(s, 'audit/skumeta', doc, doc).ok, false);
+  assert.equal(canRead(s, 'shopify_cache/X').ok, true);
+  assert.equal(canRead(s, 'stock/RIDHI').ok, true);
+  assert.equal(canSave(s, 'stock/RIDHI', doc, doc).ok, false);
+  for (const p of ['audit/skuloc', 'audit/costs', 'age/X', 'prod/orders', 'prodorders/X', 'sarows/X']) {
+    assert.equal(canRead(s, p).ok, false, p);
+    assert.equal(canSave(s, p, doc, doc).ok, false, p);
+  }
+  // the same account on firestore.rules (shopbkt added 12 Dec): the very same scope, nothing more
+  const f: AccessCtx = { ...s, fsVariant: 'firestore' };
+  for (const p of ['audit/shoporders', 'shop/imported', 'shopimp/X', 'audit/skumeta', 'shopify_cache/X', 'stock/RIDHI']) assert.equal(canRead(f, p).ok, true, p);
+  assert.equal(canSave(f, 'audit/shoporders', doc, doc).ok, true);
+  for (const p of ['shop/imported', 'shopimp/X', 'audit/skumeta', 'stock/RIDHI']) assert.equal(canSave(f, p, doc, doc).ok, false, p);
+  for (const p of ['audit/skuloc', 'audit/costs', 'age/X', 'prod/orders', 'prodorders/X', 'sarows/X']) assert.equal(canRead(f, p).ok, false, p);
 });
 
 // ── BAD INPUT ──────────────────────────────────────────────────────────────────────────────────────

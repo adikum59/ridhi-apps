@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Save Lab — ERP server saves</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1b2430;--mut:#667085;--line:#dfe3e8;--ok:#0a7d3c;--bad:#b42318;--acc:#1f4fd8;--add:#e8f6ec;--chg:#fff6e0;--del:#fdeaea}
+  *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:#12263f;color:#fff;padding:12px 18px}header b{font-size:17px}header span{opacity:.75;margin-left:10px;font-size:13px}
+  .wrap{display:grid;grid-template-columns:310px minmax(380px,1fr) minmax(380px,1.1fr);gap:14px;padding:14px;align-items:start}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  h3{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+  #presets{max-height:calc(100vh - 150px);overflow:auto}
+  .pre{display:block;width:100%;text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 10px;margin:0 0 5px;cursor:pointer;font:inherit}
+  .pre:hover{border-color:var(--acc)}.pre.on{border-color:var(--acc);background:#eef3ff}.pre b{display:block}.pre small{color:var(--mut)}
+  .grp{margin:12px 0 6px;font-weight:600;color:var(--mut);font-size:12px;cursor:pointer;user-select:none}
+  label{display:block;font-size:12px;color:var(--mut);margin:10px 0 4px}
+  select,textarea,input.find{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;font:13px ui-monospace,Consolas,monospace;background:#fff}
+  input.find{font:13px system-ui;margin-bottom:8px}
+  textarea{min-height:230px;resize:vertical}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  button.go{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:600 14px inherit;cursor:pointer}
+  button.sec{background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px 14px;font:inherit;cursor:pointer}
+  .note{font-size:12.5px;color:var(--mut);margin:6px 0}.who{font-size:12.5px;background:#f2f4f7;border-radius:8px;padding:6px 8px;margin-top:6px}
+  .res{border-radius:8px;padding:10px 12px;margin-bottom:10px;font-weight:600}.res.ok{background:var(--add);color:var(--ok)}.res.bad{background:var(--del);color:var(--bad)}
+  .res small{display:block;font-weight:400;color:var(--ink);margin-top:4px;white-space:pre-wrap;word-break:break-word}
+  .row{border-left:4px solid var(--line);padding:6px 8px;margin:6px 0;border-radius:4px;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+  .row.a{background:var(--add);border-color:var(--ok)}.row.c{background:var(--chg);border-color:#c98a00}.row.d{background:var(--del);border-color:var(--bad)}
+  .row b{display:block;font:600 12px system-ui}details{margin-top:10px}summary{cursor:pointer;color:var(--mut)}
+  pre{margin:6px 0 0;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto;background:#f8f9fb;border:1px solid var(--line);border-radius:8px;padding:8px}
+  .empty{color:var(--mut);font-style:italic}.tag{display:inline-block;background:#fff3cd;color:#7a5b00;border-radius:6px;padding:1px 7px;font-size:12px;margin-left:8px}
+  @media(max-width:1100px){.wrap{grid-template-columns:1fr}}
+</style></head><body>
+<header><b>Save Lab</b><span>the real ERP save code, a pretend database in memory — nothing here can reach any real data</span><span id="mode"></span></header>
+<div class="wrap">
+  <div class="card"><h3>1 · Pick a save</h3><input class="find" id="find" placeholder="Search saves…"><div id="presets"></div></div>
+  <div class="card"><h3>2 · Who is signed in, and what is sent</h3>
+    <div id="about" class="note"></div>
+    <label for="who">Signed in as</label><select id="who"></select><div id="whoInfo" class="who"></div>
+    <label for="body">What the screen would send (you can edit it)</label><textarea id="body" spellcheck="false"></textarea>
+    <div class="btns"><button class="go" id="run">Save</button><button class="sec" id="again">Press Save again, same request</button><button class="sec" id="fresh">New request id</button><button class="sec" id="reset">Reset the pretend database</button></div>
+    <div class="note">“Same request” sends the identical body again, like a double-press: it must not save twice.</div></div>
+  <div class="card"><h3>3 · What happened</h3><div id="out"><span class="empty">Nothing yet. Pick a save and press Save.</span></div>
+    <details><summary>Every record in the pretend database</summary><pre id="store"></pre></details></div>
+</div>
+<!--LAB_BUNDLE-->
+<script>
+const LOCAL = typeof window.LAB !== 'undefined';
+const rid = () => 'lab-' + Math.random().toString(36).slice(2, 12);
+const fillTok = x => typeof x === 'string' ? x.replace(/\{today\}/g, new Date().toISOString().slice(0,10)).replace(/\{rid\}/g, rid)
+  : Array.isArray(x) ? x.map(fillTok) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k,v]) => [k, fillTok(v)])) : x;
+let P = [], cur = null, people = [], last = null, shut = {};
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const show = v => esc(JSON.stringify(v, null, 2));
+async function api(path, body){
+  if (LOCAL) { if (path === '/api/run') return LAB.run(body); if (path === '/api/reset') return LAB.reset(); if (path === '/api/state') return LAB.state(); }
+  const r = await fetch(path, path === '/api/state' ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})}); return r.json();
+}
+function drawPresets(){
+  const q = $('find').value.trim().toLowerCase(); let g='', h='';
+  P.forEach((p,i)=>{ if (q && !(p.g+' '+p.t+' '+p.a+' '+p.d).toLowerCase().includes(q)) return;
+    if (p.g!==g){ g=p.g; h+=`<div class="grp" data-g="${esc(g)}">${shut[g]&&!q?'▸':'▾'} ${esc(g)}</div>`; }
+    if (shut[g] && !q) return;
+    h+=`<button class="pre${cur===i?' on':''}" data-i="${i}"><b>${esc(p.t)}</b><small>${esc(p.a)}</small></button>`; });
+  $('presets').innerHTML = h || '<span class="empty">No save matches.</span>';
+}
+function whoInfo(){ const p=people.find(x=>x.email===$('who').value); $('whoInfo').innerHTML = p ? 'Rights record: <code>'+esc(p.perms?JSON.stringify(p.perms):'none')+'</code>'+(p.vendor?' · is a vendor':'') : ''; }
+function pick(i){ cur=i; const p=P[i]; drawPresets(); $('about').textContent=p.d; $('who').value=p.who; whoInfo(); $('body').value=JSON.stringify(fillTok(p.b),null,2); }
+function drawOut(j){
+  const r=j.result||{}; const ok=r.ok===true; const full=(j.log||[]).map(l=>l.error).filter(Boolean)[0];
+  let h=`<div class="res ${ok?'ok':'bad'}">${ok?'Saved':'Refused / not saved'} <small>${esc(ok?JSON.stringify({...r,ok:undefined}):(full||r.error||''))}${!ok&&full&&r.error&&full!==r.error?'\n(what the screen would show: '+esc(r.error)+')':''}</small></div>`;
+  const a=Object.entries(j.added||{}), c=Object.entries(j.changed||{}), d=Object.entries(j.removed||{});
+  h+=`<div class="note">${a.length+c.length+d.length?'Records touched: '+(a.length+c.length+d.length)+' · writes: '+j.writes:'<b>Nothing was written.</b>'} · ${j.ms} ms</div>`;
+  a.forEach(([k,v])=>h+=`<div class="row a"><b>ADDED ${esc(k)}</b>${show(v)}</div>`);
+  c.forEach(([k,v])=>h+=`<div class="row c"><b>CHANGED ${esc(k)}</b>before: ${show(v.before)}\nafter: ${show(v.after)}</div>`);
+  d.forEach(([k,v])=>h+=`<div class="row d"><b>REMOVED ${esc(k)}</b>${show(v)}</div>`);
+  $('out').innerHTML=h; $('store').textContent=JSON.stringify(j.store,null,2);
+}
+async function run(){
+  if(cur==null){ $('out').innerHTML='<span class="empty">Pick a save first.</span>'; return; }
+  let body; try{ body=JSON.parse($('body').value); }catch(e){ $('out').innerHTML='<div class="res bad">The text is not valid JSON.<small>'+esc(e.message)+'</small></div>'; return; }
+  last=await api('/api/run',{action:P[cur].a,as:$('who').value,body}); drawOut(last);
+}
+$('presets').onclick=e=>{ const g=e.target.closest('.grp'); if(g){ shut[g.dataset.g]=!shut[g.dataset.g]; drawPresets(); return; } const b=e.target.closest('.pre'); if(b) pick(+b.dataset.i); };
+$('find').oninput=drawPresets; $('who').onchange=whoInfo; $('run').onclick=run; $('again').onclick=run;
+$('fresh').onclick=()=>{ try{ const b=JSON.parse($('body').value); b.requestId=rid(); $('body').value=JSON.stringify(b,null,2);}catch(e){} };
+$('reset').onclick=async()=>{ const j=await api('/api/reset'); $('store').textContent=JSON.stringify(j.store,null,2); $('out').innerHTML='<span class="empty">Pretend database reset to the sample records.</span>'; };
+(async()=>{ const s=await api('/api/state'); people=s.people; P=s.presets; $('mode').innerHTML = LOCAL ? '<span class="tag">runs inside this page — no server</span>' : '';
+  $('who').innerHTML=people.map(p=>`<option value="${esc(p.email)}">${esc(p.label)}</option>`).join(''); $('store').textContent=JSON.stringify(s.store,null,2); drawPresets(); if(P.length) pick(0); })();
+</script></body></html>

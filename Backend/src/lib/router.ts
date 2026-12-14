@@ -131,13 +131,19 @@ export async function handle(deps: Deps, method: string, query: Params, rawBody:
   delete p.key;
   delete p.idToken;
 
+  /* Gateways this request asks for are remembered so their Amazon call counts reach backend.amazon_calls afterwards
+   * (a route that flushes itself leaves nothing for this to add). Best effort: never changes the answer. */
+  const made: AmazonGateway[] = [];
+  const gateway = deps.gateway ? async () => { const g = await deps.gateway!(); made.push(g); return g; } : undefined;
   try {
-    const out = await route.run(p, { env: deps.env, db: deps.db, method, who, now, gateway: deps.gateway });
+    const out = await route.run(p, { env: deps.env, db: deps.db, method, who, now, gateway });
     deps.log?.({ route: name, method, ok: (out as any).ok !== false, ms: now() - t0, who: who?.email });
     return answer(out);
   } catch (e) {
     const msg = String((e as Error)?.message || e);
     deps.log?.({ route: name, method, ok: false, ms: now() - t0, error: msg.slice(0, 300) });
     return fail(msg);
+  } finally {
+    for (const g of made) { try { if (typeof g?.flush === 'function') await g.flush(deps.db); } catch { /* best effort */ } }
   }
 }
