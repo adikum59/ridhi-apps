@@ -60,10 +60,13 @@ async function flowQcEntry(r) {
 }
 
 /* ---- Finished Goods: what QC passed and India stock does not have yet ----
- *   pt_flowFgSend/<id> = { orderNo, sku, pcs, at, by, status: 'accepted' | 'rejected', fgId?, why?, test? } — the log. */
+ *   pt_flowFgSend/<id> = { orderNo, sku, pcs, at, by, status: 'accepted' | 'rejected' | 'cleared', fgId?, why?, test? } — the log.
+ *   'cleared' = taken off the To accept list without counting into India stock (Ravi, 14 Dec: fresh start from today). */
 const flowFgOf = r => Object.values(FLOW.fg || {}).filter(h => h && obUC(h.orderNo) === obUC(r.orderNo) && obUC(h.sku) === obUC(r.sku));
-/** Passed QC and not in India stock yet. */
-const flowFgToAccept = (r, s) => Math.max(0, (s.made || 0) - (s.india || 0));
+/** Pieces taken off the To accept list without going into stock. */
+const flowFgClearedOf = r => flowFgOf(r).filter(h => h.status === 'cleared').reduce((t, h) => t + (+h.pcs || 0), 0);
+/** Passed QC and not in India stock yet, and not cleared off the list. */
+const flowFgToAccept = (r, s) => Math.max(0, (s.made || 0) - (s.india || 0) - flowFgClearedOf(r));
 /** How many pieces of one line wait for the Finished Goods team: planned lines only. A make-to-order line is handed to
  * shipping on the Order Console instead; an outsourced one is received from its vendor, as before — both answer 0.
  * The PPC page asks the same question (p1FgWaits, 26 Nov), so the two screens cannot disagree about a line. */
@@ -166,6 +169,30 @@ async function flowFgReject(x, n, why) {
   return '';
 }
 
+/** Clear all — Ravi, 14 Dec: start fresh from today. Every line on the list gets a 'cleared' record for what is waiting;
+ *  India stock is not touched, and each record is a history line (who, when, why). One write, so all lines clear or none. */
+function flowFgClearAllOpen() {
+  if (!flowMayFg()) return flowFgSay('Clearing the list is the Finished Goods team\'s — this account has no Finished Goods right.', true);
+  const lines = flowFgLines(), pcs = lines.reduce((t, x) => t + flowFgToAccept(x.r, x.s), 0);
+  if (!lines.length) return flowFgSay('The list is already empty.', true);
+  ptOpenDialog({
+    title: 'Clear the whole To accept list',
+    subtitle: `${nf(lines.length)} line(s), ${nf(pcs)} piece(s) leave this list. They are NOT counted into India stock. Only new QC passes from now on will show here.`,
+    html: '<div class="ptgrid" style="grid-template-columns:1fr"><label>Why<input id="flfcW" value="Fresh start from ' + esc(dToday()) + '"></label></div>',
+    saveLabel: 'Clear ' + nf(lines.length) + ' lines',
+    onSave: () => flowFgClearAll(lines, $('flfcW').value.trim()),
+  });
+}
+async function flowFgClearAll(lines, why) {
+  if (!why) return 'Say why the list is cleared.';
+  const patch = {}, logs = [];
+  lines.forEach(x => { const [id, log] = flowFgLog(x, { pcs: flowFgToAccept(x.r, x.s), status: 'cleared', why }); patch['pt_flowFgSend/' + id] = log; logs.push([id, log]); });
+  try { await ptPatch(patch); } catch (e) { return 'Could not save: ' + (e.message || e); }
+  FLOW.fg = Object.assign({}, FLOW.fg, Object.fromEntries(logs));
+  flowFgAfter(); flowFgSay(`${nf(lines.length)} line(s) cleared off the list (${why}) — nothing was counted into India stock.`);
+  return '';
+}
+
 /* ---- on the Finished Goods screen ---- */
 let FLOW_FG_LOADING = null;
 /** Read what the list needs (the flow's nodes, the QC register, the order book) without drawing the flow screen. */
@@ -189,7 +216,7 @@ function flowFgRender() {
     (flowQcLine(r).rows || []).forEach(c => { if (!(+c.ok > 0)) return; const d = ptIsoDate(c.date) || String(c.addedAt || '').slice(0, 10); if (d) m.set(d, (m.get(d) || 0) + (+c.ok || 0)); });
     return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0])); };
   const dmy = iso => { const p = String(iso).split('-'); return p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : iso; };
-  const head = ['Order', 'Sent on', 'SKU', 'Image', 'Qty', 'QC passed', 'Accepted so far', 'To accept', 'Earlier', ''];
+  const head = ['Order', 'Sent on', 'SKU', 'Image', 'Qty', 'QC passed', 'Accepted so far', 'To accept', 'Earlier', may && rows.length ? '<button class="ghost" data-flfgclear="1" style="padding:3px 10px;font-size:12px;color:#b91c1c">Clear all</button>' : ''];
   $('fgTable').innerHTML = '<thead><tr>' + head.map((h, i) => `<th${i === 0 ? ' class="frz"' : i >= 4 && i <= 7 ? ' class="num"' : ''}>${h}</th>`).join('') + '</tr></thead><tbody>'
     + (rows.map(x => { const n = flowFgToAccept(x.r, x.s), log = flowFgOf(x.r).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
       const so = sentOn(x.r);
@@ -232,6 +259,7 @@ if (FLOW_ON && $('fgView') && $('fgView').insertAdjacentHTML) {
   if ($('fgAlerts') && $('fgAlerts').insertAdjacentHTML) $('fgAlerts').insertAdjacentHTML('afterbegin', '<button type="button" id="flFgBadge" class="navbadge hide" data-fgview="flow" data-what="from QC to accept" title="Passed QC, not in India stock yet — accept or reject them" style="background:#166534"></button>');
   if ($('fgTable') && $('fgTable').addEventListener) $('fgTable').addEventListener('click', e => {
     const a = e.target.closest && e.target.closest('[data-flfga]'); if (a) { flowFgAcceptOpen(a.dataset.flfga); return; }
+    if (e.target.closest && e.target.closest('[data-flfgclear]')) { flowFgClearAllOpen(); return; }
     const r = e.target.closest && e.target.closest('[data-flfgr]'); if (r) flowFgRejectOpen(r.dataset.flfgr);
   });
 }

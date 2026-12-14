@@ -14,7 +14,7 @@ const obUC = s => String(s == null ? '' : s).trim().toUpperCase();
 /* The Finished Goods screen's own rule, cut out of flow-qcfg.js as it stands: the PPC page must answer with it, not a copy. */
 const qsrc = fs.readFileSync(QCFG, 'utf8');
 const pick = name => { const m = qsrc.match(new RegExp('^const ' + name + ' = .*$', 'm')); if (!m) throw new Error(name + ' not found in flow-qcfg.js'); return m[0]; };
-const RULE = [pick('flowFgToAccept'), pick('flowFgWaiting'), pick('flowFgLines')].join('\n');
+const RULE = [pick('flowFgOf'), pick('flowFgClearedOf'), pick('flowFgToAccept'), pick('flowFgWaiting'), pick('flowFgLines')].join('\n');
 
 function load(rows, withFlow) {
   const ctx = {
