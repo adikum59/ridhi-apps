@@ -36,6 +36,28 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 - No browser check of a View-only sign-in: on this computer everyone is "full". Checked by reading the source (tests)
   and the build only.
 
+## 2026-12-14 (Sync: Shopify products, stock, refunds and returns move from Firebase, switched off)
+
+### Added
+- **The Shopify catalog and refunds jobs now exist in the Flowmerce backend** (owner, 14 Dec 2026; Firebase stopped
+  all its jobs at about 05:49 UTC that day). `modules/sync/catalog.py`: about hourly the shop, locations, collections
+  and changed products with variants, stock per location, pictures and collections, plus a full pass once a day that
+  marks products no longer in Shopify as removed; then order lines are linked to their product and Meta/Google orders
+  get their attribution. About every 25 minutes, refunds (with lines) and returns. Same rules and cursor as Firebase;
+  no refund notes or customer details. **Off** until `NEW_DB_FLOWMERCE_FILLS` lists `shopify.catalog` and/or
+  `shopify.refunds`. Checked read only on real data: 26 of 26 refunds and the product rows match Firebase's.
+
+### Fixed
+- **Three gaps the Firebase job had** (owner asked, 14 Dec 2026): 12 Ridhi and 2 CPC collections were never saved
+  (Firebase's older Shopify API version hides them; Flowmerce's sees them); stock held at Shopify's **Amazon
+  Fulfillment** location was dropped (now read, saved as an `amazon_fba` location); pictures shared by two listings
+  stayed with one of them. The last two need `new-database-sql/sync_catalog_pictures_locations.sql` (undo file
+  beside it) run before the catalog job is switched on.
+
+### Changed
+- The orders job's run log, thread, Shopify login and retries moved into `sync/job_runs.py` and
+  `sync/shopify_store.py` so every sync job shares them. The orders job works as before (its 47 tests unchanged).
+
 ## 2026-12-14 (Sync: the Shopify orders job moves from Firebase into Flowmerce, switched off)
 
 ### Added

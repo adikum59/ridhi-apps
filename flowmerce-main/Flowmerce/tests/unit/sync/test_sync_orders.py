@@ -11,7 +11,8 @@ import pytest
 
 from flowmerce.modules.seo.integrations.shopify import SlowDown
 from flowmerce.modules.sync import orders
-from flowmerce.modules.sync.shopify_orders import OrderReader, leave_room_seconds, sync_app
+from flowmerce.modules.sync.shopify_orders import OrderReader
+from flowmerce.modules.sync.shopify_store import leave_room_seconds, sync_app
 
 NOON = 1_765_713_600.0  # 2025-12-14 12:00:00 UTC
 

@@ -10,6 +10,7 @@ and Amazon, moved here from the Flowmerce-Sync Firebase backend before it closes
 * Reads only from Shopify and Amazon. No customer names, emails, phones, street addresses or note
   text are passed on.
 
-Built so far: Shopify orders (`orders.py`). Planned: refunds, catalog, Amazon MCF and FBA,
-analytics.
+Built so far: Shopify orders (`orders.py`), Shopify catalog with stock and refunds with returns
+(`catalog.py`). Shared: `job_runs.py` (run log, lock, background thread) and `shopify_store.py`
+(sync-app login, waits and retries). Planned: Amazon MCF and FBA, analytics.
 """

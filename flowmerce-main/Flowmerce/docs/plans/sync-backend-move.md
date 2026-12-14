@@ -53,7 +53,8 @@ both run for a while without saving anything twice; they share one cursor in `fl
 
 1. **Shopify orders, every 15 minutes** (`sync/orders.py`, `sync/order_map.py`, `sync/shopify_orders.py`). Built 14 Dec.
    The old-order backfill is not moved: it finished on 24 Nov.
-2. Refunds and returns; catalog with stock (`shopify.refunds`, `shopify.catalog`).
+2. **Refunds and returns; catalog with stock** (`shopify.refunds`, `shopify.catalog`; `sync/catalog.py`,
+   `sync/shopify_catalog.py`, `sync/catalog_map.py`). Built 14 Dec, off until switched on.
 3. Amazon MCF and FBA stock (`amazon.mcf`, `amazon.fba`), fixing the Ridhi FBA job that never finishes.
 4. Shopify analytics (`shopify.analytics`, the `sq_*` tables).
 5. Instant updates (webhooks): owner to decide (section 6).
@@ -75,6 +76,32 @@ counts for a day, then Ravi turns that Firebase job off.
   `flowmerce.sync_run` and logged; the next round starts from the last saved page. Missing sync-app keys: the job does
   not start and the log says which keys are missing.
 - **Way back:** remove `shopify.orders` from `NEW_DB_FLOWMERCE_FILLS` and restart. Firebase keeps working meanwhile.
+
+## 5b. Step 2 in detail (built 14 Dec 2026)
+
+- Step 1 went live on the Droplet on 14 Dec at 07:16 UTC. Firebase stopped **all** its jobs at about 05:49 UTC the
+  same day, so the catalog, refunds, analytics, MCF and FBA tables are stale until steps 2-4 are switched on.
+- One background round every `SYNC_CATALOG_MINUTES` (5); each job decides itself whether it is due, exactly as in
+  Firebase's catalog.ts: catalog after 55 minutes, a full pass after 24 hours (carried on next round when out of
+  time, then products not seen are marked removed), refunds after 25 minutes. Both continue from Firebase's cursor.
+- Shared with the orders job: `job_runs.py` (run log, lock, thread) and `shopify_store.py` (login, waits, retries).
+- One change from Firebase: the refunds cursor moves after each saved page, so a failure part-way does not read the
+  saved pages again (Firebase only moved it at the end).
+- **Errors:** as step 1. In the catalog job each part (shop, locations, collections, products, links) fails on its
+  own; the reasons are joined in the run's error.
+- **Read-only check, 14 Dec** (blog app as a stand-in, nothing saved): 26 of 26 refunds identical to Firebase's rows;
+  24 products identical in every field except three gaps Firebase had, all fixed (owner: "fix these gaps", 14 Dec):
+  1. **Collections:** Firebase asked Shopify with API version 2025-07, which leaves out 12 Ridhi and 2 CPC
+     collections (for example "Shop All", "Scallop & Ruffle Tablecloths"); Flowmerce asks with 2026-10, which lists
+     all 95 and 61. Fixed by the move itself.
+  2. **Stock held at Amazon:** Shopify lists its **Amazon Fulfillment** location (both stores) only when asked with
+     `includeLegacy: true`, which Firebase never did, so that stock was dropped (for example 19 Coral Pink ruffle
+     pillow covers). The job now asks for it and saves it with kind `amazon_fba`.
+  3. **Shared pictures:** pictures used by two listings (the "-1" tablecloth copies) were kept under one product,
+     because `product_image` was unique per media id. `new-database-sql/sync_catalog_pictures_locations.sql`
+     makes it unique per product and lets `cat_ingest` keep the location kind; run it before switching the
+     catalog job on (undo: the `_rollback.sql` beside it).
+- **Way back:** remove `shopify.catalog` / `shopify.refunds` from `NEW_DB_FLOWMERCE_FILLS` and restart.
 
 ## 6. Open questions for the owner
 

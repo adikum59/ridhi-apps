@@ -21,33 +21,36 @@ from __future__ import annotations
 
 import logging
 import os
-import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any
 
 from ..shipping.config import flowmerce_fills, is_new_db, shipping_config
 from ..shipping.supabase import client
+from .job_runs import (
+    BackgroundJob,
+    Database,
+    finish_job,
+    iso,
+    minutes_setting,
+    run_status,
+    seconds,
+    start_job,
+)
 from .order_map import map_order
-from .shopify_orders import OrderReader, asker, sync_app
+from .shopify_orders import OrderReader
+from .shopify_store import STORES, asker, sync_app, warn_missing_keys
 
 log = logging.getLogger(__name__)
 
 STREAM = "shopify.orders"
 MODE = "incremental"
-STORES = ("RBP", "CPC")
 OVERLAP = timedelta(minutes=10)
 FIRST_RUN_DAYS = 3
 RUN_SECONDS = 240  # per store per round, well inside the 15-minute round
 DEFAULT_MINUTES = 15
-START_DELAY_SECONDS = 60  # let the server finish starting first
-ERROR_CHARS = 1500
-
-
-class Database(Protocol):
-    def rpc(self, fn: str, args: dict[str, Any]) -> Any: ...
 
 
 @dataclass
@@ -72,19 +75,7 @@ def run_store(
     """One run of the orders job for one store. Never raises for a Shopify or save failure: it is
     recorded in the run log instead."""
     started = now()
-    job = (
-        db.rpc(
-            "job_start",
-            {
-                "p_store": store,
-                "p_stream": STREAM,
-                "p_mode": MODE,
-                "p_owner": owner,
-                "p_trigger": "schedule",
-            },
-        )
-        or {}
-    )
+    job = start_job(db, store, STREAM, MODE, owner)
     if not job.get("ok"):
         return RunResult(store, "skipped", note=str(job.get("reason") or "refused by job_start"))
     res = RunResult(store, "ok", cursor=dict(job.get("cursor") or {}))
@@ -100,26 +91,14 @@ def run_store(
                 break
             after = page.end_cursor
     except Exception as e:  # noqa: BLE001 - background job boundary: recorded in the run log below
-        error = f"{type(e).__name__}: {e}"[:ERROR_CHARS]
-        log.warning("Shopify orders %s: page %d failed: %s", store, res.pages, error)
+        error = f"{type(e).__name__}: {e}"
+        log.warning("Shopify orders %s: page %d failed: %s", store, res.pages, error[:300])
     if finished and not error and not res.cursor.get("updated_at"):
         res.cursor["updated_at"] = iso(started)
     res.status = run_status(error, res.written, finished)
     res.note = error or ""
-    db.rpc(
-        "job_finish",
-        {
-            "p_job": job["job_id"],
-            "p_run": job["run_id"],
-            "p_owner": owner,
-            "p_status": res.status,
-            "p_cursor": res.cursor,
-            "p_rows_read": res.read,
-            "p_rows_written": res.written,
-            "p_api_calls": reader.calls,
-            "p_error": error,
-        },
-    )
+    counts = (res.read, res.written, reader.calls)
+    finish_job(db, job, owner, res.status, res.cursor, counts, error)
     return res
 
 
@@ -148,23 +127,9 @@ def changed_since(cursor: dict[str, Any], now_ts: float) -> str:
     first time."""
     last = cursor.get("updated_at")
     if last:
-        moment = datetime.fromisoformat(str(last).replace("Z", "+00:00")) - OVERLAP
-    else:
-        moment = datetime.fromtimestamp(now_ts, UTC) - timedelta(days=FIRST_RUN_DAYS)
+        return iso(seconds(str(last)) - OVERLAP.total_seconds())
+    moment = datetime.fromtimestamp(now_ts, UTC) - timedelta(days=FIRST_RUN_DAYS)
     return iso(moment.timestamp())
-
-
-def run_status(error: str | None, written: int, finished: bool) -> str:
-    """ok: everything read; partial: stopped on time, or failed after saving something;
-    failed: nothing saved."""
-    if error:
-        return "partial" if written else "failed"
-    return "ok" if finished else "partial"
-
-
-def iso(ts: float) -> str:
-    """A moment as Shopify's search wants it: UTC with milliseconds (2026-12-14T05:43:00.000Z)."""
-    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def run_round(db: Database | None = None) -> list[RunResult]:
@@ -175,13 +140,7 @@ def run_round(db: Database | None = None) -> list[RunResult]:
     for store in STORES:
         app = sync_app(store)
         if app is None:
-            log.warning(
-                "Shopify orders %s skipped: set FLOWMERCE_%s_CLIENT_ID and "
-                "FLOWMERCE_%s_CLIENT_SECRET (the store's sync app)",
-                store,
-                store,
-                store,
-            )
+            warn_missing_keys("Shopify orders", store)
             continue
         try:
             res = run_store(db, OrderReader(asker(app)), store, owner)
@@ -202,17 +161,9 @@ def run_round(db: Database | None = None) -> list[RunResult]:
 
 
 # ------------------------------------------------------------------------------ the background job
-_stop = threading.Event()
-_thread: threading.Thread | None = None
-
-
 def minutes() -> int:
     """SYNC_ORDERS_MINUTES; 0 or less turns the job off."""
-    try:
-        return int(os.environ.get("SYNC_ORDERS_MINUTES", DEFAULT_MINUTES))
-    except ValueError:
-        log.warning("SYNC_ORDERS_MINUTES is not a number; using %d", DEFAULT_MINUTES)
-        return DEFAULT_MINUTES
+    return minutes_setting("SYNC_ORDERS_MINUTES", DEFAULT_MINUTES)
 
 
 def should_start() -> bool:
@@ -226,29 +177,17 @@ def should_start() -> bool:
     )
 
 
-def _loop() -> None:
-    if _stop.wait(START_DELAY_SECONDS):
-        return
-    while not _stop.is_set():
-        try:
-            run_round()
-        except Exception:  # never let the thread die
-            log.exception("Shopify orders round crashed")
-        if _stop.wait(minutes() * 60):
-            return
+_job = BackgroundJob("sync-shopify-orders", lambda: run_round(), minutes)
 
 
 def start() -> bool:
     """Start the background job (one thread per process); False when it is switched off."""
-    global _thread
-    if (_thread and _thread.is_alive()) or not should_start():
+    if _job.running() or not should_start():
         return False
-    _stop.clear()
-    _thread = threading.Thread(target=_loop, name="sync-shopify-orders", daemon=True)
-    _thread.start()
+    _job.start()
     log.info("Shopify orders: copying changed orders every %d minutes", minutes())
     return True
 
 
 def stop() -> None:
-    _stop.set()
+    _job.stop()
