@@ -496,13 +496,16 @@ function renderVp() {
   /* Over the live lines of the orders on screen, in one pass: what is still owed, and — the thing
    * this strip never said — what has already gone out. A printer wants to know what they have got
    * through as much as what is left. */
-  const tot = { owedPcs: 0, owedM: 0, sentPcs: 0, sentM: 0, late: 0, soon: 0, wait: 0, noDate: 0 }, fq = vpF();
+  const tot = { owedPcs: 0, owedM: 0, sentPcs: 0, sentM: 0, onWayPcs: 0, onWayM: 0, recvPcs: 0, recvM: 0, late: 0, soon: 0, wait: 0, noDate: 0 }, fq = vpF();
   rows.forEach(o => {
     const run = o.orderType === 'running';
     voLines(o).filter(l => !l.cancelled && vpPartOk(o, l) && vpQOk(o, l, fq, true)).forEach(l => {
       const left = Math.max(0, vpQty(o, l) - vpDone(l));
       if (run) { tot.owedM += left; tot.sentM += vpDone(l); }
       else { tot.owedPcs += left; tot.sentPcs += vpDone(l); }
+      /* VENDOR SENT (Ravi, 14 Dec: the strip said "0 pcs sent" above lines the printer had sent): there every line is goods already sent and not yet
+       * received, so the strip counts those, and what Ridhi has accepted, instead of Bulk's sent and left to send. */
+      if (vsTab) { const onWay = vpPendingRecv(o, l), got = vpRecvOf(l, o).qty; if (run) { tot.onWayM += onWay; tot.recvM += got; } else { tot.onWayPcs += onWay; tot.recvPcs += got; } }
       /* THE DUE DATE, TO THE PRINTER TOO (Ravi, 3 Nov): what is past it, what falls due in the next days, and what waits for our cloth. */
       const x = voDueOf(o, l);
       if (x) {
@@ -523,8 +526,8 @@ function renderVp() {
   if (VP.tab === 'shop') $('vpKpis').innerHTML = vpCustKpis(matched.filter(vpIsCustom), histOrders, histOn); else $('vpKpis').innerHTML = `<div class="vpbar vpfigs">
     ${vpFigInfo(esc(VP.name), esc(VP.code), 'name')}
     ${vpFigInfo(`${nf(open)} of ${nf(rows.length)}`, 'open' + (done ? ' · ' + nf(done) + ' done' : ''), 'plain')}
-    ${vpFigInfo(amt(tot.sentPcs, tot.sentM), 'sent', 'good')}
-    ${vpFigBox('left', tot.owedPcs + tot.owedM, amt(tot.owedPcs, tot.owedM), 'left to send', 'bad')}
+    ${vsTab ? vpFigInfo(amt(tot.onWayPcs, tot.onWayM), 'sent, waiting to be received', 'warn') + vpFigInfo(amt(tot.recvPcs, tot.recvM), 'received by Ridhi', 'good')
+      : vpFigInfo(amt(tot.sentPcs, tot.sentM), 'sent', 'good') + vpFigBox('left', tot.owedPcs + tot.owedM, amt(tot.owedPcs, tot.owedM), 'left to send', 'bad')}
     ${tot.late || VP.dueOnly === 'late' ? vpFigBox('late', tot.late, nf(tot.late), 'past the due date', 'bad') : vpFigInfo('0', 'past the due date', 'good')}
     ${vpFigBox('soon', tot.soon, nf(tot.soon), `due in the next ${VO_SOON} days`, 'warn')}
     ${vpFigBox('wait', tot.wait, nf(tot.wait), 'waiting for cloth from us', 'warn')}
@@ -607,7 +610,7 @@ function renderVp() {
   const cloth = VP.tab === 'bulk' && typeof pclSection === 'function' ? pclSection(f.q) : '';
   body.innerHTML = nag + cloth + (rows.length
     ? office ? vprSheet(rows, f)
-    : doneTab ? (rows.some(o => !vpIsShop(o)) ? vpViewOf(rows.filter(o => !vpIsShop(o)), f) : '') + (rows.some(vpIsShop) ? vpShopTable(rows.filter(vpIsShop), f) : '')
+    : doneTab ? (rows.some(o => !vpIsShop(o)) ? vpViewOf(rows.filter(o => !vpIsShop(o)), f) + (vpViewDropsCancelled() ? vpCancelledTable(rows.filter(o => !vpIsShop(o)), f) : '') : '') + (rows.some(vpIsShop) ? vpShopTable(rows.filter(vpIsShop), f) : '')
     : (VP.tab === 'shop' ? vpCustomSheet(rows, f)
       : vpViewOf(rows, f))
     : empty);
@@ -1430,6 +1433,26 @@ function vpProductBoard(rows, f) {
       + `<details${orders.length === 1 ? '' : ''}><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--brand)">${nf(skus.length)} SKU${skus.length === 1 ? '' : 's'} · ${nf(orders.length)} order${orders.length === 1 ? '' : 's'} · ${unit}${g.want ? ' · first due ' + day(g.want) : ''}${(n => n ? ` · <span style="color:var(--bad)">${nf(n)} late</span>` : '')(g.items.filter(x => x.due && x.due.st === 'late').length)}</summary>${rowsH}</details></div>`;
   }).join('');
   return `<div class="card vpb-wrap"><div class="vpb-order"><b style="font-size:15px">By product</b><span class="muted" style="font-size:12px">${nf(list.length)} product(s) across ${nf(rows.length)} order(s) — open a card's list to see which orders it is for.${vpViewAll() ? '' : ' Record a send on "By order" or "Every line".'}</span></div><div class="vpb-grid">${cards}</div></div>`;
+}
+/* CANCELLED LINES, IN EVERY VIEW OF COMPLETED (Ravi, 14 Dec: A R Textile Printer's Completed tab counted one cancelled line and drew
+ * nothing, because the order sheet, By product and Colour board all leave cancelled lines out). Completed counts them as finished
+ * (vpLineIsDone), so these three views end with a plain list of them; By order and Every line already show them in place. */
+const VP_VIEWS_WITHOUT_CANCELLED = ['sheet', 'product', 'board'];
+const vpViewDropsCancelled = () => VP_VIEWS_WITHOUT_CANCELLED.includes(($('vpView') || {}).value);
+function vpCancelledTable(rows, f) {
+  const on = !!(f && vpLineOn(f)), items = [];
+  rows.forEach(o => voLines(o).forEach(l => {
+    if (l && l.cancelled && (!on || voLineMatches(l, f)) && vpQOk(o, l, f)) items.push({ o, l });
+  }));
+  if (!items.length) return '';
+  const body = items.map(({ o, l }) => {
+    const run = o.orderType === 'running';
+    return `<tr style="opacity:.6"><td>${esc(o.orderNo || o.id)}</td><td>${esc(run ? (l.sku || l.fabricType) : l.sku)}</td><td>${esc(vpColour(l))}</td>`
+      + `<td>${esc(run ? (l.printDirection || '') : [l.articleSubtype || l.articleType, l.size].filter(Boolean).join(' · '))}</td>`
+      + `<td class="num">${nf(vpQty(o, l))} ${run ? 'm' : 'pcs'}</td><td>${esc(voWant(l) ? dShow(voWant(l)) : '')}</td><td><span class="pill pill-out">cancelled</span></td></tr>`;
+  }).join('');
+  return `<div class="muted" style="margin:12px 2px 6px;font-size:12.5px"><b>${nf(items.length)} cancelled line${items.length === 1 ? '' : 's'}</b> — nothing more to send on these</div>`
+    + vpSheetTable(['Order', 'SKU / fabric', 'Colour', 'Article / direction', 'Ordered', 'Due date', 'Status'], body);
 }
 function vpTable(rows, f) {
   /* Ten columns, not thirteen. The colour and the priority moved up into the group heading, and the
