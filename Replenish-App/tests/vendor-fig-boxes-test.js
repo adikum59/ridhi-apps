@@ -29,6 +29,7 @@ function setup(o) {
   const files = [];
   const ctx = {
     VP: { code: 'VND 001', name: 'Test Printer', shown: [order], dueOnly: '' },
+    vprFabricOf: (x, l) => ({ cloth: l.fabricType || (l.sku === 'SKU-B' ? 'Sheeting 62' : '') }),   // a cut-piece line has no fabricType: the SKU master says
     vpF: () => ({}), voLines: x => x.lines, vpPartOk: () => true, vpQOk: () => true,
     voDueOf: (x, l) => (l.cancelled ? null : l.x), voProm: l => l.prom || '',
     dShow: iso => iso.split('-').reverse().join('/'), nf: n => String(n),
@@ -61,6 +62,7 @@ function setup(o) {
   ok('heading row says what each column is', f.lines[0] === 'Order no,SKU,Fabric,Colour,Ordered,Back,Left,Unit,Due date,Days late,Printer date', f.lines[0]);
   ok('one row per late line, with what is left and how late', f.lines.length === 2 && f.lines[1] === 'VPO-101,SKU-A,Cambric,Red,10,4,6,pcs,01/12/2026,11,', f.lines[1]);
   F.vpDueExcel('left');
+  ok('a cut-piece line (no fabric of its own) shows its master fabric, not a blank', F.files[1].lines.some(r => r.startsWith('VPO-101,SKU-B,Sheeting 62,')), F.files[1].lines.join(' | '));
   ok('left to send gives every line still owed', F.files[1].name === 'left-to-send-VND001' && F.files[1].lines.length === 4);
   const E = setup({ lines: [] });
   E.vpDueExcel('late');
