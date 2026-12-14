@@ -34,7 +34,7 @@ const VF_MADE_UP = '@vendors-tfr.app';
 /* An address this app INVENTED from a cellphone: 'p' + ten digits + a domain, built on more than one
  * — @vendors-tfr.app for a vendor, @thefabricrush.com for staff who sign in with a PIN. No mailbox
  * exists behind any of them, so nobody can ever answer one. The shape is what makes it invented. */
-const vfInvented = e => /^pd{10}@/.test(String(e || '').trim().toLowerCase());
+const vfInvented = e => /^p\d{10}@/.test(String(e || '').trim().toLowerCase());
 // Must this account still confirm its email address? Not when it is confirmed already, invented, or a vendor's.
 function vfNeeded(user) {
   if (!user || user.emailVerified) return false;
