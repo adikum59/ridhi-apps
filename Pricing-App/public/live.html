@@ -514,6 +514,24 @@ function renderBreakdown(from, to, keys) {
     <table class="bdt">${rows.map(r => `<tr class="${r[2] || ''}"><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
     <p class="bdnote">As Shopify Analytics counts it, on the store's own days · sales reversals are refunds and cancellations on the day they happened</p></div>` + byDay;
 }
+/* SHOPIFY'S OWN "TOTAL SALES" for brands × days (Umesh, 14 Dec: "show total sales in sales today, for every page"): gross −
+ * discounts − reversals + shipping + taxes, as Shopify Analytics counts it — DATA.hist.bd index 6, orders index 7. null
+ * unless EVERY day has a row for every brand that has a breakdown at all, so part of a period is never shown as all of it
+ * (the breakdown is kept from 15 Nov 2026); the caller then falls back to order value and says so. */
+function shopTotalSum(keys, from, to) {
+  const B = (DATA && DATA.hist && DATA.hist.bd) || null;
+  if (!B || !from || !to || from > to) return null;
+  const ks = keys.filter(k => B[k] && Object.keys(B[k]).length);
+  if (!ks.length) return null;
+  const sh = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  let sales = 0, orders = 0;
+  for (let d = from; d <= to; d = sh(d, 1)) for (const k of ks) {
+    const r = B[k][d];
+    if (!r) return null;
+    sales += Number(r[6]) || 0; orders += Number(r[7]) || 0;
+  }
+  return { sales, orders };
+}
 function renderShop(live, frac, amz, amzLy, amzLw, amzAds) {
   if (PERIOD === 'day') renderBreakdown(DATA.day, DATA.day, ($('brand').value === 'ALL' ? Object.keys(BRANDS) : [$('brand').value]));
   const key = $('brand').value, on = (key === 'ALL' ? Object.keys(BRANDS) : [key]).filter(k => DATA.brands[k] && DATA.brands[k].yoy);
@@ -537,20 +555,35 @@ function renderShop(live, frac, amz, amzLy, amzLw, amzAds) {
   const m4 = merge('fourWk'), sh4 = sameTime(m4), m4Day = shops.map(s => s.fourWkDay).filter(Boolean)[0], [c4, k4] = change(sh.sales, sh4.sales);
   // Layout A: four sales numbers; pace and the rest in the table beside the chart.
   const names = ['Sales today', 'vs last year', 'vs last week', 'vs 4 weeks ago'];
+  // SALES = SHOPIFY'S TOTAL SALES (as in the breakdown card below) when the breakdown has the day; the days compared with
+  // are cut to the same time by their own hourly order value (whole-day total × the share of that day's order value that was
+  // in by this time). Without a breakdown for the day, order value as before, and the tile says so.
+  const T0 = shopTotalSum(on, DATA.day, DATA.day), useT = !!T0;
+  const lyWhole = lyr.reduce(add, zero()), m4Whole = m4.reduce(add, zero());
+  const cut = (day, part, whole) => { if (!day) return null; if (!live) return day.sales; return whole.sales > 0 ? day.sales * part.sales / whole.sales : null; };
+  const lwT = useT ? cut(shopTotalSum(on, DATA.lw, DATA.lw), shLw, lwDay) : null;
+  const m4T = useT && m4Day ? cut(shopTotalSum(on, m4Day, m4Day), sh4, m4Whole) : null;
+  const lyT = useT && shLy.sales > 0 ? cut(shopTotalSum(on, DATA.ly, DATA.ly), shLy, lyWhole) : (shLy.sales > 0 ? null : 0);
+  const S = useT ? T0.sales : sh.sales, SO = useT ? T0.orders : sh.orders;
+  const lyS = useT && lyT != null ? lyT : shLy.sales, lwS = useT && lwT != null ? lwT : shLw.sales, m4S = useT && m4T != null ? m4T : sh4.sales;
+  const [tLy, tkLy] = vsZero(S, lyS), [tLw, tkLw] = change(S, lwS), [t4, tk4] = change(S, m4S);
   const aov = r => (r.orders ? '$' + (r.sales / r.orders).toFixed(2) : '—');
-  const pace = live && shLw.sales ? usd(sh.sales * lwDay.sales / shLw.sales) : null;
+  const pace = live && shLw.sales ? usd(S * lwDay.sales / shLw.sales) : null;
+  const what = useT ? 'Shopify’s Total sales (gross − discounts − returns + shipping + taxes), as in the breakdown below' : 'Order value (line items, no shipping or tax): Shopify’s Total sales for this day are not in yet';
   $('shopStrip').innerHTML = shops.length
-    ? tile(names[0], usd(sh.sales), `${int(sh.orders)} orders` + (pace ? ` · pace ${pace}` : ''), '', false, G, 'The brand’s Shopify store today, Pacific day. Line-item sales, no shipping or tax. Pace = today scaled by last week’s shape.')
-      + tile(names[1], cLy, shLy.sales ? `was ${usd(shLy.sales)}` : 'store not open last year', kLy, false, G, 'The store opened in January 2026, so last year is $0.')
-      + tile(names[2], cLw, `was ${usd(shLw.sales)}`, kLw, false, G)
-      + tile(names[3], m4Day ? c4 : '—', m4Day ? `was ${usd(sh4.sales)}` : 'waiting for the backend update', m4Day ? k4 : '', false, G)
+    ? tile(names[0], usd(S), `${int(SO)} orders` + (useT ? ` · order value ${usd(sh.sales)}` : ' · order value') + (pace ? ` · pace ${pace}` : ''), '', false, G, what + '. Pacific day. Pace = today scaled by last week’s shape.')
+      + tile(names[1], tLy, lyS ? `was ${usd(lyS)}` : 'store not open last year', tkLy, false, G, 'The store opened in January 2026, so last year is $0.')
+      + tile(names[2], tLw, `was ${usd(lwS)}`, tkLw, false, G, useT && lwT != null ? 'Last week’s Total sales, to the same time of day.' : '')
+      + tile(names[3], m4Day ? t4 : '—', m4Day ? `was ${usd(m4S)}` : 'waiting for the backend update', m4Day ? tk4 : '', false, G)
     : names.map((k, i) => tile(k, '—', i ? '' : (errs[0] ? 'could not read Shopify' : 'waiting for the backend update'), '', false, G)).join('');
   if (shops.length) tableCard('shTbl', 'Today against', [live ? 'Today' : dname(DATA.day), 'Last week', '4 weeks ago'], [
-    ['Sales', [usd(sh.sales), usd(shLw.sales), m4Day ? usd(sh4.sales) : '—']],
+    [useT ? 'Total sales' : 'Sales', [usd(S), usd(lwS), m4Day ? usd(m4S) : '—']],
+    ...(useT ? [['Order value', [usd(sh.sales), usd(shLw.sales), m4Day ? usd(sh4.sales) : '—']]] : []),
     ['Orders', [int(sh.orders), int(shLw.orders), m4Day ? int(sh4.orders) : '—']],
     ['Units', [int(sh.units), int(shLw.units), m4Day ? int(sh4.units) : '—']],
     ['Average order', [aov(sh), aov(shLw), m4Day ? aov(sh4) : '—']],
-    ['Whole day', [pace ? 'pace ' + pace : usd(sh.sales), usd(lwDay.sales), m4Day ? usd(m4.reduce(add, zero()).sales) : '—']],
+    ['Whole day', (() => { const lwW = useT ? shopTotalSum(on, DATA.lw, DATA.lw) : null, m4W = useT && m4Day ? shopTotalSum(on, m4Day, m4Day) : null;
+      return [pace ? 'pace ' + pace : usd(S), usd(lwW ? lwW.sales : lwDay.sales), m4Day ? usd(m4W ? m4W.sales : m4Whole.sales) : '—']; })()],
   ]);
   else $('shTbl').innerHTML = '';
   // --- Shopify charts: today by the hour in Shopify green beside last week, four weeks ago dashed; and the running totals ---
@@ -574,9 +607,9 @@ function renderShop(live, frac, amz, amzLy, amzLw, amzAds) {
     tile('Meta spend', M ? usd(M.spend) : '—', M ? `${int(M.clicks)} clicks · CPC ${M.clicks ? '$' + (M.spend / M.clicks).toFixed(2) : '—'}` : 'not connected', '', false, G, M ? 'Meta (Facebook + Instagram) ad spend today, about 15 minutes behind, in the ad account’s own timezone.' : metaWhy)
     + tile('Shopify TACoS', M ? pc(M.spend, shMeta) : '—', M ? 'Meta spend ÷ Shopify sales' : 'needs Meta', '', false, G, 'Meta spend ÷ Shopify sales: the store’s own TACoS. Lower is better.')
     + tile('Meta ROAS', M && M.spend ? (shMeta / M.spend).toFixed(2) : '—', M ? `Meta counts ${int(M.purchases)} purchases, ${usd(M.value)}` : 'needs Meta', '', false, G)
-    + tile('Average order', aov(sh), sh.orders ? (sh.units / sh.orders).toFixed(2) + ' units an order' : '', '', false, G);
-  // The total: both channels. Last year counts Shopify as the $0 it was.
-  const all = amz.sales + sh.sales, allLy = amzLy.sales + shLy.sales, allLw = amzLw.sales + shLw.sales;
+    + tile('Average order', aov({ sales: S, orders: SO }), sh.orders ? (sh.units / sh.orders).toFixed(2) + ' units an order' : '', '', false, G, useT ? 'Total sales ÷ orders' : 'Order value ÷ orders');
+  // The total: both channels, Shopify at its Total sales (as above). Last year counts Shopify as the $0 it was.
+  const all = amz.sales + S, allLy = amzLy.sales + lyS, allLw = amzLw.sales + lwS;
   const [cA, kA] = change(all, allLy), [cW, kW] = change(all, allLw);
   const spend = (amzAds ? amzAds.spend : 0) + (M ? M.spend : 0), aPct = all > 0 ? amz.sales / all * 100 : 0;
   $('allStrip').innerHTML =
@@ -584,7 +617,7 @@ function renderShop(live, frac, amz, amzLy, amzLw, amzAds) {
     + tile('vs last year', cA, `was ${usd(allLy)}` + (shLy.sales ? '' : ' (Shopify $0)'), kA, false, 'var(--y25)', 'Both channels against the same weekday last year, by the same time. Shopify counts as $0 last year: the store opened in January 2026.')
     + tile('vs last week', cW, `was ${usd(allLw)}`, kW, false, '#14b8a6')
     + tile('Ad spend · TACoS', amzAds || M ? usd(spend) : '—', amzAds || M ? pc(spend, all) + ' of sales' + (M ? '' : ' · Meta not connected') : 'Amazon report pending', '', false, '#ef4444', 'All ad spend (Amazon + Meta) ÷ all sales (Amazon + Shopify). Lower is better.');
-  $('allSplit').innerHTML = all > 0 ? `<span>Channel split</span><span class="split"><i class="a" style="width:${aPct}%"></i><i class="s" style="width:${100 - aPct}%"></i></span><span>Amazon ${pc(amz.sales, all)} · Shopify ${pc(sh.sales, all)}</span>` : '';
+  $('allSplit').innerHTML = all > 0 ? `<span>Channel split</span><span class="split"><i class="a" style="width:${aPct}%"></i><i class="s" style="width:${100 - aPct}%"></i></span><span>Amazon ${pc(amz.sales, all)} · Shopify ${pc(S, all)}</span>` : '';
 }
 const AD_C = ['#ef4444', '#f59e0b', '#8b5cf6', '#3b82f6', '#22c55e', '#64748b'];
 
@@ -826,6 +859,14 @@ function renderPeriod(tot, lySame, lyDay) {
     days.forEach(d => amzK.forEach(k => addRow(shpLy, (H.d[SHOPK[k]] || {})[lyOf(d)])));
     if (live) amzK.forEach(k => addRow(shpLy, (H.d[SHOPK[k]] || {})[lyOf(T)], lyFrac));
   }
+  // Shopify at its TOTAL SALES (14 Dec), as the breakdown card shows, when the breakdown has every day of the period;
+  // otherwise order value, and the tile says why. Last year: $0 while the store had not opened; its Total sales once kept.
+  const shT = shopOn ? shopTotalSum(amzK, start, end) : null, useT = !!shT;
+  const shpS = useT ? shT.sales : shp.sales, shpO = useT ? shT.orders : shp.orders;
+  const lyT = useT && shpLy.sales > 0 && !live ? shopTotalSum(amzK, lyOf(start), lyOf(end)) : null;
+  const shpLyS = shpLy.sales > 0 ? (lyT ? lyT.sales : shpLy.sales) : 0;
+  if (useT) { best.shop = null; for (let d = start; d <= end; d = sh(d, 1)) { const x = shopTotalSum(amzK, d, d); if (x && x.sales && (!best.shop || x.sales > best.shop[1])) best.shop = [d, x.sales]; } }
+  const shopWhat = useT ? 'Shopify’s Total sales' : 'order value · Shopify’s Total sales are kept from 15 Nov 2026';
   // --- Amazon ad spend: the live report where it reaches, then the backend's daily archive (Products + Brands + Display) ---
   let spend = 0, adFrom = '';
   days.concat(live ? [T] : []).forEach(d => amzK.forEach(k => {
@@ -833,7 +874,7 @@ function renderPeriod(tot, lySame, lyDay) {
     const s = live ? live.spend : old ? old[2] : null;
     if (s != null) { spend += Number(s) || 0; if (!adFrom || d < adFrom) adFrom = d; }
   }));
-  const all = amz.sales + shp.sales, allLy = amzLy.sales + shpLy.sales;
+  const all = amz.sales + shpS, allLy = amzLy.sales + shpLyS;
   // TACoS over the days the ad figures cover only — a year of sales against three months of ads would read far too low.
   let adA = 0, adS = 0; Object.keys(byDay).forEach(d => { if (adFrom && d >= adFrom) { adA += byDay[d].a; adS += byDay[d].s; } });
   // Meta (21 Nov: the new backend has it, in US dollars) — the days of the period it reaches.
@@ -851,14 +892,14 @@ function renderPeriod(tot, lySame, lyDay) {
   const vsZero = (a, b) => (b > 0 ? change(a, b) : ['+' + usd(a), a > 0 ? 'up' : '']);
   const adNote = adFrom && adFrom > start ? ` · ads from ${dname(adFrom, false)}` : '';
   const aPct = all > 0 ? amz.sales / all * 100 : 0;
-  const [cA, kA] = change(all, allLy), [cZ, kZ] = change(amz.sales, amzLy.sales), [cS, kS] = vsZero(shp.sales, shpLy.sales);
+  const [cA, kA] = change(all, allLy), [cZ, kZ] = change(amz.sales, amzLy.sales), [cS, kS] = vsZero(shpS, shpLyS);
   $('pAll').innerHTML =
-    tile(NAME + ' sales', usd(all), `Amazon ${usd(amz.sales)} · Shopify ${usd(shp.sales)}`, '', false, '#6366f1')
-    + tile('vs last year', cA, `last year ${usd(allLy)}` + (shpLy.sales ? '' : ' (Shopify $0)'), kA, false, 'var(--y25)')
-    + tile('Orders', int(amz.orders + shp.orders), `${int(amz.units + shp.units)} units`, '', false, '#14b8a6')
+    tile(NAME + ' sales', usd(all), `Amazon ${usd(amz.sales)} · Shopify ${usd(shpS)}`, '', false, '#6366f1', 'Shopify at ' + shopWhat)
+    + tile('vs last year', cA, `last year ${usd(allLy)}` + (shpLyS ? '' : ' (Shopify $0)'), kA, false, 'var(--y25)')
+    + tile('Orders', int(amz.orders + shpO), `${int(amz.units + shp.units)} units`, '', false, '#14b8a6')
     + tile(metaDays ? 'Ad spend' : 'Amazon ad spend', spend || metaSpend ? usd(spend + metaSpend) : '—', metaNote + adNote, '', false, '#ef4444')
     + tile('TACoS', spend || metaSpend ? pc(spend + metaSpend, adA + adS) : '—', (metaDays ? 'Amazon + Meta ads ÷ all sales' : 'Amazon ads ÷ all sales') + adNote, '', false, '#f59e0b')
-    + tile('Channel split', all > 0 ? Math.round(aPct) + ' / ' + Math.round(100 - aPct) : '—', `<span class="split"><i class="a" style="width:${aPct}%"></i><i class="s" style="width:${all > 0 ? 100 - aPct : 0}%"></i></span>Amazon ${pc(amz.sales, all)} · Shopify ${pc(shp.sales, all)}`, '', false, '#3b82f6');
+    + tile('Channel split', all > 0 ? Math.round(aPct) + ' / ' + Math.round(100 - aPct) : '—', `<span class="split"><i class="a" style="width:${aPct}%"></i><i class="s" style="width:${all > 0 ? 100 - aPct : 0}%"></i></span>Amazon ${pc(amz.sales, all)} · Shopify ${pc(shpS, all)}`, '', false, '#3b82f6');
   $('pAmz').innerHTML =
     tile(NAME + ' sales', usd(amz.sales), `${int(amz.orders)} orders · ${int(amz.units)} units`, '', false, '#FF9900')
     + tile('vs last year', cZ, `last year ${usd(amzLy.sales)} · ${int(amzLy.orders)} orders`, kZ, false, 'var(--y25)')
@@ -868,11 +909,11 @@ function renderPeriod(tot, lySame, lyDay) {
     + tile('Best day', best.amz ? usd(best.amz[1]) : '—', best.amz ? dname(best.amz[0], false) : 'today is the first day', '', false, '#6366f1');
   renderBreakdown(start, end, amzK);
   $('pShop').innerHTML = shopOn
-    ? tile(NAME + ' sales', usd(shp.sales), `${int(shp.orders)} orders · ${int(shp.units)} units`, '', false, '#95BF47')
-      + tile('vs last year', cS, `last year ${usd(shpLy.sales)}` + (shpLy.sales ? '' : ' · the store opened in January 2026'), kS, false, '#95BF47')
-      + tile('Average order', aov(shp), '', '', false, '#95BF47')
-      + tile('Share of all sales', pc(shp.sales, all), 'Shopify ÷ (Amazon + Shopify)', '', false, '#95BF47')
-      + tile('Orders a day', (shp.orders / Math.max(1, days.length + (live ? 1 : 0))).toFixed(1), `over ${days.length + (live ? 1 : 0)} day${days.length + (live ? 1 : 0) === 1 ? '' : 's'}${live ? ', today included' : ''}`, '', false, '#95BF47')
+    ? tile(NAME + ' sales', usd(shpS), `${int(shpO)} orders` + (useT ? ` · order value ${usd(shp.sales)}` : ` · ${shopWhat}`), '', false, '#95BF47', useT ? 'Shopify’s Total sales (gross − discounts − returns + shipping + taxes), as in the breakdown below' : 'Order value (line items, no shipping or tax): Shopify’s Total sales are kept from 15 Nov 2026, so not for all these days')
+      + tile('vs last year', cS, `last year ${usd(shpLyS)}` + (shpLyS ? '' : ' · the store opened in January 2026'), kS, false, '#95BF47')
+      + tile('Average order', aov({ sales: shpS, orders: shpO }), useT ? 'Total sales ÷ orders' : '', '', false, '#95BF47')
+      + tile('Share of all sales', pc(shpS, all), 'Shopify ÷ (Amazon + Shopify)', '', false, '#95BF47')
+      + tile('Orders a day', (shpO / Math.max(1, days.length + (live ? 1 : 0))).toFixed(1), `over ${days.length + (live ? 1 : 0)} day${days.length + (live ? 1 : 0) === 1 ? '' : 's'}${live ? ', today included' : ''}`, '', false, '#95BF47')
       + tile('Best day', best.shop ? usd(best.shop[1]) : '—', best.shop ? dname(best.shop[0], false) : 'today is the first day', '', false, '#95BF47')
     : tile('Shopify', '—', 'This store’s history is still being read (about 60 days every 15 minutes)', '', false, '#95BF47');
 }
