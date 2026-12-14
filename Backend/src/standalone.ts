@@ -90,8 +90,10 @@ import { makeInvCatalogJob, catMode } from './jobs/inv-catalog.ts';
 import { makeInvStockJob, invStockMode } from './jobs/inv-stock.ts';
 import { META_COLL, DAYS_COLL } from './jobs/shopify-cache-rules.ts';
 import { wireInventoryPieces } from './jobs/inventory-wiring.ts';
+import { withJobDefaults } from './lib/job-defaults.ts';
 
-const env = processEnv;
+/* The read-only job switches default to 'dry' when left empty (lib/job-defaults.ts); JOBS_DEFAULT=off undoes that. */
+const env = withJobDefaults(processEnv);
 const log = (line: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...line }));
 
 if (!env('SUPABASE_SERVICE_KEY')) {
