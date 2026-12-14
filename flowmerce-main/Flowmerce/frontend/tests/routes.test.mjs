@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { REDIRECTS } from '../redirects.mjs';
 import {
-  NAV, NAV_ITEMS, SECTION_MODULES, SETTINGS, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable, moduleOf,
-  navItemShown, pageAllowed, parentOf, pathMatches, settingsItems, showsSearch, tabLabel, usesRange,
+  NAV, NAV_ITEMS, SECTION_MODULES, SETTINGS, defaultTab, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable,
+  moduleLists, moduleOf, navItemShown, pageAllowed, parentOf, pathMatches, settingsItems, showsSearch, tabLabel, usesRange,
 } from '../src/lib/routes.mjs';
 
 const APP = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'app');
@@ -18,11 +18,11 @@ test('the menu has exactly the agreed modules and pages, in order, with rarely u
     const labels = (list) => (list ?? []).map((i) => i.label);
     assert.deepEqual(NAV.map((e) => [e.label, e.kind === 'module' ? labels(e.items) : null, e.kind === 'module' ? labels(e.advanced) : null]), [
         ['Home', null, null],
-        ['SEO & Blog', ['Overview', 'Blog pipeline', 'Content calendar', 'Publishing', 'Articles'], ['Topics', 'Keywords', 'Search Console', 'GA4 traffic', 'Traffic by article', 'Automation', 'Learning']],
+        ['SEO & Blog', ['Overview', 'Blog pipeline', 'Content calendar', 'Publishing', 'Articles', 'Article scorecard'], ['Topics', 'Keywords', 'Search Console', 'GA4 traffic', 'Automation', 'Learning']],
         ['Shipping', ['Overview', 'In production', 'Shipments', 'Hand checks'], ['Analytics']],
-        ['Conversion (CRO)', ['Overview', 'Site health', 'Action plan', 'Experiments', 'Drop points', 'Visitor journey', 'Page attention', 'Homepage ideas', 'Conversion', 'Landing pages', 'Cart & checkout', 'Products', 'Sales'], ['Alarms', 'Change log']],
+        ['Conversion (CRO)', ['Overview', 'Site health', 'Action plan', 'Team tasks', 'Experiments', 'Drop points', 'Visitor journey', 'Page attention', 'Homepage ideas', 'Conversion', 'Landing pages', 'Cart & checkout', 'Products', 'Sales', 'Competitors'], ['Alarms', 'Change log']],
         ['Ads', ['Today', 'Checks', 'Overview', 'Campaigns', 'Creatives', 'ABO → CBO', 'Audiences'], ['Diagnosis', 'Rules']],
-        ['Creative Strategist', ['Insights', 'This week', 'Concepts', 'Video hooks', 'AI pack', 'Ad tags', 'Product context'], []],
+        ['Creative Strategist', ['Insights', 'This week', 'Concepts', 'Video hooks', 'AI pack', 'Ad tags', 'Competitor ads', 'Product context', 'Video briefs', 'Static briefs'], []],
     ]);
     assert.deepEqual(SETTINGS.items.map((i) => i.label), ['Integrations', 'Brands', 'Data management', 'Team', 'Audit log']);
 });
@@ -109,6 +109,47 @@ test('a person without Home lands on the first module of the menu they may open'
     assert.equal(firstAllowedPath([]), null);
 });
 
+const adsMenu = (pagesOff) => {
+    const { items, advanced } = moduleLists(NAV.find((e) => e.id === 'ads'), () => true, pagesOff);
+    return [items.map((i) => i.label), advanced.map((i) => i.label)];
+};
+
+test('Today leads the Ads menu and Diagnosis sits under Advanced, whatever the switches (owner, 11 Dec 2026)', () => {
+    const menu = [['Today', 'Checks', 'Overview', 'Campaigns', 'Creatives', 'ABO → CBO', 'Audiences'], ['Diagnosis', 'Rules']];
+    assert.deepEqual(adsMenu([]), menu);
+    assert.deepEqual(adsMenu(undefined), menu, 'before the frame has loaded');
+    assert.deepEqual(adsMenu(['adsToday', 'adsBuyerPlan', 'adsBeforeToday']), menu, 'the retired switches change nothing');
+});
+
+test('the pages Today replaced are gone from the Ads menu', () => {
+    const tabs = NAV_ITEMS.filter((i) => i.to === '/ads').map((i) => i.tab);
+    for (const gone of ['actions', 'tests', 'search', 'funnel', 'start', 'fix', 'retests', 'launch', 'copytests', 'audtests', 'losing'])
+        assert.ok(!tabs.includes(gone), gone);
+});
+
+test('Overview stays the Ads page\'s default tab, so /ads opens as before and Today has its own address', () => {
+    assert.equal(defaultTab('/ads'), 'overview');
+    assert.equal(hrefOf(NAV.find((e) => e.id === 'ads').items.find((i) => i.tab === 'today')), '/ads?tab=today');
+});
+
+const croMenu = (pagesOff) => moduleLists(NAV.find((e) => e.id === 'cro'), () => true, pagesOff).items.map((i) => i.label);
+
+test('Team tasks shows under the Action plan only while CRO_TEAM_TASKS is on', () => {
+    // Managers, 10 Dec 2026: the server lists croTeamTasks in pagesOff while the switch is off.
+    assert.equal(croMenu(['croTeamTasks']).includes('Team tasks'), false);
+    const on = croMenu([]);
+    assert.equal(on[on.indexOf('Action plan') + 1], 'Team tasks');
+});
+
+test('Competitors and Competitor ads show only while their own switches are on', () => {
+    // Owner, 10 Dec 2026: the server lists croCompetitors / creativeCompetitorAds in pagesOff while each switch is off.
+    assert.equal(croMenu(['croCompetitors']).includes('Competitors'), false);
+    assert.equal(croMenu(['creativeCompetitorAds']).includes('Competitors'), true, 'the other switch leaves CRO alone');
+    const creativeMenu = (off) => moduleLists(NAV.find((e) => e.id === 'creative'), () => true, off).items.map((i) => i.label);
+    assert.equal(creativeMenu(['creativeCompetitorAds']).includes('Competitor ads'), false);
+    assert.equal(creativeMenu(['croCompetitors']).includes('Competitor ads'), true);
+});
+
 test('Automation lives inside SEO & Blog (Advanced), and Shipping and CRO open their own page', () => {
     assert.ok(!NAV.some((e) => e.label === 'Automation'));
     assert.equal(NAV.find((e) => e.id === 'seo').advanced.find((i) => i.label === 'Automation').to, '/automation');
@@ -125,6 +166,15 @@ test('a tab in the menu links to that tab and is highlighted only while it is op
     assert.ok(itemActive(overview, '/shipping', '') && !itemActive(checks, '/shipping', ''));
     assert.ok(itemActive(checks, '/shipping', 'checks') && !itemActive(overview, '/shipping', 'checks'));
     assert.ok(itemActive(NAV.find((e) => e.id === 'seo').items.find((i) => i.to === '/articles'), '/articles/4', ''));
+});
+
+test('the Article scorecard sits under Articles while Search Console stays the analytics page default (owner, 10 Dec 2026)', () => {
+    const scorecard = NAV.find((e) => e.id === 'seo').items.find((i) => i.label === 'Article scorecard');
+    assert.equal(hrefOf(scorecard), '/analytics?tab=articles');
+    assert.equal(defaultTab('/analytics'), 'gsc');
+    assert.ok(itemActive(scorecard, '/analytics', 'articles') && !itemActive(scorecard, '/analytics', ''));
+    assert.equal(tabLabel('/analytics', ''), 'Search Console');
+    assert.equal(tabLabel('/analytics', 'articles'), 'Article scorecard');
 });
 
 test('a page with tabs opens on its first listed tab, and the menu names the tab on screen (no tab strips on pages)', () => {

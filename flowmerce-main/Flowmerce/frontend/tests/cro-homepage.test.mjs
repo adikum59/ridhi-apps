@@ -157,8 +157,12 @@ test('the demo page carries the gap count in the same answer, gaps first, only w
     assert.equal(one.rows.find((r) => r.key === 'order_by').gap, false); // only big-brand showed it
 });
 
-test('the watch list holds up to 12 brands (demo)', async () => {
+test('the watch list can take brands from the competitor list (demo), and holds up to 12', async () => {
     resetDemo();
+    const s = await get('/cro/homepage-sites/suggest?brand=ridhi');
+    assert.ok(s.brands.length > 0 && s.brands.every((b) => b.name && /\.example$/.test(b.site)));
+    assert.equal(typeof s.no_website, 'number');
+    assert.equal(s.off, null);
     const many = Array.from({ length: 14 }, (_, i) => `rival-${i}.example`);
     const saved = await demoRequest('PUT', '/cro/homepage-sites?brand=ridhi', { sites: many });
     assert.equal(saved.max, 12);

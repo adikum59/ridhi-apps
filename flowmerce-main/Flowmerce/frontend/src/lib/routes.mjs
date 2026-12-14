@@ -16,11 +16,11 @@
  *
  * `perm` hides an item from roles that cannot use it. `badge: 'publishing'` shows the number of publish requests that
  * need attention next to the item; `badge: 'newAds'` the ads made in the last days that have no tags yet.
- * `switch` hides an item while the server lists that name in `pagesOff` (/api/auth/me): a page still behind a setting
- * (owner, 7 Dec 2026: In production stays out of the sidebar until SHIPPING_PRODUCTION_PAGE is on).
  * `defaultTab: true` marks a page's default tab when an everyday item lists a later tab of that page first (owner, 10 Dec
  * 2026: Article scorecard, /analytics?tab=articles, sits under Articles while Search Console stays the page's default;
  * it comes with the SEO & Blog change).
+ * `switch` hides an item while the server lists that name in `pagesOff` (/api/auth/me): a page still behind a setting
+ * (owner, 7 Dec 2026: In production stays out of the sidebar until SHIPPING_PRODUCTION_PAGE is on).
  */
 export const NAV = [
     { id: 'home', kind: 'link', label: 'Home', to: '/', icon: 'home', end: true, blurb: 'Today across every module' },
@@ -30,12 +30,12 @@ export const NAV = [
         { to: '/calendar', label: 'Content calendar', icon: 'calendar' },
         { to: '/publishing', label: 'Publishing', icon: 'publish', badge: 'publishing' },
         { to: '/articles', label: 'Articles', icon: 'blogs' },
+        { to: '/analytics', tab: 'articles', label: 'Article scorecard', icon: 'trend' },
     ], advanced: [
         { to: '/topics', tab: 'topics', label: 'Topics', icon: 'topics' },
         { to: '/topics', tab: 'keywords', label: 'Keywords', icon: 'target' },
-        { to: '/analytics', tab: 'gsc', label: 'Search Console', icon: 'google' },
+        { to: '/analytics', tab: 'gsc', label: 'Search Console', icon: 'google', defaultTab: true },
         { to: '/analytics', tab: 'ga4', label: 'GA4 traffic', icon: 'analytics' },
-        { to: '/analytics', tab: 'articles', label: 'Traffic by article', icon: 'trend' },
         { to: '/automation', label: 'Automation', icon: 'automation' },
         { to: '/learning', label: 'Learning', icon: 'sparkle' },
     ] },
@@ -53,6 +53,7 @@ export const NAV = [
         { to: '/cro', tab: 'site', label: 'Site health', icon: 'monitor' },
         // The action plan and its results first (2026-11-30): what Shopify's reports do not give.
         { to: '/cro', tab: 'recommendations', label: 'Action plan', icon: 'sparkle' },
+        { to: '/cro', tab: 'tasks', label: 'Team tasks', icon: 'users', switch: 'croTeamTasks' },
         { to: '/cro', tab: 'experiments', label: 'Experiments', icon: 'flag' },
         { to: '/cro', tab: 'drop-points', label: 'Drop points', icon: 'filter' },
         // Their own pages, next to Drop points (owner, 11 Dec 2026); they were views 7 and 8 of Landing pages.
@@ -65,6 +66,8 @@ export const NAV = [
         { to: '/cro', tab: 'checkout', label: 'Cart & checkout', icon: 'store' },
         { to: '/cro', tab: 'products', label: 'Products', icon: 'library' },
         { to: '/cro', tab: 'sales', label: 'Sales', icon: 'trend' },
+        // Our speed beside named competitors' (owner, 10 Dec 2026; docs/plans/competitors.md); hidden while CRO_COMPETITORS is off.
+        { to: '/cro', tab: 'competitors', label: 'Competitors', icon: 'flag', switch: 'croCompetitors' },
     ], advanced: [
         { to: '/cro', tab: 'alarms', label: 'Alarms', icon: 'clock' },
         { to: '/cro', tab: 'changes', label: 'Change log', icon: 'history' },
@@ -95,7 +98,12 @@ export const NAV = [
         { to: '/creative', tab: 'video', label: 'Video hooks', icon: 'video' },
         { to: '/creative', tab: 'pack', label: 'AI pack', icon: 'sparkle' },
         { to: '/creative', tab: 'tags', label: 'Ad tags', icon: 'image', badge: 'newAds' },
+        // Competitors' ads logged by hand beside our own tags (owner, 10 Dec 2026); hidden while CREATIVE_COMPETITOR_ADS is off.
+        { to: '/creative', tab: 'competitor-ads', label: 'Competitor ads', icon: 'eye', switch: 'creativeCompetitorAds' },
         { to: '/creative', tab: 'products', label: 'Product context', icon: 'sheet' },
+        // The media buyer's sheets, Phase 2 (owner, 9 Dec 2026): one row per new file to make.
+        { to: '/creative', tab: 'vbriefs', label: 'Video briefs', icon: 'video' },
+        { to: '/creative', tab: 'sbriefs', label: 'Static briefs', icon: 'image' },
     ] },
 ];
 
@@ -125,6 +133,12 @@ export function navItemShown(item, can, pagesOff = []) {
     return allowed && switchedOn;
 }
 
+/** A module's pages as the sidebar lists them: `items` and `advanced`, each only what navItemShown allows. */
+export function moduleLists(entry, can, pagesOff) {
+    const shown = (list) => (list ?? []).filter((i) => navItemShown(i, can, pagesOff ?? []));
+    return { items: shown(entry.items), advanced: shown(entry.advanced) };
+}
+
 /** The menu's name for a page's tab, so a page can say where you are now that it has no tab strip of its own. */
 export function tabLabel(to, tab) {
     const want = tab || defaultTab(to);
@@ -144,8 +158,8 @@ export const SETTINGS = {
     items: [
         { to: '/settings/integrations', label: 'Integrations', icon: 'plug' },
         { to: '/settings/brands', label: 'Brands', icon: 'store' },
-        // `module`: the page reads that module's addresses (here /api/data, SEO & Blog), so people who sign in through
-        // Supabase see it when they may open that module. Every other Settings page is for owners and admins there.
+        // `module`: the page reads that module's addresses (here /api/data, SEO & Blog), so people who sign in with
+        // their own account see it when they may open that module. Every other Settings page is for owners and admins there.
         { to: '/settings/data', label: 'Data management', icon: 'sheet', module: 'seo' },
         // `hosted`: shown only in the online workspace, where people sign in. Not on your own computer or in the demo.
         { to: '/settings/team', label: 'Team', icon: 'users', perm: 'users:manage', hosted: true },
@@ -192,7 +206,7 @@ export function moduleChangeable(moduleId, levels) {
 }
 /**
  * The Settings pages a person sees, in menu order; the Settings link opens the first. `signIn`: the online workspace,
- * where people sign in (Team exists only there). `access`: their Supabase access from /api/auth/me, or null (your own
+ * where people sign in (Team exists only there). `access`: their access from /api/auth/me, or null (your own
  * computer, local sign-in, the demo). With it, Settings pages are for owners and admins, as the server rules
  * (backend seo/section_access.py); a page with a `module` follows that module instead. Before this, everyone saw
  * every Settings page and the server refused them (owner, 11 Dec 2026).
@@ -208,7 +222,7 @@ function settingsItemOpen(item, access) {
 }
 /**
  * Whether the page at `pathname` opens, or the frame shows its "not given" note instead. A module page opens when its
- * section is the person's. With Supabase sign-in (`access`) a Settings page opens only when it is one of
+ * section is the person's. With per-person sign-in (`access`) a Settings page opens only when it is one of
  * `settingsPages` (settingsItems), because the server refuses the others' addresses; without it, Settings pages keep
  * their own permission checks.
  */

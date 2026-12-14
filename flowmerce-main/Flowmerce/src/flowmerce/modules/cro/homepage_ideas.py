@@ -46,13 +46,14 @@ from . import (
     attention,
     behaviour,
     clarity,
+    competitors,
     data,
     homepage_attention,
     homepage_offers,
     homepage_read,
     homepage_signals,
 )
-from .config import STORE_BRAND, cro_client, is_new_db, store_for
+from .config import STORE_BRAND, competitors_on, cro_client, is_new_db, store_for
 from .drop_cards import CLARITY_DEVICE
 from .landing import norm_path
 
@@ -529,6 +530,40 @@ def save_sites(brand: str, raw: Any, by: str) -> dict[str, Any]:
     if brand not in STORE_BRAND.values():
         raise HttpError(400, f"Unknown brand {brand!r}.", "bad_request")
     return homepage_read.set_sites(brand, raw, own_hosts(brand), by)
+
+
+def suggest(rows: list[dict[str, Any]], brand: str, own: frozenset[str]) -> dict[str, Any]:
+    """The brands the watch list can take from the competitor list (pure): active direct
+    competitors of this store with a website (never our own), and how many direct competitors
+    still have no website."""
+    listed = competitors.for_brand(rows, brand)
+    direct = [r for r in listed if r.get("active") and r.get("kind") == "direct"]
+    ours = {h.removeprefix("www.") for h in own}
+    out: list[dict[str, str]] = []
+    for r in direct:
+        site = homepage_read.clean_host(r.get("website"))
+        if site and site not in ours and all(o["site"] != site for o in out):
+            out.append({"name": str(r.get("name") or site), "site": site})
+    return {"brands": out, "no_website": sum(1 for r in direct if not r.get("website"))}
+
+
+def suggested_sites(brand: str) -> dict[str, Any]:
+    """The watch list's "From the competitor list" choices, read when the team asks for them.
+    While CRO_COMPETITORS is off, or on the old database, nothing is read and `off` says why
+    (the competitor list belongs to that page). Raises HttpError 400 for an unknown brand and
+    SupabaseError when the list cannot be read."""
+    if brand not in STORE_BRAND.values():
+        raise HttpError(400, f"Unknown brand {brand!r}.", "bad_request")
+    if not competitors_on():
+        return {
+            "brands": [],
+            "no_website": 0,
+            "off": "The competitor list is switched off (CRO_COMPETITORS); add websites by hand.",
+        }
+    c = cro_client()
+    if not is_new_db(c):
+        return {"brands": [], "no_website": 0, "off": "The competitor list needs the new database."}
+    return {**suggest(competitors.competitor_list(c), brand, own_hosts(brand)), "off": None}
 
 
 def for_tab(brand: str) -> dict[str, Any]:

@@ -1,6 +1,9 @@
 # ADR 0012: People sign in through Supabase Auth; access comes from the `flowmerce` schema
 
-- Status: accepted (owner, 2026-11-25: "start sign-in")
+- Status: superseded by ADR 0014 (Flowmerce's own sign-in table). The Supabase Auth sign-in described here was
+  removed on 2026-12-14 at the owner's request ("remove the old supabase sign-in code now"); its files
+  (`identity.py`, `team_supabase.py` and their tests) are gone. Sections, levels, the gate, the session cookie and the
+  account menu described here stay. Accepted earlier (owner, 2026-11-25: "start sign-in").
 - Date: 2026-11-25
 - Replaces, when configured: the local accounts and owner-key sign-in of ADR 0011. ADR 0011's gate, session cookie,
   account menu and guard stay.
@@ -44,8 +47,9 @@ Without the two settings the hosted copy behaves as in ADR 0011, and the owner's
 
 ## Addition, 2026-12-11: named roles with a level per section (owner)
 
-Status: approved design, being built on this branch. `access_roles.sql` was run on the ERP project on 2026-12-11
-(owner); `access_roles_named_role_wins.sql` was run there the same day (owner). Built on this branch: points 3, 4 and 5
+Status: approved and built; live on the Droplet since 2026-12-12 (ravikumar7357/ridhi-apps #309, switched on by the
+owner the same day); it comes to Flowmerce's main through a pull request. `access_roles.sql` was run on the ERP project on 2026-12-11
+(owner); `access_roles_named_role_wins.sql` was run there the same day (owner). Built: points 3, 4 and 5
 (step 4, Settings → Team, `modules/seo/team.py`); point 6: the menu and Settings show only what a person may open, and Shipping leaves out its change buttons at View
 only (step 6); Ads, CRO and Creative Strategist still show theirs (see the limits below).
 

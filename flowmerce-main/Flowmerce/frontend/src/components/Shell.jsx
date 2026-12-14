@@ -22,7 +22,7 @@ import { LoadGate, PagePlaceholder } from './LoadGate';
 import { Notice, NoticeProvider, useNotices } from './notices';
 import { IS_DEMO } from '../demo';
 import {
-  NAV, SETTINGS, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable, moduleOf, navItemShown, parentOf,
+  NAV, SETTINGS, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable, moduleLists, moduleOf, parentOf,
   pageAllowed, pathMatches, showsSearch, usesRange,
 } from '../lib/routes.mjs';
 export function Shell({ children }) {
@@ -52,7 +52,7 @@ export function Shell({ children }) {
     // SEO & Blog pages, Claude's budget for the warning banner (it used to be asked for twice on each Blog page).
     const pubQs = qs({ brand: brand === 'all' ? undefined : brand });
     const inBlog = moduleOf(loc.pathname) === 'seo' && !IS_DEMO;
-    // Hosted sign-in through Supabase: only the modules this person may open (everything when sections is unset), and
+    // Hosted per-person sign-in: only the modules this person may open (everything when sections is unset), and
     // nothing asked for on their behalf from a section they cannot open or change (the server would refuse it).
     const sections = me.access?.sections;
     const seoOpen = moduleAllowed('seo', sections);
@@ -235,9 +235,7 @@ function ModuleNav({ entry, can, pagesOff, counts, alert: failed, strip, openNav
     const here = moduleOf(pathname) === entry.id;
     const [open, setOpen] = useState(here);
     useEffect(() => { setOpen(here); }, [here]);
-    const allowed = (list) => (list ?? []).filter((i) => navItemShown(i, can, pagesOff));
-    const items = allowed(entry.items);
-    const advanced = allowed(entry.advanced);
+    const { items, advanced } = moduleLists(entry, can, pagesOff);
     const advancedHere = advanced.some((i) => itemActive(i, pathname, tab));
     const [advOpen, setAdvOpen] = useState(advancedHere);
     useEffect(() => { if (advancedHere) setAdvOpen(true); }, [advancedHere]);

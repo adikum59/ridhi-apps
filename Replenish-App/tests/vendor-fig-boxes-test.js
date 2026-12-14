@@ -101,5 +101,13 @@ function setup(o) {
   ok('…and so does going in or out of History', /VP\.shopHist = !VP\.shopHist; VP\.dueOnly = '';/.test(VPS));
 }
 
+/* ---- Vendor sent: the strip counts what that tab lists (14 Dec: "0 pcs sent" above lines the printer had sent) ---- */
+{
+  ok('Vendor sent counts goods sent and not yet received, and what Ridhi accepted', /if \(vsTab\) \{ const onWay = vpPendingRecv\(o, l\), got = vpRecvOf\(l, o\)\.qty;/.test(VPS)
+    && /tot\.onWayM \+= onWay; tot\.recvM \+= got;[\s\S]{0,40}tot\.onWayPcs \+= onWay; tot\.recvPcs \+= got;/.test(VPS));
+  ok('…its strip says "sent, waiting to be received" and "received by Ridhi"', /vsTab \? vpFigInfo\(amt\(tot\.onWayPcs, tot\.onWayM\), 'sent, waiting to be received'/.test(VPS) && /vpFigInfo\(amt\(tot\.recvPcs, tot\.recvM\), 'received by Ridhi'/.test(VPS));
+  ok('…and the other tabs keep "sent" and "left to send" (a box that filters)', /: vpFigInfo\(amt\(tot\.sentPcs, tot\.sentM\), 'sent', 'good'\) \+ vpFigBox\('left'/.test(VPS));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
