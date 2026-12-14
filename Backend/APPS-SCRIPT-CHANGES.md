@@ -13,7 +13,7 @@ switch the Apps Script piece off → keep it 2 weeks → delete.
 | SkuPictures.gs (`imgsku`, `piclinks`) | routes in `src/routes/sku-pictures.ts` | Delete `skuImages_` / `pictureLinks_` and their routes from Code.gs after 2 quiet weeks | Gateway `owner:catalog` = backend; Catalog tab rows need a source; run `tools/parity.ts` |
 | OrderAudits.gs | job `order-audits`, `ORDER_AUDITS_JOB` | None (it only ran by hand); drop the editor functions after 2 weeks | Orders rows and `daily`/`weekly` caches need real sources (they are Sheets today); `core.fs_can` rule for `orderAudits` if a page reads it |
 | Mcf.gs / McfTrack.gs | NOT built (money, customers; last) | Later | Test orders first |
-| MailPo.gs | NOT built | Later | Needs a mail service: state ₹/month and get a yes first |
+| MailPo.gs | STAYS in Apps Script (Umesh, 14 Dec) | Not planned | Decision: no backend mail service for now, so no new monthly cost. Revisit only with a stated ₹/month and a yes |
 | CreatorOrders.gs | NOT touched (owner's order) | None | — |
 | SbMirror.gs, SupaJob.gs | retire last | Delete once nothing calls them | After all pieces above are live |
 | FriBooks.gs | kept | None for now | Retires when Sellora reads Supabase directly |

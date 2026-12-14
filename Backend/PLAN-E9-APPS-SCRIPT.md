@@ -13,7 +13,7 @@ side, compare (tools/parity.ts), switch with a setting, keep the old one two wee
 | ReplSnap.gs | timed job: Replenish snapshot (keep levels, projections, AWD flag) | 3–4 days | shares rules with E5 |
 | ShopifySkuSales.gs | timed job: per-SKU Shopify sales and stock | 1–2 days | |
 | CreatorOrders.gs | incoming route for Creator Setu gift orders + status reply | 2 days | outsiders get an endpoint, never a database login |
-| MailPo.gs | route: greige PO as PDF mail | 2 days | needs a mail service; state ₹/month and get a yes first |
+| MailPo.gs | STAYS in Apps Script (Umesh, 14 Dec): no backend mail service, no new cost | none | revisit only with a stated ₹/month and a yes |
 | SkuPictures.gs | route: pictures for a SKU | 1 day | |
 | OrderAudits.gs | timed checks into a table, alert on failure | 2–3 days | |
 | FriBooks.gs | kept for now | later | retires when Sellora reads Supabase directly |

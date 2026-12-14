@@ -73,6 +73,13 @@ export interface RunTaskDeps {
   now?: () => number;
 }
 
+/** Add the call counts of these gateways to the call log. Never throws; a gateway without flush (a test fake) is skipped. */
+export async function flushAll(gateways: AmazonGateway[], db: DbLike): Promise<void> {
+  for (const g of gateways) {
+    try { if (typeof g?.flush === 'function') await g.flush(db); } catch { /* counting is best effort */ }
+  }
+}
+
 /** Run one task from the queue. Never throws: the answer says whether the queue should try it again. */
 export async function runTask(raw: unknown, deps: RunTaskDeps): Promise<TaskResult> {
   const now = deps.now || Date.now;
@@ -87,7 +94,17 @@ export async function runTask(raw: unknown, deps: RunTaskDeps): Promise<TaskResu
     const r = await runJob(deps.db, runName(task), async () => { throw new Error(`No job named "${task.job}".`); }, now);
     return { ...r, outcome: 'failed' };
   }
-  const ctx: JobCtx = { env: deps.env, db: deps.db, now, gateway: deps.gateway };
-  const r = await runJob(deps.db, runName(task), () => def.run(task, ctx), now);
+  /* Every gateway this task asks for is remembered, so its Amazon call counts (ok / throttled / error...) are added to
+   * backend.amazon_calls when the task ends, whether it worked or not. Without this the counts died with the object and
+   * the log stayed empty, so nobody could see Amazon saying "slow down". Counting is best effort: it never fails a task. */
+  const made: AmazonGateway[] = [];
+  const gateway = async () => { const g = await deps.gateway(); made.push(g); return g; };
+  const ctx: JobCtx = { env: deps.env, db: deps.db, now, gateway };
+  let r: JobResult;
+  try {
+    r = await runJob(deps.db, runName(task), () => def.run(task, ctx), now);
+  } finally {
+    await flushAll(made, deps.db);
+  }
   return { ...r, outcome: r.ok ? 'done' : (r.retryAfterMs ? 'retry' : 'failed') };
 }
