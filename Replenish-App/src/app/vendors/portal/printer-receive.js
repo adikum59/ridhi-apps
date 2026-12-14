@@ -198,6 +198,12 @@ function vprGridImgInner(l, run) {
   const s = run ? vpPicSku(l) : l.sku;
   return s ? ptImgInner(s, 48) : '<span class="muted" style="font-size:11px">—</span>';
 }
+/** Size cell. Running cloth has no size, so it shows the fabric's width (the number in its name: Sheeting 82 gives 82) and marks the line as running (Ravi, 14 Dec). */
+const vprSizeText = (l, run) => {
+  if (!run) return String(l.size || '');
+  const width = (String(l.fabricType || '').match(/(\d+(?:\.\d+)?)\s*$/) || [])[1];
+  return (width ? width + ' ' : '') + '(Running)';
+};
 function vprGridItemHtml(l, run) {
   const what = run ? [l.fabricType, l.printDirection].filter(Boolean).join(' · ') : (l.articleSubtype || l.articleType || '');
   const tail = run ? (l.sku || '') : [l.sku, l.size].filter(Boolean).join(' · ');
@@ -223,7 +229,7 @@ function vprGridLine(o, l, i, due, may) {
   return `<td style="text-align:center;font-size:12px;white-space:nowrap">${esc(o.orderDate || '') || '<span class="muted">—</span>'}</td>`
     + `<td style="text-align:center;font-size:12px;white-space:normal">${voDueHtml(due, voWant(l))}</td>`
     + `<td style="text-align:center;font-size:12.5px;font-weight:700">${vpOrderLabel(o, l)}${editNote}${recvNote}</td>`
-    + `<td style="text-align:center;font-size:12px;white-space:nowrap">${esc(run ? '' : (l.size || '')) || '<span class="muted">—</span>'}</td>`
+    + `<td style="text-align:center;font-size:12px;white-space:nowrap">${esc(vprSizeText(l, run)) || '<span class="muted">—</span>'}</td>`
     + (extra => `<td class="num" style="font-weight:700">${nf(ord)} <span class="muted" style="font-weight:400;font-size:10px">${unit}</span>${extra > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">incl. +${nf(extra)} approved</div>` : ''}${vpTotalNote(l, ord, unit)}</td>`)(vpVsApproved(vpVsOf(o, l)))
     + (sent => `<td class="num">${nf(sent)}${sent > rc.qty + 0.01 && rc.qty > 0 ? `<div class="muted" style="font-size:10.5px;font-weight:400">${nf(vpOnTheWay(sent, rc.qty))} on the way</div>` : ''}</td>`)(vpSentKept(o, l))
     + vpToReceiveCell(ord, rc, unit)
