@@ -56,7 +56,7 @@ function store(o) {
   const write = async p => { if (o.writeFails) throw new Error('offline'); writes.push(p); patches.push(p); Object.entries(p).forEach(([k, v]) => { if (k.startsWith('pt_fgiSettings/')) set(k, copy(v)); }); };
   const ctx = {
     console: { warn: (...a) => warns.push(a.join(' ')) }, $: box, nf: String, esc: String, window: (o.testSite || o.mode) ? { __TEST_ERP: { mode: o.mode } } : {},
-    localStorage: { getItem: k => { if (o.lsBlocked) throw new Error('blocked'); return saved[k] === undefined ? null : saved[k]; }, setItem: (k, v) => { saved[k] = v; } },
+    localStorage: { getItem: k => { if (o.lsBlocked) throw new Error('blocked'); return saved[k] === undefined ? null : saved[k]; }, setItem: (k, v) => { saved[k] = v; }, removeItem: k => { delete saved[k]; } },
     ME: { email: 'store@test', admin: o.admin !== false },
     FGI: { rows: ledger.slice(), set: { _shopHold: copy(db._shopHold), _fbaNeed: copy(db._fbaNeed) || undefined }, err: '' },
     PTG: { mdb: [{ sku: 'A' }] }, mdbOf: () => (o.pack ? { packOf: o.pack } : {}), obPcsPerPack: () => o.rulePack || 1,

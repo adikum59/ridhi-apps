@@ -23,11 +23,14 @@
  *   request somebody else decided first; pieces already received back.
  *   quiet, with a console line — the switch (storage blocked: off).
  *
- * BEHIND SWITCH shootReq, which needs shootHold on. On by itself on the test website; elsewhere off unless localStorage
- * shootReq = '1' (test website → Ravi's PC → everybody). The way back is '0': the automatic allotment returns. */
+ * BEHIND SWITCH shootReq, which needs shootHold on. A computer's own localStorage shootReq ('1' on, '0' off) wins; else
+ * config/flags.photoshootRequests for everybody (true on, false off; read once at sign-in by core/auth.js, kept in
+ * shootReqFlag for the NEXT page load — Ravi, 14 Dec); else on by itself on the test website and off elsewhere. The way
+ * back is the flag false, or one computer's '0': the automatic allotment returns. */
 const SHR_PATH = 'pt_fgiSettings/_shootReqs';
 const SHR_RIGHT = 'fgshootreq';
 const SHR_FROM = 'Photo shoot';
+const SHR_FLAG_KEY = 'shootReqFlag';
 const SHR_SAVE_MS = 30 * 1000;
 const SHR_REJECTED_DAYS = 30;   // how long a rejected request stays on the list, so the asker sees why
 const SHR_DAY_MS = 24 * 60 * 60 * 1000;
@@ -36,9 +39,16 @@ const SHR_NO_ASK = 'Only the photo shoot team can ask for photoshoot pieces. Ask
 
 function shrOn() {
   if (typeof shootOn !== 'function' || !shootOn()) return false;
-  try { const v = localStorage.getItem('shootReq'); if (v === '1') return true; if (v === '0') return false; }
-  catch (e) { console.warn('Photoshoot requests: this browser blocks saved settings, so the switch stays off.'); return false; }
+  try {
+    const own = localStorage.getItem('shootReq'); if (own === '1') return true; if (own === '0') return false;
+    const everybody = localStorage.getItem(SHR_FLAG_KEY); if (everybody === '1') return true; if (everybody === '0') return false;
+  } catch (e) { console.warn('Photoshoot requests: this browser blocks saved settings, so the switch stays off.'); return false; }
   return shpOnTestSite();
+}
+/** Keep config/flags.photoshootRequests for the next page load: '1' on, '0' off, '' = not set (the default above). */
+function shrSaveFlag(state) {
+  try { if (state) localStorage.setItem(SHR_FLAG_KEY, state); else localStorage.removeItem(SHR_FLAG_KEY); }
+  catch (e) { console.warn('Photoshoot requests: the switch could not be kept for the next page load; the default stays.'); }
 }
 
 const shrCanAsk = () => !spIsVendor() && !!(ME.admin || (ME.tabs || []).includes(SHR_RIGHT));
