@@ -66,7 +66,7 @@ test('one full run writes every source, and logs one line per step', async () =>
     const bad = out.filter(r => !r.ok);
     assert.deepEqual(bad, [], JSON.stringify(bad));
     assert.deepEqual(out.map(r => r.job + ':' + (r.brand || '')), [
-      'backfill:', 'amazon_sales:SP', 'shopify:SP', 'shopify_breakdown:SP', 'amazon_ads:SP', 'meta_ads:SP', 'amazon_sales:CPC', 'amazon_ads:CPC', 'meta_ads:CPC',
+      'backfill:', 'amazon_sales:SP', 'shopify:SP', 'shopify_breakdown:SP', 'shopify_breakdown_backfill:SP', 'amazon_ads:SP', 'meta_ads:SP', 'amazon_sales:CPC', 'amazon_ads:CPC', 'meta_ads:CPC',
     ]);
     // Shopify's breakdown: the 7 Pacific days to today, every day written (zero where nothing happened)
     const bd = db.rows('shop_breakdown').filter(r => r.brand === 'SP').sort((a, b) => a.day.localeCompare(b.day));
@@ -127,6 +127,58 @@ test('the second run collects the ad reports and asks again; history and compari
     assert.equal(second.filter(c => c.url.includes('docs.google.com')).length, 0, 'history read once only');
     // per brand: 2 Sales API calls (hours, days) and no comparison days again
     assert.equal(second.filter(c => c.url.includes('/sales/v1/orderMetrics')).length, 4);
+  } finally { f.restore(); }
+});
+
+test('the breakdown backfill: every day from the first sale to before the 7-day window, refunds on their own day, once only', async () => {
+  const db = new FakeDb();
+  const f = fakeFetch([
+    u => u.hostname === 'ridhi.myshopify.com' && u.pathname.endsWith('/shop.json') ? json({ shop: { iana_timezone: 'America/Los_Angeles' } }) : null,
+    u => u.hostname === 'ridhi.myshopify.com' ? json({ orders: [
+      // the first sale, 28 Dec 2025; refunded 10 on 2 Jan
+      { id: 1, created_at: '2025-12-28T10:00:00-08:00', financial_status: 'partially_refunded', line_items: [{ price: '50.00', quantity: 2 }], total_tax: '8.00',
+        refunds: [{ created_at: '2026-01-02T09:00:00-08:00', refund_line_items: [{ subtotal: '10.00', total_tax: '0.80' }] }] },
+      { id: 2, created_at: '2026-01-01T12:00:00-08:00', financial_status: 'paid', line_items: [{ price: '20.00', quantity: 1 }] },
+      // inside the regular 7-day window: not the backfill's to write
+      { id: 3, created_at: '2026-11-19T12:00:00-08:00', financial_status: 'paid', line_items: [{ price: '99.00', quantity: 1 }] },
+    ] }) : null,
+  ]);
+  const { shopifyBreakdownBackfill } = await import('../src/mis/live.ts');
+  const { brandConfig } = await import('../src/mis/config.ts');
+  try {
+    const out = await shopifyBreakdownBackfill(db as any, brandConfig(env, 'SP'), NOW) as any;
+    const bd = db.rows('shop_breakdown').sort((a, b) => a.day.localeCompare(b.day));
+    assert.equal(bd[0].day, '2025-12-28');                    // starts at the first sale, not before
+    assert.equal(bd[bd.length - 1].day, '2026-11-13');        // stops the day before the 7-day window (14–20 Nov)
+    assert.equal(bd.length, out.details.days);
+    const day = (d: string) => bd.find(r => r.day === d);
+    assert.deepEqual([day('2025-12-28').gross, day('2025-12-28').taxes, day('2025-12-28').total], [100, 8, 108]);
+    assert.deepEqual([day('2026-01-02').orders, day('2026-01-02').returns, day('2026-01-02').total], [0, 10, -10.8]);   // the refund, on its own day
+    assert.deepEqual([day('2025-12-30').orders, day('2025-12-30').total], [0, 0]);                                    // a quiet day is written as zero
+    assert.ok(!bd.some(r => r.day >= '2026-11-14'));
+    assert.ok(db.state['shop_breakdown_back:SP'].done);
+    // in the tick, a store already backfilled is not read again
+    const { runTick } = await import('../src/mis/live.ts');
+    const before = f.calls.length;
+    const ticked = await runTick(db as any, env, NOW).catch(() => []);
+    assert.ok(!ticked.some((r: any) => r.job === 'shopify_breakdown_backfill'));
+    assert.ok(f.calls.length >= before);
+  } finally { f.restore(); }
+});
+
+test('the breakdown backfill refuses a partial read and is not marked done', async () => {
+  const db = new FakeDb();
+  const f = fakeFetch([
+    u => u.hostname === 'ridhi.myshopify.com' && u.pathname.endsWith('/shop.json') ? json({ shop: { iana_timezone: 'America/Los_Angeles' } }) : null,
+    // every page says there is another one
+    u => u.hostname === 'ridhi.myshopify.com' ? new Response(JSON.stringify({ orders: [] }), { headers: { link: '<https://ridhi.myshopify.com/admin/api/x/orders.json?page_info=n>; rel="next"' } }) : null,
+  ]);
+  const live = await import('../src/mis/live.ts');
+  const { brandConfig } = await import('../src/mis/config.ts');
+  try {
+    await assert.rejects(() => live.shopifyBreakdownBackfill(db as any, brandConfig(env, 'SP'), NOW), /refusing a partial list/);
+    assert.ok(!(db.state['shop_breakdown_back:SP'] || {}).done);
+    assert.equal(db.rows('shop_breakdown').length, 0);
   } finally { f.restore(); }
 });
 

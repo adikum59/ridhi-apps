@@ -21,18 +21,20 @@ export interface Breakdown { orders: number; gross: number; discounts: number; r
 const empty = (): Breakdown => ({ orders: 0, gross: 0, discounts: 0, returns: 0, shipping: 0, taxes: 0 });
 const n = (v: unknown) => Number(v) || 0;
 
-/** Every order updated from `fromMs` on, with what the breakdown needs (all pages). */
-export async function ordersUpdatedSince(store: string, token: string, fromMs: number): Promise<any[]> {
+/** Every order updated from `fromMs` on, with what the breakdown needs (all pages). With `strict`, refuses to return a
+ * partial list: if more pages remain after `maxPages` it throws, so a backfill is never written from half the orders. */
+export async function ordersUpdatedSince(store: string, token: string, fromMs: number, maxPages = 200, strict = false): Promise<any[]> {
   const fields = 'id,created_at,cancelled_at,financial_status,test,line_items,total_discounts,total_tax,shipping_lines,refunds';
   let url = `https://${storeHost(store)}/admin/api/${SHOP_API_VERSION}/orders.json?status=any&limit=250&fields=${fields}&updated_at_min=${encodeURIComponent(new Date(fromMs).toISOString())}`;
   const out: any[] = [];
-  for (let page = 0; page < 200 && url; page++) {
+  for (let page = 0; page < maxPages && url; page++) {
     const r = await call('Shopify orders (breakdown)', url, { headers: { 'X-Shopify-Access-Token': token.trim() } }, 5, 2500);
     const j = await r.json() as { orders?: any[] };
     out.push(...(j.orders || []));
     const m = String(r.headers.get('link') || '').match(/<([^>]+)>;\s*rel="next"/);
     url = m ? m[1] : '';
   }
+  if (strict && url) throw new Error(`Shopify orders: more than ${maxPages} pages (${out.length} orders read) — refusing a partial list`);
   return out;
 }
 

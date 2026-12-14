@@ -106,14 +106,19 @@ export async function shopify(db: Db, cfg: BrandConfig, now: number): Promise<St
  * own timezone, the day Shopify's own report uses (Ravi, 21 Nov: "do it for our timezone for now") — read from Shopify
  * once and kept; set SHOP_BREAKDOWN_TZ (e.g. America/Los_Angeles) in the environment to count another way. */
 export const BREAKDOWN_DAYS = 7;
-export async function shopifyBreakdown(db: Db, cfg: BrandConfig, now: number): Promise<StepOut> {
-  const b = cfg.brand, s = cfg.shop!, key = 'shop_tz:' + b;
+/** The day the breakdown is counted in: the store's own timezone, read from Shopify once and kept (or SHOP_BREAKDOWN_TZ). */
+async function breakdownTz(db: Db, cfg: BrandConfig): Promise<string> {
+  const s = cfg.shop!, key = 'shop_tz:' + cfg.brand;
   let tz = String(process.env.SHOP_BREAKDOWN_TZ || '').trim();
   if (!tz) {
     const st = await db.getState<{ tz?: string; store?: string }>(key);
     tz = st.store === s.store && st.tz ? st.tz : '';
     if (!tz) { tz = await storeTimezone(s.store, s.token); await db.setState(key, { tz, store: s.store }); }
   }
+  return tz;
+}
+export async function shopifyBreakdown(db: Db, cfg: BrandConfig, now: number): Promise<StepOut> {
+  const b = cfg.brand, s = cfg.shop!, tz = await breakdownTz(db, cfg);
   const today = dayIn(now, tz), from = shiftDay(today, -(BREAKDOWN_DAYS - 1));
   const orders = await ordersUpdatedSince(s.store, s.token, zonedHour(from, 0, tz));
   const byDay = foldBreakdown(orders, from, tz), at = nowIso(now);
@@ -125,6 +130,34 @@ export async function shopifyBreakdown(db: Db, cfg: BrandConfig, now: number): P
   const n = await db.upsert('shop_breakdown', rows, 'brand,day');
   const y = rows.find(r => r.day === shiftDay(today, -1));
   return { rows: n, details: { tz, orders: orders.length, yesterday: y && { day: y.day, gross: y.gross, discounts: y.discounts, returns: y.returns, taxes: y.taxes, total: y.total } } };
+}
+
+/* ONE-TIME BACKFILL of the breakdown back to each store's first sale (Umesh, 14 Dec 2026: "yes, backfill" — live.html's
+ * Quarter and Year could not show Shopify's Total sales, because the breakdown was only kept from 15 Nov 2026).
+ * The same fold as the 7-day step, over EVERY order updated since BREAKDOWN_FIRST_DAY: an order placed, refunded or
+ * cancelled on any day since then was updated on or after that day, so each day gets all its sales and all its refunds.
+ * Writes from the store's first day with anything on it up to the day before the 7-day window (that window stays the
+ * regular step's), a zero row for a quiet day so no day is missing. All pages or nothing (strict read): a partial read
+ * throws and is tried again on the next run. Once written, 'shop_breakdown_back:<brand>' is marked done and it never
+ * runs again. About 100 Shopify order pages per store, once. */
+export const BREAKDOWN_FIRST_DAY = '2025-12-20';     // Ridhi's store's first sale was 28 Dec 2025
+export const BREAKDOWN_BACKFILL_PAGES = 600;         // 150,000 orders: far above both stores' history
+export async function shopifyBreakdownBackfill(db: Db, cfg: BrandConfig, now: number): Promise<StepOut> {
+  const b = cfg.brand, s = cfg.shop!, tz = await breakdownTz(db, cfg);
+  const until = shiftDay(dayIn(now, tz), -BREAKDOWN_DAYS);             // the last day before the regular step's window
+  const orders = await ordersUpdatedSince(s.store, s.token, zonedHour(BREAKDOWN_FIRST_DAY, 0, tz), BREAKDOWN_BACKFILL_PAGES, true);
+  const byDay = foldBreakdown(orders, BREAKDOWN_FIRST_DAY, tz), at = nowIso(now);
+  const first = [...byDay.keys()].sort()[0];
+  const rows = first && first <= until ? daysBetween(first, until).map(d => {
+    const x = byDay.get(d) || { orders: 0, gross: 0, discounts: 0, returns: 0, shipping: 0, taxes: 0 }, t = totals(x);
+    return { brand: b, day: d, orders: x.orders, gross: x.gross, discounts: x.discounts, returns: x.returns, net: t.net,
+      shipping: x.shipping, taxes: x.taxes, total: t.total, fetched_at: at };
+  }) : [];
+  let n = 0;
+  for (let i = 0; i < rows.length; i += 200) n += await db.upsert('shop_breakdown', rows.slice(i, i + 200), 'brand,day');
+  const sum = rows.reduce((t, r) => t + r.total, 0);
+  await db.setState('shop_breakdown_back:' + b, { done: at, from: first || null, until, days: rows.length, orders: orders.length });
+  return { rows: n, details: { tz, orders: orders.length, from: first || null, until, days: rows.length, total: Math.round(sum * 100) / 100 } };
 }
 
 /* ---------------- Amazon ads ---------------- */
@@ -243,6 +276,9 @@ export async function runTick(db: Db, env: Env, now = Date.now()): Promise<StepR
     if (cfg.sales) await step('amazon_sales', brand, () => amazonSales(db, cfg, now));
     if (cfg.shop) await step('shopify', brand, () => shopify(db, cfg, now));
     if (cfg.shop) await step('shopify_breakdown', brand, () => shopifyBreakdown(db, cfg, now));
+    // once per store, until it has succeeded (then never again)
+    if (cfg.shop && !(await db.getState<{ done?: string }>('shop_breakdown_back:' + brand)).done)
+      await step('shopify_breakdown_backfill', brand, () => shopifyBreakdownBackfill(db, cfg, now));
     if (cfg.ads) await step('amazon_ads', brand, () => amazonAds(db, cfg, now));
     // One Meta ad account shared by both brands would be counted twice: only its first brand gets it.
     if (cfg.meta && !metaSeen.has(cfg.meta.account)) { metaSeen.add(cfg.meta.account); await step('meta_ads', brand, () => metaAds(db, cfg, now)); }
