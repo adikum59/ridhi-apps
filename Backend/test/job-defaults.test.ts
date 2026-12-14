@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withJobDefaults, DRY_BY_DEFAULT } from '../src/lib/job-defaults.ts';
+import { withJobDefaults, DRY_BY_DEFAULT, WRITE_BY_DEFAULT } from '../src/lib/job-defaults.ts';
 import { invOrdersMode } from '../src/jobs/inv-orders.ts';
 import { invMode } from '../src/jobs/inv-shipments.ts';
 import { catMode } from '../src/jobs/inv-catalog.ts';
@@ -8,17 +8,32 @@ import { invStockMode } from '../src/jobs/inv-stock.ts';
 
 const reader = (m: Record<string, string>) => (n: string) => m[n] ?? '';
 
-test('an empty switch reads as dry, for every listed job, and never as write', () => {
+test('an empty switch reads as dry for every dry-listed job, and never as write', () => {
   const env = withJobDefaults(reader({}));
   for (const n of DRY_BY_DEFAULT) assert.equal(env(n), 'dry', n);
   assert.ok(!DRY_BY_DEFAULT.some(n => env(n) === 'write'));
 });
 
-test('a switch that is set wins: off stays off, write stays write', () => {
-  const env = withJobDefaults(reader({ INV_ORDERS_JOB: 'off', INV_STOCK_JOB: 'write', REPL_SNAP_JOB: 'dry' }));
+test('write is a default for exactly one job: the catalog, and nothing else', () => {
+  assert.deepEqual([...WRITE_BY_DEFAULT], ['INV_CATALOG_JOB']);
+  const env = withJobDefaults(reader({}));
+  assert.equal(env('INV_CATALOG_JOB'), 'write');
+  // the two lists never overlap, so a job has one default only
+  assert.ok(!WRITE_BY_DEFAULT.some(n => DRY_BY_DEFAULT.includes(n)));
+  // every other inventory / shopify switch is still dry
+  for (const n of ['INV_ORDERS_JOB', 'INV_SHIPMENTS_JOB', 'INV_STOCK_JOB', 'REPL_SNAP_JOB', 'ORDER_AUDITS_JOB',
+    'SHOPIFY_CACHE_JOB', 'SHOPIFY_SKU_JOB']) assert.equal(env(n), 'dry', n);
+});
+
+test('a switch that is set wins: off stays off, dry stays dry, write stays write', () => {
+  const env = withJobDefaults(reader({
+    INV_ORDERS_JOB: 'off', INV_STOCK_JOB: 'write', REPL_SNAP_JOB: 'dry', INV_CATALOG_JOB: 'dry',
+  }));
   assert.equal(env('INV_ORDERS_JOB'), 'off');
   assert.equal(env('INV_STOCK_JOB'), 'write');
   assert.equal(env('REPL_SNAP_JOB'), 'dry');
+  assert.equal(env('INV_CATALOG_JOB'), 'dry');                       // the catalog write default can be pulled by one word
+  assert.equal(withJobDefaults(reader({ INV_CATALOG_JOB: 'off' }))('INV_CATALOG_JOB'), 'off');
 });
 
 test('names that are not job switches pass straight through, empty stays empty', () => {
@@ -29,18 +44,28 @@ test('names that are not job switches pass straight through, empty stays empty',
   assert.equal(env('OTHER'), 'a');
 });
 
-test('JOBS_DEFAULT=off puts every empty switch back to off', () => {
+test('JOBS_DEFAULT=off puts every empty switch back to off, the write default too', () => {
   for (const v of ['off', 'OFF', '0', 'false', 'no']) {
     const env = withJobDefaults(reader({ JOBS_DEFAULT: v }));
-    for (const n of DRY_BY_DEFAULT) assert.equal(env(n), '', `${n} with JOBS_DEFAULT=${v}`);
+    for (const n of [...DRY_BY_DEFAULT, ...WRITE_BY_DEFAULT]) assert.equal(env(n), '', `${n} with JOBS_DEFAULT=${v}`);
   }
   assert.equal(withJobDefaults(reader({ JOBS_DEFAULT: 'dry' }))('INV_ORDERS_JOB'), 'dry');
 });
 
-test('the real mode readers turn the defaulted word into dry, never write', () => {
+test('JOBS_WRITE_DEFAULT=off turns only the write default back to dry', () => {
+  for (const v of ['off', 'OFF', '0', 'false', 'no']) {
+    const env = withJobDefaults(reader({ JOBS_WRITE_DEFAULT: v }));
+    assert.equal(env('INV_CATALOG_JOB'), 'dry', v);
+    assert.equal(env('INV_ORDERS_JOB'), 'dry', v);                    // dry defaults are unaffected
+  }
+  // a set switch still beats it
+  assert.equal(withJobDefaults(reader({ JOBS_WRITE_DEFAULT: 'off', INV_CATALOG_JOB: 'write' }))('INV_CATALOG_JOB'), 'write');
+});
+
+test('the real mode readers: catalog defaults to write, every other inventory job to dry', () => {
   const env = withJobDefaults(reader({}));
+  assert.equal(catMode(env('INV_CATALOG_JOB')), 'write');
   assert.equal(invOrdersMode(env('INV_ORDERS_JOB')), 'dry');
   assert.equal(invMode(env('INV_SHIPMENTS_JOB')), 'dry');
-  assert.equal(catMode(env('INV_CATALOG_JOB')), 'dry');
   assert.equal(invStockMode(env('INV_STOCK_JOB')), 'dry');
 });
