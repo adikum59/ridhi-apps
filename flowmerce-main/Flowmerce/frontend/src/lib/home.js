@@ -36,12 +36,14 @@ export const HOME_PERIODS = [
     { key: 'mtd', label: 'Month to date' },
 ];
 
-/** Sales and the store figures for a period, one brand or both added together (`h`), and the top strip's days by day,
- *  week or month ending today (`strip`, GET /api/cro/home-strip), in one request (GET /api/batch, the "Light pages" rule).
- *  `open: false` (a person without the CRO section) asks for nothing: the server would refuse it. */
+/**
+ * Sales and the store figures for a period, one brand or both added together (`h`), and the top strip's days by day,
+ * week or month ending today (`strip`, GET /api/cro/home-strip), in one request (GET /api/batch, the "Light pages" rule).
+ * `picked` ({ from, to }): a day, week or month clicked on the strip; every tile below then shows those days.
+ * `open: false` (a person without the CRO section) asks for nothing: the server would refuse it.
+ */
 export function useHomePeriod(brand, period, { unit = 'day', picked = null, open = true } = {}) {
     const b = brand === 'all' ? undefined : brand;
-    // `picked` ({ from, to }): a day, week or month clicked on the strip; every tile below then shows those days.
     const when = picked ? { period: 'custom', from: picked.from, to: picked.to } : { period };
     return useBatch({
         h: open ? `/cro/home-period${qs({ brand: b, ...when })}` : null,

@@ -22,7 +22,7 @@ import { LoadGate, PagePlaceholder } from './LoadGate';
 import { Notice, NoticeProvider, useNotices } from './notices';
 import { IS_DEMO } from '../demo';
 import {
-  NAV, SETTINGS, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable, moduleOf, navItemShown, parentOf,
+  NAV, SETTINGS, firstAllowedPath, hrefOf, itemActive, moduleAllowed, moduleChangeable, moduleLists, moduleOf, parentOf,
   pageAllowed, pathMatches, showsSearch, usesRange,
 } from '../lib/routes.mjs';
 export function Shell({ children }) {
@@ -235,9 +235,7 @@ function ModuleNav({ entry, can, pagesOff, counts, alert: failed, strip, openNav
     const here = moduleOf(pathname) === entry.id;
     const [open, setOpen] = useState(here);
     useEffect(() => { setOpen(here); }, [here]);
-    const allowed = (list) => (list ?? []).filter((i) => navItemShown(i, can, pagesOff));
-    const items = allowed(entry.items);
-    const advanced = allowed(entry.advanced);
+    const { items, advanced } = moduleLists(entry, can, pagesOff);
     const advancedHere = advanced.some((i) => itemActive(i, pathname, tab));
     const [advOpen, setAdvOpen] = useState(advancedHere);
     useEffect(() => { if (advancedHere) setAdvOpen(true); }, [advancedHere]);

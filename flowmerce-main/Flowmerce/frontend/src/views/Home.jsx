@@ -11,7 +11,7 @@ import { fmtCompact, fmtInt, timeAgo } from '../lib/format';
 import { BrandTag, Card, Empty, ErrorState, LoadingBlock, PageHead, Paged, Pill } from '../components/ui';
 import { BRAND_COLOR } from '../components/metrics';
 import { LineChart } from '../components/charts';
-import { AdsTile, GoalTile, HomeStrip, ListCard, ListRow, MixTile, OpsRow, SalesHero, StoreTiles, brandLabel } from '../components/home';
+import { AdFunnelTile, AdsTile, GoalTile, HomeStrip, ListCard, ListRow, MixTile, OpsRow, SalesHero, StoreTiles, brandLabel } from '../components/home';
 import { ExplainedError, Seg } from '../components/cro';
 import { MiniGrid, MiniStat, RingCard, SectionHead, TodoRow } from '../components/dash';
 
@@ -97,6 +97,11 @@ export default function Home() {
 
       <OpsRow shipProblems={data.shipping?.all?.problems} shipSummary={shipSummary.data} waiting={loading ? null : data.approvalsTotal} blogRevenue={loading ? null : data.blogRevenue}
         ordersSyncedAt={h?.orders_synced_at} adsBrands={ads.data?.brands}/>
+
+      {/* The ad funnel moved here from Ads when Ads > Today replaced its page (owner, 11 Dec 2026). */}
+      {/* Without the Ads section the funnel is left out: the server would refuse /api/ads/funnel (team sign-in, 11 Dec 2026). */}
+      {h && adsOpen ? (<div className="mt-16"><AdFunnelTile brand={brand} brands={brands} from={h.from} to={h.to}
+        sub={`${brandLabel(brand, brands)} · ${h.period_label} · Meta and Google, from impression to purchase`}/></div>) : null}
 
       {loading || error ? (<More id="home" label="Show the to-do list, content pipeline and brand report">
           {error ? <ErrorState error={error} onRetry={reload}/> : <LoadingBlock rows={6}/>}

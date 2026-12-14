@@ -16,6 +16,9 @@
  *
  * `perm` hides an item from roles that cannot use it. `badge: 'publishing'` shows the number of publish requests that
  * need attention next to the item; `badge: 'newAds'` the ads made in the last days that have no tags yet.
+ * `defaultTab: true` marks a page's default tab when an everyday item lists a later tab of that page first (owner, 10 Dec
+ * 2026: Article scorecard, /analytics?tab=articles, sits under Articles while Search Console stays the page's default;
+ * it comes with the SEO & Blog change).
  * `switch` hides an item while the server lists that name in `pagesOff` (/api/auth/me): a page still behind a setting
  * (owner, 7 Dec 2026: In production stays out of the sidebar until SHIPPING_PRODUCTION_PAGE is on).
  */
@@ -27,12 +30,12 @@ export const NAV = [
         { to: '/calendar', label: 'Content calendar', icon: 'calendar' },
         { to: '/publishing', label: 'Publishing', icon: 'publish', badge: 'publishing' },
         { to: '/articles', label: 'Articles', icon: 'blogs' },
+        { to: '/analytics', tab: 'articles', label: 'Article scorecard', icon: 'trend' },
     ], advanced: [
         { to: '/topics', tab: 'topics', label: 'Topics', icon: 'topics' },
         { to: '/topics', tab: 'keywords', label: 'Keywords', icon: 'target' },
-        { to: '/analytics', tab: 'gsc', label: 'Search Console', icon: 'google' },
+        { to: '/analytics', tab: 'gsc', label: 'Search Console', icon: 'google', defaultTab: true },
         { to: '/analytics', tab: 'ga4', label: 'GA4 traffic', icon: 'analytics' },
-        { to: '/analytics', tab: 'articles', label: 'Traffic by article', icon: 'trend' },
         { to: '/automation', label: 'Automation', icon: 'automation' },
         { to: '/learning', label: 'Learning', icon: 'sparkle' },
     ] },
@@ -50,6 +53,7 @@ export const NAV = [
         { to: '/cro', tab: 'site', label: 'Site health', icon: 'monitor' },
         // The action plan and its results first (2026-11-30): what Shopify's reports do not give.
         { to: '/cro', tab: 'recommendations', label: 'Action plan', icon: 'sparkle' },
+        { to: '/cro', tab: 'tasks', label: 'Team tasks', icon: 'users', switch: 'croTeamTasks' },
         { to: '/cro', tab: 'experiments', label: 'Experiments', icon: 'flag' },
         { to: '/cro', tab: 'drop-points', label: 'Drop points', icon: 'filter' },
         // Their own pages, next to Drop points (owner, 11 Dec 2026); they were views 7 and 8 of Landing pages.
@@ -62,20 +66,23 @@ export const NAV = [
         { to: '/cro', tab: 'checkout', label: 'Cart & checkout', icon: 'store' },
         { to: '/cro', tab: 'products', label: 'Products', icon: 'library' },
         { to: '/cro', tab: 'sales', label: 'Sales', icon: 'trend' },
+        // Our speed beside named competitors' (owner, 10 Dec 2026; docs/plans/competitors.md); hidden while CRO_COMPETITORS is off.
+        { to: '/cro', tab: 'competitors', label: 'Competitors', icon: 'flag', switch: 'croCompetitors' },
     ], advanced: [
         { to: '/cro', tab: 'alarms', label: 'Alarms', icon: 'clock' },
         { to: '/cro', tab: 'changes', label: 'Change log', icon: 'history' },
     ] },
     // Meta and Google Ads in one module (owner decision 2026-11-24); a tab for one platform only shows that platform.
+    // Today leads (owner, 11 Dec 2026, docs/plans/ads-today.md): it replaced Actions, Tests, Search terms, Funnel (now a
+    // box on Home, in the Home change) and the media buyer's numbered plan pages, which were deleted. Overview stays the page's default tab,
+    // so /ads opens as before.
     { id: 'ads', kind: 'module', label: 'Ads', to: '/ads', icon: 'trend', blurb: 'Meta and Google Ads', items: [
-        { to: '/ads', tab: 'overview', label: 'Overview', icon: 'overview' },
+        { to: '/ads', tab: 'today', label: 'Today', icon: 'tasks' },
+        { to: '/ads', tab: 'overview', label: 'Overview', icon: 'overview', defaultTab: true },
         { to: '/ads', tab: 'campaigns', label: 'Campaigns', icon: 'list' },
         { to: '/ads', tab: 'creatives', label: 'Creatives', icon: 'image' },
-        { to: '/ads', tab: 'funnel', label: 'Funnel', icon: 'filter' },
-        { to: '/ads', tab: 'diagnosis', label: 'Diagnosis', icon: 'target' },
-        { to: '/ads', tab: 'actions', label: 'Actions', icon: 'tasks' },
     ], advanced: [
-        { to: '/ads', tab: 'search', label: 'Search terms', icon: 'search' },
+        { to: '/ads', tab: 'diagnosis', label: 'Diagnosis', icon: 'target' },
         { to: '/ads', tab: 'gap', label: 'ABO to CBO gap', icon: 'link' },
         { to: '/ads', tab: 'rules', label: 'Rules', icon: 'settings' },
     ] },
@@ -86,17 +93,19 @@ export const NAV = [
         { to: '/creative', tab: 'video', label: 'Video hooks', icon: 'video' },
         { to: '/creative', tab: 'pack', label: 'AI pack', icon: 'sparkle' },
         { to: '/creative', tab: 'tags', label: 'Ad tags', icon: 'image', badge: 'newAds' },
+        // Competitors' ads logged by hand beside our own tags (owner, 10 Dec 2026); hidden while CREATIVE_COMPETITOR_ADS is off.
+        { to: '/creative', tab: 'competitor-ads', label: 'Competitor ads', icon: 'eye', switch: 'creativeCompetitorAds' },
         { to: '/creative', tab: 'products', label: 'Product context', icon: 'sheet' },
+        // The media buyer's sheets, Phase 2 (owner, 9 Dec 2026): one row per new file to make.
+        { to: '/creative', tab: 'vbriefs', label: 'Video briefs', icon: 'video' },
+        { to: '/creative', tab: 'sbriefs', label: 'Static briefs', icon: 'image' },
     ] },
 ];
 
 /** A page's default tab: the first of its tabs listed in the menu (shown when the address has no ?tab=). */
 export function defaultTab(to) {
-    for (const e of NAV)
-        for (const i of e.kind === 'module' ? [...e.items, ...(e.advanced ?? [])] : [])
-            if (i.to === to && i.tab)
-                return i.tab;
-    return 'overview';
+    const tabs = NAV.flatMap((e) => (e.kind === 'module' ? [...e.items, ...(e.advanced ?? [])] : [])).filter((i) => i.to === to && i.tab);
+    return (tabs.find((i) => i.defaultTab) ?? tabs[0])?.tab ?? 'overview';
 }
 
 /** Where a menu item goes: its page, plus `?tab=` for a tab other than the page's first one. */
@@ -117,6 +126,12 @@ export function navItemShown(item, can, pagesOff = []) {
     const allowed = !item.perm || can(item.perm);
     const switchedOn = !item.switch || !pagesOff.includes(item.switch);
     return allowed && switchedOn;
+}
+
+/** A module's pages as the sidebar lists them: `items` and `advanced`, each only what navItemShown allows. */
+export function moduleLists(entry, can, pagesOff) {
+    const shown = (list) => (list ?? []).filter((i) => navItemShown(i, can, pagesOff ?? []));
+    return { items: shown(entry.items), advanced: shown(entry.advanced) };
 }
 
 /** The menu's name for a page's tab, so a page can say where you are now that it has no tab strip of its own. */
