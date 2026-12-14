@@ -2,6 +2,19 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-14 (Sync: the Shopify orders job moves from Firebase into Flowmerce, switched off)
+
+### Added
+- **The Shopify orders copy now exists in the Flowmerce backend** (owner, 14 Dec 2026: the Firebase backend that fills
+  the shared database will close). New module `modules/sync/`: every 15 minutes, for Ridhi then Cotton Print Club, the
+  orders changed since the last run (10-minute overlap) are read from Shopify with the store's own sync app and saved
+  through the database's own functions, one page at a time, exactly as Firebase does. No note text, names, emails,
+  phones or street addresses are passed on. **Off** until `NEW_DB_FLOWMERCE_FILLS` lists `shopify.orders`; needs
+  `FLOWMERCE_RBP_CLIENT_ID` / `_SECRET` and `FLOWMERCE_CPC_CLIENT_ID` / `_SECRET` on the Droplet. Checked on 50 real
+  orders (read only, nothing saved): the rows match what Firebase saved, field for field.
+- Plan for the whole move: `docs/plans/sync-backend-move.md` (steps 2-5: refunds, catalog, Amazon MCF and FBA,
+  analytics, instant updates).
+
 ## 2026-12-14 (CRO Homepage ideas: Claude's "Ideas for this week", phase B)
 
 ### Added
