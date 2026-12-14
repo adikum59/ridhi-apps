@@ -2,6 +2,14 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-14 (the `cryptography` dependency removed)
+
+### Removed
+- `cryptography` from the `seo` extra in `pyproject.toml` (owner, 14 Dec 2026: "remove the unused cryptography
+  package too"). It sealed each person's Supabase tokens in `identity.py`, which was removed with the old Supabase
+  sign-in the same day; no Flowmerce code imports it any more. It stays installed because `google-auth` needs it,
+  so the image and memory use do not change. Way back: add the line again.
+
 ## 2026-12-14 (Ads > Checks and CRO promo codes: no wait for Shopify's code list)
 
 ### Fixed
