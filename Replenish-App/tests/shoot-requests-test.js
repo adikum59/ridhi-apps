@@ -57,19 +57,21 @@ const ledgerRow = (S, id) => S.writes.map(w => w['pt_fgiLedger/' + id]).filter(B
   {
     const on = (o, ls) => { const S = shootStore(o); Object.assign(S.saved, ls || {}); return S.run('shrOn()'); };
     ok('on by itself on the test website', on({}) === true);
-    ok('off by itself on the live site', on({ testSite: false, mode: 'live' }, { shootHold: '1' }) === false);
+    ok('on by itself on the live site too', on({ testSite: false, mode: 'live' }, { shootHold: '1' }) === true);
     ok('a computer that says 1 has it on, live too', on({ testSite: false, mode: 'live' }, { shootReq: '1', shootHold: '1' }) === true);
     ok('a computer that says 0 has it off, test website too', on({}, { shootReq: '0' }) === false);
     ok('config/flags on: everybody has it, live site too', on({ testSite: false, mode: 'live' }, { shootReqFlag: '1', shootHold: '1' }) === true);
     ok('config/flags off: nobody has it, test website too', on({}, { shootReqFlag: '0' }) === false);
     ok('a computer that says 0 beats the flag that says on', on({ testSite: false, mode: 'live' }, { shootReq: '0', shootReqFlag: '1', shootHold: '1' }) === false);
     ok('a computer that says 1 beats the flag that says off', on({}, { shootReq: '1', shootReqFlag: '0' }) === true);
-    ok('a flag that is not set leaves the default (off on live)', on({ testSite: false, mode: 'live' }, { shootReqFlag: '', shootHold: '1' }) === false);
+    ok('a flag that is not set leaves it on (live too)', on({ testSite: false, mode: 'live' }, { shootReqFlag: '', shootHold: '1' }) === true);
+    ok('a computer that says 0 has it off, live too', on({ testSite: false, mode: 'live' }, { shootReq: '0', shootHold: '1' }) === false);
+    ok('the flag set to false takes it away from everybody, live too', on({ testSite: false, mode: 'live' }, { shootReqFlag: '0', shootHold: '1' }) === false);
     ok('the flag cannot turn it on without the photoshoot pieces', on({}, { shootReqFlag: '1', shootHold: '0' }) === false);
     ok('the flag is kept for the next page load, and cleared when not set', (() => { const S = shootStore({}); S.run("shrSaveFlag('1')"); const a = S.saved.shootReqFlag; S.run("shrSaveFlag('0')"); const b = S.saved.shootReqFlag; S.run("shrSaveFlag('')"); return a === '1' && b === '0' && !('shootReqFlag' in S.saved); })());
     ok('sign-in reads config/flags.photoshootRequests into the switch', /shrSaveFlag\(d && \(d\.photoshootRequests === true/.test(SRC('app/core/auth.js')) && /d\.photoshootRequests === false/.test(SRC('app/core/auth.js')));
     ok('needs the photoshoot pieces on', on({}, { shootReq: '1', shootHold: '0' }) === false);
-    ok('a browser that blocks saved settings keeps it off, and says so', (() => { const S = shootStore({ lsBlocked: true }); return S.run('shrOn()') === false && S.warns.some(w => /Photoshoot requests/.test(w)); })());
+    ok('a browser that blocks saved settings keeps it on, and says so', (() => { const S = shootStore({ lsBlocked: true }); return S.run('shrOn()') === true && S.warns.some(w => /Photoshoot requests/.test(w)); })());
   }
 
   console.log('== the Photoshoot column ==');

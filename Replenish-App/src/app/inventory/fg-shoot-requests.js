@@ -23,10 +23,10 @@
  *   request somebody else decided first; pieces already received back.
  *   quiet, with a console line — the switch (storage blocked: off).
  *
- * BEHIND SWITCH shootReq, which needs shootHold on. A computer's own localStorage shootReq ('1' on, '0' off) wins; else
- * config/flags.photoshootRequests for everybody (true on, false off; read once at sign-in by core/auth.js, kept in
- * shootReqFlag for the NEXT page load — Ravi, 14 Dec); else on by itself on the test website and off elsewhere. The way
- * back is the flag false, or one computer's '0': the automatic allotment returns. */
+ * ON FOR EVERYBODY (Ravi, 14 Dec: "make it on permanent, not the Firebase thing"), live site included, as long as
+ * shootHold is on (it is). Two ways back, neither needed to switch it on: one computer's localStorage shootReq = '0',
+ * or config/flags.photoshootRequests = false for everybody (read once at sign-in by core/auth.js, kept in shootReqFlag
+ * for the NEXT page load): the automatic allotment of 2 per SKU returns. */
 const SHR_PATH = 'pt_fgiSettings/_shootReqs';
 const SHR_RIGHT = 'fgshootreq';
 const SHR_FROM = 'Photo shoot';
@@ -42,8 +42,8 @@ function shrOn() {
   try {
     const own = localStorage.getItem('shootReq'); if (own === '1') return true; if (own === '0') return false;
     const everybody = localStorage.getItem(SHR_FLAG_KEY); if (everybody === '1') return true; if (everybody === '0') return false;
-  } catch (e) { console.warn('Photoshoot requests: this browser blocks saved settings, so the switch stays off.'); return false; }
-  return shpOnTestSite();
+  } catch (e) { console.warn('Photoshoot requests: this browser blocks saved settings, so the switch uses its default (on).'); }
+  return true;
 }
 /** Keep config/flags.photoshootRequests for the next page load: '1' on, '0' off, '' = not set (the default above). */
 function shrSaveFlag(state) {
