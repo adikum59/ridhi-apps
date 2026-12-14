@@ -54,6 +54,13 @@ export class MemInventoryStore implements InventoryStore {
     this.boom('getShipments');
     return [...this.shipments].filter(([k]) => k.startsWith(brand + '\u0001')).map(([, r]) => clone(r));
   }
+  async deleteShipments(brand: Brand, keys: { fba_id: string; sku: string }[]): Promise<number> {
+    this.boom('deleteShipments');
+    const next = new Map(this.shipments);
+    for (const k of keys) { if (!next.delete(key(brand, k.fba_id, k.sku))) throw new Error('delete_shipments removed fewer rows than asked'); }
+    this.shipments = next;
+    return keys.length;
+  }
   async upsertCatalog(brand: Brand, rows: CatalogRow[]): Promise<number> {
     this.boom('upsertCatalog');
     for (const r of rows) {

@@ -20,8 +20,9 @@
  *   - a shipment whose name has no date takes its created date (AWD) or the date WE first saw it, and keeps it (meta + the store's row);
  *   - the same SKU twice in one shipment is added up (the table has one row per FBA ID + SKU);
  *   - one run at a time; one brand failing does not stop the other, but the run is then reported as failed.
- * NOT done here: rows the store holds that Amazon no longer lists (a shipment that was Delivered or went out of the 5 months) are only
- * COUNTED ("onlyInStore"): the store has no way to delete a shipment yet (see the report of this piece). */
+ *   - in 'write', lines the store holds that Amazon no longer lists (Delivered, or out of the 5 months) are deleted (store.deleteShipments,
+ *     rpc delete_shipments); in 'dry' they are only counted ("onlyInStore"). A delete of more than STALE_MIN lines and more than
+ *     STALE_SHARE of the store is refused (it looks like a cut list). */
 
 import type { JobCtx, JobDef, Task } from '../lib/tasks.ts';
 import type { Brand } from '../lib/env.ts';
@@ -31,7 +32,7 @@ import { marketplaceId } from '../lib/amazon.ts';
 import { withTimeout } from '../lib/with-timeout.ts';
 import { awdDetail, classicItems, listAwd, listClassic, type FetchEnv } from './inv-ship-fetch.ts';
 import {
-  SETTINGS_KEY, awdLines, checkSeen, classicLines, compareShipments, linesToRows, parseSettings, seenKey,
+  SETTINGS_KEY, awdLines, checkSeen, classicLines, compareShipments, linesToRows, parseSettings, rowKey, seenKey,
   type Compare, type SeenMap, type ShipLine, type ShipSettings,
 } from './inv-ship-rules.ts';
 
@@ -41,6 +42,9 @@ export const invMode = (v: string | undefined): InvMode => { const s = String(v 
 
 const BRANDS: readonly Brand[] = ['SP', 'CPC'];
 export const SEEN_MAX = 20_000;
+/** deleting stored lines Amazon no longer lists: more than STALE_MIN lines AND more than STALE_SHARE of the store = refused (looks like a cut list) */
+export const STALE_MIN = 20;
+export const STALE_SHARE = 0.6;
 export const RUN_BUDGET_MS = 7 * 60_000;          // a task is cut at 9 minutes
 export const CALL_TIMEOUT_MS = 60_000;
 export const STORE_TIMEOUT_MS = 120_000;
@@ -61,7 +65,7 @@ export interface ShipBrandReport {
   classic?: number; awd?: number; lines?: number; rows?: number;
   settingsFrom?: 'stored' | 'defaults';
   compare?: Omit<Compare<ShipmentRow>, 'toWrite'>;
-  refused?: string; wrote?: number; seenSaved?: number; warnings?: string[]; error?: string;
+  refused?: string; wrote?: number; deleted?: number; deleteRefused?: string; seenSaved?: number; warnings?: string[]; error?: string;
 }
 
 /** The task's own arguments, checked: only {} or nothing. */
@@ -131,6 +135,14 @@ export function makeInvShipmentsJob(d: InvShipmentsDeps): JobDef {
         else {
           if (toWrite.length) rep.wrote = await withTimeout(() => store.upsertShipments(brand, toWrite), storeMs, 'writing the shipments');
           else rep.wrote = 0;
+          // Lines Amazon no longer lists (Delivered, or older than the 5 months kept) go, as the old step replaced the whole set.
+          // Safe because the fetch above is complete or the run stopped. A very large cut still looks wrong: refused, left for a person.
+          const freshKeys = new Set(rows.map(rowKey));
+          const stale = held.filter(h => !freshKeys.has(rowKey(h)));
+          if (stale.length) {
+            if (stale.length > STALE_MIN && stale.length > held.length * STALE_SHARE) rep.deleteRefused = `${stale.length} of ${held.length} stored lines are not listed by Amazon any more; that looks like a cut list, so none were deleted`;
+            else rep.deleted = await withTimeout(() => store.deleteShipments(brand, stale.map(h => ({ fba_id: h.fba_id, sku: h.sku }))), storeMs, 'deleting the shipments Amazon no longer lists');
+          }
           const after = trimSeen(seen);
           if (JSON.stringify(after) !== seenBefore) { await withTimeout(() => store.setMeta(seenKey(brand), after), storeMs, 'saving the first-seen map'); rep.seenSaved = Object.keys(after).length; }
         }

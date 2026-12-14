@@ -32,11 +32,15 @@ data is there. Bridging the old Google Sheets instead would be work thrown away,
 - `src/lib/inventory-store.ts` (+ `sql/inventory_functions.sql` replace_orders, NOT applied) — the one access layer.
 - Jobs: `inv-orders` (ord, hist; INV_ORDERS_JOB), `inv-shipments` (INV_SHIPMENTS_JOB), `inv-catalog` (INV_CATALOG_JOB),
   `inv-stock` (INV_STOCK_JOB); each off | dry | write. Wired in `standalone.ts` with their own timers (orders 6 h, shipments 3 h,
-  stock 3 h, catalogue 06:00 cron on the durable queue); `hist` has no timer (start by hand).
+  stock 3 h, catalogue every 24 h: not a cron, so a local run starts it too); `hist` has no timer (start by hand).
 - Readers `src/jobs/inventory-inputs.ts` for repl-snap, order-audits, sku-pictures (not wired until the tables are filled).
 - Settings live in meta key `inv-settings` (air / sea / awd / cutoff, + safety / growth); first-seen dates in `inv-shipseen-<brand>`.
-- Open: shipments Amazon no longer lists stay in the table (the store has no delete: needs a `replace_shipments` function);
-  nightly daily/weekly caches (Nightly.gs) not ported, so order-audits' cache checks fail until then.
+- 14 Dec: `delete_shipments` (SQL in inventory_functions.sql, NOT applied) + `store.deleteShipments`: inv-shipments in write mode now
+  deletes lines Amazon no longer lists (refused if > 20 lines and > 60% of the store).
+- 14 Dec: `src/jobs/inventory-caches.ts` gives order-audits its 'daily' and 'weekly' caches from the orders table (checked against the
+  real Nightly.gs); not built: SHOP, weekly.check, dailyAsin, ads, sessions caches. Not wired (order-audits itself is not wired yet).
+- 14 Dec: `src/routes/inventory-age.ts` (InventoryAge.gs: ?age=create / ?age=poll), registered in standalone.ts; answers "belongs to
+  apps-script" until owner:inventory-age = backend.
 
 ## Still needs a person
 - Umesh's yes to apply the SQL (live ERP project) and to each `write`.

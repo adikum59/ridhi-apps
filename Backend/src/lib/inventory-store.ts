@@ -38,6 +38,8 @@ export interface InventoryStore {
   getOrders(brand: Brand, from: string, to: string): Promise<OrderRow[]>;
   upsertShipments(brand: Brand, rows: ShipmentRow[]): Promise<number>;
   getShipments(brand: Brand): Promise<ShipmentRow[]>;
+  /** Delete shipment lines by FBA ID + SKU, all-or-nothing (rpc delete_shipments); answers how many rows were removed. */
+  deleteShipments(brand: Brand, keys: { fba_id: string; sku: string }[]): Promise<number>;
   upsertCatalog(brand: Brand, rows: CatalogRow[]): Promise<number>;
   getCatalog(brand: Brand): Promise<CatalogRow[]>;
   getCatalogEdits(brand: Brand): Promise<CatalogEdit[]>;
@@ -106,6 +108,17 @@ export class SupabaseInventoryStore implements InventoryStore {
   getShipments(brand: Brand): Promise<ShipmentRow[]> {
     brandOf(brand);
     return this.all<ShipmentRow>('shipments', `brand=eq.${brand}&select=fba_id,sku,ship_date,eta,selling_month,qty,mode,status,transit_days,shipment_name,date_from,first_seen_at`, 'fba_id.asc,sku.asc');
+  }
+
+  async deleteShipments(brand: Brand, keys: { fba_id: string; sku: string }[]): Promise<number> {
+    brandOf(brand);
+    const list = listOf<{ fba_id: string; sku: string }>(keys, 'shipment keys');
+    if (!list.length) return 0;
+    for (const k of list) if (!k || !k.fba_id || !k.sku) throw new Error('a shipment key has no FBA ID or SKU');
+    if (list.length > 5000) throw new Error('refusing to delete more than 5000 shipment lines at once');
+    const n = Number(await this.db.rpc('delete_shipments', { p_brand: brand, p_keys: list.map(k => ({ fba_id: k.fba_id, sku: k.sku })) }));
+    if (!Number.isFinite(n) || n !== list.length) throw new Error(`delete_shipments removed ${String(n)} of ${list.length} rows`);
+    return n;
   }
 
   async upsertCatalog(brand: Brand, rows: CatalogRow[]): Promise<number> {

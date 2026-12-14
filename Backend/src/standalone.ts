@@ -82,6 +82,7 @@ import { SupabaseDocSink, SupabaseDocSource } from './lib/doc-sink.ts';
 import { makeShopifyCacheJob, cacheMode } from './jobs/shopify-cache-job.ts';
 import { makeShopifySkuSalesJob, skuMode, SKU_COLL } from './jobs/shopify-sku-sales.ts';
 import { SupabaseInventoryStore } from './lib/inventory-store.ts';
+import { makeInventoryAgeRoute, storeParentSource } from './routes/inventory-age.ts';
 import { makeInvOrdersJob, invOrdersMode } from './jobs/inv-orders.ts';
 import { makeInvShipmentsJob, invMode } from './jobs/inv-shipments.ts';
 import { makeInvCatalogJob, catMode } from './jobs/inv-catalog.ts';
@@ -300,14 +301,19 @@ if ((cacheJobMode !== 'off' || skuJobMode !== 'off') && !timersOff) {
 }
 /* THE INVENTORY JOBS (E9, from Pricing-API InvSync.gs, writing the `inventory` tables): each is OFF unless its switch is 'dry' or 'write'.
  * 'dry' reads Amazon, compares with what the tables hold and writes NOTHING; 'write' only with Umesh's yes. Each switched-on job brings
- * its own timer (as the InvSync schedule: orders 6 h, shipments and stock 3 h, catalogue 06:00); a test server (TIMERS=off) runs none.
+ * its own timer (as the InvSync schedule: orders 6 h, shipments and stock 3 h, catalogue every 24 h); a test server (TIMERS=off) runs none.
  * The history load (inv-orders step 'hist') has no timer: it is started by hand as a task. Needs the `inventory` schema exposed. */
 const invModes = {
   orders: invOrdersMode(env('INV_ORDERS_JOB')), shipments: invMode(env('INV_SHIPMENTS_JOB')),
   catalog: catMode(env('INV_CATALOG_JOB')), stock: invStockMode(env('INV_STOCK_JOB')),
 };
+/* Only a client object: nothing is read or written until a job or the age route uses it. */
+const invStore = new SupabaseInventoryStore(new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'inventory'));
+/* FBA inventory age (InventoryAge.gs): the routes ?age=create / ?age=poll. They answer "belongs to apps-script" and call nothing
+ * until `owner:inventory-age` is set to backend in backend.controls (Umesh's yes), so registering them changes nothing today. */
+const ageRoutes = makeInventoryAgeRoute({ parents: storeParentSource(invStore) });
 if (Object.values(invModes).some(m => m !== 'off') && !timersOff) {
-  const store = new SupabaseInventoryStore(new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'inventory'));
+  const store = invStore;
   if (invModes.orders !== 'off') {
     jobs['inv-orders'] = makeInvOrdersJob({ mode: invModes.orders, store, log });
     timerList.push({ name: 'invorders', schedule: 'every 6 hours', tasks: () => [{ job: 'inv-orders', args: { step: 'ord' } }] });
@@ -318,7 +324,7 @@ if (Object.values(invModes).some(m => m !== 'off') && !timersOff) {
   }
   if (invModes.catalog !== 'off') {
     jobs['inv-catalog'] = makeInvCatalogJob({ mode: invModes.catalog, store, log });
-    timerList.push({ name: 'invcatalog', schedule: '0 6 * * *', tasks: () => [{ job: 'inv-catalog' }] });   // 06:00 India time; a cron runs on QUEUE=durable only
+    timerList.push({ name: 'invcatalog', schedule: 'every 24 hours', tasks: () => [{ job: 'inv-catalog' }] });   // once a day (InvSync ran it at 06:00); not a cron, so the local queue runs it too
   }
   if (invModes.stock !== 'off') {
     jobs['inv-stock'] = makeInvStockJob({ mode: invModes.stock, store, log });
@@ -385,7 +391,7 @@ await startServer({
   erpRuleMode: env('ERP_RULES') === 'enforce' ? 'enforce' : 'notes',
   erpAccessMode: accessModeOf(env('ERP_ACCESS')),
   erpActionsOpen: env('ERP_ACTIONS_OPEN') === 'on',
-  apiRoutes: ROUTES,
+  apiRoutes: [...ROUTES, ...ageRoutes],
   saveRoutes: SAVE_ROUTES,
   orderLines,
   screenReads,

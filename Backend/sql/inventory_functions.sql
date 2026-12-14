@@ -28,5 +28,24 @@ begin
   return n;
 end $$;
 
+-- Delete shipment lines that Amazon no longer lists (Delivered, or older than the 5 months kept), all-or-nothing: p_keys is a list of
+-- { fba_id, sku }. A key the table does not hold is an error (nothing is deleted), so the answer always equals the list length.
+create or replace function inventory.delete_shipments(p_brand text, p_keys jsonb) returns integer
+language plpgsql security definer set search_path = inventory as $$
+declare n integer; asked integer;
+begin
+  if p_brand not in ('SP', 'CPC') then raise exception 'unknown brand %', p_brand; end if;
+  if jsonb_typeof(p_keys) <> 'array' then raise exception 'p_keys must be a list'; end if;
+  asked := jsonb_array_length(p_keys);
+  if asked > 5000 then raise exception 'refusing to delete more than 5000 lines at once'; end if;
+  delete from inventory.shipments s using jsonb_array_elements(p_keys) k
+    where s.brand = p_brand and s.fba_id = k->>'fba_id' and s.sku = k->>'sku';
+  get diagnostics n = row_count;
+  if n <> asked then raise exception 'asked to delete % lines but % matched; nothing deleted', asked, n; end if;
+  return n;
+end $$;
+revoke all on function inventory.delete_shipments(text, jsonb) from public, anon, authenticated;
+grant execute on function inventory.delete_shipments(text, jsonb) to service_role;
+
 revoke all on function inventory.replace_orders(text, date, jsonb) from public, anon, authenticated;
 grant execute on function inventory.replace_orders(text, date, jsonb) to service_role;
