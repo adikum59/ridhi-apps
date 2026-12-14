@@ -524,10 +524,14 @@ function shopTotalSum(keys, from, to) {
   const ks = keys.filter(k => B[k] && Object.keys(B[k]).length);
   if (!ks.length) return null;
   const sh = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  // A day with no breakdown row is only "missing" if the store SOLD that day (its order history has sales); before a store
+  // opened (CPC's first sale was 21 Sep 2026) there is nothing to miss, and the day counts as $0.
+  const SHOPK = { SP: 'SHOP', CPC: 'SHOP_CPC' }, H = (DATA.hist && DATA.hist.d) || {};
+  const sold = (k, d) => { const r = (H[SHOPK[k]] || {})[d]; return !!(r && Number(r[0]) > 0); };
   let sales = 0, orders = 0;
   for (let d = from; d <= to; d = sh(d, 1)) for (const k of ks) {
     const r = B[k][d];
-    if (!r) return null;
+    if (!r) { if (sold(k, d) || d === DATA.day) return null; continue; }
     sales += Number(r[6]) || 0; orders += Number(r[7]) || 0;
   }
   return { sales, orders };
@@ -866,7 +870,7 @@ function renderPeriod(tot, lySame, lyDay) {
   const lyT = useT && shpLy.sales > 0 && !live ? shopTotalSum(amzK, lyOf(start), lyOf(end)) : null;
   const shpLyS = shpLy.sales > 0 ? (lyT ? lyT.sales : shpLy.sales) : 0;
   if (useT) { best.shop = null; for (let d = start; d <= end; d = sh(d, 1)) { const x = shopTotalSum(amzK, d, d); if (x && x.sales && (!best.shop || x.sales > best.shop[1])) best.shop = [d, x.sales]; } }
-  const shopWhat = useT ? 'Shopify’s Total sales' : 'order value · Shopify’s Total sales are kept from 15 Nov 2026';
+  const shopWhat = useT ? 'Shopify’s Total sales' : 'order value · Shopify’s Total sales are missing for some days of this period';
   // --- Amazon ad spend: the live report where it reaches, then the backend's daily archive (Products + Brands + Display) ---
   let spend = 0, adFrom = '';
   days.concat(live ? [T] : []).forEach(d => amzK.forEach(k => {
@@ -909,7 +913,7 @@ function renderPeriod(tot, lySame, lyDay) {
     + tile('Best day', best.amz ? usd(best.amz[1]) : '—', best.amz ? dname(best.amz[0], false) : 'today is the first day', '', false, '#6366f1');
   renderBreakdown(start, end, amzK);
   $('pShop').innerHTML = shopOn
-    ? tile(NAME + ' sales', usd(shpS), `${int(shpO)} orders` + (useT ? ` · order value ${usd(shp.sales)}` : ` · ${shopWhat}`), '', false, '#95BF47', useT ? 'Shopify’s Total sales (gross − discounts − returns + shipping + taxes), as in the breakdown below' : 'Order value (line items, no shipping or tax): Shopify’s Total sales are kept from 15 Nov 2026, so not for all these days')
+    ? tile(NAME + ' sales', usd(shpS), `${int(shpO)} orders` + (useT ? ` · order value ${usd(shp.sales)}` : ` · ${shopWhat}`), '', false, '#95BF47', useT ? 'Shopify’s Total sales (gross − discounts − returns + shipping + taxes), as in the breakdown below' : 'Order value (line items, no shipping or tax): Shopify’s Total sales are missing for some days of this period (CPC’s store: from 15 Oct 2026)')
       + tile('vs last year', cS, `last year ${usd(shpLyS)}` + (shpLyS ? '' : ' · the store opened in January 2026'), kS, false, '#95BF47')
       + tile('Average order', aov({ sales: shpS, orders: shpO }), useT ? 'Total sales ÷ orders' : '', '', false, '#95BF47')
       + tile('Share of all sales', pc(shpS, all), 'Shopify ÷ (Amazon + Shopify)', '', false, '#95BF47')
