@@ -33,14 +33,28 @@ data is there. Bridging the old Google Sheets instead would be work thrown away,
 - Jobs: `inv-orders` (ord, hist; INV_ORDERS_JOB), `inv-shipments` (INV_SHIPMENTS_JOB), `inv-catalog` (INV_CATALOG_JOB),
   `inv-stock` (INV_STOCK_JOB); each off | dry | write. Wired in `standalone.ts` with their own timers (orders 6 h, shipments 3 h,
   stock 3 h, catalogue every 24 h: not a cron, so a local run starts it too); `hist` has no timer (start by hand).
-- Readers `src/jobs/inventory-inputs.ts` for repl-snap, order-audits, sku-pictures (not wired until the tables are filled).
+- Readers `src/jobs/inventory-inputs.ts` for repl-snap, order-audits, sku-pictures (wired 14 Dec, see below; they have nothing to read until the tables are filled).
 - Settings live in meta key `inv-settings` (air / sea / awd / cutoff, + safety / growth); first-seen dates in `inv-shipseen-<brand>`.
 - 14 Dec: `delete_shipments` (SQL in inventory_functions.sql, NOT applied) + `store.deleteShipments`: inv-shipments in write mode now
   deletes lines Amazon no longer lists (refused if > 20 lines and > 60% of the store).
 - 14 Dec: `src/jobs/inventory-caches.ts` gives order-audits its 'daily' and 'weekly' caches from the orders table (checked against the
-  real Nightly.gs); not built: SHOP, weekly.check, dailyAsin, ads, sessions caches. Not wired (order-audits itself is not wired yet).
+  real Nightly.gs); not built: SHOP, weekly.check, dailyAsin, ads, sessions caches. Wired into order-audits on 14 Dec (see below).
 - 14 Dec: `src/routes/inventory-age.ts` (InventoryAge.gs: ?age=create / ?age=poll), registered in standalone.ts; answers "belongs to
   apps-script" until owner:inventory-age = backend.
+- 14 Dec WIRED in `standalone.ts` through `src/jobs/inventory-wiring.ts` (all OFF by default, tests with fakes only, nothing run live):
+  - job `repl-snap`, `REPL_SNAP_JOB` = off | dry | write (any other word = off); inputs `storeSnapshotInputs(store)`; timer `every 3 hours`
+    (InvSync ended each scheduled inventory run, at 0, 3 … 21 India time, with `repl`). `write` uses the one writer (doc-sink) limited to
+    the six snapshot collections, plus the engine-inbox mirror for replshop/replshoprows that SbMirror.gs gave them; `dry` gets no writer.
+  - job `order-audits`, `ORDER_AUDITS_JOB` = off | dry | write; sources `storeAuditSources(store)` (orders + the `daily`/`weekly` caches);
+    writer limited to `orderAudits`; `dry` gets a writer that refuses. NO timer: OrderAudits.gs only ever ran by hand, so none was invented.
+    It runs only when a task is queued by hand (or when Umesh asks for a timer: the job's own header assumed one).
+  - routes `imgsku`, `piclinks` registered beside the age routes, catalogue rows from `storeCatalogSource(store)`. Both are wrapped so that
+    until `owner:catalog` is exactly `backend` in backend.controls they answer ok:false `Not fetched: "catalog" belongs to apps-script, not
+    this backend.` BEFORE reading the catalogue or fetching a page (an unreadable switch counts as apps-script). Before this wrapper
+    imgsku was refused only by the Amazon gateway (per catalogue call, so the answer said "all N call(s) failed", not the owner), and
+    piclinks was not refused at all (it makes no Amazon call, only fetches share pages). `catalog` is also the dataset other
+    jobs may use: setting `owner:catalog` = backend is one switch for all of them.
+  - A test server (TIMERS=off) registers neither job and adds no timer; the routes exist (refused) on every server.
 
 ## Still needs a person
 - Umesh's yes to apply the SQL (live ERP project) and to each `write`.

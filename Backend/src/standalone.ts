@@ -83,11 +83,13 @@ import { makeShopifyCacheJob, cacheMode } from './jobs/shopify-cache-job.ts';
 import { makeShopifySkuSalesJob, skuMode, SKU_COLL } from './jobs/shopify-sku-sales.ts';
 import { SupabaseInventoryStore } from './lib/inventory-store.ts';
 import { makeInventoryAgeRoute, storeParentSource } from './routes/inventory-age.ts';
+import { makeMcfRoutes } from './routes/mcf.ts';
 import { makeInvOrdersJob, invOrdersMode } from './jobs/inv-orders.ts';
 import { makeInvShipmentsJob, invMode } from './jobs/inv-shipments.ts';
 import { makeInvCatalogJob, catMode } from './jobs/inv-catalog.ts';
 import { makeInvStockJob, invStockMode } from './jobs/inv-stock.ts';
 import { META_COLL, DAYS_COLL } from './jobs/shopify-cache-rules.ts';
+import { wireInventoryPieces } from './jobs/inventory-wiring.ts';
 
 const env = processEnv;
 const log = (line: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...line }));
@@ -312,6 +314,8 @@ const invStore = new SupabaseInventoryStore(new Db(SUPABASE_URL, env('SUPABASE_S
 /* FBA inventory age (InventoryAge.gs): the routes ?age=create / ?age=poll. They answer "belongs to apps-script" and call nothing
  * until `owner:inventory-age` is set to backend in backend.controls (Umesh's yes), so registering them changes nothing today. */
 const ageRoutes = makeInventoryAgeRoute({ parents: storeParentSource(invStore) });
+// MCF routes answer "belongs to apps-script" until owner:mcf = backend; create also needs MCF_CREATE=on.
+const mcfRoutes = makeMcfRoutes();
 if (Object.values(invModes).some(m => m !== 'off') && !timersOff) {
   const store = invStore;
   if (invModes.orders !== 'off') {
@@ -332,6 +336,14 @@ if (Object.values(invModes).some(m => m !== 'off') && !timersOff) {
   }
   log({ msg: 'Inventory jobs on', ...invModes });
 }
+/* THE THREE READERS OF THE INVENTORY TABLES (jobs/inventory-wiring.ts): job repl-snap (REPL_SNAP_JOB, every 3 hours), job order-audits
+ * (ORDER_AUDITS_JOB, no timer: Apps Script only ran it by hand) and the routes imgsku / piclinks (refused until owner:catalog is backend).
+ * Each job is OFF unless its switch is 'dry' or 'write'; with all off no database client is built for them. */
+const invPieces = wireInventoryPieces({
+  env, timersOff, store: invStore, jobs, timerList, log,
+  coreDb: () => new Db(SUPABASE_URL, env('SUPABASE_SERVICE_KEY'), 'core'),
+  alert: async text => { await sendAlert(text); },
+});
 const runOne = (t: Task) => runTask(t, { jobs, env, db, gateway });
 const qOpts = { concurrency: Number(env('QUEUE_CONCURRENCY')) || 2, log };
 const runAtStart = env('RUN_AT_START') !== 'no';
@@ -391,7 +403,7 @@ await startServer({
   erpRuleMode: env('ERP_RULES') === 'enforce' ? 'enforce' : 'notes',
   erpAccessMode: accessModeOf(env('ERP_ACCESS')),
   erpActionsOpen: env('ERP_ACTIONS_OPEN') === 'on',
-  apiRoutes: [...ROUTES, ...ageRoutes],
+  apiRoutes: [...ROUTES, ...ageRoutes, ...invPieces.routes, ...mcfRoutes],
   saveRoutes: SAVE_ROUTES,
   orderLines,
   screenReads,

@@ -17,18 +17,43 @@ const list = <T>(x: unknown): T[] => (Array.isArray(x) ? x as T[] : isObj(x) ? O
 
 export interface ChallanLine { fabric?: string; metres?: number }
 export interface Challan {
-  no?: string; date?: string; cancelled?: boolean; standing?: boolean; fromCut?: boolean; recordOnly?: boolean; deduct?: boolean;
+  no?: string; date?: string; at?: string; cancelled?: boolean; standing?: boolean; fromCut?: boolean; recordOnly?: boolean; deduct?: boolean;
   lines?: ChallanLine[];
   moved?: Record<string, { fabric?: string; settles?: Record<string, { how?: string; as?: string; metres?: number }> }>;
 }
 export interface ChallanMove { no: string; date: string; metres: number }
+
+const IST_MS = 330 * 60_000;
+
+/**
+ * The India (IST) calendar day 'YYYY-MM-DD' of a saved time stamp, or '' when it cannot be read. The page's ptIsoDate does
+ * this in the browser's own time zone (IST at the office). Accepts an ISO time ('2026-11-05T18:40:00.000Z'; one with no zone
+ * is read as IST), a plain 'YYYY-MM-DD', or the older 'dd/mm/yyyy[, hh:mm]'. A number is read as epoch milliseconds.
+ */
+export function istDay(v: unknown): string {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? new Date(v + IST_MS).toISOString().slice(0, 10) : '';
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!s) return '';
+  const dmy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2}))?/);
+  if (dmy) {
+    const [, dd, mm, yy] = dmy, d = +dd, m = +mm;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return '';
+    return `${yy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Number.isNaN(Date.parse(s)) ? '' : s;
+  const zoned = /(Z|[+-]\d{2}:?\d{2})$/i.test(s) ? s : s.replace(' ', 'T') + '+05:30';
+  const ms = Date.parse(zoned);
+  return Number.isNaN(ms) ? '' : new Date(ms + IST_MS).toISOString().slice(0, 10);
+}
 
 /** The flow's own challans for one fabric from a day on (that day counted): > 0 left the shelf, < 0 came back as RFD. */
 export function rfdChallanMoves(name: string, fromDay: string, challans: unknown): ChallanMove[] {
   const k = fabKey(name), out: ChallanMove[] = [];
   list<Challan>(challans).forEach(c => {
     if (!isObj(c) || c.cancelled) return;
-    const d = String(c.date || '').slice(0, 10);
+    // The page: String(c.date || ptIsoDate(c.at) || '').slice(0, 10). A challan with no date of its own is dated by its
+    // time stamp; without this it got '' and, once a from-day was set, was silently dropped from the RFD-out sum.
+    const d = String(c.date || istDay(c.at) || '').slice(0, 10);
     let back = 0;
     list<any>(c.moved).forEach(m => list<any>(isObj(m) ? m.settles : null).forEach(x => {
       if (isObj(x) && x.how === 'store' && x.as === 'rfd' && fabKey(m.fabric) === k) back += num(x.metres);
