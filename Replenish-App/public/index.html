@@ -62869,7 +62869,8 @@ function vpDueExcel(kind) {
   const lines = vpDueLines(kind);
   if (!lines.length) return;   // a box with no lines is not drawn, so only a click from a stale screen lands here
   const head = ['Order no', 'SKU', 'Fabric', 'Colour', 'Ordered', 'Back', 'Left', 'Unit', 'Due date', 'Days late', 'Printer date'];
-  const rows = lines.map(({ o, l, x }) => [o.orderNo || o.id, l.sku, l.fabricType, l.color, x.ord, x.back, x.left, x.unit,
+  /* Fabric as the order sheet shows it: a cut-piece line has no fabric of its own, so it comes from the SKU's master row (Ravi, 14 Dec: Sheeting 62 was blank). */
+  const rows = lines.map(({ o, l, x }) => [o.orderNo || o.id, l.sku, vprFabricOf(o, l).cloth, l.color, x.ord, x.back, x.left, x.unit,
     x.due ? dShow(x.due) : '', x.days || '', voProm(l) ? dShow(voProm(l)) : '']);
   ptDownload(VP_DUE_FILE[kind] + '-' + String(VP.code || 'all').replace(/[^\w-]+/g, ''), [head, ...rows].map(r => r.map(csvCell).join(',')));
 }
