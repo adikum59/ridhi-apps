@@ -1,7 +1,10 @@
 'use client';
+import { useState } from 'react';
 import Link from 'next/link';
 import { Icon } from './Icon';
-import { BrandTag, Empty, Skeleton } from './ui';
+import { BrandTag, Button, Card, Empty, Skeleton } from './ui';
+import { AdsGate, FunnelSteps } from './ads';
+import { qs, useApi } from '../lib/api';
 import { LineChart } from './charts';
 import { CountUp } from './motion';
 import { PLATFORM_LABEL, adsCoverage, explainAdsError, ratioTone, usd, x2 } from '../lib/ads';
@@ -426,4 +429,38 @@ export function HomeStrip({ q, unit, onUnit, scope, picked, onPick }) {
         </div>
       </div>
     </section>);
+}
+
+/**
+ * Ads' funnel on Home (owner, 11 Dec 2026: "take the funnel to the home page and remove its alone section"), for Home's own
+ * days (always shown since ADS_TODAY was retired, 11 Dec 2026). Folded each time the page opens: GET /api/ads/funnel is asked only once it is
+ * opened, one request per brand. Platform figures are never added across brands (as on GET /api/ads/company), so on All
+ * each brand's funnel shows on its own, side by side.
+ */
+export function AdFunnelTile({ brand, brands, from, to, sub }) {
+    const [open, setOpen] = useState(false);
+    const shown = brand === 'all' ? brands : brands.filter((b) => b.id === brand);
+    return (<Card title="Ad funnel" sub={sub}
+      actions={<Button size="sm" variant="ghost" icon={open ? 'arrowUp' : 'chevronDown'} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show'}</Button>}>
+      {open ? (<div className="layout-grid">
+        {shown.map((b) => <BrandFunnel key={b.id} brand={b.id} label={shown.length > 1 ? b.short ?? b.name : null} from={from} to={to}
+          className={shown.length > 1 ? 'span-6' : 'span-12'}/>)}
+      </div>) : null}
+    </Card>);
+}
+
+/** One brand's Meta and Google funnels from impression to purchase, against the days before. */
+function BrandFunnel({ brand, label, from, to, className }) {
+    const q = useApi(`/ads/funnel${qs({ brand, platform: 'all', from, to })}`);
+    const tip = 'Each step and the share that came through from the step before. A step in red lost more people than before.';
+    return (<div className={className}>
+      <AdsGate query={q} rows={4}>
+        {(d) => (<>
+          {d.meta ? (<div title={tip}><div className="small muted" style={{ marginBottom: 6 }}>{label ? `${label} · ` : ''}Meta{d.compare ? ` · vs ${d.compare.label}` : ''}</div>
+            <FunnelSteps steps={d.meta.steps}/></div>) : null}
+          {d.google ? (<div title={d.google.note}><div className="small muted" style={{ marginBottom: 6 }}>{label ? `${label} · ` : ''}Google</div>
+            <FunnelSteps steps={d.google.steps}/></div>) : null}
+        </>)}
+      </AdsGate>
+    </div>);
 }

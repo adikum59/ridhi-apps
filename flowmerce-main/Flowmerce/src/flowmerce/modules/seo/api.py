@@ -23,11 +23,11 @@ from .integrations.google import check_access, ga4_configured, gsc_configured, s
 from .integrations.shopify_public import fetch_public_articles
 from .integrations.status import all_statuses, mark_error, mark_success, record_check, status_of
 from .permissions import PERMISSIONS, ROLE_LABELS, is_role, perms_for
-from .services import ai_budget, ai_images, ai_jobs, analytics, articles, auto_blog, autopilot, blog_scenes, calendar_plan, dropbox_picker, excel, home, image_prompts, images, keyword_file, learning, picture_studio, publishing, workflow
+from .services import ai_budget, ai_images, ai_jobs, analytics, articles, auto_blog, autopilot, blog_scenes, calendar_plan, dropbox_picker, excel, home, image_prompts, images, keyword_file, learning, picture_studio, publishing, scorecard, workflow
 from .services.brands import all_brands, brand, brand_public, brand_settings, update_brand_settings
 from .services.demo import clear_demo, demo_loaded, load_demo
 from .services.sync import products_for, sync_ga4, sync_gsc, sync_shopify
-from .util import HttpError, add_days, days_between, norm_keyword, s, safe_json, today
+from .util import HttpError, add_days, days_between, norm_keyword, read_limited, s, safe_json, today
 
 api = APIRouter(prefix="/api")
 JSONBody = Body(default_factory=dict)
@@ -295,9 +295,14 @@ def _access_view(access: dict) -> dict:
 def pages_off() -> list[str]:
     """Pages a setting has switched off, so the sidebar leaves them out (owner, 7 Dec 2026). Each name matches a
     sidebar item's `switch` in frontend/src/lib/routes.mjs. An empty list means every page is on."""
-    from ..shipping.config import order_journey_on, production_page_on  # Shipping's own switch readers; they only read the environment
+    from ..creative.config import competitor_ads_on  # each module's own switch reader; they only read the environment
+    from ..cro.config import competitors_on, team_tasks_on
+    from ..shipping.config import order_journey_on, production_page_on
     off = [] if production_page_on() else ["shippingProduction"]
-    return off if order_journey_on() else [*off, "shippingJourney"]
+    off = off if order_journey_on() else [*off, "shippingJourney"]
+    off = off if competitors_on() else [*off, "croCompetitors"]
+    off = off if competitor_ads_on() else [*off, "creativeCompetitorAds"]
+    return off if team_tasks_on() else [*off, "croTeamTasks"]
 
 
 @api.post("/auth/password")
@@ -838,6 +843,22 @@ def analytics_articles(request: Request):
     return {"range": {"from": frm, "to": to}, "brands": [analytics.article_performance(b, frm, to) for b in brands_for(request)]}
 
 
+@api.get("/analytics/scorecards")
+def analytics_scorecards(request: Request):
+    """The article scorecard list (owner, 10 Dec 2026): traffic and sales per published article, with what it is made of."""
+    auth.require_perm(request, "view")
+    frm, to = date_range(request)
+    return {"range": {"from": frm, "to": to}, "brands": [scorecard.scorecard_list(b, frm, to) for b in brands_for(request)]}
+
+
+@api.get("/articles/{aid}/scorecard")
+def article_scorecard(aid: str, request: Request):
+    """One published article's scorecard in full, for the drawer; asked for only when the drawer opens."""
+    auth.require_perm(request, "view")
+    frm, to = date_range(request)
+    return scorecard.article_scorecard(to_int(aid), frm, to)
+
+
 @api.post("/analytics/sync")
 def analytics_sync(request: Request, body: dict = JSONBody):
     u = auth.require_perm(request, "analytics:sync")
@@ -1127,7 +1148,7 @@ async def image_upload(request: Request):
     """A featured image from the person's computer: the raw file is the request body (?brand=&filename=&alt=). It is
     stored in the brand's Shopify Files and its URL is returned for the article's image field."""
     u = auth.require_perm(request, "article:write")
-    data = await _read_limited(request, images.MAX_BYTES)
+    data = await read_limited(request, images.MAX_BYTES)
     return await run_in_threadpool(images.upload, u, str(q(request, "brand") or ""), data, s(q(request, "filename"), 200), s(q(request, "alt"), 500))
 
 
@@ -1282,21 +1303,6 @@ def image_prompts_style(request: Request, body: dict = JSONBody):
     return image_prompts.refresh_style(u, brand_param(body.get("brand")))
 
 
-async def _read_limited(request: Request, limit: int) -> bytes:
-    """The request body, read in chunks and refused as soon as it passes `limit` bytes. Content-Length is not trusted:
-    a missing, wrong or chunked-encoding length cannot get more than `limit` bytes into memory."""
-    declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > limit:
-        raise HttpError(413, f"The request body is larger than {limit // 1024} KB.", "payload_too_large")
-    chunks, total = [], 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            raise HttpError(413, f"The request body is larger than {limit // 1024} KB.", "payload_too_large")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 def _reject_constant(name: str) -> None:
     raise ValueError(f"{name} is not valid JSON")
 
@@ -1318,7 +1324,7 @@ async def hook(request: Request):
     given = request.headers.get("X-Workflow-Secret", "")
     if not hmac.compare_digest(hashlib.sha256(secret.encode()).digest(), hashlib.sha256(given.encode()).digest()):
         raise HttpError(401, "Bad secret.")
-    raw = await _read_limited(request, ai_jobs.WEBHOOK_MAX_BYTES)
+    raw = await read_limited(request, ai_jobs.WEBHOOK_MAX_BYTES)
     try:
         body = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
     except (ValueError, UnicodeDecodeError, RecursionError) as e:

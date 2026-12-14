@@ -6,7 +6,8 @@
  * the page opens: /api/cro/homepage-ideas (modules/cro/homepage_ideas.py), stored answers only. The words come from
  * lib/cro.js. Phone layout: one brand at a time, picked from a list (the computer layout shows them side by side).
  * The Offers calendar card (12 Dec 2026) asks for /api/cro/homepage-offers only when opened. "They do it, we don't"
- * (12 Dec 2026) comes in the same answer. */
+ * (12 Dec 2026) comes in the same answer; "From the competitor list" asks /api/cro/homepage-sites/suggest only when
+ * pressed. */
 import { useState } from 'react';
 import { api, qs, useApi } from '../lib/api';
 import { fmtDate, fmtDay, fmtInt } from '../lib/format';
@@ -286,13 +287,40 @@ function OfferCell({ cell }) {
     </div>);
 }
 
+/** "From the competitor list": the store's direct competitors with a website, to add with one press. */
+function Suggestions({ suggest, shown, full, onAdd }) {
+    if (suggest.off) return <div className="muted small mt-16">{suggest.off}</div>;
+    const left = suggest.brands.filter((b) => !shown.includes(b.site));
+    const empty = !suggest.brands.length ? 'No direct competitor has a website yet.' : !left.length ? 'All of them are already watched.' : null;
+    return (<div className="mt-16">
+      <div className="muted xs">Direct competitors with a website{suggest.no_website ? `; ${suggest.no_website} still have none (add it in CRO › Competitors, Edit list)` : ''}:</div>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+        {left.map((b) => (<button key={b.site} type="button" className="chip" disabled={full} title={`Watch ${b.site}`} onClick={() => onAdd(b.site)}>+ {b.name}</button>))}
+        {empty ? <span className="muted small">{empty}</span> : null}
+      </div>
+    </div>);
+}
+
 /** The brands watched for this store: add or remove websites, then save. */
 function WatchList({ brand, watch, onSaved }) {
     const toast = useToast();
     const [list, setList] = useState(null);
     const [typed, setTyped] = useState('');
     const [saving, setSaving] = useState(false);
+    const [suggest, setSuggest] = useState(null);
+    const [asking, setAsking] = useState(false);
     const shown = list ?? watch.sites;
+    const full = shown.length >= watch.max;
+    const fromList = async () => {
+        setAsking(true);
+        try {
+            setSuggest(await api.get(`/cro/homepage-sites/suggest${qs({ brand })}`));
+        } catch (e) {
+            toast.error(e);
+        } finally {
+            setAsking(false);
+        }
+    };
     const add = () => {
         const v = typed.trim();
         if (!v || shown.includes(v) || shown.length >= watch.max) return;
@@ -322,7 +350,9 @@ function WatchList({ brand, watch, onSaved }) {
         <input className="input" style={{ flex: '1 1 200px' }} placeholder="Add a website" value={typed} aria-label="Add a website"
           onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} disabled={shown.length >= watch.max}/>
         <Button icon="plus" onClick={add} disabled={!typed.trim() || shown.length >= watch.max}>Add</Button>
+        <Button icon="users" loading={asking} onClick={fromList}>From the competitor list</Button>
         <Button variant="primary" loading={saving} onClick={save} disabled={list === null}>Save</Button>
       </div>
+      {suggest ? <Suggestions suggest={suggest} shown={shown} full={full} onAdd={(site) => setList([...shown, site])}/> : null}
     </Card>);
 }

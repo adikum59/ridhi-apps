@@ -18,7 +18,7 @@ export const PAGE_OUTLINES = [
   { path: '/cro', tabs: ['', 'overview'], outline: 'overview' },
   { path: '/cro', tabs: ['landing', 'products'], outline: 'list' },
   { path: '/ads', tabs: ['', 'overview'], outline: 'overview' },
-  { path: '/ads', tabs: ['campaigns', 'search'], outline: 'list' },
+  { path: '/ads', tabs: ['campaigns'], outline: 'list' },
   { path: '/creative', tabs: ['', 'overview'], outline: 'overview' },
   { path: '/articles', outline: 'list' },
   { path: '/publishing', outline: 'list' },

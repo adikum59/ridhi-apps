@@ -19,6 +19,7 @@ from flowmerce.modules.cro import behaviour, data
 from flowmerce.modules.cro import homepage_ideas as hi
 from flowmerce.modules.cro import homepage_read as hr
 from flowmerce.modules.seo.db import run
+from flowmerce.modules.seo.util import HttpError
 from flowmerce.modules.shipping.supabase import SupabaseClient
 
 NY = ZoneInfo("America/New_York")
@@ -515,6 +516,69 @@ def test_the_page_explains_missing_tables(monkeypatch: pytest.MonkeyPatch) -> No
     assert got["gaps"] is None
     assert got["attention"] is None
     assert "could not be read" in got["notes"]["switch"]
+
+
+# ---------------------------------------------------------------- from the competitor list
+def competitor(name: str, website: str | None, **kw: Any) -> dict[str, Any]:
+    return {
+        "name": name,
+        "website": website,
+        "kind": "direct",
+        "competes_with": "both",
+        "active": True,
+        **kw,
+    }
+
+
+def test_the_watch_list_can_take_direct_competitors_with_a_website() -> None:
+    rows = [
+        competitor("August Table", "https://www.augusttable.com"),
+        competitor("Juliska", "https://juliska.com"),
+        competitor("Juliska again", "https://www.juliska.com"),  # same site once
+        competitor("Ya Living", None),
+        competitor("Les Indiennes", ""),
+        competitor("Brooklinen", "https://brooklinen.com", kind="inspiration"),
+        competitor("Old", "https://old.example", active=False),
+        competitor("CPC only", "https://cpc-rival.example", competes_with="cpc"),
+        competitor("Us", "https://www.ridhiblockprint.com"),
+    ]
+    got = hi.suggest(rows, "ridhi", frozenset({"www.ridhiblockprint.com"}))
+    assert got["brands"] == [
+        {"name": "August Table", "site": "augusttable.com"},
+        {"name": "Juliska", "site": "juliska.com"},
+    ]
+    assert got["no_website"] == 2
+    cpc = hi.suggest(rows, "cpc", frozenset())
+    assert {"name": "CPC only", "site": "cpc-rival.example"} in cpc["brands"]
+    assert hi.suggest([], "ridhi", frozenset()) == {"brands": [], "no_website": 0}
+
+
+def test_suggestions_refuse_an_unknown_brand() -> None:
+    with pytest.raises(HttpError) as e:
+        hi.suggested_sites("nobody")
+    assert e.value.status == 400
+
+
+def test_suggestions_read_nothing_while_competitors_are_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_db() -> SupabaseClient:
+        raise AssertionError("the competitor list must not be read while switched off")
+
+    monkeypatch.delenv("CRO_COMPETITORS", raising=False)
+    monkeypatch.setattr(hi, "cro_client", no_db)
+    got = hi.suggested_sites("ridhi")
+    assert got["brands"] == [] and "CRO_COMPETITORS" in got["off"]
+
+
+def test_suggestions_read_the_competitor_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CRO_COMPETITORS", "on")
+    db = FakeDb()
+    db.tables["competitor"] = [competitor("August Table", "https://augusttable.com")]
+    monkeypatch.setattr(hi, "cro_client", lambda: SupabaseClient(CFG, httpx.MockTransport(db)))
+    got = hi.suggested_sites("ridhi")
+    assert got["brands"] == [{"name": "August Table", "site": "augusttable.com"}]
+    assert got["off"] is None
 
 
 def test_a_failed_newest_read_does_not_show_every_section_as_gone() -> None:

@@ -16,7 +16,7 @@ import { Button, Pill, Skeleton } from './ui';
 import { ExplainedError } from './cro';
 import { PeriodTiles, UnitSwitch, changeText, periodName } from './croOverview';
 import { conversionBand, conversionScale, groupStrip, stripReady } from '../lib/cro';
-import { ACTION_GROUPS, GATE, ratioTone, usd, x2 } from '../lib/ads';
+import { GATE, TODAY_TONES, ratioTone, usd, x2 } from '../lib/ads';
 import { fmtDay } from '../lib/format';
 
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -111,13 +111,13 @@ export function MerMeter({ mer3, mer7, red, green, target }) {
 }
 
 /**
- * Today's plan: the spend call (verdict, why, today's budget against the suggested one, the meter) and the top
- * suggestions from the Actions tab. `actions` is the /ads/actions answer (or null while it loads).
+ * Today's plan: the spend call (verdict, why, today's budget against the suggested one, the meter) and the top cards
+ * of Ads > Today (owner, 11 Dec 2026). `today` is the /ads/today answer (or null while it loads).
  */
-export function TodayPlan({ gate, lines, targets, actions, onAllActions, warning }) {
+export function TodayPlan({ gate, lines, targets, today, onToday, warning }) {
     const g = GATE[gate.state] ?? GATE.amber;
     const v = verdict(gate);
-    const open = (actions?.actions ?? []).filter((a) => a.status === 'open');
+    const open = today?.cards ?? [];
     return (<div className="ov-halo">
       <section className={`card ads-plan s-${gate.state}`} aria-labelledby="ads-plan-title">
         <div className="ads-plan-call">
@@ -144,16 +144,16 @@ export function TodayPlan({ gate, lines, targets, actions, onAllActions, warning
         </div>
         <div className="ads-plan-todo">
           <div className="row" style={{ justifyContent: 'space-between' }}><b>Do today</b>
-            {actions ? <span className="muted xs">{open.length} open</span> : null}</div>
-          {!actions ? <div className="muted small">Loading the suggestions…</div>
+            {today ? <span className="muted xs">{open.length} to do</span> : null}</div>
+          {!today ? <div className="muted small">Loading today&rsquo;s list…</div>
               : open.length ? (<ol className="ads-todo">
                 {open.slice(0, 4).map((a) => (<li key={a.id}>
-                  <Pill tone={ACTION_GROUPS[a.group]?.tone ?? 'neutral'}>{ACTION_GROUPS[a.group]?.label ?? a.group}</Pill>
+                  <Pill tone={TODAY_TONES[a.group] ?? 'neutral'}>{today.groups[a.group] ?? a.group}</Pill>
                   <div className="ads-todo-text"><span className="ellipsis" title={a.title}>{a.title}</span>
                     <span className="muted xs ellipsis" title={a.evidence}>{a.proposed}</span></div>
                 </li>))}
-              </ol>) : <div className="muted small">Nothing to change: the rules suggest nothing right now.</div>}
-          <Button size="sm" variant="ghost" onClick={onAllActions}>All suggestions <Icon name="arrowRight" size="sm"/></Button>
+              </ol>) : <div className="muted small">Nothing to change today.</div>}
+          <Button size="sm" variant="ghost" onClick={onToday}>All of Today <Icon name="arrowRight" size="sm"/></Button>
         </div>
       </section>
     </div>);

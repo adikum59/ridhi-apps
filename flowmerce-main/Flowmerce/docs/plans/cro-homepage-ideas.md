@@ -211,9 +211,6 @@ work" (phase 3 above) come later, each with its own approval.
   adds them back; their stored reads stay. "From the competitor list" (`GET /api/cro/homepage-sites/suggest`, asked
   only when pressed) offers the active direct competitors of that store with a website from CRO › Competitors' list;
   on 12 Dec 2026 none of the 16 had a website yet. While `CRO_COMPETITORS` is off it reads nothing and says so.
-- **Live copy (ridhi-apps) only:** the "From the competitor list" button and `GET /api/cro/homepage-sites/suggest`
-  are left out here, because CRO › Competitors (`cro/competitors.py`) is not on the live server yet (owner, 12 Dec 2026).
-  They come with the Competitors module.
 - **Plain card (owner, 12 Dec 2026):** the card is titled "What other brands do that we don't" and lists "Ideas to try"
   (why it helps, "What we can do", and "See what they wrote"), then "We already do this"; places read "in the top bar",
   "near the top of the page" (first 3 parts) or "further down the page"; text is 14 px or larger.
