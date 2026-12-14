@@ -5,8 +5,11 @@ const APP = path.join(__dirname, '..', '..', 'src', 'app');
 const A = 'inventory/fg-store-alloc.js', R = 'inventory/fg-shoot-requests.js', P = 'inventory/fg-photoshoot.js', F = 'inventory/finished-goods.js', T = 'inventory/fg-tabs.js';
 const breaks = {
   'on for everybody without being switched on': [R, 'return shpOnTestSite();', 'return true;'],
-  'a computer cannot turn it off with 0': [R, "if (v === '0') return false;", ''],
+  'a computer cannot turn it off with 0': [R, "if (own === '0') return false;", ''],
   'needs no photoshoot pieces switch': [R, "if (typeof shootOn !== 'function' || !shootOn()) return false;", ''],
+  'the flag is ignored': [R, "const everybody = localStorage.getItem(SHR_FLAG_KEY); if (everybody === '1') return true; if (everybody === '0') return false;", ''],
+  'the flag beats a computer\'s own choice': [R, "const own = localStorage.getItem('shootReq'); if (own === '1') return true; if (own === '0') return false;\n    const everybody = localStorage.getItem(SHR_FLAG_KEY); if (everybody === '1') return true; if (everybody === '0') return false;", "const everybody = localStorage.getItem(SHR_FLAG_KEY); if (everybody === '1') return true; if (everybody === '0') return false;\n    const own = localStorage.getItem('shootReq'); if (own === '1') return true; if (own === '0') return false;"],
+  'a cleared flag stays on the computer': [R, "else localStorage.removeItem(SHR_FLAG_KEY);", "else localStorage.setItem(SHR_FLAG_KEY, '1');"],
   'anybody may ask': [R, 'const shrCanAsk = () => !spIsVendor() && !!(ME.admin || (ME.tabs || []).includes(SHR_RIGHT));', 'const shrCanAsk = () => true;'],
   'a vendor may ask': [R, 'const shrCanAsk = () => !spIsVendor() &&', 'const shrCanAsk = () =>'],
   'the asker may approve': [R, 'const shrCanDecide = () => fgiCanEntry();', 'const shrCanDecide = () => true;'],
