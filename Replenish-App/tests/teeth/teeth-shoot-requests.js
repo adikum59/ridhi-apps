@@ -2,7 +2,7 @@
  *   node tests/teeth/teeth-shoot-requests.js */
 const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
 const APP = path.join(__dirname, '..', '..', 'src', 'app');
-const A = 'inventory/fg-store-alloc.js', R = 'inventory/fg-shoot-requests.js', P = 'inventory/fg-photoshoot.js', F = 'inventory/finished-goods.js', T = 'inventory/fg-tabs.js';
+const D = 'inventory/fg-shoot-demand.js', A = 'inventory/fg-store-alloc.js', R = 'inventory/fg-shoot-requests.js', P = 'inventory/fg-photoshoot.js', F = 'inventory/finished-goods.js', T = 'inventory/fg-tabs.js';
 const breaks = {
   'a computer cannot turn it off with 0': [R, "if (own === '0') return false;", ''],
   'needs no photoshoot pieces switch': [R, "if (typeof shootOn !== 'function' || !shootOn()) return false;", ''],
@@ -54,7 +54,7 @@ const breaks = {
   'the screen does not draw the list': [F, "if (view === 'shoot' && typeof shrOn === 'function' && shrOn()) return shrRender();", ''],
   'Export is not the photoshoot list': [F, "if (view === 'shoot') return shrExport();", ''],
   'the search is ignored': [R, "!text || words(r).includes(text)", 'true'],
-  'Export sends what the search left out too': [R, "const rows = shrSought(shrListRows()); if (!rows.length) return;", "const rows = shrListRows(); if (!rows.length) return;"],
+  'Export sends what the search left out too': [R, "const rows = shdScoped(shrSought(shrListRows()), shdScope()); if (!rows.length) return;", "const rows = shdScoped(shrListRows(), shdScope()); if (!rows.length) return;"],
   'the screen lists every SKU, not only the Photoshoot list': [R, "shootCap(shpHoldKey(m.sku), node, m, now) > 0", 'true'],
   'Allotted shows the pieces asked, not the pieces at the shoot': [R, "allotted: shrOutPcs(m.sku)", "allotted: shrAskedPcs(m.sku)"],
   'the screen draws every row at once': [R, "found.slice(0, SHR_LIST_MAX)", "found"],
@@ -81,6 +81,32 @@ const breaks = {
   'the tab has no count for requests': [T, "shoot: 'shrBadge', ", ''],
   'the SKU cell has no mark': [T, "${typeof shrSkuTag === 'function' ? shrSkuTag(r.sku) : ''}", ''],
   'the panel has no Photoshoot part': [T, "(typeof shrPanelHtml === 'function' ? shrPanelHtml(row.sku) : '')", "''"],
+  'a demand with nothing in store reads as ready': [D, "held <= 0 ? 'make'", "held <= 0 ? 'ready'"],
+  'several demands do not add up': [D, "n + (Number(q.pcs) || 0)", "(Number(q.pcs) || 0)"],
+  'the demand scope shows every SKU': [D, "return rows.filter(r => r.dem > 0);", "return rows;"],
+  'the make scope shows every SKU': [D, "return rows.filter(r => r.make > 0);", "return rows;"],
+  'anybody may add demand': [D, "const shdCanAdd = () => !spIsVendor() && !!(ME.admin || (ME.tabs || []).includes(SHD_RIGHT));", "const shdCanAdd = () => true;"],
+  'a demand for a SKU outside the Master is saved': [D, "if (!fgiMaster(sku).sku) return", "if (false) return"],
+  'a demand of no pieces is saved': [D, "if (!(pcs >= 1)) return", "if (false) return"],
+  'a bad date is saved': [D, "/^\\d{4}-\\d{2}-\\d{2}$/.test(String(needBy || '')) ? String(needBy) : ''", "String(needBy || '')"],
+  'a failed demand save is shown as added': [D, "return 'The demand could not be saved. Nothing was added. Try again.'; }", "}"],
+  'anybody may close a demand': [D, "const shdMayClose = q => !!(q && (ME.admin || shrCanDecide() || (q.by && q.by === ME.email)));", "const shdMayClose = q => !!q;"],
+  'a closed demand can be closed again': [D, "if (q.status !== 'open') return shrSay(", "if (false) return shrSay("],
+  'a demand not on the list shows no row': [R, "const extra = []; shdOpen().forEach(", "const extra = []; [].forEach("],
+  'a demand-only SKU gets a Request button': [R, "ask && r.onList ?", "ask ?"],
+  'the order number ignores numbers in use': [D, "if (s >= n) n = s + 1;", ""],
+  'the order number has no PHOTO ending': [D, "String(n).padStart(2, '0') + '-' + SHD_PHOTO", "String(n).padStart(2, '0')"],
+  'anybody may send to production': [D, "const shdCanSend = () => !spIsVendor() && !!(ME.admin || shrCanDecide());", "const shdCanSend = () => true;"],
+  'the question is skipped': [D, "if (!confirm(", "if (false && !confirm("],
+  'sent pieces are sent again in full': [D, "Math.max(0, make - sentPcs)", "make"],
+  'the demands are not marked with the order': [D, "Object.assign({}, q, { orderNo, sentBy: ME.email, sentAt: now })", "q"],
+  'a failed send is kept on the order book': [D, "catch (e) { console.warn('Photoshoot demand: send to production failed —', e); return shrSay(", "catch (e) { console.warn('x'); recs.forEach(r => PTG.ob.push(r)); return shrSay("],
+  'the order line carries every demanded piece, not only those to make': [D, "color: String(m.color || ''), size: String(m.size || ''), qty: r.send,", "color: String(m.color || ''), size: String(m.size || ''), qty: r.dem,"],
+  'send takes every SKU, ticked or not': [D, "const rows = shdPicked();", "const rows = shdSendRows();"],
+  'a ticked SKU is not kept': [D, "const shdPicked = () => shdSendRows().filter(r => SHD_PICK.has(shdKey(r.sku)));", "const shdPicked = () => [];"],
+  'ticks stay after a send': [D, "rows.forEach(r => SHD_PICK.delete(shdKey(r.sku)));", ""],
+  'a person who cannot send sees ticks': [R, "const tick = shdCanSend();", "const tick = true;"],
+  'tick-all ticks nothing': [R, "(on ? SHD_PICK.add(shdKey(r.sku)) : SHD_PICK.delete(shdKey(r.sku)))", "(on ? 0 : SHD_PICK.delete(shdKey(r.sku)))"],
 };
 let caught = 0, missed = [];
 for (const [name, [file, from, to]] of Object.entries(breaks)) {

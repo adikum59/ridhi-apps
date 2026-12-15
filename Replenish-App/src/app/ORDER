@@ -154,6 +154,7 @@ inventory/fg-store-alloc.js
 inventory/fg-issue-guard.js
 inventory/fg-photoshoot-list.js
 inventory/fg-photoshoot.js
+inventory/fg-shoot-demand.js
 inventory/fg-shoot-requests.js
 inventory/fg-custom-issue.js
 inventory/fg-store-newdev.js

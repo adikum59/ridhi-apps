@@ -24,7 +24,7 @@ const FGT_TABS = [
     controls: ['fgQ', 'fgFilters', 'fgD1', 'fgD2', 'fgEntry', 'fgShootIssue', 'fgScan', 'fgPack', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
   { key: 'send', label: 'Send to FBA', views: ['stock'], entry: 'FBA',
     controls: ['fgQ', 'fgBrand', 'fgFilters', 'fgaView', 'fgFbaList', 'fgEntry', 'fgScan', 'fgPack', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
-  { key: 'shoot', label: 'Photoshoot', views: ['shoot'], controls: ['fgQ', 'fgExport', 'fgRefresh'] },
+  { key: 'shoot', label: 'Photoshoot', views: ['shoot'], controls: ['fgQ', 'shdScope', 'shdAdd', 'shdSend', 'fgExport', 'fgRefresh'] },
   { key: 'todo', label: 'To do', views: ['alerts', 'corr', 'fbarep', 'over'], controls: ['fgQ', 'fgLstRefresh', 'fgExport', 'fgRefresh'] },
   { key: 'history', label: 'History', views: ['ledger'],
     controls: ['fgQ', 'fgFilters', 'fgD1', 'fgD2', 'fgKpis', 'fgEditPicked', 'fgDelPicked', 'fgExport', 'fgRefresh'] },
@@ -175,9 +175,10 @@ function fgtPickPage(page) {
 }
 
 /* ---- the Stock tab: tiles ---- */
-/** The whole store in four figures, whatever the search and filters show, adding up the same columns as the list. */
-function fgtTotals(records) {
-  const rows = fgaListRows([...records.values()].filter(fgaListed));
+/** The store in four figures, adding up the same columns as the list. The search and the other filters do not change them; the BRAND
+ *  does (Ravi, 14 Dec: Ridhi and CPC each show their own stock, "ridhi ka stock alag dikhna chahiye and CPC ka alag"). */
+function fgtTotals(records, brand) {
+  const rows = fgaListRows([...records.values()].filter(fgaListed).filter(b => !brand || String(fgiMaster(b.sku).brand || '').trim() === brand));
   const sum = f => rows.reduce((n, r) => n + f(r), 0);
   return [['Pieces in store', sum(r => Math.max(0, r.current))], ['Articles in stock', rows.filter(r => r.current > 0).length],
     ['FBA packed', sum(r => r.dispatched)], ['Free (excess)', sum(r => r.alloc.excess)]];
@@ -186,7 +187,7 @@ function fgtTotals(records) {
 function fgtDrawTiles(records) {
   const box = $('fgtTiles'); if (!box) return;
   box.classList.toggle('hide', !records);
-  box.innerHTML = records ? fgtTotals(records).map(([label, n]) => `<div><div class="v">${nf(n)}</div><div class="l">${label}</div></div>`).join('') : '';
+  box.innerHTML = records ? fgtTotals(records, ($('fgBrand') || {}).value || '').map(([label, n]) => `<div><div class="v">${nf(n)}</div><div class="l">${label}</div></div>`).join('') : '';
 }
 
 /* ---- the Stock tab: the list ---- */

@@ -1012,6 +1012,13 @@
             <option value="CPC">FBA: CPC</option>
           </select>
           <input id="fgQ" placeholder="Search SKU / colour / size / tag" style="flex:1 1 160px;min-width:0">
+          <select id="shdScope" class="hide" style="flex:0 0 190px" aria-label="Photoshoot SKUs shown" title="Which SKUs the Photoshoot screen lists">
+            <option value="demand">SKUs with demand</option>
+            <option value="make">Needs making</option>
+            <option value="all">All SKUs on the list</option>
+          </select>
+          <button id="shdAdd" class="hide" title="Say which SKU you need a product for, for a photoshoot">Add demand</button>
+          <button id="shdSend" class="hide ghost" title="Put the pieces still to make on one AMZ-…-PHOTO order for production">Send to production</button>
           <input id="fgD1" type="date" class="hide" style="flex:0 0 140px" title="Movements from">
           <input id="fgD2" type="date" class="hide" style="flex:0 0 140px" title="Movements to">
           <label id="fgZeroWrap" style="flex:0 0 auto;display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px">

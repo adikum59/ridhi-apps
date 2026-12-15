@@ -309,13 +309,17 @@ function shrListRows() {
   const rejections = new Map();
   shrAll().filter(q => q.status === 'rejected' && Date.parse(q.decidedAt) >= cutoff)
     .sort((a, b) => String(a.decidedAt).localeCompare(String(b.decidedAt))).forEach(q => rejections.set(shpHoldKey(q.sku), q));
-  const rows = [...mdbIndex().values()].filter(m => shootCap(shpHoldKey(m.sku), node, m, now) > 0).map(m => {
+  /* The SKUs on the Photoshoot list, and any SKU the sales team has asked for that is not on it (Ravi, 14 Dec: fg-shoot-demand.js). */
+  const listed = [...mdbIndex().values()].filter(m => shootCap(shpHoldKey(m.sku), node, m, now) > 0), seen = new Set(listed.map(m => shpHoldKey(m.sku)));
+  const extra = []; shdOpen().forEach(q => { const k = shpHoldKey(q.sku); if (!seen.has(k)) { seen.add(k); const m = fgiMaster(q.sku); if (m && m.sku) extra.push(m); } });
+  const rows = listed.concat(extra).map(m => {
     const refused = rejections.get(shpHoldKey(m.sku));
-    return { sku: m.sku, master: m, allotted: shrOutPcs(m.sku), asked: shrAskedPcs(m.sku),
-      why: refused ? `${refused.rejectWhy || ''} — ${shrWho(refused.decidedBy)}` : '' };
+    return Object.assign({ sku: m.sku, master: m, allotted: shrOutPcs(m.sku), asked: shrAskedPcs(m.sku), onList: !extra.includes(m),
+      stock: Math.max(0, fgiOf(m.sku).current),
+      why: refused ? `${refused.rejectWhy || ''} — ${shrWho(refused.decidedBy)}` : '' }, shdFields(shdOpenOf(m.sku), fgiOf(m.sku).current));
   });
-  const busy = r => (r.allotted > 0 || r.asked > 0 || r.why !== '') ? 0 : 1;
-  return rows.sort((a, b) => busy(a) - busy(b) || String(a.sku).localeCompare(String(b.sku)));
+  const busy = r => (r.dem > 0 || r.allotted > 0 || r.asked > 0 || r.why !== '') ? 0 : 1;
+  return rows.sort((a, b) => busy(a) - busy(b) || (a.needBy || '9').localeCompare(b.needBy || '9') || String(a.sku).localeCompare(String(b.sku)));
 }
 const shrArticleText = r => [fgtItemName(r.master), fgtItemWhat(r.master)].join(' ');
 /** What the Status cell says: waiting pieces, else the latest rejection and its reason, else nothing. */
@@ -328,32 +332,39 @@ const shrSought = rows => {
 };
 
 function shrRender() {
-  const all = shrListRows(), found = shrSought(all), rows = found.slice(0, SHR_LIST_MAX), ask = shrCanAsk();
+  const all = shrListRows(), scope = shdScope(), found = shdScoped(shrSought(all), scope), rows = found.slice(0, SHR_LIST_MAX), ask = shrCanAsk();
   const status = r => {
     const st = shrStatusOf(r);
     if (!st) return '';
     return `<span class="pill ${st.pill}">${esc(st.text)}</span>` + (st.pill ? '' : `<div class="muted" style="font-size:11px;white-space:normal">${esc(r.why)}</div>`);
   };
-  const line = r => '<tr>'
+  const tick = shdCanSend();
+  const line = r => '<tr>' + (tick ? `<td>${r.send > 0 ? `<input type="checkbox" data-shdpick="${esc(r.sku)}"${SHD_PICK.has(shdKey(r.sku)) ? ' checked' : ''} aria-label="Send ${esc(r.sku)} to production">` : ''}</td>` : '')
     + `<td class="frz" style="font-family:ui-monospace,monospace;text-align:left">${esc(obUC(r.sku))}</td>` + ptImgCell(r.sku)
     + `<td style="text-align:left">${fgtItemName(r.master)}<span class="muted"> ${fgtItemWhat(r.master)}</span></td>`
-    + `<td class="num">${nf(r.allotted)}</td><td>${status(r)}</td>`
-    + `<td>${ask ? `<button class="ghost" data-shrask="${esc(r.sku)}" style="padding:2px 9px;font-size:12px">Request</button>` : ''}</td></tr>`;
-  const head = '<thead><tr>' + ['SKU', 'Image', 'Article', 'Allotted', 'Status', ''].map((h, i) => `<th${i === 0 ? ' class="frz"' : (i === 3 ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
-  const none = all.length ? 'No SKU on the Photoshoot list matches the search.' : 'No SKU is on the Photoshoot list.';
-  $('fgTable').innerHTML = head + '<tbody>' + (rows.map(line).join('') || `<tr><td colspan="6" class="muted" style="padding:16px">${none}</td></tr>`) + '</tbody>';
+    + `<td>${shdCellHtml(r)}</td><td class="num">${nf(r.stock)}</td><td class="num">${nf(r.allotted)}</td>`
+    + `<td>${r.state ? `<span class="pill ${r.state === 'ready' ? '' : 'pill-low'}">${esc(shdStateText(r))}</span> ` : ''}${status(r)}</td>`
+    + `<td>${ask && r.onList ? `<button class="ghost" data-shrask="${esc(r.sku)}" style="padding:2px 9px;font-size:12px">Request</button>` : ''}</td></tr>`;
+  const num = new Set([3, 4, 5]), sendable = rows.filter(r => r.send > 0);
+  const head = '<thead><tr>' + (tick ? `<th title="Tick all the SKUs that need making">${sendable.length ? `<input type="checkbox" data-shdpickall="1"${sendable.every(r => SHD_PICK.has(shdKey(r.sku))) ? ' checked' : ''} aria-label="Tick all">` : ''}</th>` : '') + ['SKU', 'Image', 'Article', 'Demand', 'In store', 'Allotted', 'Status', ''].map((h, i) => `<th${i === 0 ? ' class="frz"' : (num.has(i) ? ' class="num"' : '')}>${h}</th>`).join('') + '</tr></thead>';
+  const none = scope === 'demand' && !all.some(r => r.dem > 0) ? 'No demand yet. Sales adds one with Add demand; choose "All SKUs on the list" to see every SKU that can be shot.'
+    : (all.length ? (scope === 'all' ? 'No SKU on the Photoshoot list matches the search.' : 'Nothing here matches. Choose "All SKUs on the list" for the rest.') : 'No SKU is on the Photoshoot list.');
+  $('fgTable').innerHTML = head + '<tbody>' + (rows.map(line).join('') || `<tr><td colspan="9" class="muted" style="padding:16px">${none}</td></tr>`) + '</tbody>';
   FGI.shown = rows;
   const atShoot = all.reduce((n, r) => n + r.allotted, 0), waiting = shrAll().filter(q => q.status === 'pending').length;
-  shrSay(`${nf(all.length)} SKU(s) can be shot · ${nf(atShoot)} piece(s) at the shoot · ${nf(waiting)} request(s) waiting`
+  const dSkus = all.filter(r => r.dem > 0), toMake = all.reduce((n, r) => n + r.make, 0);
+  shdSyncSend();
+  shrSay(`${nf(dSkus.length)} SKU(s) with demand · ${nf(toMake)} piece(s) to make · ${nf(atShoot)} piece(s) at the shoot · ${nf(waiting)} request(s) waiting · ${nf(all.length)} SKU(s) can be shot`
     + (found.length > rows.length ? ` · showing the first ${nf(rows.length)} of ${nf(found.length)}: search to find the others` : ''));
   ptImgFill(rows.map(r => r.sku), false, ptImgPatch);
 }
 
 /** Export: every SKU the search leaves in (not only the rows drawn), the same words as on screen. */
 function shrExport() {
-  const rows = shrSought(shrListRows()); if (!rows.length) return;
-  ptDownload('photoshoot-list', [['SKU', 'Article', 'Allotted', 'Asked, waiting', 'Rejected because']]
+  const rows = shdScoped(shrSought(shrListRows()), shdScope()); if (!rows.length) return;
+  ptDownload('photoshoot-list', [['SKU', 'Article', 'Demand pcs', 'Needed by', 'Asked by', 'Why', 'In store', 'To make', 'Allotted', 'Asked, waiting', 'Rejected because']]
     .concat(rows.map(r => [r.sku, `${r.master.subtype || r.master.articleType || ''} ${[r.master.brand, r.master.color, r.master.size].filter(Boolean).join(' · ')}`.trim(),
+      r.dem, shdDmy(r.needBy), r.demands.map(q => shrWho(q.by)).join(' / '), r.demands.map(q => q.why || '').filter(Boolean).join(' / '), r.stock, r.make,
       r.allotted, r.asked, r.why])).map(line => line.map(csvCell).join(',')));
 }
 
@@ -385,7 +396,12 @@ function shrSync() {
   if (opt) { opt.hidden = !on; opt.disabled = !on; }
   if (!on && $('fgView').value === 'shoot') $('fgView').value = 'stock';
   ['fgShootAllot', 'fgShootIssue'].forEach(id => { if ($(id)) $(id).classList.toggle('hide', on); });
-  const n = on && shrCanDecide() ? shrAll().filter(q => q.status === 'pending').length : 0;
+  /* Add demand and its scope choice belong to the Photoshoot screen only (Ravi, 14 Dec). */
+  const here = on && $('fgView').value === 'shoot';
+  if ($('shdAdd')) $('shdAdd').classList.toggle('hide', !(here && shdCanAdd()));
+  if ($('shdScope')) $('shdScope').classList.toggle('hide', !here);
+  if ($('shdSend')) $('shdSend').classList.toggle('hide', !(here && shdCanSend()));
+  const n = on && shrCanDecide() ? shrAll().filter(q => q.status === 'pending').length + shdOpen().length : 0;
   if ($('shrBadge')) { $('shrBadge').textContent = n ? String(n) : ''; $('shrBadge').classList.toggle('hide', !n); }
   shrDrawIssueStrip(on);
 }
@@ -396,6 +412,16 @@ function shrClick(e) {
   const open = hit('data-shropen'); if (open) return shrOpenDecide(open);
   const back = hit('data-shrback'); if (back) return shrOpenBack(back);
   const ask = hit('data-shrask'); if (ask) return shrOpenAsk(ask);
+  const pk = e.target && e.target.closest ? e.target.closest('[data-shdpick]') : null;
+  if (pk) { const k = shdKey(pk.getAttribute('data-shdpick')); if (pk.checked) SHD_PICK.add(k); else SHD_PICK.delete(k); return shdSyncSend(); }
+  if (hit('data-shdpickall')) {
+    const on = !!e.target.checked, rowsNow = shdScoped(shrSought(shrListRows()), shdScope()).filter(r => r.send > 0);
+    rowsNow.forEach(r => (on ? SHD_PICK.add(shdKey(r.sku)) : SHD_PICK.delete(shdKey(r.sku)))); return renderFgi();
+  }
+  const dc = hit('data-shdclose'); if (dc) { const b = e.target.closest('[data-shdclose]'); return shdClose(dc, b.getAttribute('data-shdhow') === 'done' ? 'done' : 'cancelled'); }
 }
 
+if ($('shdAdd')) $('shdAdd').onclick = shdOpenAdd;
+if ($('shdSend')) $('shdSend').onclick = shdSend;
+if ($('shdScope')) $('shdScope').onchange = () => renderFgi();
 ['fgTable', 'fgtPanel', 'shrIssueStrip'].forEach(id => { if ($(id) && $(id).addEventListener) $(id).addEventListener('click', shrClick); });
