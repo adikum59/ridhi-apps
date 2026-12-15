@@ -603,16 +603,25 @@ function renderShpBoardDone(list) {
     + rest.map(hRow).join('') + '</tbody>';
 }
 
+/** What an export row says about how far the line has got (Ravi, 15 Dec: "itni qty issue me h, itni receive me h, itni complete ho chuki"):
+ *  [complete qty, pending qty, where the pending pieces stand, Complete? yes/no]. Complete = through every step (pressed, or filled for a quilt)
+ *  plus the pieces that came from ready stock; the rest stands at the steps that still hold it (the same waiting counts the stage columns give). */
+function shpbDoneInfo(r, s) {
+  const q = +r.qty || 0, done = Math.min(q, (+s.prsD || 0) + (+s.stk || 0)), pend = Math.max(0, q - done);
+  const at = [['Printer receive', s.prcA ? s.prcW : 0], ['Cut', r.cutReq ? s.cutW : 0], ['Issue', s.issW], ['Receive', s.recW], ['QC', s.qcW], [shpbIsQuilt(r) ? 'Filler' : 'Press', s.prsW]]
+    .filter(x => x[1] > 0).map(x => x[0] + ' ' + x[1]).join(' · ');
+  return [done, pend, pend ? (at || 'To plan') : '', pend ? 'No' : 'Yes'];
+}
 /** Export: every line shown (the bar's filters, the tab, the stage bucket) — one CSV row per order line, which Excel opens. */
 function shpbExport() {
   const { list } = shpbView(); if (!list.length) return;
-  const head = ['Order date', 'Order ID', 'Order', 'SKU', 'Article', 'Subtype', 'Colour', 'Size', 'Pieces', 'Ready on', 'Ready date from', 'Status', 'Printer',
+  const head = ['Order date', 'Order ID', 'Order', 'SKU', 'Article', 'Subtype', 'Colour', 'Size', 'Pieces', 'Complete qty', 'Pending qty', 'Pending at', 'Complete?', 'Ready on', 'Ready date from', 'Status', 'Printer',
     'Printer receive: waiting', 'Printer receive: back', 'Cut: waiting', 'Cut: done', 'Issue: waiting', 'Issued: done', 'Receive: waiting', 'Received: done', 'QC: waiting', 'QC passed',
     'Press: waiting', 'Pressed', 'Pressman', 'Filler vendor', 'Filler issued', 'Filler received', 'From stock', 'Shipping to accept', 'Accepted by shipping', 'Handed / closed on', 'Status'];
   const lines = [head.map(csvCell).join(',')];
   list.slice().sort((a, b) => String(a.orderDate).localeCompare(String(b.orderDate)) || a.orderNo.localeCompare(b.orderNo)).forEach(r => {
     const s = shpbStages([r]), rd = shpbReadyOf(r), at = ptIsoDate(r.handedAt || r.shopDoneAt) || '', px = (SHPB.pressBy || {})[shpbKey(r.orderNo, r.sku)] || {};
-    lines.push([ptIsoDate(r.orderDate) || '', r.shopOrderNo || '', r.orderNo, r.sku, r.articleType || r.itemName || '', r.articleSubtype || '', r.color || '', r.size || '', r.qty, rd.date, rd.how === 'set' ? 'typed here' : rd.how, shpbStatusInfo(r).label, shpbPrinterOf(r),
+    lines.push([ptIsoDate(r.orderDate) || '', r.shopOrderNo || '', r.orderNo, r.sku, r.articleType || r.itemName || '', r.articleSubtype || '', r.color || '', r.size || '', r.qty, ...shpbDoneInfo(r, s), rd.date, rd.how === 'set' ? 'typed here' : rd.how, shpbStatusInfo(r).label, shpbPrinterOf(r),
       s.prcA ? s.prcW : '', s.prcA ? s.prcD : '', r.cutReq ? s.cutW : 'not needed', r.cutReq ? s.cutD : '', s.issW, s.issD, s.recW, s.recD, s.qcW, s.qcD, shpbIsQuilt(r) ? '' : s.prsW, shpbIsQuilt(r) ? '' : s.prsD, (px.men || []).join(' / '), shpbIsQuilt(r) ? ((shpbFillOf(r) || {}).name || '') : '', shpbIsQuilt(r) ? shpbFillSum(shpbFillOf(r), 'iss') : '', shpbIsQuilt(r) ? shpbFillSum(shpbFillOf(r), 'rec') : '', s.stk || '', s.handW, s.handD, at,
       r.open ? 'Pending' : (r.handedAt ? 'Handed over' : (typeof SHP_DONE_TXT === 'function' ? SHP_DONE_TXT(r.shopDoneWhy) : 'Closed'))].map(csvCell).join(','));
   });
