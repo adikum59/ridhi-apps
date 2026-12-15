@@ -74,6 +74,17 @@ async function ordQtyApprove(orderNo, logId) {
   patch[base + 'qtyAdjustments/' + logId + '/appliedFrom'] = plan.from;
   patch[base + 'updatedAt'] = now;
   if (plan.book != null) patch['pt_orderBook/' + soBookId(o._id, a.sku) + '/qty'] = plan.to;
+  /* GOING DOWN: THE PRINTERS' PAPERS FOLLOW (orders/quantity-trim-papers.js) — in the same write. A failure to read them never stops the change. */
+  let trimmed = false;
+  if (plan.to < plan.from && typeof ordQtyTrimPatch === 'function') {
+    try {
+      if (typeof flowLoad === 'function') await flowLoad();
+      if (typeof ensureVo === 'function' && VO.rows == null) await ensureVo();
+      const t = ordQtyTrimPatch({ orderNo: o._id, sku: obUC(a.sku), to: plan.to, ppc: FLOW.ppc, po: FLOW.po, vo: VO.rows, chIndex: typeof flowChIndex === 'function' ? flowChIndex() : {}, by: ME.email });
+      Object.assign(patch, t.patch); trimmed = Object.keys(t.patch).length > 0;
+      if (t.said.length) console.info('[quantity change] ' + o._id + ' ' + a.sku + ': ' + t.said.join(' · '));
+    } catch (e) { console.warn('[quantity change] the printers\' papers could not be trimmed:', e); }
+  }
   try { await ptPatch(patch); }
   catch (e) { return 'Not saved: ' + (e.message || e); }
   /* THE SCREEN FROM WHAT WAS WRITTEN, never from a second run of the same reasoning. */
@@ -90,6 +101,7 @@ async function ordQtyApprove(orderNo, logId) {
   const bp = 'pt_orderBook/' + soBookId(o._id, a.sku) + '/qty';
   if (patch[bp] !== undefined) PTG.ob = (PTG.ob || []).map(r =>
     (r && r.id === soBookId(o._id, a.sku) ? Object.assign({}, r, { qty: patch[bp] }) : r));
+  if (trimmed) { FLOW.at = 0; VO.rows = null; }   // read again next time
   await b2bpsReleaseOnChange({ orderNo: o._id, sku: a.sku, from: plan.from, to: plan.to });
   ordQtyBadge();
   return '';
