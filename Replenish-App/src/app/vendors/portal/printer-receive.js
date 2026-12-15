@@ -69,6 +69,9 @@ function vprTargets(o, l) {
     return { key: x.l.key, x, weight: x.need / share, cap: flowR2(most / share) };
   });
 }
+/** THE RULE (Ravi, 15 Dec: "when a vendor sends an article only then can the receiving be done"): nothing is taken in that the printer has not recorded as sent.
+ *  On unless this computer says recvFree (the automated flow tests); the same switch the other receive screens read. */
+const vprMust = o => (typeof flowVsRuleOn === 'function' ? flowVsRuleOn() : true) && (typeof flowVsNewOrder === 'function' ? flowVsNewOrder(o) : true);   // 15 Dec: orders from FLOW_VS_FROM on
 /** What the Receive cell offers on a portal line. Pieces: the most is whole on every flow line, so it is never offered and then refused. */
 function vprOffer(o, l) {
   const unit = o.orderType === 'running' ? 'm' : 'pcs', t = vprTargets(o, l), list = vpVsOf(o, l);
@@ -146,12 +149,14 @@ function vprRecvCell(o, l, id) {
   if (VPR.saving === id) return '<td style="text-align:right"><button type="button" disabled style="width:auto;padding:5px 12px;font-size:12.5px">Saving…</button></td>';
   const v = vprOffer(o, l);
   if (!v.t.length || !(v.most > 0)) return '<td><span class="muted">—</span></td>';
+  const must = vprMust(o), cap = must ? v.n : v.most;   // 15 Dec: only what the printer sent can be taken in
   const q = n => flowQtyTxt(n, v.unit), note = (t, c) => `<div style="font-size:11px;color:${c || '#b45309'};margin-top:3px;white-space:normal">${t}</div>`;
   const waitTxt = v.wait > 0 ? note(`+${esc(q(v.wait))} waiting approval`) : '';
-  const box = (val, why) => `<span style="display:inline-flex;gap:4px;align-items:center"><input data-vprbox="${esc(id)}" type="number" min="${v.unit === 'pcs' ? 1 : 0.01}" max="${esc(String(v.most))}" step="${v.unit === 'pcs' ? 1 : 0.01}" value="${esc(String(val || ''))}" placeholder="0" style="width:70px;padding:3px 6px;font-size:12px;text-align:right" aria-label="How much came">`
+  const box = (val, why) => `<span style="display:inline-flex;gap:4px;align-items:center"><input data-vprbox="${esc(id)}" type="number" min="${v.unit === 'pcs' ? 1 : 0.01}" max="${esc(String(cap))}" step="${v.unit === 'pcs' ? 1 : 0.01}" value="${esc(String(val || ''))}" placeholder="0" style="width:70px;padding:3px 6px;font-size:12px;text-align:right" aria-label="How much came">`
     + `<button type="button" data-vprgo="${esc(id)}" style="width:auto;padding:4px 10px;font-size:12px">Receive</button>${VPR.less === id ? '<button type="button" class="ghost" data-vprx="1" style="width:auto;padding:4px 8px;font-size:12px">Cancel</button>' : ''}</span>`
-    + note(`${why}At most ${esc(q(v.most))} — still to come`, 'var(--muted,#6b7686)') + waitTxt;
+    + note(`${why}At most ${esc(q(cap))} — ${must ? 'what the printer sent' : 'still to come'}`, 'var(--muted,#6b7686)') + waitTxt;
   const cell = inner => `<td style="text-align:right;white-space:nowrap"><div style="width:230px;margin-left:auto;white-space:normal">${inner}${vprSplitHint(v)}</div></td>`;
+  if (must && !(v.pending > 0)) return `<td style="text-align:right"><div style="width:230px;margin-left:auto;white-space:normal;font-size:11.5px;color:#b45309">${v.entered ? 'All the printer sent is in.' : 'Waiting — the printer has not sent it yet.'}</div>${waitTxt}</td>`;
   if (!v.entered) return cell(box('', '<span style="color:#b45309">Printer has not entered it.</span> '));
   if (!(v.n > 0)) return cell(box('', '<span style="color:#b45309">All the printer entered is in.</span> '));
   if (VPR.less === id) return cell(box(v.n, '') + vprRejLink(v, id));
@@ -273,6 +278,10 @@ async function vprReceiveLine(id, q, rows) {
   if (!v.t.length) return `${what}: nothing is still to come on this line.`;
   if (!(q > 0)) return `Type how much came for ${what}.`;
   if (v.unit === 'pcs' && q !== Math.round(q)) return `${what}: pieces are whole.`;
+  if (vprMust(o)) {   // 15 Dec (Ravi): a line can be received only once the printer has said it sent it, and never more than it sent
+    if (!(v.pending > 0)) return `${what}: the printer has not said it sent this — ask them to enter it on their portal.`;
+    if (q > v.n + 1e-9) return `${what}: ${flowQtyTxt(q, v.unit)} is more than the ${flowQtyTxt(v.n, v.unit)} the printer says it sent and we have not taken in.`;
+  }
   const got = q > v.most + 1e-9 ? null : vprSplit(q, v.t, v.unit === 'pcs');
   if (!got) return `${what}: ${flowQtyTxt(q, v.unit)} is more than the ${flowQtyTxt(v.most, v.unit)} still to come.`;
   const er = await flowDueRecvSave(v.t[0].x.code || v.t[0].x.printer, got, { date: dToday(), note: '', deduct: true });

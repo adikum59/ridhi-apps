@@ -27,7 +27,7 @@ const PARTS = [line(VO, 'const voLines ='), line(VO, 'const voParts ='), line(VP
   cut(VP, 'vpVsAdd'), line(VP, 'const vpVsSplit ='), cut(VP, 'vpCustStatus'), cut(VP, 'vpCustKpis'),
   line(VP, 'const VP_RECV_CNT ='), line(VP, 'const vpRecvKey ='), cut(VP, 'vpRecvCnt'),
   line(FR, 'const flowQtyTxt ='), line(FR, 'let FLOW_VOIX ='), line(FR, 'const FLOW_CLOTH_OVER ='), line(FR, 'const flowMostOf ='), line(FR, 'const flowChUnit ='), cut(FR, 'flowVoIndex'), cut(FR, 'flowExtraAsks'), cut(FR, 'flowExtraAnswer'),
-  line(PR, 'const VPR ='), line(PR, 'const VPR_RETRY_MS ='), cut(PR, 'vprEnsure'), line(PR, 'const vprOn ='), line(PR, 'const vprMay ='), line(PR, 'const vprReady ='), (src => { const i = src.indexOf('const vprKeys ='); return src.slice(i, src.indexOf('};\n', i) + 3); })(PR),
+  line(PR, 'const VPR ='), line(PR, 'const VPR_RETRY_MS ='), cut(PR, 'vprEnsure'), line(PR, 'const vprOn ='), line(PR, 'const vprMay ='), line(PR, 'const vprReady ='), line(PR, 'const vprMust ='), line(FR, 'const FLOW_VS_FROM ='), cut(FR, 'flowVsNewOrder'), (src => { const i = src.indexOf('const vprKeys ='); return src.slice(i, src.indexOf('};\n', i) + 3); })(PR),
   line(PR, 'let VPR_IX ='), cut(PR, 'vprDueIndex'), cut(PR, 'vprTargets'), cut(PR, 'vprOffer'), cut(PR, 'vprKeysPending'), cut(PR, 'vprReceiveLine'), cut(PR, 'vprSplit'), cut(PR, 'vprShareOut'),
   cut(PR, 'vprWholePieces'), cut(PR, 'vprRoundMetres'), line(PR, 'const vprOnlyGiven ='), cut(PR, 'vprRecvCell'), cut(PR, 'vprPendingAll'), cut(PR, 'vprReceiveFor'),
   line(VP, 'const VP_SHEET_COLS ='), line(VP, 'const VP_SHEET_NUM ='), line(VP, 'const VP_SHEET_EMPTY ='), cut(VP, 'vpSheetLines'), cut(VP, 'vpSheetCells'), cut(VP, 'vpOrderLabel'), cut(VP, 'vpTotalNote'), cut(VP, 'vpToReceiveCell'), line(VP, 'const vpToReceive ='), line(VP, 'const vpOnTheWay ='), cut(VP, 'vpSheetTable'), line(VP, 'const vpColour ='), cut(VP, 'vpPicSku'),
@@ -129,7 +129,7 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
       sku: key.split('__')[1], r: { articleSubtype: 'Pillow', size: key.endsWith('16') ? '16x16' : '18x18' } }, more || {});
     const D16 = due('B2B-4__P16', 6, 6), D18 = due('B2B-4__P18', 4, 4);
     const mb = (qty, more) => b('a', qty, Object.assign({ unit: 'm', sku: 'RBPSF9-H-82' }, more || {}));
-    const cloth = (vs, recv, part) => ({ id: 'o1', vendorCode: 'P1', orderNo: 'VPO-9', orderType: 'running', vSent: vs || {}, recv: recv || {},
+    const cloth = (vs, recv, part) => ({ id: 'o1', vendorCode: 'P1', orderNo: 'VPO-9', orderDate: '15/12/2026', orderType: 'running', vSent: vs || {}, recv: recv || {},
       lines: [{ lineId: 'a', sku: 'RBPSF9-H-82', fabricType: 'Sheeting 82', meters: 10, flowPart: part || 'B2B-4__P16|body+B2B-4__P18|body' }] });
     const recv = { me: { tabs: ['flchl'] }, vp: { viewAs: true } };
     const at = (o, more) => load(Object.assign({ rows: [o], due: [D16, D18] }, recv, more || {}));
@@ -152,11 +152,34 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
     ok('…and it says where the 5 m goes: Pillow 16x16 3 m · Pillow 18x18 2 m', /Pillow 16x16 <b>3 m<\/b> · Pillow 18x18 <b>2 m<\/b>/.test(cell), cell);
     const o0 = cloth({});
     const box = at(o0).vprRecvCell(o0, o0.lines[0], 'o1|0');
-    ok('printer entered nothing: a box straight away, up to the 11 m still to come (10% over on cloth)', /data-vprbox="o1\|0"[^>]*max="11"/.test(box) && /Printer has not entered it/.test(box) && !/data-q=/.test(box), box);
+    ok('printer sent nothing (15 Dec): no box and no Receive button, only "Waiting — the printer has not sent it yet"', !/data-vprbox|data-vprgo|data-vprless/.test(box) && /Waiting — the printer has not sent it yet/.test(box), box);
     const lessA = at(o5); lessA.VPR.less = 'o1|0';
-    ok('✎ opens a box filled with the printer’s 5 m', /data-vprbox="o1\|0"[^>]*value="5"/.test(lessA.vprRecvCell(o5, o5.lines[0], 'o1|0')));
+    ok('✎ opens a box filled with the printer’s 5 m, and at most 5 m (what it sent), not the 11 m still to come', /data-vprbox="o1\|0"[^>]*value="5"/.test(lessA.vprRecvCell(o5, o5.lines[0], 'o1|0')) && /data-vprbox="o1\|0"[^>]*max="5"/.test(lessA.vprRecvCell(o5, o5.lines[0], 'o1|0')), lessA.vprRecvCell(o5, o5.lines[0], 'o1|0'));
     const oIn = cloth({ k: mb(5) }, { a: 5 });
-    ok('all the printer entered is in: still receivable with a box, and a note', /All the printer entered is in/.test(at(oIn).vprRecvCell(oIn, oIn.lines[0], 'o1|0')));
+    ok('all the printer sent is in (15 Dec): no box, only a note', (c => /All the printer sent is in/.test(c) && !/data-vprbox|data-vprgo/.test(c))(at(oIn).vprRecvCell(oIn, oIn.lines[0], 'o1|0')));
+    /* THE SAVE REFUSES TOO (15 Dec, Ravi: "when a vendor sends an article only then can the receiving be done"): a line is received only once the printer has recorded it as sent, and never more than it sent */
+    {
+      const R0 = load(Object.assign({ rows: [], vo: [cloth({}, {})], due: [D16, D18] }, recv));
+      const e0 = await R0.vprReceiveFor('o1|0', 2);
+      ok('printer sent nothing: receiving 2 m is refused, and nothing is saved', /has not said it sent/.test(e0) && R0.saves.length === 0, e0 + ' ' + JSON.stringify(R0.saves));
+      const R5 = load(Object.assign({ rows: [], vo: [cloth({ k: mb(5) }, {})], due: [D16, D18] }, recv));
+      const e6 = await R5.vprReceiveFor('o1|0', 6);
+      ok('printer sent 5 m: receiving 6 m is refused ("more than the 5 m the printer says it sent")', /more than the 5 m the printer says it sent/.test(e6) && R5.saves.length === 0, e6 + ' ' + JSON.stringify(R5.saves));
+      const e5 = await R5.vprReceiveFor('o1|0', 5);
+      ok('…and receiving the 5 m it sent goes through', e5 === '' && R5.saves.length === 1, e5);
+      const R1 = load(Object.assign({ rows: [], vo: [cloth({ k: mb(5) }, { a: 4 })], due: [D16, D18] }, recv));
+      /* FROM TODAY ONLY (15 Dec): an order dated before 15 Dec 2026 keeps the free receiving it had */
+    {
+      const old = Object.assign(cloth({}, {}), { orderDate: '14/12/2026' }), RO = load(Object.assign({ rows: [], vo: [old], due: [D16, D18] }, recv));
+      ok('an order of 14 Dec: the printer sent nothing, yet the box is there (the rule starts 15 Dec)', /data-vprbox/.test(RO.vprRecvCell(old, old.lines[0], 'o1|0')) && !/Waiting — the printer/.test(RO.vprRecvCell(old, old.lines[0], 'o1|0')));
+      ok('…and receiving 2 m on it goes through', await RO.vprReceiveFor('o1|0', 2) === '' && RO.saves.length === 1);
+      const day = Object.assign(cloth({}, {}), { orderDate: '15/12/2026' });
+      ok('an order of 15 Dec itself: the rule applies', /Waiting — the printer has not sent it yet/.test(load(Object.assign({ rows: [], vo: [day], due: [D16, D18] }, recv)).vprRecvCell(day, day.lines[0], 'o1|0')));
+      const noDate = Object.assign(cloth({}, {}), { orderDate: '' });
+      ok('an order with no readable date counts as old: not held up', /data-vprbox/.test(load(Object.assign({ rows: [], vo: [noDate], due: [D16, D18] }, recv)).vprRecvCell(noDate, noDate.lines[0], 'o1|0')));
+    }
+    ok('4 of the 5 m already in: only 1 m more can be taken in, 2 m is refused', /more than the 1 m/.test(await R1.vprReceiveFor('o1|0', 2)) && R1.saves.length === 0);
+    }
     ok('the figures not read yet: no button, it says so', /reading…/.test(at(o5, { notRead: true }).vprRecvCell(o5, o5.lines[0], 'o1|0')));
     ok('another printer’s lines are never received on this printer’s order', /—/.test(at(o5, { due: [due('B2B-4__P16', 6, 6, { code: 'P2' })] }).vprRecvCell(o5, o5.lines[0], 'o1|0')));
     /* FROM THE STORE (24 Nov): every line any printer sent that is not in yet, with the same Receive offer */
@@ -233,7 +256,7 @@ const L = { lineId: 'a', sku: 'X', qty: 4 };
       && JSON.stringify(R.saves[0].got) === '{"B2B-4__P16":3,"B2B-4__P18":2}' && R.saves[0].opt.date === '2026-11-16' && R.saves[0].opt.deduct === true, er + JSON.stringify(R.saves));
     ok('…the printer’s copy of what came back is written, and it says the portal shows it', R.syncs.length === 1 && /printer's portal shows it/.test(R.VPR.said));
     const big = at(o5);
-    ok('more than is still to come: refused, nothing saved', /more than the 11 m still to come/.test(await big.vprReceive('o1|0', 12)) && !big.saves.length);
+    ok('more than the printer sent (5 m sent, 12 m typed): refused, nothing saved', /more than the 5 m the printer says it sent/.test(await big.vprReceive('o1|0', 12)) && !big.saves.length);
     const cut = { id: 'o2', vendorCode: 'P1', orderNo: 'VPO-3', orderType: 'cut', vSent: {}, recv: {}, lines: [{ lineId: 'c', sku: 'C1', qty: 4, flowPart: 'SHP-7__C1|sku' }] };
     const P = load(Object.assign({ rows: [cut], due: [due('SHP-7__C1', 4, 4, { unit: 'pcs' })] }, recv));
     ok('pieces are whole: 1.5 is refused', /pieces are whole/.test(await P.vprReceive('o2|0', 1.5)) && !P.saves.length);

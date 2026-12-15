@@ -369,17 +369,18 @@ function flowVoIndex() {
 function flowVsOfKey(key, ruffle, unit, poNo, sumOf) {
   try {
     if (typeof vpVsOf !== 'function' || typeof VO === 'undefined' || !VO.rows) return null;
-    sumOf = sumOf || vpVsSum;   // what counts as sent; vpVsApproved gives the extra an admin approved (16 Nov)
+    // sumOf: what counts as sent when asked for something else; vpVsApproved gives the extra an admin approved (16 Nov)
     const ik = ruffle ? key + FLOW_RUF : key, kOf = p => { const [k, part] = String(p).split('|'); return part === 'ruffle' ? k + FLOW_RUF : k; };
     const pos = poNo && (FLOW.po || {})[poNo] ? [FLOW.po[poNo]] : Object.values(FLOW.po || {}).filter(o => o && !o.cancelled && o.items && o.items[ik]);
     let sum = 0, hit = false;
     pos.forEach(po => {
       const ref = po && po.vo && po.vo[unit === 'pcs' ? 'cut' : 'running']; if (!ref) return;
       const o = flowVoIndex().get(ref.code + '/' + ref.id); if (!o) return;
+      if (!sumOf && !flowVsNewOrder(o)) return;   // the receive rule is for orders from FLOW_VS_FROM on (asked for something else, every order counts)
       voLines(o).forEach(l => {
         const keys = (Array.isArray(l.parts) ? l.parts : String(l.flowPart || '').split('+')).filter(Boolean).map(kOf);
         if (!keys.includes(ik)) return;
-        hit = true; sum += sumOf(vpVsOf(o, l)) / new Set(keys).size;
+        hit = true; sum += (sumOf ? sumOf(vpVsOf(o, l)) : (typeof vpSentKept === 'function' ? vpSentKept(o, l) : vpVsSum(vpVsOf(o, l)))) / new Set(keys).size;   // default: what the printer sent, less what we rejected
       });
     });
     return hit ? flowR2(sum) : null;
@@ -391,9 +392,18 @@ function flowVsOfKey(key, ruffle, unit, poNo, sumOf) {
  * line on any challan. The challan person may take in less (short, damaged) but never more; a line the printer has said nothing about
  * cannot be received until they enter it. A TEST line keeps the old free typing (the automated flow tests). */
 /* The automated flow tests take goods in on lines no printer ever wrote on; they set recvFree. The app never sets it. */
+/* FROM TODAY ONLY (Ravi, 15 Dec: "can we do it from today's date"): the rule holds for vendor orders dated 15 Dec 2026 or later. Older orders keep
+ * the free receiving they had, so what was already with the printers is not stopped for want of an entry nobody was asked to make. */
+const FLOW_VS_FROM = '2026-12-15';
+/** A vendor order the rule applies to: its order date (DD/MM/YYYY, or ISO) is on or after FLOW_VS_FROM. No readable date = an old order. */
+function flowVsNewOrder(o) {
+  const t = String((o && o.orderDate) || '').trim(), m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/) || null, iso = m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : (/^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : '');
+  return !!iso && iso >= FLOW_VS_FROM;
+}
 function flowVsRuleOn() { try { return localStorage.getItem('recvFree') !== '1'; } catch (e) { return true; } }
 function flowVsPending(key, ruffle, unit, poNo) {
   const vs = flowVsOfKey(key, ruffle, unit, poNo);
+  if (vs === null) return { vs: 0, pending: 0, blocked: false, free: true };   // no vendor order is known for this line, so there is nobody to say it sent: the rule does not apply
   if (!(vs > 0)) return { vs: 0, pending: 0, blocked: true };
   const e = flowChIndex()[ruffle ? key + FLOW_RUF : key], got = e ? +e.recv || 0 : 0;
   return { vs, pending: flowR2(Math.max(0, vs - got)), blocked: false };
@@ -404,7 +414,9 @@ function flowVsPending(key, ruffle, unit, poNo) {
  * typed — up to what is still to come on the line, which every save checks. */
 function flowVsRecvCell(attr, id, pv, unit, value, extra) {
   const box = `<input ${attr}="${esc(id)}" type="number" min="0" step="${unit === 'pcs' ? 1 : 0.01}" value="${esc(String(value || ''))}" placeholder="0" onfocus="this.select()" style="width:72px;padding:3px 6px;font-size:12px;text-align:right"${extra || ''}>`;
-  if (pv.blocked || !(pv.pending > 0)) return box + `<div style="font-size:10.5px;color:#b45309;white-space:normal">${pv.blocked ? 'printer has not said it sent' : 'all the printer said is in'}</div>`;
+  if (pv.free) return box;   // no vendor order known: typed as before
+  /* 15 Dec: nothing sent (or all of it in) = no box at all, only the reason — there is nothing to take in */
+  if (pv.blocked || !(pv.pending > 0)) return `<div style="font-size:10.5px;color:#b45309;white-space:normal">${pv.blocked ? 'waiting — the printer has not sent it yet' : 'all the printer sent is in'}</div>`;
   return `<label style="display:inline-flex;gap:4px;align-items:center;margin:0 6px 0 0;font-size:12px;white-space:nowrap" title="Take in what the printer says it sent"><input type="checkbox" data-flfill="${esc(String(pv.pending))}" style="width:auto;margin:0"${+value >= pv.pending ? ' checked' : ''}>${esc(flowQtyTxt(pv.pending, unit))}</label>`
     + box;
 }
@@ -419,9 +431,12 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 /** The save-side check of the same rule: '' when fine, else what is wrong with this line. */
 function flowVsCheck(key, ruffle, unit, poNo, q, what) {
-  const must = false;   // 16 Nov: not mandatory — the line's own "still to come" is the only limit
+  /* 12 Nov mandatory; 16 Nov not mandatory (Ravi: "jab tak vendor nahi bhej raha h me receive nahi kar pa rha hu"); 15 Dec mandatory again
+   * (Ravi: "when a vendor sends an article only then can the receiving be done — until then it cannot"). recvFree (tests only) still switches it off. */
+  const must = true;
   if (!must) return '';
   const pv = flowVsPending(key, ruffle, unit, poNo);
+  if (pv.free) return '';
   if (pv.blocked) return `${what}: the printer has not said it sent this — ask them to enter it on their portal`;
   if (q > pv.pending + 1e-9) return `${what}: ${flowQtyTxt(q, unit)} is more than the ${flowQtyTxt(pv.pending, unit)} the printer says it sent and we have not taken in`;
   return '';
