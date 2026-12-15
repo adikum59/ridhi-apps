@@ -66,6 +66,7 @@ orders/custom-order-skus.js
 orders/order-console.js
 orders/production-to-shipping.js
 orders/quantity-changes.js
+orders/quantity-trim-papers.js
 orders/vendor-holdings.js
 orders/order-console-table.js
 orders/close-lines.js

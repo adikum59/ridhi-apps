@@ -1,6 +1,6 @@
 <meta charset="utf-8">
 <!-- ================================================================================================
-     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 229 files of src/ joined into one page.
+     GENERATED FILE. DO NOT READ OR EDIT THE CODE HERE — it is the 230 files of src/ joined into one page.
      The real, grouped source: Replenish-App/src/   (map and workflow: src/README.md)
        src/index.html   page markup        src/styles.css   stylesheet        src/app/ORDER   join order
        src/app/<group>/ the code, by group: core, replenishment, masters, production, vendors, orders, shopify, flow, dashboard, people-pay, inventory, reports, shared, meera
@@ -29724,6 +29724,17 @@ async function ordQtyApprove(orderNo, logId) {
   patch[base + 'qtyAdjustments/' + logId + '/appliedFrom'] = plan.from;
   patch[base + 'updatedAt'] = now;
   if (plan.book != null) patch['pt_orderBook/' + soBookId(o._id, a.sku) + '/qty'] = plan.to;
+  /* GOING DOWN: THE PRINTERS' PAPERS FOLLOW (orders/quantity-trim-papers.js) — in the same write. A failure to read them never stops the change. */
+  let trimmed = false;
+  if (plan.to < plan.from && typeof ordQtyTrimPatch === 'function') {
+    try {
+      if (typeof flowLoad === 'function') await flowLoad();
+      if (typeof ensureVo === 'function' && VO.rows == null) await ensureVo();
+      const t = ordQtyTrimPatch({ orderNo: o._id, sku: obUC(a.sku), to: plan.to, ppc: FLOW.ppc, po: FLOW.po, vo: VO.rows, chIndex: typeof flowChIndex === 'function' ? flowChIndex() : {}, by: ME.email });
+      Object.assign(patch, t.patch); trimmed = Object.keys(t.patch).length > 0;
+      if (t.said.length) console.info('[quantity change] ' + o._id + ' ' + a.sku + ': ' + t.said.join(' · '));
+    } catch (e) { console.warn('[quantity change] the printers\' papers could not be trimmed:', e); }
+  }
   try { await ptPatch(patch); }
   catch (e) { return 'Not saved: ' + (e.message || e); }
   /* THE SCREEN FROM WHAT WAS WRITTEN, never from a second run of the same reasoning. */
@@ -29740,6 +29751,7 @@ async function ordQtyApprove(orderNo, logId) {
   const bp = 'pt_orderBook/' + soBookId(o._id, a.sku) + '/qty';
   if (patch[bp] !== undefined) PTG.ob = (PTG.ob || []).map(r =>
     (r && r.id === soBookId(o._id, a.sku) ? Object.assign({}, r, { qty: patch[bp] }) : r));
+  if (trimmed) { FLOW.at = 0; VO.rows = null; }   // read again next time
   await b2bpsReleaseOnChange({ orderNo: o._id, sku: a.sku, from: plan.from, to: plan.to });
   ordQtyBadge();
   return '';
@@ -29798,6 +29810,63 @@ function ordQtyBadge() {
 /** How one change reads on a line: "was 100, now 150". */
 const ordQtyPill = a => nf(a.from) + ' → ' + nf(a.to);
 
+/* ============================== FILE: src/app/orders/quantity-trim-papers.js ============================== */
+/* ================= AN ORDER CUT DOWN → THE PRINTERS' PAPERS FOLLOW (Ravi, 15 Dec) =================
+ * SPY-08122026-02 was cut to 60% in Sales Orders. The sales order and the order book moved; the PPC plans, the print orders and the printers'
+ * Vendor Orders stayed at the old figure, so the vendors kept the full quantity (112 lines, 955 pieces too many) until it was put right by hand.
+ *
+ * Approving a quantity change that goes DOWN now trims, in the same write:
+ *   · the PPC plan of that line (pt_ppc/<order>__<sku>/qty — and its cloth, metres = pieces x per piece, unless the cloth is already on a challan);
+ *   · the print order's piece figure for the line;
+ *   · the printer's Vendor Order: a cut line to the new quantity, a running (cloth) line in proportion — never below what the printer was already given /
+ *     sent / has back, and never a line with deliveries on it (that one is changed on Vendor Orders, and said).
+ * Going UP changes nothing here: more pieces are planned in PPC. ordQtyTrimPatch only works out the writes (so it can be tested alone). */
+function ordQtyTrimPatch(x) {
+  const patch = {}, said = [], key = x.orderNo + '__' + x.sku, to = +x.to, ppc = x.ppc || {}, now = x.now || new Date().toISOString();
+  const round2 = n => Math.round(n * 100) / 100;
+  const plan = ppc[key];
+  if (!plan || !(+plan.qty > to)) return { patch, said };
+  const oldQty = k => +((ppc[k] || {}).qty) || 0, newQty = k => (k === key ? to : oldQty(k));
+  patch[`pt_ppc/${key}/qty`] = to;
+  patch[`pt_ppc/${key}/editedAt`] = now;
+  patch[`pt_ppc/${key}/editedBy`] = x.by || '';
+  patch[`pt_ppc/${key}/editedWhy`] = 'Order quantity cut to ' + to;
+  const onChallan = !!((x.chIndex || {})[key]);
+  if (!onChallan && plan.fabric && +plan.fabric.perPc > 0) patch[`pt_ppc/${key}/fabric/metres`] = round2(to * +plan.fabric.perPc);
+  said.push(`PPC plan ${oldQty(key)} → ${to}` + (onChallan ? ' (cloth is on a challan, its metres stay)' : ''));
+  Object.entries(x.po || {}).forEach(([no, p]) => {
+    const it = p && !p.test && p.items && p.items[key];
+    if (it && +it.pcs > to) { patch[`pt_flowPrintOrders/${no}/items/${key}/pcs`] = to; said.push(`${no} ${it.pcs} → ${to}`); }
+  });
+  (x.vo || []).forEach(o => {
+    if (!o || o.status === 'Cancelled' || !o.lines) return;
+    const lines = o.lines, ids = Array.isArray(lines) ? lines.map((_, i) => i) : Object.keys(lines), prog = (o.flowProg && o.flowProg.items) || {};
+    ids.forEach(i => {
+      const l = lines[i]; if (!l) return;
+      const parts = String(l.flowPart || l.flowKey || '').split('+').map(s => s.split('|')[0]).filter(Boolean);
+      if (!parts.includes(key)) return;
+      if ((l.deliveries || []).length || +l.dispatchedQty > 0) { said.push(`${o.orderNo} has deliveries — change it on Vendor Orders`); return; }
+      const at = `pt_vendorOrders/${o.vendorCode}/${o.id}/lines/${i}/`;
+      const forOrders = n => (Array.isArray(l.forOrders) ? l.forOrders : []).map(f => (f && f.orderNo === x.orderNo ? Object.assign({}, f, { qty: n }) : f));
+      if (l.kind === 'running' || +l.meters > 0) {
+        const oldT = parts.reduce((s, k) => s + oldQty(k), 0), newT = parts.reduce((s, k) => s + newQty(k), 0);
+        if (!(oldT > 0) || !(newT < oldT)) return;
+        const given = parts.reduce((s, k) => s + (+(prog[k] || {}).given || 0), 0);
+        const nm = Math.max(round2((+l.meters || 0) * newT / oldT), given);
+        if (nm >= +l.meters) return;
+        patch[at + 'meters'] = nm; patch[at + 'forOrders'] = forOrders(newT);
+        said.push(`${o.orderNo} ${l.meters} m → ${nm} m`);
+      } else if (+l.qty > to) {
+        const sent = Object.values(o.vSent || {}).filter(s => s && s.lineId === l.lineId).reduce((s, v) => s + (+v.qty || 0), 0);
+        const it = prog[key] || {}, floor = Math.max(sent, +it.given || 0, +it.back || 0), nq = Math.max(to, floor);
+        if (nq >= +l.qty) return;
+        patch[at + 'qty'] = nq; patch[at + 'forOrders'] = forOrders(nq);
+        said.push(`${o.orderNo} ${l.qty} → ${nq}` + (nq > to ? ' (the printer has already worked on ' + nq + ')' : ''));
+      }
+    });
+  });
+  return { patch, said };
+}
 /* ============================== FILE: src/app/orders/vendor-holdings.js ============================== */
 /* ================= WHAT THE VENDORS HOLD, ORDER BY ORDER =================
  *
@@ -33936,7 +34005,7 @@ function shpbView() {
   const stg = SHPB_STAGES.find(x => x[0] === SHPB.stage);
   let list = SHPB.tab === 'done' ? (stg && stg[0] === 'hand' ? done.filter(r => r.open && sOf(r)[stg[3]] > 0) : done) : (stg && stg[0] !== 'hand' ? pend.filter(r => sOf(r)[stg[3]] > 0) : pend);
   if (SHPB.late && SHPB.tab !== 'done') list = list.filter(r => (shpbLate(r) || {}).tone === 'late');
-  return { f, all, pend, done, list };
+  return { f, all, shown, pend, done, list };
 }
 
 const shpbStagesShown = () => SHPB_STAGES.filter(x => shpbIsShp() || x[0] !== 'hand');
@@ -34062,17 +34131,35 @@ function renderShpBoardDone(list) {
 }
 
 /** What an export row says about how far the line has got (Ravi, 15 Dec: "itni qty issue me h, itni receive me h, itni complete ho chuki"):
- *  [complete qty, pending qty, where the pending pieces stand, Complete? yes/no]. Complete = through every step (pressed, or filled for a quilt)
- *  plus the pieces that came from ready stock; the rest stands at the steps that still hold it (the same waiting counts the stage columns give). */
+ *  [complete qty, pending qty, where the pending pieces stand, Complete? yes/no]. Complete = through the last step the board has for the line:
+ *  pressed (a quilt: filled) on the Shopify board, QC passed on AMZ / B2B / SPY (nothing is recorded at Press there — Ravi, 15 Dec, order
+ *  AMZ-01122026-01-SEA showed 0 complete with 11,115 pieces through QC) — plus the pieces that came from ready stock. The rest stands at the
+ *  steps that still hold it (the same waiting counts the stage columns give). A closed line is complete. */
 function shpbDoneInfo(r, s) {
-  const q = +r.qty || 0, done = Math.min(q, (+s.prsD || 0) + (+s.stk || 0)), pend = Math.max(0, q - done);
-  const at = [['Printer receive', s.prcA ? s.prcW : 0], ['Cut', r.cutReq ? s.cutW : 0], ['Issue', s.issW], ['Receive', s.recW], ['QC', s.qcW], [shpbIsQuilt(r) ? 'Filler' : 'Press', s.prsW]]
-    .filter(x => x[1] > 0).map(x => x[0] + ' ' + x[1]).join(' · ');
+  const q = +r.qty || 0, last = shpbIsShp() || shpbIsQuilt(r) ? (+s.prsD || 0) : Math.max(+s.qcD || 0, +s.prsD || 0);
+  const done = r.open ? Math.min(q, last + (+s.stk || 0)) : q, pend = Math.max(0, q - done);
+  const noPress = !shpbIsShp() && !shpbIsQuilt(r);
+  const at = [['Printer receive', s.prcA ? s.prcW : 0], ['Cut', r.cutReq ? s.cutW : 0], ['Issue', s.issW], ['Receive', s.recW], ['QC', s.qcW], [noPress ? '' : (shpbIsQuilt(r) ? 'Filler' : 'Press'), s.prsW]]
+    .filter(x => x[0] && x[1] > 0).map(x => x[0] + ' ' + x[1]).join(' · ');
   return [done, pend, pend ? (at || 'To plan') : '', pend ? 'No' : 'Yes'];
+}
+/** One row per ORDER (Ravi, 15 Dec: "order id ke liye dekhu to pata lag jay ki complete ho gya h ya pending"): the lines of the order, whatever
+ *  tab they sit on, added up. rows = [{ r, s }] (the line and its shpbStages). Returns [{ order, lines, pcs, complete, pending, ... }]. */
+function shpbOrderSummary(rows) {
+  const by = new Map();
+  rows.forEach(({ r, s }) => {
+    const o = by.get(r.orderNo) || { order: r.orderNo, date: ptIsoDate(r.orderDate) || '', lines: 0, linesDone: 0, pcs: 0, complete: 0, prc: 0, cut: 0, iss: 0, rec: 0, qc: 0, prs: 0, issD: 0, recD: 0, qcD: 0, prsD: 0 };
+    const d = shpbDoneInfo(r, s), q = +r.qty || 0;
+    o.lines++; o.linesDone += d[3] === 'Yes' ? 1 : 0; o.pcs += q; o.complete += d[0];
+    if (r.open && d[1] > 0) { o.prc += s.prcA ? s.prcW : 0; o.cut += r.cutReq ? s.cutW : 0; o.iss += s.issW; o.rec += s.recW; o.qc += s.qcW; o.prs += shpbIsShp() || shpbIsQuilt(r) ? s.prsW : 0; }
+    o.issD += Math.min(q, s.issD || 0); o.recD += Math.min(q, s.recD || 0); o.qcD += Math.min(q, s.qcD || 0); o.prsD += Math.min(q, s.prsD || 0);
+    by.set(r.orderNo, o);
+  });
+  return [...by.values()].map(o => Object.assign(o, { pending: Math.max(0, o.pcs - o.complete) }));
 }
 /** Export: every line shown (the bar's filters, the tab, the stage bucket) — one CSV row per order line, which Excel opens. */
 function shpbExport() {
-  const { list } = shpbView(); if (!list.length) return;
+  const { list, shown } = shpbView(); if (!list.length) return;
   const head = ['Order date', 'Order ID', 'Order', 'SKU', 'Article', 'Subtype', 'Colour', 'Size', 'Pieces', 'Complete qty', 'Pending qty', 'Pending at', 'Complete?', 'Ready on', 'Ready date from', 'Status', 'Printer',
     'Printer receive: waiting', 'Printer receive: back', 'Cut: waiting', 'Cut: done', 'Issue: waiting', 'Issued: done', 'Receive: waiting', 'Received: done', 'QC: waiting', 'QC passed',
     'Press: waiting', 'Pressed', 'Pressman', 'Filler vendor', 'Filler issued', 'Filler received', 'From stock', 'Shipping to accept', 'Accepted by shipping', 'Handed / closed on', 'Status'];
@@ -34084,6 +34171,14 @@ function shpbExport() {
       r.open ? 'Pending' : (r.handedAt ? 'Handed over' : (typeof SHP_DONE_TXT === 'function' ? SHP_DONE_TXT(r.shopDoneWhy) : 'Closed'))].map(csvCell).join(','));
   });
   ptDownload(shpbKind() + '-board-' + (SHPB.tab === 'done' ? 'complete' : (SHPB.stage ? 'waiting-' + SHPB.stage : 'pending')), lines);
+  /* THE ORDER-WISE SUMMARY comes with it, from every line of the orders in view (not only the tab's): complete / pending per order ID. */
+  const sums = shpbOrderSummary(shown.map(r => ({ r, s: shpbStages([r]) })));
+  const sh = ['Order date', 'Order ID', 'Lines', 'Lines complete', 'Pieces', 'Issued', 'Received', 'QC passed', 'Pressed', 'Complete qty', 'Pending qty', 'Complete %',
+    'Pending at: Printer receive', 'Pending at: Cut', 'Pending at: Issue', 'Pending at: Receive', 'Pending at: QC', 'Pending at: Press', 'Status'];
+  const sl = [sh.map(csvCell).join(',')];
+  sums.sort((a, c) => String(a.date).localeCompare(String(c.date)) || a.order.localeCompare(c.order)).forEach(o => sl.push([o.date, o.order, o.lines, o.linesDone, o.pcs, o.issD, o.recD, o.qcD, o.prsD, o.complete, o.pending,
+    o.pcs ? Math.round(100 * o.complete / o.pcs) + '%' : '', o.prc, o.cut, o.iss, o.rec, o.qc, o.prs, !o.pending ? 'Complete' : o.complete ? 'Part complete' : 'Pending'].map(csvCell).join(',')));
+  setTimeout(() => ptDownload(shpbKind() + '-board-order-summary', sl), 500);   // a moment after the first file, so the browser takes both
 }
 
 /* ---- the work, done from the row ------------------------------------------------------------------------------------

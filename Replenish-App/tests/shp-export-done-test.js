@@ -1,25 +1,39 @@
-/* EXPORT SAYS HOW FAR EACH LINE HAS GOT (Ravi, 15 Dec). node tests/shp-export-done-test.js
- * shpbDoneInfo is cut out of src/app/orders/shp-board.js: complete qty = pressed + from stock (capped at the line), pending = the rest,
- * "pending at" names the steps still holding pieces, Complete? Yes only when nothing is pending. */
+/* EXPORT SAYS HOW FAR EACH LINE AND EACH ORDER HAS GOT (Ravi, 15 Dec). node tests/shp-export-done-test.js
+ * shpbDoneInfo and shpbOrderSummary are cut out of src/app/orders/shp-board.js. Complete qty = through the board's last step (Shopify: pressed / filled; AMZ, B2B,
+ * SPY: QC passed) + pieces from stock, capped at the line; a closed line is complete; "pending at" names the steps still holding pieces. */
 const fs = require('fs'), path = require('path');
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'orders', 'shp-board.js'), 'utf8').replace(/\r\n/g, '\n');
-const i = SRC.indexOf('function shpbDoneInfo'), fnSrc = SRC.slice(i, SRC.indexOf('\n}\n', i) + 2);
-const f = quilt => new Function('shpbIsQuilt', fnSrc + '\nreturn shpbDoneInfo;')(() => quilt);
+const cut = (head, end) => { const i = SRC.indexOf(head); if (i < 0) throw new Error(head + ' not found'); return SRC.slice(i, SRC.indexOf(end, i) + end.length); };
+const body = cut('function shpbDoneInfo', '\n}\n') + cut('function shpbOrderSummary', '\n}\n');
+const mk = (shp, quilt) => new Function('shpbIsShp', 'shpbIsQuilt', 'ptIsoDate', body + '\nreturn { shpbDoneInfo, shpbOrderSummary };')(() => shp, () => quilt, d => d);
 let pass = 0, fail = 0;
 const ok = (n, c, d) => { if (c) { pass++; console.log('  PASS ' + n); } else { fail++; console.log('  FAIL ' + n + (d ? ' — ' + d : '')); } };
-const S = o => Object.assign({ prcA: 0, prcW: 0, cutW: 0, issW: 0, recW: 0, qcW: 0, prsW: 0, prsD: 0, stk: 0 }, o);
-let r = f(false)({ qty: 22, cutReq: false }, S({ issW: 1, recW: 0, qcW: 7, prsW: 0, prsD: 14 }));
-ok('pending line', r[0] === 14 && r[1] === 8 && r[2] === 'Issue 1 · QC 7' && r[3] === 'No', JSON.stringify(r));
-r = f(false)({ qty: 12, cutReq: false }, S({ prsD: 12 }));
-ok('complete line', r[0] === 12 && r[1] === 0 && r[2] === '' && r[3] === 'Yes', JSON.stringify(r));
-r = f(false)({ qty: 10, cutReq: false }, S({ prsD: 4, stk: 6 }));
-ok('stock pieces count as complete', r[0] === 10 && r[3] === 'Yes', JSON.stringify(r));
-r = f(false)({ qty: 5, cutReq: false }, S({ prsD: 9 }));
-ok('never above the order', r[0] === 5 && r[1] === 0, JSON.stringify(r));
-r = f(false)({ qty: 8, cutReq: true }, S({ prcA: 8, prcW: 3, cutW: 5 }));
-ok('printer + cut named', r[2] === 'Printer receive 3 · Cut 5', JSON.stringify(r));
-r = f(false)({ qty: 8, cutReq: false }, S({ cutW: 5 }));
-ok('cut ignored when not needed; nothing waiting says To plan', r[2] === 'To plan', JSON.stringify(r));
-r = f(true)({ qty: 8, cutReq: false }, S({ prsW: 3, prsD: 5 }));
-ok('quilt calls the last step Filler', r[2] === 'Filler 3', JSON.stringify(r));
+const S = o => Object.assign({ prcA: 0, prcW: 0, cutW: 0, issW: 0, recW: 0, qcW: 0, prsW: 0, prsD: 0, qcD: 0, issD: 0, recD: 0, stk: 0 }, o);
+const L = o => Object.assign({ qty: 10, open: true, cutReq: false, orderNo: 'A', orderDate: '2026-12-01' }, o);
+const amz = mk(false, false).shpbDoneInfo;
+let r = amz(L({ qty: 22 }), S({ issW: 1, qcW: 7, prsW: 14, qcD: 14, prsD: 0 }));
+ok('AMZ: QC passed counts as complete; Press is not a place it waits', r[0] === 14 && r[1] === 8 && r[2] === 'Issue 1 · QC 7' && r[3] === 'No', JSON.stringify(r));
+r = amz(L({ qty: 12 }), S({ qcD: 12 })); ok('AMZ: all through QC is complete', r[0] === 12 && r[1] === 0 && r[2] === '' && r[3] === 'Yes', JSON.stringify(r));
+r = amz(L({ qty: 10 }), S({ qcD: 4, stk: 6 })); ok('stock pieces count as complete', r[0] === 10 && r[3] === 'Yes', JSON.stringify(r));
+r = amz(L({ qty: 5 }), S({ qcD: 9 })); ok('never above the order', r[0] === 5 && r[1] === 0, JSON.stringify(r));
+r = amz(L({ qty: 8, open: false }), S()); ok('a closed line is complete', r[0] === 8 && r[3] === 'Yes', JSON.stringify(r));
+r = amz(L({ qty: 8, cutReq: true }), S({ prcA: 8, prcW: 3, cutW: 5 })); ok('printer + cut named', r[2] === 'Printer receive 3 · Cut 5', JSON.stringify(r));
+r = amz(L({ qty: 8 }), S({ cutW: 5 })); ok('nothing waiting says To plan', r[2] === 'To plan', JSON.stringify(r));
+const shp = mk(true, false).shpbDoneInfo;
+r = shp(L({ qty: 10 }), S({ qcD: 10, prsW: 10, prsD: 0 })); ok('Shopify: through QC but not pressed is NOT complete, Press names it', r[0] === 0 && r[2] === 'Press 10', JSON.stringify(r));
+r = shp(L({ qty: 10 }), S({ qcD: 10, prsD: 10 })); ok('Shopify: pressed is complete', r[0] === 10 && r[3] === 'Yes', JSON.stringify(r));
+r = mk(false, true).shpbDoneInfo(L({ qty: 8 }), S({ qcD: 8, prsW: 3, prsD: 5 })); ok('quilt: filled back is the last step, Filler named', r[0] === 5 && r[2] === 'Filler 3', JSON.stringify(r));
+/* order summary */
+const sum = mk(false, false).shpbOrderSummary;
+const rows = [
+  { r: L({ orderNo: 'A', qty: 22 }), s: S({ issW: 1, qcW: 7, qcD: 14, issD: 21, recD: 21 }) },
+  { r: L({ orderNo: 'A', qty: 12 }), s: S({ qcD: 12, issD: 12, recD: 12 }) },
+  { r: L({ orderNo: 'B', qty: 5 }), s: S({ issW: 5 }) },
+  { r: L({ orderNo: 'B', qty: 3, open: false }), s: S() }];
+const o = sum(rows), A = o.find(x => x.order === 'A'), B = o.find(x => x.order === 'B');
+ok('two orders', o.length === 2);
+ok('A: pieces, complete, pending', A.pcs === 34 && A.complete === 26 && A.pending === 8 && A.lines === 2 && A.linesDone === 1, JSON.stringify(A));
+ok('A: stage counts', A.issD === 33 && A.recD === 33 && A.qcD === 26 && A.iss === 1 && A.qc === 7, JSON.stringify(A));
+ok('B: nothing made, one closed line complete', B.pcs === 8 && B.complete === 3 && B.pending === 5 && B.iss === 5, JSON.stringify(B));
+ok('a closed line waits at no stage', mk(false, false).shpbOrderSummary([{ r: L({ qty: 4, open: false }), s: S({ issW: 4 }) }])[0].iss === 0);
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

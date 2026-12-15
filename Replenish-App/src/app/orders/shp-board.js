@@ -478,7 +478,7 @@ function shpbView() {
   const stg = SHPB_STAGES.find(x => x[0] === SHPB.stage);
   let list = SHPB.tab === 'done' ? (stg && stg[0] === 'hand' ? done.filter(r => r.open && sOf(r)[stg[3]] > 0) : done) : (stg && stg[0] !== 'hand' ? pend.filter(r => sOf(r)[stg[3]] > 0) : pend);
   if (SHPB.late && SHPB.tab !== 'done') list = list.filter(r => (shpbLate(r) || {}).tone === 'late');
-  return { f, all, pend, done, list };
+  return { f, all, shown, pend, done, list };
 }
 
 const shpbStagesShown = () => SHPB_STAGES.filter(x => shpbIsShp() || x[0] !== 'hand');
@@ -604,17 +604,35 @@ function renderShpBoardDone(list) {
 }
 
 /** What an export row says about how far the line has got (Ravi, 15 Dec: "itni qty issue me h, itni receive me h, itni complete ho chuki"):
- *  [complete qty, pending qty, where the pending pieces stand, Complete? yes/no]. Complete = through every step (pressed, or filled for a quilt)
- *  plus the pieces that came from ready stock; the rest stands at the steps that still hold it (the same waiting counts the stage columns give). */
+ *  [complete qty, pending qty, where the pending pieces stand, Complete? yes/no]. Complete = through the last step the board has for the line:
+ *  pressed (a quilt: filled) on the Shopify board, QC passed on AMZ / B2B / SPY (nothing is recorded at Press there — Ravi, 15 Dec, order
+ *  AMZ-01122026-01-SEA showed 0 complete with 11,115 pieces through QC) — plus the pieces that came from ready stock. The rest stands at the
+ *  steps that still hold it (the same waiting counts the stage columns give). A closed line is complete. */
 function shpbDoneInfo(r, s) {
-  const q = +r.qty || 0, done = Math.min(q, (+s.prsD || 0) + (+s.stk || 0)), pend = Math.max(0, q - done);
-  const at = [['Printer receive', s.prcA ? s.prcW : 0], ['Cut', r.cutReq ? s.cutW : 0], ['Issue', s.issW], ['Receive', s.recW], ['QC', s.qcW], [shpbIsQuilt(r) ? 'Filler' : 'Press', s.prsW]]
-    .filter(x => x[1] > 0).map(x => x[0] + ' ' + x[1]).join(' · ');
+  const q = +r.qty || 0, last = shpbIsShp() || shpbIsQuilt(r) ? (+s.prsD || 0) : Math.max(+s.qcD || 0, +s.prsD || 0);
+  const done = r.open ? Math.min(q, last + (+s.stk || 0)) : q, pend = Math.max(0, q - done);
+  const noPress = !shpbIsShp() && !shpbIsQuilt(r);
+  const at = [['Printer receive', s.prcA ? s.prcW : 0], ['Cut', r.cutReq ? s.cutW : 0], ['Issue', s.issW], ['Receive', s.recW], ['QC', s.qcW], [noPress ? '' : (shpbIsQuilt(r) ? 'Filler' : 'Press'), s.prsW]]
+    .filter(x => x[0] && x[1] > 0).map(x => x[0] + ' ' + x[1]).join(' · ');
   return [done, pend, pend ? (at || 'To plan') : '', pend ? 'No' : 'Yes'];
+}
+/** One row per ORDER (Ravi, 15 Dec: "order id ke liye dekhu to pata lag jay ki complete ho gya h ya pending"): the lines of the order, whatever
+ *  tab they sit on, added up. rows = [{ r, s }] (the line and its shpbStages). Returns [{ order, lines, pcs, complete, pending, ... }]. */
+function shpbOrderSummary(rows) {
+  const by = new Map();
+  rows.forEach(({ r, s }) => {
+    const o = by.get(r.orderNo) || { order: r.orderNo, date: ptIsoDate(r.orderDate) || '', lines: 0, linesDone: 0, pcs: 0, complete: 0, prc: 0, cut: 0, iss: 0, rec: 0, qc: 0, prs: 0, issD: 0, recD: 0, qcD: 0, prsD: 0 };
+    const d = shpbDoneInfo(r, s), q = +r.qty || 0;
+    o.lines++; o.linesDone += d[3] === 'Yes' ? 1 : 0; o.pcs += q; o.complete += d[0];
+    if (r.open && d[1] > 0) { o.prc += s.prcA ? s.prcW : 0; o.cut += r.cutReq ? s.cutW : 0; o.iss += s.issW; o.rec += s.recW; o.qc += s.qcW; o.prs += shpbIsShp() || shpbIsQuilt(r) ? s.prsW : 0; }
+    o.issD += Math.min(q, s.issD || 0); o.recD += Math.min(q, s.recD || 0); o.qcD += Math.min(q, s.qcD || 0); o.prsD += Math.min(q, s.prsD || 0);
+    by.set(r.orderNo, o);
+  });
+  return [...by.values()].map(o => Object.assign(o, { pending: Math.max(0, o.pcs - o.complete) }));
 }
 /** Export: every line shown (the bar's filters, the tab, the stage bucket) — one CSV row per order line, which Excel opens. */
 function shpbExport() {
-  const { list } = shpbView(); if (!list.length) return;
+  const { list, shown } = shpbView(); if (!list.length) return;
   const head = ['Order date', 'Order ID', 'Order', 'SKU', 'Article', 'Subtype', 'Colour', 'Size', 'Pieces', 'Complete qty', 'Pending qty', 'Pending at', 'Complete?', 'Ready on', 'Ready date from', 'Status', 'Printer',
     'Printer receive: waiting', 'Printer receive: back', 'Cut: waiting', 'Cut: done', 'Issue: waiting', 'Issued: done', 'Receive: waiting', 'Received: done', 'QC: waiting', 'QC passed',
     'Press: waiting', 'Pressed', 'Pressman', 'Filler vendor', 'Filler issued', 'Filler received', 'From stock', 'Shipping to accept', 'Accepted by shipping', 'Handed / closed on', 'Status'];
@@ -626,6 +644,14 @@ function shpbExport() {
       r.open ? 'Pending' : (r.handedAt ? 'Handed over' : (typeof SHP_DONE_TXT === 'function' ? SHP_DONE_TXT(r.shopDoneWhy) : 'Closed'))].map(csvCell).join(','));
   });
   ptDownload(shpbKind() + '-board-' + (SHPB.tab === 'done' ? 'complete' : (SHPB.stage ? 'waiting-' + SHPB.stage : 'pending')), lines);
+  /* THE ORDER-WISE SUMMARY comes with it, from every line of the orders in view (not only the tab's): complete / pending per order ID. */
+  const sums = shpbOrderSummary(shown.map(r => ({ r, s: shpbStages([r]) })));
+  const sh = ['Order date', 'Order ID', 'Lines', 'Lines complete', 'Pieces', 'Issued', 'Received', 'QC passed', 'Pressed', 'Complete qty', 'Pending qty', 'Complete %',
+    'Pending at: Printer receive', 'Pending at: Cut', 'Pending at: Issue', 'Pending at: Receive', 'Pending at: QC', 'Pending at: Press', 'Status'];
+  const sl = [sh.map(csvCell).join(',')];
+  sums.sort((a, c) => String(a.date).localeCompare(String(c.date)) || a.order.localeCompare(c.order)).forEach(o => sl.push([o.date, o.order, o.lines, o.linesDone, o.pcs, o.issD, o.recD, o.qcD, o.prsD, o.complete, o.pending,
+    o.pcs ? Math.round(100 * o.complete / o.pcs) + '%' : '', o.prc, o.cut, o.iss, o.rec, o.qc, o.prs, !o.pending ? 'Complete' : o.complete ? 'Part complete' : 'Pending'].map(csvCell).join(',')));
+  setTimeout(() => ptDownload(shpbKind() + '-board-order-summary', sl), 500);   // a moment after the first file, so the browser takes both
 }
 
 /* ---- the work, done from the row ------------------------------------------------------------------------------------
