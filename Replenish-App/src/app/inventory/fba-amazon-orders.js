@@ -180,6 +180,18 @@ function fbaoRender() {
 /* ---- See SKUs / Make FBA list ---- */
 const fbaoFind = no => fbaoOrders().find(x => x.no === no);
 
+/** The See SKUs list as CSV lines, the columns as on screen with the status in words and the shipments beside it (Ravi, 15 Dec: "need export button here"). */
+function fbaoExportLines(x) {
+  const head = ['Sales order', 'Mode', 'SKU', 'Ordered', 'Ready in store', 'Sent to FBA', 'Pending', '% complete', 'Status', 'Shipment'];
+  return [head].concat(x.skus.map(s => { const st = fbaoStatus(x.no, s);
+    return [x.no, x.mode || '', s.sku, s.ordered, s.ready, s.sent, s.pending, fbaoPct(s.sent, s.ordered), st.text, st.ships.join(' | ')]; }))
+    .map(line => line.map(csvCell).join(','));
+}
+function fbaoExport(no) {
+  const x = fbaoFind(no); if (!x) return fblvSay('fbaMsg', `${no} has nothing left to send — press Refresh.`, true);
+  ptDownload('fba-order-' + x.no, fbaoExportLines(x));
+}
+
 function fbaoSkusOpen(no) {
   const x = fbaoFind(no); if (!x) return fblvSay('fbaMsg', `${no} has nothing left to send — press Refresh.`, true);
   const rows = x.skus.map(s => `<tr><th scope="row">${esc(s.sku)}</th><td class="num">${nf(s.ordered)}</td><td class="num">${nf(s.ready)}</td>`
@@ -188,7 +200,8 @@ function fbaoSkusOpen(no) {
   ptOpenDialog({
     title: x.no, wide: true,
     subtitle: `${x.mode || '—'} · ${nf(x.skus.length)} SKU(s) · ${nf(x.ordered)} ordered · ${fbaoPct(x.sent, x.ordered)} complete`,
-    html: '<div class="xlwrap" style="max-height:60vh"><table class="xl fbao-t"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Ordered</th>'
+    html: `<div style="text-align:right;margin:0 0 6px"><button type="button" class="ghost" data-fbao-export="${esc(x.no)}" title="Download this list as a CSV file (opens in Excel)">Export</button></div>`
+      + '<div class="xlwrap" style="max-height:60vh"><table class="xl fbao-t"><thead><tr><th scope="col">SKU</th><th scope="col" class="num">Ordered</th>'
       + '<th scope="col" class="num">Ready in store</th><th scope="col" class="num">Sent to FBA</th><th scope="col" class="num">Pending</th>'
       + `<th scope="col" class="num">Complete</th><th scope="col">Status · shipment</th></tr></thead><tbody>${rows}</tbody></table></div>`
       + '<div class="muted" style="font-size:12.5px;margin-top:8px">Nothing is ticked by hand: a SKU counts as sent when the FBA team presses Ship on its FBA list'
@@ -205,6 +218,8 @@ async function fbaoMake(no) {
 }
 
 /* ---- wiring ---- */
+/* The See SKUs window is a dialog outside #fbaAmz, so its Export button is answered at the page. */
+document.addEventListener('click', e => { const ex = e.target && e.target.closest ? e.target.closest('[data-fbao-export]') : null; if (ex) fbaoExport(ex.getAttribute('data-fbao-export')); });
 if ($('paneFba')) {
   $('fbaTabs').addEventListener('click', e => {
     const b = e.target.closest('[data-fbao-tab]'); if (!b) return;

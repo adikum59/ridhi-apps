@@ -25,7 +25,7 @@ function load(o = {}) {
   const box = id => boxes[id] || (boxes[id] = (() => {
     const cls = new Set(); return { id, innerHTML: '', classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)), contains: c => cls.has(c) }, addEventListener: () => {} };
   })());
-  const said = [], dialogs = [], made = [];
+  const said = [], dialogs = [], made = [], downloads = [], docClicks = [];
   const fg = o.fg || {};
   const ctx = {
     console, Math, String, Number, Array, Object, Map, Set, Date, JSON,
@@ -38,6 +38,8 @@ function load(o = {}) {
     soShipMode: so => String((String(so._id || '').match(/-(AIR|SEA)$/i) || [])[1] || so.shipMode || '').toUpperCase(),
     fblvMayList: () => o.may !== false, fblOn: () => o.lists !== false, fblvWaiting: () => [['L1', {}], ['L2', {}]],
     localStorage: { getItem: () => o.savedTab || null, setItem: () => {} },
+    csvCell: v => { const s = String(v == null ? '' : v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; },
+    ptDownload: (name, lines) => downloads.push({ name, lines }), document: { addEventListener: (t, f) => docClicks.push(f) },
     ptOpenDialog: c => dialogs.push(c), fblvSay: (line, t, bad) => said.push({ line, t, bad }),
     fgiOf: sku => ({ current: (o.stock || {})[sku] || 0 }),
     fgiStock: () => new Map(Object.entries(o.stock || {}).map(([k, v]) => [k, { current: v }])),
@@ -46,8 +48,8 @@ function load(o = {}) {
     fblLists: () => o.fbl || {}, FBL_ALLOTTING: ['open', 'packed', 'shipping'],
   };
   vm.createContext(ctx);
-  vm.runInContext(SRC + '\n;this.__ = { FBAO, fbaoOrders, fbaoSkus, fbaoPct, fbaoHtml, fbaoRender, fbaoSkusOpen, fbaoMake, fbaoTabs, fbaoStatus };', ctx);
-  return Object.assign(ctx.__, { boxes, box, said, dialogs, made, ctx });
+  vm.runInContext(SRC + '\n;this.__ = { FBAO, fbaoOrders, fbaoSkus, fbaoPct, fbaoHtml, fbaoRender, fbaoSkusOpen, fbaoMake, fbaoTabs, fbaoStatus, fbaoExport, fbaoExportLines };', ctx);
+  return Object.assign(ctx.__, { boxes, box, said, dialogs, made, ctx, downloads, docClicks });
 }
 
 /* The 11 real orders of 12 Dec, cut down: two AIR, three SEA, one draft, one Shopify, one fully sent. */
@@ -127,6 +129,18 @@ console.log('— See SKUs and Make FBA list');
     const d = A.dialogs[0];
     ok('See SKUs: one row per SKU with ordered, ready, sent, pending', d && /<th scope="row">E<\/th><td class="num">100<\/td><td class="num">20<\/td><td class="num">30<\/td><td class="num"><b class="fbao-pend">70<\/b>/.test(d.html), d && d.html);
     ok('See SKUs has a Status · shipment column, and says nothing is ticked by hand', /Status · shipment/.test(d.html) && /Nothing is ticked by hand/.test(d.html));
+    ok('See SKUs has an Export button naming the order', /<button[^>]*data-fbao-export="AMZ-03122026-02-SEA"[^>]*>Export<\/button>/.test(d.html));
+    A.fbaoExport('AMZ-03122026-02-SEA');
+    const dl = A.downloads[0], rowsCsv = dl ? dl.lines : [];
+    ok('Export downloads fba-order-<order>, one line per SKU under a heading', dl && dl.name === 'fba-order-AMZ-03122026-02-SEA' && rowsCsv.length === 1 + A.fbaoOrders().find(x => x.no === 'AMZ-03122026-02-SEA').skus.length, JSON.stringify(rowsCsv));
+    ok('…with the heading, and the pieces as on screen (E: 100 ordered, 20 ready, 30 sent, 70 pending)', rowsCsv[0] === 'Sales order,Mode,SKU,Ordered,Ready in store,Sent to FBA,Pending,% complete,Status,Shipment' && rowsCsv.some(l => /^AMZ-03122026-02-SEA,SEA,E,100,20,30,70,/.test(l)), rowsCsv.join(' / '));
+    ok('…the status in words, not HTML', rowsCsv.every(l => !/</.test(l)) && rowsCsv.some(l => /Part sent/.test(l)), rowsCsv.join(' / '));
+    const click = (attr, val) => A.docClicks.forEach(f => f({ target: { closest: sel => (sel === '[' + attr + ']' ? { getAttribute: () => val } : null) } }));
+    click('data-fbao-export', 'AMZ-03122026-02-SEA');
+    ok('the button in the window is answered by the page', A.downloads.length === 2);
+    A.fbaoExport('NOPE');
+    ok('an order that has gone: it says so and downloads nothing', A.downloads.length === 2 && /has nothing left to send/.test(A.said[A.said.length - 1].t));
+    A.said.length = 0;
     await A.fbaoMake('AMZ-03122026-02-SEA');
     const m = A.made[0];
     ok('Make FBA list: only the SKUs with pieces in the store, on the order\'s lane, each at what the order still needs',
