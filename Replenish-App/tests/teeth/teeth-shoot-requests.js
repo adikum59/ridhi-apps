@@ -107,6 +107,14 @@ const breaks = {
   'ticks stay after a send': [D, "rows.forEach(r => SHD_PICK.delete(shdKey(r.sku)));", ""],
   'a person who cannot send sees ticks': [R, "const tick = shdCanSend();", "const tick = true;"],
   'tick-all ticks nothing': [R, "(on ? SHD_PICK.add(shdKey(r.sku)) : SHD_PICK.delete(shdKey(r.sku)))", "(on ? 0 : SHD_PICK.delete(shdKey(r.sku)))"],
+  'a SKU with demand carries no mark in the Stock list': [R, "if (!waiting.length) return dTag;", "if (!waiting.length) return '';"],
+  'anybody gets the hand-out button on the mark': [D, "return shdCanSend() && fgiOf(sku).current > 0\n    ?", "return true\n    ?"],
+  'the hand-out ignores the photoshoot cap': [D, "const why = shrAskWhy(sku, pcs); if (why) return why;", ""],
+  'the hand-out issues nothing: the request is only saved': [D, "const err = await shrApprove(req.id, who);", "const err = '';"],
+  'a covered demand stays open after the hand-out': [D, "if (pcs >= dem) {", "if (false) {"],
+  'a partly covered demand is closed': [D, "if (pcs >= dem) {", "if (true) {"],
+  'the hand-out is for anybody': [D, "async function shdHandSave(sku, who) {\n  if (!shdCanSend()) return FGI_NO_ENTRY;", "async function shdHandSave(sku, who) {"],
+  'the click on the mark is not answered': [R, "const hand = hit('data-shdhand'); if (hand) return shdOpenHand(hand);", ""],
 };
 let caught = 0, missed = [];
 for (const [name, [file, from, to]] of Object.entries(breaks)) {

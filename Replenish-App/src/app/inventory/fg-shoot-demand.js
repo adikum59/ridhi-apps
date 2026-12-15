@@ -106,10 +106,12 @@ async function shdClose(id, status) {
 /** The Demand cell of a SKU's row: each open demand with who, by when, why, and its close buttons. */
 function shdCellHtml(f) {
   if (!f.demands.length) return '<span class="muted">—</span>';
+  const sku = f.demands[0].sku, hand = shdCanSend() && fgiOf(sku).current > 0
+    ? `<button type="button" class="ghost" data-shdhand="${esc(sku)}" title="Issue the pieces to the photoshoot now" style="padding:1px 8px;font-size:11.5px">Send for photoshoot</button>` : '';
   return f.demands.map(q => `<div style="white-space:normal;margin:0 0 3px"><b>${nf(q.pcs)}</b> <span class="muted" style="font-size:11.5px">${esc(shrWho(q.by))}`
     + `${q.needBy ? ' · by ' + esc(shdDmy(q.needBy)) : ''}${q.why ? ' · ' + esc(q.why) : ''}</span>`
     + (shdMayClose(q) ? ` <button type="button" class="ghost" data-shdclose="${esc(q.id)}" data-shdhow="done" title="The photoshoot is done — close this demand" style="padding:0 6px;font-size:11px">Shot</button>`
-      + `<button type="button" class="ghost" data-shdclose="${esc(q.id)}" data-shdhow="cancelled" title="Not needed any more" style="padding:0 6px;font-size:11px">✕</button>` : '') + '</div>').join('');
+      + `<button type="button" class="ghost" data-shdclose="${esc(q.id)}" data-shdhow="cancelled" title="Not needed any more" style="padding:0 6px;font-size:11px">✕</button>` : '') + '</div>').join('') + hand;
 }
 
 /* ---- sending the pieces to make to production (Ravi, 14 Dec: "AMZ board par photoshoot order id ke name se") ----
@@ -162,4 +164,53 @@ async function shdSend() {
   rows.forEach(r => SHD_PICK.delete(shdKey(r.sku)));
   renderFgi();
   shrSay(`${orderNo}: ${nf(total)} piece(s) of ${nf(rows.length)} SKU(s) sent to production. It shows on the AMZ board of the Order Console.`);
+}
+
+/* ---- handing the pieces out for the photoshoot (Ravi, 15 Dec: "jese hi me photoshoot ki demand raise karu to wo stock me show kare ki ye piece tumko photoshoot ke liye bhejne h") ----
+ * The store sees a demand on the SKU in the Stock list (a pill) and on the Photoshoot screen, and presses it to hand the pieces out: the
+ * demand becomes an ordinary photoshoot request and is approved at once, so the pieces are ISSUED to the shoot the way Approve does it
+ * (same stock check, cap and Issue row). When the pieces handed out cover the whole demand, the demand is closed as shot. */
+/** The pill a SKU carries in the Stock list: "Photoshoot demand: N · send". '' with no open demand. */
+function shdTagHtml(sku) {
+  const dems = shdOpenOf(sku); if (!dems.length) return '';
+  const pcs = dems.reduce((n, q) => n + (Number(q.pcs) || 0), 0), text = `Photoshoot demand: ${nf(pcs)} to send`;
+  const title = dems.map(q => `${nf(q.pcs)} by ${shrWho(q.by)}${q.needBy ? ' by ' + shdDmy(q.needBy) : ''}${q.why ? ' for ' + q.why : ''}`).join(' · ');
+  return shdCanSend() && fgiOf(sku).current > 0
+    ? ` <button type="button" class="pill pill-low" data-shdhand="${esc(sku)}" title="${esc(title)} — send these pieces to the photoshoot">${text}</button>`
+    : ` <span class="pill pill-low" title="${esc(title)}">${text}</span>`;
+}
+function shdOpenHand(sku) {
+  if (!shdCanSend()) return shrSay(FGI_NO_ENTRY, true);
+  const dems = shdOpenOf(sku); if (!dems.length) return shrSay(`${sku}: no photoshoot demand is open. Refresh the screen.`, true);
+  const dem = dems.reduce((n, q) => n + (Number(q.pcs) || 0), 0), held = Math.max(0, fgiOf(sku).current), pcs = Math.min(dem, held);
+  if (pcs < 1) return shrSay(`${sku}: none in the store to send. Use Send to production for it.`, true);
+  const why = shrAskWhy(sku, pcs); if (why) return shrSay(why, true);
+  ptOpenDialog({
+    title: 'Send for photoshoot · ' + sku,
+    note: `${nf(dem)} piece(s) wanted by ${[...new Set(dems.map(q => shrWho(q.by)))].join(', ')}. In store ${nf(held)}. `
+      + (pcs < dem ? `Only ${nf(pcs)} can go now; the demand stays open for the rest. ` : '') + 'The pieces are issued to the shoot at once.',
+    fields: [{ key: 'who', label: 'Taken by', value: shrWho(dems[0].by) }],
+    saveLabel: `Hand out ${nf(pcs)}`,
+    onSave: v => shdHandSave(sku, v.who),
+  });
+}
+async function shdHandSave(sku, who) {
+  if (!shdCanSend()) return FGI_NO_ENTRY;
+  const dems = shdOpenOf(sku); if (!dems.length) return 'That demand was closed meanwhile. Refresh the screen.';
+  const dem = dems.reduce((n, q) => n + (Number(q.pcs) || 0), 0), pcs = Math.min(dem, Math.max(0, fgiOf(sku).current));
+  if (pcs < 1) return `${sku}: none in the store to send.`;
+  const why = shrAskWhy(sku, pcs); if (why) return why;
+  const at = new Date().toISOString(), req = { id: fgiNewId('SHR'), sku, pcs, note: 'Demand: ' + (dems.map(q => q.why).filter(Boolean).join(' / ') || 'photoshoot'), by: dems[0].by, at, status: 'pending' };
+  try { await ptPatch({ [SHR_PATH + '/' + req.id]: req }, { timeoutMs: SHD_SAVE_MS }); }
+  catch (e) { console.warn('Photoshoot demand: hand-out failed for ' + sku + ' —', e); return 'Could not save the hand-out. Nothing was sent. Try again.'; }
+  shrKeep([req]);
+  const err = await shrApprove(req.id, who);
+  if (err) return err + ' (The request is left waiting on the Photoshoot screen.)';
+  if (pcs >= dem) {
+    const closed = {}; dems.forEach(q => { closed[SHD_PATH + '/' + q.id] = Object.assign({}, q, { status: 'done', closedBy: ME.email, closedAt: at }); });
+    try { await ptPatch(closed, { timeoutMs: SHD_SAVE_MS }); Object.values(closed).forEach(shdKeep); }
+    catch (e) { console.warn('Photoshoot demand: the pieces went out but the demand could not be closed for ' + sku + ' —', e); shrSay(`${sku}: the pieces were issued, but its demand could not be closed. Press Shot on it.`, true); }
+  }
+  renderFgi();
+  return '';
 }
