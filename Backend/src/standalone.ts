@@ -92,8 +92,8 @@ import { META_COLL, DAYS_COLL } from './jobs/shopify-cache-rules.ts';
 import { wireInventoryPieces } from './jobs/inventory-wiring.ts';
 import { withJobDefaults } from './lib/job-defaults.ts';
 
-/* The job switches default to 'dry' when left empty, and INV_CATALOG_JOB to 'write' (lib/job-defaults.ts);
-   JOBS_DEFAULT=off undoes all of it, JOBS_WRITE_DEFAULT=off only the write default. */
+/* The job switches default to 'dry' when left empty, and the five inventory jobs (catalog, orders, shipments, stock, repl-snap) to 'write'
+   (lib/job-defaults.ts); JOBS_DEFAULT=off undoes all of it, JOBS_WRITE_DEFAULT=off only the write defaults. */
 const env = withJobDefaults(processEnv);
 const log = (line: object) => console.log(JSON.stringify({ at: new Date().toISOString(), ...line }));
 

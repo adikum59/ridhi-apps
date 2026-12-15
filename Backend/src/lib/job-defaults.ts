@@ -17,18 +17,20 @@ import type { Env } from './env.ts';
 
 /** The job switches whose empty value means 'dry'. Nothing else is touched. */
 export const DRY_BY_DEFAULT: readonly string[] = [
-  'INV_ORDERS_JOB', 'INV_SHIPMENTS_JOB', 'INV_STOCK_JOB',
-  'REPL_SNAP_JOB', 'ORDER_AUDITS_JOB',
+  'ORDER_AUDITS_JOB',
   'SHOPIFY_CACHE_JOB', 'SHOPIFY_SKU_JOB',
 ];
 
 /**
  * The job switches whose empty value means 'write'. Each one is here only because Umesh said yes to it by name, after its
- * dry run matched what is stored (14 Dec: catalog, SP 2,563 same / 0 changed). Add a name only on his yes, one at a time.
- * Pull one back without a code change by setting it (INV_CATALOG_JOB=dry or off), or all of them at once with
- * JOBS_WRITE_DEFAULT=off (they then read as 'dry', not 'write').
+ * dry run came back clean (catalog 14 Dec: SP 2,563 same / 0 changed; 15 Dec, "do all that": orders, shipments, stock,
+ * repl-snap). Add a name only on his yes. Pull one back without a code change by setting it (INV_ORDERS_JOB=dry or off), or all of them at
+ * once with JOBS_WRITE_DEFAULT=off (they then read as 'dry', not 'write').
+ * Order matters inside one cycle: orders and shipments write first, stock reads the stored orders, repl-snap reads the stored stock.
  */
-export const WRITE_BY_DEFAULT: readonly string[] = ['INV_CATALOG_JOB'];
+export const WRITE_BY_DEFAULT: readonly string[] = [
+  'INV_CATALOG_JOB', 'INV_ORDERS_JOB', 'INV_SHIPMENTS_JOB', 'INV_STOCK_JOB', 'REPL_SNAP_JOB',
+];
 
 const OFF = /^(off|0|false|no)$/i;
 
