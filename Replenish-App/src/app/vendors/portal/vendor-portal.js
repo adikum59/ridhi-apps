@@ -305,10 +305,17 @@ function vpFillFilters(rows) {
   fill('vpPri', uniq(l => l.priority), 'All priorities');
 }
 
+/** Which of the filter bar's controls a tab leaves out (the controls themselves sit in the Filters panel, filter-by.js).
+ *  RFD and Daily challan have no table to narrow. The View choice is the buyer's own: the Custom tab and the office's one table
+ *  (printer-receive.js) have none. Cut / Running is offered wherever orders can be either: everywhere but Custom, which is all cut
+ *  pieces. (15 Dec, Ravi: "put that filter in the filter option" - it was gone from the office's printer view altogether.) */
+const vpBarHides = (id, tab, office) => tab === 'rfd' || tab === 'dch'
+  || (id === 'vpView' && (tab === 'shop' || !!office)) || (id === 'vpType' && tab === 'shop');
 /** What the filter bar is asking for. */
 const vpF = () => ({
   status: ($('vpStatus') || {}).value || '',
-  type: ($('vpType') || {}).value || '',
+  /* The Custom tab has no Cut / Running choice (vpBarHides), so a pick made on another tab must not narrow it from out of sight. */
+  type: VP.tab === 'shop' ? '' : (($('vpType') || {}).value || ''),
   q: String(($('vpQ') || {}).value || '').trim().toLowerCase(),
   at: ($('vpAt') || {}).value || '', sub: ($('vpSub') || {}).value || '',
   col: ($('vpCol') || {}).value || '', sz: ($('vpSz') || {}).value || '',
@@ -558,7 +565,7 @@ function renderVp() {
   ['vpBar2', 'vpBar3'].forEach(id => { if ($(id)) $(id).classList.toggle('hide', rfdTab || dchTab || (id === 'vpBar3' && vpViewAll())); });
   /* The office's one table on every tab (printer-receive.js): no choice of view there. */
   const office = vprOn() && VPR_TABS.includes(VP.tab);
-  ['vpView', 'vpStatus', 'vpType', 'vpQ', 'vpExport'].forEach(id => { if ($(id)) $(id).classList.toggle('hide', rfdTab || dchTab || ((VP.tab === 'shop' || office) && (id === 'vpView' || id === 'vpType'))); });
+  ['vpView', 'vpStatus', 'vpType', 'vpQ', 'vpExport'].forEach(id => { if ($(id)) $(id).classList.toggle('hide', vpBarHides(id, VP.tab, office)); });
   vprBarSync(); vprTabSync();
   if (typeof vsxSync === 'function') vsxSync();   // Sent sheet / Upload sent sheet (vendor-sent-excel.js)
   if (typeof prpSync === 'function') prpSync();   // Printer report, the office's Excel (printer-report.js)
