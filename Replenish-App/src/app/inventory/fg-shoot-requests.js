@@ -282,13 +282,13 @@ const shrOutAlone = sku => shrOn() && shrOutPcs(sku) > 0;
 
 /** The mark beside a SKU with a request waiting: approvers open it, everybody else reads it. '' when nothing waits. */
 function shrSkuTag(sku) {
-  const waiting = shrPendingOf(sku);
-  if (!waiting.length) return '';
+  const waiting = shrPendingOf(sku), dTag = typeof shdTagHtml === 'function' ? shdTagHtml(sku) : '';
+  if (!waiting.length) return dTag;
   const pcs = waiting.reduce((n, q) => n + fgiNum(q.pcs), 0), text = `Photoshoot: ${nf(pcs)} asked`;
   const title = waiting.map(q => `${nf(q.pcs)} by ${shrWho(q.by)}${q.note ? ' for ' + q.note : ''}`).join(' · ');
-  return shrCanDecide()
+  return (shrCanDecide()
     ? ` <button type="button" class="pill pill-low" data-shropen="${esc(waiting[0].id)}" title="${esc(title)} — open it">${text}</button>`
-    : ` <span class="pill pill-low" title="${esc(title)}">${text}</span>`;
+    : ` <span class="pill pill-low" title="${esc(title)}">${text}</span>`) + dTag;
 }
 
 /** The article panel's Photoshoot part: what waits and what is at the shoot, with Open and Receive back for those who decide. '' with the switch off. */
@@ -418,6 +418,7 @@ function shrClick(e) {
     const on = !!e.target.checked, rowsNow = shdScoped(shrSought(shrListRows()), shdScope()).filter(r => r.send > 0);
     rowsNow.forEach(r => (on ? SHD_PICK.add(shdKey(r.sku)) : SHD_PICK.delete(shdKey(r.sku)))); return renderFgi();
   }
+  const hand = hit('data-shdhand'); if (hand) return shdOpenHand(hand);
   const dc = hit('data-shdclose'); if (dc) { const b = e.target.closest('[data-shdclose]'); return shdClose(dc, b.getAttribute('data-shdhow') === 'done' ? 'done' : 'cancelled'); }
 }
 
