@@ -173,6 +173,12 @@ console.log('== Stock: tiles ==');
   const rows = [row('O', 'OPENING', 20), sent('F', 3), row('B', 'OPENING', 2, { sku: 'B' }), sent('G', 2, { sku: 'B' })];
   const got = tiles({ rows });
   ok('a SKU with only packed pieces adds to packed, not to articles', got[0] === 'Pieces in store 17' && got[1] === 'Articles in stock 1' && got[2] === 'FBA packed 5', got.join());
+  /* The Brand choice splits the figures (Ravi, 14 Dec: Ridhi's stock and CPC's stock apart). */
+  const two = { rows: [row('O', 'OPENING', 20), row('P', 'OPENING', 7, { sku: 'B' })], master: { A: { brand: 'Ridhi', subtype: 'Quilt' }, B: { brand: 'CPC ', subtype: 'Dish Cloth' } } };
+  const byBrand = brand => { const S = screen(two); S.$('fgBrand').value = brand; S.sync(); return [...html(S, 'fgtTiles').matchAll(/<div class="v">([^<]*)<\/div><div class="l">([^<]*)/g)].map(m => m[2] + ' ' + m[1]); };
+  ok('All brands: both brands in the figures', byBrand('')[0] === 'Pieces in store 27' && byBrand('')[1] === 'Articles in stock 2', byBrand('').join());
+  ok('Ridhi: only Ridhi\'s pieces and articles', byBrand('Ridhi')[0] === 'Pieces in store 20' && byBrand('Ridhi')[1] === 'Articles in stock 1', byBrand('Ridhi').join());
+  ok('CPC: only CPC\'s, however the master spells the space', byBrand('CPC')[0] === 'Pieces in store 7' && byBrand('CPC')[1] === 'Articles in stock 1', byBrand('CPC').join());
   const S = screen(); S.run('fgtOpenTab("history")'); S.sync();
   ok('tiles on Stock only', S.$('fgtTiles').classes.has('hide') && !html(S, 'fgtTiles'));
   const B = screen(); B.run('fgtSync()');
@@ -273,6 +279,8 @@ function teeth() {
     [TABS, "(v !== 'fbarep' || (typeof fapOn === 'function' && fapOn()))", 'true'],
     [TABS, 'views.find(v => fgtBadgeText(FGT_BADGES[v])) || views[0]', 'views[0]'],
     [TABS, 'rows.filter(r => r.current > 0).length', 'rows.length'],
+    [TABS, ".filter(b => !brand || String(fgiMaster(b.sku).brand || '').trim() === brand)", ''],
+    [TABS, "fgtTotals(records, ($('fgBrand') || {}).value || '')", 'fgtTotals(records, \'\')'],
     [TABS, "const records = on && stock && FGTAB.tab === 'stock' ?", 'const records = on && stock ?'],
     [TABS, '+ fgaCells(r) +', "+ fgaCells(r) + '<td><button data-fgentry></button></td>' +"],
     [TABS, 'esc([r.brand, r.color, r.size].filter(Boolean)', '([r.brand, r.color, r.size].filter(Boolean)'],
