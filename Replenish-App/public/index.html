@@ -34033,6 +34033,8 @@ function renderShpBoard() {
   const tabBtn = (v, t) => `<button type="button" data-shpb-tab="${v}" style="height:36px;padding:0 16px;border-radius:999px;font:inherit;font-weight:700;cursor:pointer;box-shadow:none;transform:none;`
     + (tab === v ? 'background:#15803D;color:#fff;border:1px solid #15803D' : 'background:#fff;color:#17202B;border:1px solid #D5DCE5') + `">${t}</button>`;
   /* PENDING PIECES next to the pending lines (Ravi, 14 Dec: "order pending ke sath total pending qty bhi"): what is still to be made and shipped on the lines shown — the line's pieces less those pressed or completed from stock. */
+  /* COMPLETE shows its pieces beside the count, as Order pending does (Ravi, 15 Dec: "complete me bhi qty show ho"). */
+  const donePcs = done.reduce((a, r) => a + (+r.qty || 0), 0);
   const pendPcs = pend.reduce((a, r) => { const s = shpbStages([r]); return a + Math.max(0, (+r.qty || 0) - s.prsD - s.stk); }, 0);
   /* THE BUCKETS: how many orders wait at each stage, and how many pieces. A click shows only those lines; click again for all. */
   const bucket = x => { const src = x[0] === 'hand' ? done.filter(r => r.open) : pend,   // a closed line waits for nobody (28 Nov: 124 shown, 4 waiting)
@@ -34053,7 +34055,7 @@ function renderShpBoard() {
     /* GROUP BY SKU (Ravi, 23 Nov: "same sku me multiple orders h to unko combine krke dekhne ka option … sku grouping yaha karni h report me nahi") */
     + `<button type="button" data-shpb-group="1" title="Lines of the same SKU together, with the SKU's total pieces and orders above them" style="height:36px;padding:0 14px;border-radius:999px;font:inherit;font-weight:700;cursor:pointer;box-shadow:none;transform:none;`
       + (SHPB.group ? 'background:#7c3aed;color:#fff;border:1px solid #7c3aed' : 'background:#f5f3ff;color:#6d28d9;border:1px solid #ddd6fe') + `">Group by SKU</button>`
-    + `<div style="display:flex;gap:8px;margin-left:auto">${tabBtn('pending', 'Order pending · ' + nf(pend.length) + ' · ' + nf(pendPcs) + ' pcs')}${tabBtn('done', 'Complete · ' + nf(done.length))}</div></div>`
+    + `<div style="display:flex;gap:8px;margin-left:auto">${tabBtn('pending', 'Order pending · ' + nf(pend.length) + ' · ' + nf(pendPcs) + ' pcs')}${tabBtn('done', 'Complete · ' + nf(done.length) + ' · ' + nf(donePcs) + ' pcs')}</div></div>`
     + (tab === 'pending' && shpbMay('plan') ? (() => {
       const can = shpbToPlan(pend).length, left = typeof FLOW_XL_IMP !== 'undefined' && FLOW_XL_IMP.length ? flowXlLeft().length : 0;
       const b = 'height:34px;padding:0 14px;border-radius:12px;font:inherit;font-weight:700;cursor:pointer;box-shadow:none;transform:none;width:auto;';
@@ -34159,20 +34161,24 @@ function shpbOrderSummary(rows) {
 }
 /** Export: every line shown (the bar's filters, the tab, the stage bucket) — one CSV row per order line, which Excel opens. */
 function shpbExport() {
-  const { list, shown } = shpbView(); if (!list.length) return;
-  const head = ['Order date', 'Order ID', 'Order', 'SKU', 'Article', 'Subtype', 'Colour', 'Size', 'Pieces', 'Complete qty', 'Pending qty', 'Pending at', 'Complete?', 'Ready on', 'Ready date from', 'Status', 'Printer',
+  /* EVERY LINE OF THE ORDERS IN VIEW (Ravi, 16 Dec: an order of 34k pieces gave 26,725 — the pending lines only). A stage bucket or the Late filter still
+   * narrows it to those lines; otherwise the pending lines and the complete ones come out together, and Complete? / Status say which is which. */
+  const { list: tabList, shown } = shpbView(), list = SHPB.stage || SHPB.late ? tabList : shown;
+  if (!list.length) return;
+  const ords = new Map(shpbOrderSummary(shown.map(r => ({ r, s: shpbStages([r]) }))).map(o => [o.order, o]));
+  const head = ['Order date', 'Order ID', 'Order', 'SKU', 'Article', 'Subtype', 'Colour', 'Size', 'Pieces', 'Complete qty', 'Pending qty', 'Pending at', 'Complete?', 'Order pieces', 'Order complete qty', 'Order pending qty', 'Ready on', 'Ready date from', 'Status', 'Printer',
     'Printer receive: waiting', 'Printer receive: back', 'Cut: waiting', 'Cut: done', 'Issue: waiting', 'Issued: done', 'Receive: waiting', 'Received: done', 'QC: waiting', 'QC passed',
     'Press: waiting', 'Pressed', 'Pressman', 'Filler vendor', 'Filler issued', 'Filler received', 'From stock', 'Shipping to accept', 'Accepted by shipping', 'Handed / closed on', 'Status'];
   const lines = [head.map(csvCell).join(',')];
   list.slice().sort((a, b) => String(a.orderDate).localeCompare(String(b.orderDate)) || a.orderNo.localeCompare(b.orderNo)).forEach(r => {
     const s = shpbStages([r]), rd = shpbReadyOf(r), at = ptIsoDate(r.handedAt || r.shopDoneAt) || '', px = (SHPB.pressBy || {})[shpbKey(r.orderNo, r.sku)] || {};
-    lines.push([ptIsoDate(r.orderDate) || '', r.shopOrderNo || '', r.orderNo, r.sku, r.articleType || r.itemName || '', r.articleSubtype || '', r.color || '', r.size || '', r.qty, ...shpbDoneInfo(r, s), rd.date, rd.how === 'set' ? 'typed here' : rd.how, shpbStatusInfo(r).label, shpbPrinterOf(r),
+    lines.push([ptIsoDate(r.orderDate) || '', r.shopOrderNo || '', r.orderNo, r.sku, r.articleType || r.itemName || '', r.articleSubtype || '', r.color || '', r.size || '', r.qty, ...shpbDoneInfo(r, s), (ords.get(r.orderNo) || {}).pcs, (ords.get(r.orderNo) || {}).complete, (ords.get(r.orderNo) || {}).pending, rd.date, rd.how === 'set' ? 'typed here' : rd.how, shpbStatusInfo(r).label, shpbPrinterOf(r),
       s.prcA ? s.prcW : '', s.prcA ? s.prcD : '', r.cutReq ? s.cutW : 'not needed', r.cutReq ? s.cutD : '', s.issW, s.issD, s.recW, s.recD, s.qcW, s.qcD, shpbIsQuilt(r) ? '' : s.prsW, shpbIsQuilt(r) ? '' : s.prsD, (px.men || []).join(' / '), shpbIsQuilt(r) ? ((shpbFillOf(r) || {}).name || '') : '', shpbIsQuilt(r) ? shpbFillSum(shpbFillOf(r), 'iss') : '', shpbIsQuilt(r) ? shpbFillSum(shpbFillOf(r), 'rec') : '', s.stk || '', s.handW, s.handD, at,
       r.open ? 'Pending' : (r.handedAt ? 'Handed over' : (typeof SHP_DONE_TXT === 'function' ? SHP_DONE_TXT(r.shopDoneWhy) : 'Closed'))].map(csvCell).join(','));
   });
-  ptDownload(shpbKind() + '-board-' + (SHPB.tab === 'done' ? 'complete' : (SHPB.stage ? 'waiting-' + SHPB.stage : 'pending')), lines);
+  ptDownload(shpbKind() + '-board-' + (SHPB.stage ? 'waiting-' + SHPB.stage : SHPB.late ? 'late' : 'all-lines'), lines);
   /* THE ORDER-WISE SUMMARY comes with it, from every line of the orders in view (not only the tab's): complete / pending per order ID. */
-  const sums = shpbOrderSummary(shown.map(r => ({ r, s: shpbStages([r]) })));
+  const sums = [...ords.values()];
   const sh = ['Order date', 'Order ID', 'Lines', 'Lines complete', 'Pieces', 'Issued', 'Received', 'QC passed', 'Pressed', 'Complete qty', 'Pending qty', 'Complete %',
     'Pending at: Printer receive', 'Pending at: Cut', 'Pending at: Issue', 'Pending at: Receive', 'Pending at: QC', 'Pending at: Press', 'Status'];
   const sl = [sh.map(csvCell).join(',')];
