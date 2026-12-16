@@ -38,5 +38,16 @@ ok('B: nothing made, one closed line complete', B.pcs === 8 && B.complete === 3 
 ok('a closed line waits at no stage', mk(false, false).shpbOrderSummary([{ r: L({ qty: 4, open: false }), s: S({ issW: 4 }) }])[0].iss === 0);
 const ex = cut('function shpbExport', '\n}\n');
 ok('export takes every line in view unless a stage bucket / Late narrows it', /list = SHPB\.stage \|\| SHPB\.late \? tabList : shown/.test(ex), ex.slice(0, 300));
-ok('each line row carries its order totals', /Order pieces', 'Order complete qty', 'Order pending qty'/.test(ex) && /ords\.get\(r\.orderNo\)/.test(ex));
+ok('one Excel file with a Summary and a Detail sheet', /name: 'Summary'/.test(ex) && /name: 'Detail'/.test(ex) && /p1Xlsx\(sheets\)/.test(ex));
+/* a line row adds up to the order summary, in the same columns */
+const both = (shp, quilt) => new Function('shpbIsShp', 'shpbIsQuilt', 'ptIsoDate', cut('function shpbDoneInfo', '\n}\n') + cut('function shpbOrderSummary', '\n}\n') + cut('function shpbLineRow', '\n}\n') + '\nreturn { shpbLineRow, shpbOrderSummary };')(() => shp, () => quilt, d => d);
+const BB = both(false, false), lr = BB.shpbLineRow;
+let x = lr(L({ qty: 22, cutReq: false }), S({ issW: 1, qcW: 7, prsW: 14, qcD: 14, issD: 21, recD: 21 }));
+ok('line row: pieces, issued, received, QC passed, pressed, complete, pending, %', x.slice(0, 8).join() === '22,21,21,14,0,14,8,64', x.join());
+ok('line row: pending at Issue 1, QC 7, no Press on AMZ; status Part complete', x.slice(8, 14).join() === '0,0,1,0,7,0' && x[14] === 'Part complete', x.join());
+x = lr(L({ qty: 5, open: false }), S()); ok('closed line: complete 5, status Complete', x[5] === 5 && x[6] === 0 && x[14] === 'Complete', x.join());
+const rowsIn = [{ r: L({ orderNo: 'A', qty: 22 }), s: S({ issW: 1, qcW: 7, qcD: 14, issD: 21, recD: 21 }) }, { r: L({ orderNo: 'A', qty: 12 }), s: S({ qcD: 12, issD: 12, recD: 12 }) }];
+const tot = rowsIn.map(z => lr(z.r, z.s)).reduce((a, v) => a.map((n, i) => n + (typeof v[i] === 'number' ? v[i] : 0)), new Array(14).fill(0));
+const so = BB.shpbOrderSummary(rowsIn)[0];
+ok('detail lines add up to the summary row (pieces, issued, received, QC, complete, pending)', tot[0] === so.pcs && tot[1] === so.issD && tot[2] === so.recD && tot[3] === so.qcD && tot[5] === so.complete && tot[6] === so.pending, JSON.stringify([tot, so]));
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
