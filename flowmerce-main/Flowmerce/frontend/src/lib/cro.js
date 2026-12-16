@@ -27,6 +27,9 @@ export const TABS = [
     // What shoppers look at, want, buy and search for, by category, shape, edge, colour and print (owner, 14 Dec 2026;
     // docs/plans/cro-customer-interest.md).
     { key: 'interest', label: 'Customer interest' },
+    // Which product pages turn views into add-to-carts and which listing pages lead on to a product (owner, 14 Dec 2026;
+    // docs/plans/cro-page-clicks.md).
+    { key: 'clicks', label: 'Page clicks' },
     { key: 'conversion', label: 'Conversion' },
     { key: 'landing', label: 'Landing pages' },
     { key: 'checkout', label: 'Cart & checkout' },
@@ -1064,4 +1067,70 @@ export function ideasMadeText(ideas, when) {
     if (ideas.dropped)
         parts.push(`${ideas.dropped} idea${ideas.dropped === 1 ? '' : 's'} left out (words or figures that did not match, repeats, or ideas already marked)`);
     return `${parts.join(' · ')}.`;
+}
+
+/* ------------------------------------------------------------------ Page clicks (components/croPageClicks.jsx) */
+/** "11.6 of 100" for a rate in %. */
+export function ofHundred(rate) {
+    return rate === null || rate === undefined ? '—' : `${rate.toFixed(1)} of 100`;
+}
+
+/** "between 6.5 and 9.1" for a 95% range. */
+export function rangeText(lo, hi) {
+    return `between ${lo.toFixed(1)} and ${hi.toFixed(1)}`;
+}
+
+/** "about $1,213" for whole cents; null when there is no amount. */
+export function aboutMoney(cents) {
+    return cents ? `about ${money(cents / 100, 'USD', 0)}` : null; // money() rounds to whole dollars
+}
+
+/** What a product page is compared with, itself left out: "Other tablecloths", "Other products". */
+export function othersText(comparedWith) {
+    return comparedWith === 'all products' ? 'Other products' : `Other ${comparedWith.toLowerCase()}`;
+}
+
+/** What the phone / computer comparison says, in words; null when there are too few views to tell. */
+export function phoneText(devices, unit) {
+    if (!devices || devices.phone === 'too_few') return null;
+    const pc = devices.desktop.rate, ph = devices.mobile.rate;
+    if (devices.phone === 'same') return `Phone and computer about the same (${ph.toFixed(1)} and ${pc.toFixed(1)} ${unit}).`;
+    return `Phone ${devices.phone === 'lower' ? 'clearly lower' : 'clearly higher'}: ${ph.toFixed(1)} against ${pc.toFixed(1)} on a computer ${unit}.`;
+}
+
+/* ------------------------------------------------------------- Page clicks phase 2 (components/croPageChanges.jsx) */
+/** "Did the fix work?" verdicts (modules/cro/page_changes.py judge). */
+export const CHANGE_VERDICT = {
+    better: { label: 'Better', color: 'var(--good, #067647)' },
+    worse: { label: 'Worse', color: 'var(--bad, #b42318)' },
+    not_sure: { label: 'Not clear yet', color: 'var(--ink-2)' },
+    too_early: { label: 'Too early', color: 'var(--muted)' },
+    too_few: { label: 'Too few views', color: 'var(--muted)' },
+};
+
+/** What a changed page's rate measures, in words. */
+export function changeUnit(kind) {
+    return kind === 'product' ? 'of 100 views add to cart' : 'product pages opened per 100 views';
+}
+
+/** "Before: 17.1, since: 17.4 product pages opened per 100 views."; null without figures. */
+export function changeLine(c) {
+    const f = c.figures;
+    if (!f) return null;
+    const r = (x) => (x === null || x === undefined ? '—' : x.toFixed(1));
+    return `Before: ${r(f.before.rate)}, since: ${r(f.after.rate)} ${changeUnit(c.kind)}.`;
+}
+
+/** What the verdict means, in plain words. */
+export function changeMeaning(c, minViews) {
+    const f = c.figures;
+    if (!f) return 'GA4 did not answer for this page just now; it is tried again on the next opening.';
+    const shop = `${f.shop_change > 0 ? '+' : ''}${f.shop_change.toFixed(1)}%`;
+    if (f.verdict === 'too_few')
+        return `Only ${f.before.views.toLocaleString('en-US')} views in the 28 days before the change: too few to compare with. Week by week still shows how it goes.`;
+    if (f.verdict === 'too_early')
+        return `${f.days_after} days and ${f.after.views.toLocaleString('en-US')} views since the change. A verdict needs a full week and ${minViews} views.`;
+    if (f.verdict === 'better') return `Clearly better than before, even allowing for the whole shop (${shop} in the same days). Keep it.`;
+    if (f.verdict === 'worse') return `Clearly worse than before, even allowing for the whole shop (${shop} in the same days). Think about undoing it.`;
+    return `Not clearly different yet. The whole shop moved ${shop}, so about ${f.expected?.toFixed(1) ?? '—'} was expected. It gets clearer as days pass.`;
 }
