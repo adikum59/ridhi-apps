@@ -16,8 +16,8 @@
  * Exceptions: /healthz (the host's uptime probe; returns "ok" only), POST /api/hooks/workflow, which
  * carries its own secret (X-Workflow-Secret) checked by the API, and POST /api/hooks/shopify (Shopify's
  * instant messages; the API checks Shopify's signature and answers 404 while it is switched off).
- * The Python API listens only inside the
- * container, so this gate is the one way in. Ignored by the static GitHub Pages demo build.
+ * The Python API listens only inside the container, so this gate is the one way in. Ignored by the static
+ * GitHub Pages demo build.
  */
 import { NextResponse } from 'next/server';
 import { LEGACY_NAME_COOKIE, SESSION_COOKIE, createToken, verifyToken } from './lib/session.mjs';
