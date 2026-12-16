@@ -2,6 +2,53 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-16 (CRO Products: sets of three, behind CRO_BASKET_RULES)
+
+### Added
+- **Sets of three on CRO › Products › Bundles** (owner, 16 Dec 2026; phase 3 of `docs/plans/cro-basket-analysis.md`),
+  below the pairs: three products bought together in 5+ orders, each set as one rule "orders with the first two that
+  also had the third" (the one of its three rules with the highest confidence), with orders together, that share, how
+  many times chance and the trust label, corrected (Bonferroni) over every set counted. Counted the Apriori way (only
+  sets whose three pairs are each in 5+ orders); orders with more than 12 products are left out of every figure of the
+  table, and the card says how many. Listed only when the days hold 300+ orders with 3+ products; otherwise one line
+  says there are too few. `baskets.sets_of_three`, called by `trusted_analysis` only, so only with `CRO_BUNDLES` and
+  `CRO_BASKET_RULES` on. No new request, read, database change or library.
+- Its own pass over the baskets, not inside `_tally` as the plan said: the 12-product cap changes N and the single
+  counts for this table only, so the pairs keep their own base.
+- Real figures (read-only, 16 Dec): Ridhi, last 60 days, 409 orders with 3+ products and 16 sets, all real links,
+  mostly a quilt with its bed pillow cover and piping pillow cover in one design (Mughal Buta Blue: 34 orders over the
+  whole copy, every one with both covers also had the quilt). CPC: 92 orders with 3+ products in 60 days (too few);
+  over the whole copy 446 and 6 sets (tablecloth, napkins and tissue box cover or lampshade).
+- Time: the Bundles figures take 55 ms for Ridhi's 60 days (about 50 before) and 142 ms for the whole copy (about 125).
+- Tests: `tests/unit/cro/test_baskets.py` (the 300 limit at 299/300, the figures of a set, 4 vs 5 orders, the Apriori
+  rule and the correction count, the 12/13-product cap on every figure, an order with no lines in N as for pairs, the
+  tie-breaks, 15 rows most orders first, one product twice, the switch; 22 of 23 deliberate breaks caught, the 23rd
+  changing nothing), `frontend/tests/cro-batch4.test.mjs` (demo answer and card). Read by the reviewer agent: no
+  serious bugs; its small points (the same N as pairs, tie-break tests, a sharper one-product-twice test) were fixed.
+- Way back: `CRO_BASKET_RULES` off hides it; `git revert` this commit removes it.
+
+## 2026-12-16 (CRO Products: matching designs, behind CRO_BASKET_RULES)
+
+### Added
+- **Matching designs on CRO › Products › Bundles** (owner, 16 Dec 2026; phase 2 of `docs/plans/cro-basket-analysis.md`):
+  of the orders with 2+ products, the share holding two or more products of one design (one print or colour), and the
+  15 designs bought that way most, each with its orders, usual combination of product types (for example Pillow covers
+  + Quilts) and revenue. The design is read from product titles (`cro/designs.py`): mixed sets, plain pillow inserts and
+  custom or personalised orders have none (any title with "custom", "personalised", "for" or "listing": a misspelt
+  "COSTOM LISTING FOR ..." with a shopper's name was in Ridhi's copy). Shown only with `CRO_BUNDLES` and
+  `CRO_BASKET_RULES` both on (the second is off on the Droplet); no new request, read, database change or library. `service.product_insights` adds it (one line), because
+  `products.py` already imports `baskets.py`, so `baskets.py` could not import the new file.
+- Gate checked first (read-only, whole order copies, 16 Dec): 97.5% of Ridhi's and 99.2% of CPC's sold lines get a
+  design (the plan asked for 8 in 10). That counts names given; the list of names was also read through by hand and
+  holds no shopper's name. Real figures, last 60 days: Ridhi 58% of 2+-product orders had a matching design (mostly a
+  quilt with its pillow covers), CPC 62% (mostly a tablecloth with its napkins).
+- Time: the designs add 28 ms to Ridhi's last 60 days and 72 ms to the whole copy (the basket figures themselves take
+  about 50 and 125 ms); each title is read once per request.
+- Tests: `tests/unit/cro/test_designs.py` (real titles of both stores, custom orders never giving a name in any
+  wording, sizes, the figures and their edges; 18 of 19 deliberate breaks caught, the 19th removed as unneeded code),
+  `tests/unit/cro/test_baskets.py` (the switch), `frontend/tests/cro-batch4.test.mjs` (demo answer and card).
+- Way back: `CRO_BASKET_RULES` off hides it (with the trust check); `git revert` this commit removes it.
+
 ## 2026-12-16 (CRO Overview: the "Net sales by day" chart removed)
 
 ### Removed
