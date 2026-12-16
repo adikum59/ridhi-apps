@@ -14,4 +14,11 @@ ok('pieces less pressed less from stock', run([{ qty: 10, s: { prsD: 3, stk: 2 }
 ok('never below zero', run([{ qty: 4, s: { prsD: 6, stk: 0 } }]) === 0);
 ok('no lines → 0', run([]) === 0);
 ok('the tab says lines · pcs', /Order pending[^`]*nf\(pend\.length\)[^`]*nf\(pendPcs\)[^`]*pcs/.test(btn), btn);
+/* COMPLETE too (Ravi, 15 Dec: "complete me bhi qty show ho"): the pieces of the completed lines, beside their count. */
+const doneCalc = line('  const donePcs = ');
+const runDone = done => new Function('done', doneCalc + '\nreturn donePcs;')(done);
+ok('complete pieces add up', runDone([{ qty: 2 }, { qty: 7 }, { qty: '5' }]) === 14);
+ok('complete: no lines → 0', runDone([]) === 0);
+ok('complete: a line with no qty counts 0', runDone([{ qty: 3 }, {}]) === 3);
+ok('the complete tab says lines · pcs', /tabBtn\('done', 'Complete · ' \+ nf\(done\.length\) \+ ' · ' \+ nf\(donePcs\) \+ ' pcs'\)/.test(btn), btn);
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

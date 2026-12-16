@@ -36,4 +36,7 @@ ok('A: pieces, complete, pending', A.pcs === 34 && A.complete === 26 && A.pendin
 ok('A: stage counts', A.issD === 33 && A.recD === 33 && A.qcD === 26 && A.iss === 1 && A.qc === 7, JSON.stringify(A));
 ok('B: nothing made, one closed line complete', B.pcs === 8 && B.complete === 3 && B.pending === 5 && B.iss === 5, JSON.stringify(B));
 ok('a closed line waits at no stage', mk(false, false).shpbOrderSummary([{ r: L({ qty: 4, open: false }), s: S({ issW: 4 }) }])[0].iss === 0);
+const ex = cut('function shpbExport', '\n}\n');
+ok('export takes every line in view unless a stage bucket / Late narrows it', /list = SHPB\.stage \|\| SHPB\.late \? tabList : shown/.test(ex), ex.slice(0, 300));
+ok('each line row carries its order totals', /Order pieces', 'Order complete qty', 'Order pending qty'/.test(ex) && /ords\.get\(r\.orderNo\)/.test(ex));
 console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
