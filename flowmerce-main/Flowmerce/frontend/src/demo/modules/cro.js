@@ -509,6 +509,25 @@ function discountSummary(set, codeShare) {
     without_code: block(orders - withN, og, od, (og - od) / Math.max(1, orders - withN)), codes, code_count: codes.length + 9 };
 }
 
+/** Sample Impressions step (modules/cro/service.py journey_seen): Google search about 20 showings a visit with 2% clicked,
+ *  Meta ads about 9 a visit with 1.4% landing; Google's figures reach 3 days before the newest day. */
+function journeySeenDemo(db, brand, query) {
+  const all = complete(db, brand);
+  const last = all[all.length - 1].date;
+  const to = query.to && query.to < last ? query.to : last;
+  const from = query.from && query.from <= to ? query.from : to;
+  const searchTo = all[Math.max(0, all.length - 4)].date;
+  const days = all.filter((d) => d.date >= from && d.date <= to);
+  const visits = (list) => sum(list, 'sessions');
+  const search = { key: 'search', read: true, impressions: Math.round(visits(days.filter((d) => d.date <= searchTo)) * 20) };
+  search.clicks = Math.round(search.impressions * 0.02);
+  const ads = { key: 'ads', read: true, impressions: Math.round(visits(days) * 9) };
+  ads.clicks = Math.round(ads.impressions * 0.014);
+  const shown = search.impressions + ads.impressions, clicked = search.clicks + ads.clicks;
+  return { on: true, brand, window: { from, to, base_from: null, base_to: null }, impressions: shown, clicks: clicked, click_rate: rate(clicked, shown),
+    sources: [search, ads], search_pages: 'all', search_to: to > searchTo ? searchTo : null };
+}
+
 /** Sample goal pace (modules/cro/goal_pace.py, CRO_GOAL_PACE) from the demo's daily revenue: the same rules, kept short.
  * Each day's share of its month follows the same weekday 52 weeks back, else the last 12 weeks' weekday pattern. */
 function goalPaceDemo(db, brand) {
@@ -559,7 +578,32 @@ function basketsDemo(bt) {
   return { orders: n, multi_product_orders: bt.multi_product_orders, total_revenue: total, min_bundle_orders: 5, min_pair_orders: 2,
     ideas_by_lift: [...ideas].sort((x, y) => y.lift - x.lift).slice(0, 8), ideas_by_revenue: [...ideas].sort((x, y) => y.revenue - x.revenue).slice(0, 8),
     idea_count: ideas.length, pairs, pair_count: pairs.length, families,
-    trust: { min_orders: 5, chance_limit: 0.05 }, trust_counts: countBy(pairs, (x) => x.trust, ['real', 'maybe', 'chance', 'few']) };
+    trust: { min_orders: 5, chance_limit: 0.05 }, trust_counts: countBy(pairs, (x) => x.trust, ['real', 'maybe', 'chance', 'few']),
+    designs: designsDemo(n, bt.multi_product_orders), sets: setsDemo(n) };
+}
+
+/** Sample sets of three (modules/cro/baskets.py sets_of_three, CRO_BASKET_RULES phase 3): a quilt with its two pillow
+ *  covers, and a tablecloth with its napkins and runner; listed as if the days held enough 3+ product orders. */
+function setsDemo(n) {
+  const row = (key, a, b, then, together, ab) => ({ key, a, b, then, orders_together: together, ab_orders: ab, support: rate(together, n, 2),
+    confidence: rate(together, ab, 1), lift: round((together * n) / (ab * (together + 9)), 2), chance: 0, corrected_chance: 0, trust: 'real' });
+  const rows = [row('d1', 'Mughal Buta Blue Bed Pillow Cover', 'Mughal Buta Blue Piping Pillow Cover', 'Mughal Buta Blue Quilt', 34, 34),
+    row('d2', 'Asparagus Green Bed Pillow Cover', 'Asparagus Green Piping Pillow Cover', 'Asparagus Green Quilt', 27, 29),
+    row('d3', 'Agate Green Tablecloth', 'Agate Green Napkins', 'Agate Green Table Runner', 9, 14)];
+  return { max_products: 12, left_out: 2, orders_with_three: 412, min_orders_with_three: 300, enough: true, set_count: rows.length, rows };
+}
+
+/** Sample matching designs (modules/cro/designs.py, CRO_BASKET_RULES phase 2): a few designs bought as sets, most orders
+ *  first, each with its usual combination of product types. */
+function designsDemo(n, multi) {
+  const rows = [['Asparagus Green', 'Pillow covers + Quilts', 0.07, 260], ['Agate Green', 'Napkins + Tablecloths', 0.05, 150],
+    ['Slate Blue Stripe', 'Napkins + Tablecloths', 0.035, 140], ['Dark Salmon Pink', 'Pillow covers + Quilts', 0.03, 250],
+    ['Oak Brown', 'Table runners + Tablecloths', 0.02, 120]]
+    .map(([design, combo, share, each]) => ({ design, orders: Math.round(multi * share), combo, combo_orders: Math.max(1, Math.round(multi * share * 0.7)),
+      revenue: round(Math.round(multi * share) * each) })).filter((x) => x.orders >= 1);
+  const matching = Math.round(multi * 0.22);
+  return { orders: n, multi_product_orders: multi, matching_orders: matching, matching_share: rate(matching, multi, 1), named_share: 97.6,
+    design_count: rows.length, rows };
 }
 
 /** The demo's stand-in for the chance test: 5+ orders, then by how much above chance. */
@@ -1673,6 +1717,8 @@ export const routes = [
   // The monthly revenue goal (modules/cro/goals.py).
   ['GET', '/cro/goal', ({ query, db }) => ({ brand: storeOf(query).brand, monthly_revenue: db.cro.goals?.[storeOf(query).brand] ?? 0, updated_at: null })],
   ['GET', '/cro/goal-pace', ({ query, db }) => goalPaceDemo(db, storeOf(query).brand)],
+  // The journey's Impressions step (CRO_JOURNEY_SEEN): shown as if switched on, with Google 3 days late.
+  ['GET', '/cro/journey-seen', ({ query, db }) => journeySeenDemo(db, storeOf(query).brand, query)],
   ['PUT', '/cro/goal', ({ query, body, db }) => {
     const { brand } = storeOf(query);
     const v = Number(body.monthly_revenue);

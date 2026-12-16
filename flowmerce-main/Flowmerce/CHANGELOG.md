@@ -2,6 +2,82 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-16 (CRO Overview: percentages and an Impressions step on the Shopper journey)
+
+### Added
+- **Percentages in the Shopper journey's blocks** (owner, 16 Dec 2026: "isme percentage bhi do"): next to each count, its
+  share of the step before as the bar shows it: Added to cart "7.9% of visits", Reached checkout "60.1% of carts",
+  Bought "69.3% of checkouts" (Ridhi, last 7 days, local app). Bought keeps its "% of visits" line.
+- **An Impressions step before Visited** (same day: "ek 5th card bhi add karo impressions ka"), behind the new switch
+  `CRO_JOURNEY_SEEN` (off until switched on, local first, then the Droplet): Google search and Meta ad showings on the
+  chosen days, the share that came to the store (search clicks and ad landing page views), each source's own count,
+  and up to which day Google's figures have come in (they arrive 2-3 days late, so on "Yesterday" Google says "not in
+  yet" instead of 0, and when no source has a figure the count is "—", not 0). Checked with real figures (switch on
+  for a test API only): Ridhi's last 30 days 37,944 showings, 2.2% came to the store; CPC 23,574, 1.7%; Google is
+  stored up to 9 Dec locally, because the local app runs no background jobs. It is not the step before
+  Visited, because visits also come from email, direct and other links, so its bar is full like Visited's. A source
+  that cannot be read shows "not read" (Meta has no ad account in the local `.env`); the other still counts.
+- `GET /api/cro/journey-seen` (`service.journey_seen`, pure `service.seen_totals`), one more part of the Overview's
+  combined request: still one request on open. Switched off it answers `{"on": false}` without reading (30 ms locally);
+  switched on it read Ridhi's 30 days in about 0.3 s and one day in 0.75 s (Google search only, read-only).
+- Tests: `tests/unit/cro/test_journey_seen.py` (the sums and share, landing page views not clicks, a source not read
+  or with no showings, the switch reading nothing, the days asked for, Google late by one day, one day with only Meta while Google is late; 11 of 12 deliberate
+  breaks caught at first, the 12th after one more test), `frontend/tests/cro-overview.test.mjs` (the percentages, the step order, the demo answer) and
+  `frontend/tests/cro-landing-bounce.test.mjs` (the Overview's part list now ends with `seen`). Checked in the
+  browser: the demo at 1440 px (five blocks in a row) and 390 px (two columns, nothing wider than the page), and the
+  local app with Ridhi's real figures.
+- Read by the reviewer agent: no crash or wrong figure; fixed its points on a late Google ("not in yet", no date line
+  when Google was not read), the wording ("came to the store", since Meta counts landing page views) and the bar's
+  tooltip matching the figure. Not changed: a range ending today counts today's visits but not today's showings.
+- Way back: `CRO_JOURNEY_SEEN` off removes the Impressions step; `git revert` this commit removes the percentages too.
+
+## 2026-12-16 (CRO Products: sets of three, behind CRO_BASKET_RULES)
+
+### Added
+- **Sets of three on CRO › Products › Bundles** (owner, 16 Dec 2026; phase 3 of `docs/plans/cro-basket-analysis.md`),
+  below the pairs: three products bought together in 5+ orders, each set as one rule "orders with the first two that
+  also had the third" (the one of its three rules with the highest confidence), with orders together, that share, how
+  many times chance and the trust label, corrected (Bonferroni) over every set counted. Counted the Apriori way (only
+  sets whose three pairs are each in 5+ orders); orders with more than 12 products are left out of every figure of the
+  table, and the card says how many. Listed only when the days hold 300+ orders with 3+ products; otherwise one line
+  says there are too few. `baskets.sets_of_three`, called by `trusted_analysis` only, so only with `CRO_BUNDLES` and
+  `CRO_BASKET_RULES` on. No new request, read, database change or library.
+- Its own pass over the baskets, not inside `_tally` as the plan said: the 12-product cap changes N and the single
+  counts for this table only, so the pairs keep their own base.
+- Real figures (read-only, 16 Dec): Ridhi, last 60 days, 409 orders with 3+ products and 16 sets, all real links,
+  mostly a quilt with its bed pillow cover and piping pillow cover in one design (Mughal Buta Blue: 34 orders over the
+  whole copy, every one with both covers also had the quilt). CPC: 92 orders with 3+ products in 60 days (too few);
+  over the whole copy 446 and 6 sets (tablecloth, napkins and tissue box cover or lampshade).
+- Time: the Bundles figures take 55 ms for Ridhi's 60 days (about 50 before) and 142 ms for the whole copy (about 125).
+- Tests: `tests/unit/cro/test_baskets.py` (the 300 limit at 299/300, the figures of a set, 4 vs 5 orders, the Apriori
+  rule and the correction count, the 12/13-product cap on every figure, an order with no lines in N as for pairs, the
+  tie-breaks, 15 rows most orders first, one product twice, the switch; 22 of 23 deliberate breaks caught, the 23rd
+  changing nothing), `frontend/tests/cro-batch4.test.mjs` (demo answer and card). Read by the reviewer agent: no
+  serious bugs; its small points (the same N as pairs, tie-break tests, a sharper one-product-twice test) were fixed.
+- Way back: `CRO_BASKET_RULES` off hides it; `git revert` this commit removes it.
+
+## 2026-12-16 (CRO Products: matching designs, behind CRO_BASKET_RULES)
+
+### Added
+- **Matching designs on CRO › Products › Bundles** (owner, 16 Dec 2026; phase 2 of `docs/plans/cro-basket-analysis.md`):
+  of the orders with 2+ products, the share holding two or more products of one design (one print or colour), and the
+  15 designs bought that way most, each with its orders, usual combination of product types (for example Pillow covers
+  + Quilts) and revenue. The design is read from product titles (`cro/designs.py`): mixed sets, plain pillow inserts and
+  custom or personalised orders have none (any title with "custom", "personalised", "for" or "listing": a misspelt
+  "COSTOM LISTING FOR ..." with a shopper's name was in Ridhi's copy). Shown only with `CRO_BUNDLES` and
+  `CRO_BASKET_RULES` both on (the second is off on the Droplet); no new request, read, database change or library. `service.product_insights` adds it (one line), because
+  `products.py` already imports `baskets.py`, so `baskets.py` could not import the new file.
+- Gate checked first (read-only, whole order copies, 16 Dec): 97.5% of Ridhi's and 99.2% of CPC's sold lines get a
+  design (the plan asked for 8 in 10). That counts names given; the list of names was also read through by hand and
+  holds no shopper's name. Real figures, last 60 days: Ridhi 58% of 2+-product orders had a matching design (mostly a
+  quilt with its pillow covers), CPC 62% (mostly a tablecloth with its napkins).
+- Time: the designs add 28 ms to Ridhi's last 60 days and 72 ms to the whole copy (the basket figures themselves take
+  about 50 and 125 ms); each title is read once per request.
+- Tests: `tests/unit/cro/test_designs.py` (real titles of both stores, custom orders never giving a name in any
+  wording, sizes, the figures and their edges; 18 of 19 deliberate breaks caught, the 19th removed as unneeded code),
+  `tests/unit/cro/test_baskets.py` (the switch), `frontend/tests/cro-batch4.test.mjs` (demo answer and card).
+- Way back: `CRO_BASKET_RULES` off hides it (with the trust check); `git revert` this commit removes it.
+
 ## 2026-12-16 (CRO Overview: the "Net sales by day" chart removed)
 
 ### Removed
