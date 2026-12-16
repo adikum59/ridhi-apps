@@ -279,7 +279,7 @@ onAuthStateChanged(auth, async user => {
     /* The Printer Ledger's three rights (3 Dec) are factory screens too. */
     'pled', 'pledadd', 'pledfix',
     /* Approving a change of printer on an RFD challan is a factory right too (Vishesh, 23 Nov). */
-    'flprn', 'flppccancel',
+    'flprn', 'flppccancel', 'flppcback',
     /* Asking for photoshoot pieces in Finished Goods (Ravi, 11 Dec) is a factory right too. */
     'fgshootreq'];
   const FACTORY_ONLY = ME.tabs.every(t => FACTORY_TABS.includes(t));

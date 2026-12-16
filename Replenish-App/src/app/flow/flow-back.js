@@ -23,7 +23,7 @@ const flowBackTxt = w => (FLOW_BACK_WHY.find(x => x[0] === w) || [, w || 'Other'
 /** Is the line with the sales team now? */
 const flowIsBack = r => !!(r && r.ppcBack && r.ppcBack.at && !r.ppcBack.doneAt);
 /** PPC sends back; the sales team (Sales Orders, Order Console, Shopify Orders) sends again — and PPC may take it back itself. */
-const flowCanBack = () => !!(ME.admin || (ME.tabs || []).includes('flppc'));
+const flowCanBack = () => !!(ME.admin || (ME.tabs || []).some(t => t === 'flppc' || t === 'flppcback'));
 const flowCanAgain = () => !!(ME.admin || ['flppc', 'so', 'ord', 'shop'].some(t => (ME.tabs || []).includes(t)));
 /** Who has it, in a few words, for a pill or a cell. */
 const flowBackSays = b => flowBackTxt(b.why) + (b.note ? ' — ' + b.note : '');

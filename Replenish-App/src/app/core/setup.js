@@ -83,6 +83,8 @@ const REPL_TABS = ['repl', 'article', 'target', 'top', 'shopify', 'pack',
   'flprn',
   /* Cancel an order that is still waiting for a plan, from PPC's lot history (Ravi, 10 Dec): a right, not a screen. */
   'flppccancel',
+  /* Send a line back to the sales team from the boards / PPC, without the PPC screens (Ravi, 16 Dec, for Laxmi): a right, not a screen. */
+  'flppcback',
   /* Ask for photoshoot pieces in Finished Goods (Ravi, 11 Dec): a right, not a screen. */
   'fgshootreq', 'fgshootdemand',
   /* Greige Desk (2026-10-13; real since 15 Oct): open it, see the fabric ledger, add to / correct it, approve shrinkage over 5%. */
