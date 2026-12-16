@@ -6537,6 +6537,8 @@ const REPL_TABS = ['repl', 'article', 'target', 'top', 'shopify', 'pack',
   'flprn',
   /* Cancel an order that is still waiting for a plan, from PPC's lot history (Ravi, 10 Dec): a right, not a screen. */
   'flppccancel',
+  /* Send a line back to the sales team from the boards / PPC, without the PPC screens (Ravi, 16 Dec, for Laxmi): a right, not a screen. */
+  'flppcback',
   /* Ask for photoshoot pieces in Finished Goods (Ravi, 11 Dec): a right, not a screen. */
   'fgshootreq', 'fgshootdemand',
   /* Greige Desk (2026-10-13; real since 15 Oct): open it, see the fabric ledger, add to / correct it, approve shrinkage over 5%. */
@@ -6828,7 +6830,7 @@ onAuthStateChanged(auth, async user => {
     /* The Printer Ledger's three rights (3 Dec) are factory screens too. */
     'pled', 'pledadd', 'pledfix',
     /* Approving a change of printer on an RFD challan is a factory right too (Vishesh, 23 Nov). */
-    'flprn', 'flppccancel',
+    'flprn', 'flppccancel', 'flppcback',
     /* Asking for photoshoot pieces in Finished Goods (Ravi, 11 Dec) is a factory right too. */
     'fgshootreq'];
   const FACTORY_ONLY = ME.tabs.every(t => FACTORY_TABS.includes(t));
@@ -33726,6 +33728,10 @@ const SHPB_STAGE_BG = 'background:#fdf0e8', SHPB_PAD = 'padding:3px 7px;';
 const SHPB_STAGES = [['plan', 'To plan', 'plan', 'planW', 'planD', 'planA'], ['prcv', 'Printer receive', 'prcv', 'prcW', 'prcD', 'prcA'], ['cut', 'Cut', 'cut', 'cutW', 'cutD', 'cutA'], ['issue', 'Issue', 'issue', 'issW', 'issD', 'issA'],
   ['receive', 'Receive', 'receive', 'recW', 'recD', 'recA'], ['qc', 'QC pass', 'qc', 'qcW', 'qcD', 'qcA'], ['press', 'Press', 'press', 'prsW', 'prsD', 'prsA'],
   ['hand', 'Shipping to accept', 'accept', 'handW', 'handD', 'handA']];
+/* THE "TO …" NAMES (Ravi, 16 Dec): the tab of each step and its table column both read "To …" — what is still to do there. Steps not
+ * listed (To plan, Shipping to accept) keep their own name. The step names themselves stay as they are for the status text and the filter note. */
+const SHPB_TO_NAMES = { prcv: 'To printer receive', cut: 'To cut', issue: 'To issue', receive: 'To receive', qc: 'To QC pass', press: 'To press' };
+const shpbTabName = stage => SHPB_TO_NAMES[stage[0]] || stage[1];
 /** One stage cell: "waiting − (done moved)", and the button for the work that is waiting. */
 /* EACH BUTTON TO THOSE WHO HOLD ITS WORK (Ravi, 2 Nov: "jiske pas access h wo hi cut issue receive kar pay — abhi cutting wala issue receive ki
  * entry kar pa rha h"). The board lets a person do from the row only what their rights let them do on the register itself: [the rights, any one
@@ -34040,7 +34046,7 @@ function renderShpBoard() {
   const bucket = x => { const src = x[0] === 'hand' ? done.filter(r => r.open) : pend,   // a closed line waits for nobody (28 Nov: 124 shown, 4 waiting)
        ls = src.filter(r => shpbStages([r])[x[3]] > 0), pcs = ls.reduce((a, r) => a + shpbStages([r])[x[3]], 0), on = SHPB.stage === x[0];
     return `<button type="button" data-shpb-stage="${x[0]}" title="Show only the lines waiting at ${esc(x[1])}" style="padding:6px 12px;border-radius:12px;font:inherit;cursor:pointer;box-shadow:none;transform:none;text-align:left;line-height:1.25;`
-      + (on ? 'background:#b45309;color:#fff;border:1px solid #b45309' : 'background:#fdf0e8;color:#17202B;border:1px solid #f0cdb5') + `"><b>${esc(x[1])}</b> <span style="font-weight:700">(${nf(new Set(ls.map(r => r.orderNo)).size)})</span>`
+      + (on ? 'background:#b45309;color:#fff;border:1px solid #b45309' : 'background:#fdf0e8;color:#17202B;border:1px solid #f0cdb5') + `"><b>${esc(shpbTabName(x))}</b> <span style="font-weight:700">(${nf(new Set(ls.map(r => r.orderNo)).size)})</span>`
       + `<div style="font-size:10.5px;opacity:.85">orders · ${nf(pcs)} pcs</div></button>`; };
   /* No title and no KPI cards (Ravi, 28 Oct) — the buckets are the summary. */
   /* ONE LINE: the stage buckets, and the two tabs at the right end (Ravi, 28 Oct: no "Waiting at:", no long note, the tabs up with the buckets). */
@@ -34076,7 +34082,7 @@ function renderShpBoard() {
   const th = (t, c) => `<th class="${c || ''}" style="${SHPB_PAD}${c === 'num' ? SHPB_STAGE_BG : ''}">${t}</th>`;
   const head = '<thead><tr><th class="frz" style="' + SHPB_PAD + 'text-align:left">Date</th><th style="' + SHPB_PAD + 'text-align:left">Order ID</th><th style="' + SHPB_PAD + 'text-align:left">Item</th>'
     + '<th class="num" style="' + SHPB_PAD + '">Pcs</th><th class="num" style="' + SHPB_PAD + '" title="What the line needs (master data × pieces), what is on the shelf for it, and any other width of the same cloth that has some when the exact roll is short">Printed fabric</th><th style="' + SHPB_PAD + 'text-align:left">Printer</th>'
-    + ['Printer receive', 'Cut', 'Issued', 'Received', 'QC passed'].concat(SHPB_FILLCOL ? ['Filler', 'Qty', 'Rec'] : [], ['Press']).map(h => th(h, 'num')).join('') + '<th style="' + SHPB_PAD + 'text-align:left">Status · ready by</th></tr></thead>';
+    + ['prcv', 'cut', 'issue', 'receive', 'qc'].map(id => SHPB_TO_NAMES[id]).concat(SHPB_FILLCOL ? ['Filler', 'Qty', 'Rec'] : [], [SHPB_TO_NAMES.press]).map(h => th(h, 'num')).join('') + '<th style="' + SHPB_PAD + 'text-align:left">Status · ready by</th></tr></thead>';
   /* 100 AT A TIME (20 Nov, "order console bahut hang"): 300 rows were ~1.1 MB of table on every redraw. Show more adds 100. */
   const cap = Math.max(SHPB_SHOW_STEP, SHPB.show || 0), cols = SHPB_FILLCOL ? 15 : 12;
   /* GROUP BY SKU: the SKU's lines one under another (the oldest SKU first), each SKU with a line of its own — total pieces, orders, the
@@ -42371,7 +42377,7 @@ const flowBackTxt = w => (FLOW_BACK_WHY.find(x => x[0] === w) || [, w || 'Other'
 /** Is the line with the sales team now? */
 const flowIsBack = r => !!(r && r.ppcBack && r.ppcBack.at && !r.ppcBack.doneAt);
 /** PPC sends back; the sales team (Sales Orders, Order Console, Shopify Orders) sends again — and PPC may take it back itself. */
-const flowCanBack = () => !!(ME.admin || (ME.tabs || []).includes('flppc'));
+const flowCanBack = () => !!(ME.admin || (ME.tabs || []).some(t => t === 'flppc' || t === 'flppcback'));
 const flowCanAgain = () => !!(ME.admin || ['flppc', 'so', 'ord', 'shop'].some(t => (ME.tabs || []).includes(t)));
 /** Who has it, in a few words, for a pill or a cell. */
 const flowBackSays = b => flowBackTxt(b.why) + (b.note ? ' — ' + b.note : '');
@@ -105575,7 +105581,7 @@ const ACX_SIDE = 'erp';
  * admin-access.js FACTORY_SECTIONS — change one, change both. */
 const FACTORY_SECTIONS = ['pmdb', 'mst', 'pbase', 'pcut', 'ppress', 'qc', 'qcalt', 'qcret', 'ord', 'so', 'vord', 'vreq', 'rfd', 'att',
   'hr', 'vend', 'vlog', 'cx', 'palloc', 'fgi', 'fgacc', 'fba', 'fab', 'acc', 'rep', 'pa', 'ka', 'shpacc', 'vpview',
-  'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip', 'flprn', 'flppccancel', 'fgshootreq', 'fgshootdemand', 'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr', 'pled', 'pledadd', 'pledfix'];
+  'flppc', 'fldem', 'flacc', 'flchl', 'flcut', 'flraw', 'flwip', 'flprn', 'flppccancel', 'flppcback', 'fgshootreq', 'fgshootdemand', 'gdesk', 'gdled', 'gdledit', 'gdappr', 'gdcut', 'gdpo', 'gdpoappr', 'pled', 'pledadd', 'pledfix'];
 
 /* ---- the production database's own copy of the rights: pt_perms/<email, dots as commas> = { admin, r: {right: true}, t: {tab: true} }.
  * The same shape Sellora's rights-mirror.js writes and Pricing-App/rules/rules-tool.js compares against. */
@@ -106472,7 +106478,7 @@ const SELLORA_HIDDEN = ['link', 'kw', 'ba'];
 const ERP_GROUPS = [
   { name: 'Shopify', items: [['shop', 'Shopify Orders'], ['adj', 'Adjustments'], ['shopify', 'Shopify Stock'], ['shopprod', 'Order Console — Shopify only'], ['shopret', 'Shopify returns team']] },
   { name: 'Replenishment & planning', items: [['repl', 'Replenishment'], ['article', 'Article Review'], ['target', 'Revenue Target'], ['top', 'Top ASIN Status'], ['pack', 'Packing List']] },
-  { name: 'Orders', items: [['so', 'Sales Orders'], ['ord', 'Order Console — every order'], ['shpacc', 'Order Console — Shipping to accept'], ['cx', 'Customer orders']] },
+  { name: 'Orders', items: [['so', 'Sales Orders'], ['ord', 'Order Console — every order'], ['shpacc', 'Order Console — Shipping to accept'], ['flppcback', 'Back to sales — send a line back from a board'], ['cx', 'Customer orders']] },
   { name: 'Production flow', items: [['flppc', 'PPC and PPC completed'], ['fldem', 'Demand: RFD fabric out'], ['flacc', 'Demand: accessories'], ['flchl', 'Printed fabric in · history'], ['flcut', 'To cut'], ['flraw', 'Raw cutting in store'], ['flwip', 'WIP with karigars'], ['flprn', 'Approve a change of printer on an RFD challan'], ['flppccancel', 'PPC: cancel an order that is still To plan (the person who made it is told)']] },
   { name: 'Making', items: [['pcut', 'Cutting Data'], ['pbase', 'Job Work Register'], ['ppress', 'Press Inventory'], ['qc', 'Quality Control — checks'], ['qcalt', 'QC — issue for alteration'], ['qcret', 'QC — receive back']] },
   { name: 'Finished & dispatch', items: [['fgi', 'Finished Goods'], ['fgacc', 'Finished Goods — From QC, to accept'], ['fgshootreq', 'Finished Goods — ask for photoshoot pieces'], ['fgshootdemand', 'Finished Goods — add photoshoot demand (sales)'], ['fba', 'FBA Dispatch']] },
@@ -112679,7 +112685,7 @@ function frWire(cards, bulk, ticked) {
 /* ROLES (admins) — the ready-made roles (roles.js, made from R-one's own access): each one's screens and permissions,
  * in the menu's words. "View as" shows this page as that role. */
 const FR_TAB_NAMES = { flppc: 'PPC', fldem: 'Demand', flacc: 'Accessories (flow)', flchl: 'Challans', flcut: 'To cut', flraw: 'Raw cutting',
-  flwip: 'WIP', flprn: 'Approve printer change', flppccancel: 'PPC cancel order', fgshootreq: 'Photoshoot requests', fgshootdemand: 'Photoshoot demand', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
+  flwip: 'WIP', flprn: 'Approve printer change', flppccancel: 'PPC cancel order', flppcback: 'Back to sales', fgshootreq: 'Photoshoot requests', fgshootdemand: 'Photoshoot demand', gdesk: 'Greige Desk', gdled: 'Greige ledger', gdledit: 'Greige corrections', gdappr: 'Greige approvals', gdcut: 'Cut-to-size approvals', gdpo: 'Greige PO close', gdpoappr: 'Greige close approvals', pled: 'Printer Ledger', pledadd: 'Printer Ledger entries', pledfix: 'Printer Ledger corrections',
   qcalt: 'QC — alteration out', qcret: 'QC — alteration back', vend: 'Vendor portal', mst: 'Masters', shopret: 'Shopify returns', shopbkt: 'Shopify production bucket' };
 function frRoles() {
   const menu = Object.fromEntries(frScreens().map(s => [s.tab, s.name]));

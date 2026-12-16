@@ -15,6 +15,57 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 - The cards sit right under their date line ("… last order 24 min ago"): 8 px instead of 18 (owner: "a little higher";
   `views/Cro.jsx`).
 
+## 2026-12-16 (Ads: Checks' ad pictures are saved again)
+
+### Fixed
+- The Droplet never saved any ad pictures for Ads > Checks (the 9:16 check): the database refuses a batch whose rows
+  have different fields ("All object keys must match", in the Droplet's log on 16 Dec), and the row for an ad shown
+  from an existing post had no width and height. That row now carries empty ones (`ads/sync.py` `media_rows`), and a
+  test checks every row of a mixed read has the same fields. Checks: full pytest 4,396 pass; the new test fails on the
+  old code.
+
+## 2026-12-16 (Team access: the old Supabase-era fallback removed)
+
+### Removed
+- `section_access.levels_from_access_row` no longer turns a row's `sections` list into full access when the row has
+  no `section_levels` (owner, 16 Dec 2026, after a cross-check). That fallback served the Supabase sign-in's view
+  before `access_roles.sql`; its only caller, `accounts.access_of`, always sends the levels, so it could not run. A
+  row without levels now opens nothing, tested in `tests/unit/seo/test_section_access.py`. Way back: revert this commit.
+
+## 2026-12-16 (Creative > My creatives: editors and designers see their own ads, no money; switched off)
+
+### Added
+- Creative Strategist > My creatives (owner, 14 Dec 2026), behind `CREATIVE_CREATORS` (off): each ad's hook rate,
+  average watch, how many are still watching along the video (a graph against the team's middle), click, cart and
+  conversion rate, first and last day shown and a View the ad link, each beside the team's usual, with up to two
+  plain sentences on what to look at and the openings that stop the most and fewest people. No money anywhere: no
+  spend, sales, ROAS or cost is sent to the page (`creative/creators.py`, `components/creativeCreators.jsx`).
+  Filters: Made by (opens on "My ads" for someone who signs in), format, hook, running or stopped, search, sort;
+  15 ads a page. Opens with one request (about 1.2 s locally, like Video hooks at 1.5 s); an opened ad, one more.
+  Running means shown in the last 3 days before today; for dates that end earlier the page does not guess, and the
+  Running / Stopped filter leaves (a role saved in Settings → Team while the switch is off loses its My creatives level).
+- Made by on Ad tags: one maker per ad, picked from Settings → Team only, set per row or on all ads shown
+  (`creative/makers.py`, `components/creativeMakers.jsx`), kept in its own table `flowmerce.creative_ad_maker` so a
+  maker never marks Claude's tags as hand-checked. Rides in Ad tags' existing combined request.
+- The access section "Creative · My creatives" (`creators`), so a designer can be given this page without the rest of
+  Creative, which shows money. Everyone with Creative gets it at the same level (`seo/section_access.py`).
+- SQL to run before switching on: `new-database-sql/creative_makers.sql`, `access_creators_section.sql` (each with a
+  rollback).
+
+### Changed
+- The sidebar shows Creative to someone with only My creatives, with that one page, and Creative opens on it for them
+  (`lib/routes.mjs` `moduleLists`, `firstOpenTab`).
+- Settings → Team lists the new section only while the switch is on (`seo/team.py`, `team_sections`), because the
+  database refuses it until `access_creators_section.sql` has run.
+- The Creative ad read also carries link clicks, add to cart, watch seconds, video length and the day the ad was made.
+
+### Checks
+- pytest (creative, seo, integration/seo): all pass except 2 Home tests that fail the same way on the last commit
+  without this change; ruff and mypy clean on the new files; node tests 502 pass; `npm run build` passes. Deliberate
+  breaks of the hold graph and comparisons were caught by tests. Browser: My creatives and an opened ad on live Ridhi
+  figures at 1440 and 390 px. Not checked: the Made by pickers with real people (this computer has no team list), a
+  designer signing in with only My creatives (needs the SQL and the Droplet).
+
 ## 2026-12-16 (CRO sidebar: compact, every tool kept)
 
 ### Changed
@@ -40,6 +91,31 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
   `test_two_plans_in_one_millisecond_never_share_an_id` in `tests/unit/creative/test_agent.py`. In real use plans are
   a week apart, so no saved plan was affected.
 
+## 2026-12-15 (Sync step 5: Shopify's instant messages move from Firebase into Flowmerce, switched off)
+
+### Added
+- `modules/sync/webhooks.py`, `webhook_setup.py`, `api.py`: Shopify's webhooks of the closing Firebase backend
+  (`docs/plans/sync-backend-move.md` section 5e). `POST /api/hooks/shopify` checks Shopify's signature, keeps each
+  message once and saves the changed order again within seconds, through the same database functions as Firebase.
+  The webhook job points the app's 12 webhooks at `SYNC_WEBHOOK_URL`. Off until `NEW_DB_FLOWMERCE_FILLS` lists
+  `shopify.webhooks`; the webhook job also needs `SYNC_WEBHOOK_URL`, which changes the live stores' settings (owner's
+  go first). No SQL to run.
+- `OrderReader.one` and `orders.save_one`: one order read again and saved the way the 15-minute job saves it.
+
+### Changed
+- The sign-in gates (`seo/app.py`, `frontend/src/middleware.js`) let exactly one more address through without
+  signing in: `POST /api/hooks/shopify`. Every other method and spelling still needs a session.
+- Unlike Firebase, only the topic and ids of a message are kept, never the customer's name, email or address.
+
+### Fixed
+- Shopify's site-search report: search days stay open for 14 days instead of 4, because Shopify fills that report in
+  late. Firebase's saved rows for 2 and 5 Dec were short and 3 Dec and 6-10 Dec were missing; the first refresh after
+  switch-on reads 2-15 Dec again.
+
+### Checks
+- pytest (sync tests 318), ruff and mypy clean; 12 deliberate breaks of the webhook code and 3 of the search fix were
+  each caught by a test. Not checked: a real Shopify message through the Droplet's front door (needs switch-on).
+
 ## 2026-12-16 (CRO Page clicks, phase 2: "Did the fix work?")
 
 ### Added
@@ -64,6 +140,31 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
   cold 3 to 6 s, measured 16 Dec 2026 (GA4's speed varies), then a few ms. `page_clicks.site_pattern` is shared by both.
 - The weeks table shows the week's Monday ("7 Dec"), so it fits a phone without scrolling sideways.
 
+## 2026-12-15 (Sync step 5: Shopify's instant messages move from Firebase into Flowmerce, switched off)
+
+### Added
+- `modules/sync/webhooks.py`, `webhook_setup.py`, `api.py`: Shopify's webhooks of the closing Firebase backend
+  (`docs/plans/sync-backend-move.md` section 5e). `POST /api/hooks/shopify` checks Shopify's signature, keeps each
+  message once and saves the changed order again within seconds, through the same database functions as Firebase.
+  The webhook job points the app's 12 webhooks at `SYNC_WEBHOOK_URL`. Off until `NEW_DB_FLOWMERCE_FILLS` lists
+  `shopify.webhooks`; the webhook job also needs `SYNC_WEBHOOK_URL`, which changes the live stores' settings (owner's
+  go first). No SQL to run.
+- `OrderReader.one` and `orders.save_one`: one order read again and saved the way the 15-minute job saves it.
+
+### Changed
+- The sign-in gates (`seo/app.py`, `frontend/src/middleware.js`) let exactly one more address through without
+  signing in: `POST /api/hooks/shopify`. Every other method and spelling still needs a session.
+- Unlike Firebase, only the topic and ids of a message are kept, never the customer's name, email or address.
+
+### Fixed
+- Shopify's site-search report: search days stay open for 14 days instead of 4, because Shopify fills that report in
+  late. Firebase's saved rows for 2 and 5 Dec were short and 3 Dec and 6-10 Dec were missing; the first refresh after
+  switch-on reads 2-15 Dec again.
+
+### Checks
+- pytest (sync tests 318), ruff and mypy clean; 12 deliberate breaks of the webhook code and 3 of the search fix were
+  each caught by a test. Not checked: a real Shopify message through the Droplet's front door (needs switch-on).
+
 ## 2026-12-15 (CRO Page clicks, phase 1)
 
 ### Added
@@ -80,6 +181,7 @@ Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 - First read (15 Nov - 12 Dec 2026), Ridhi: 6.7 Add to cart clicks per 100 product page views (tablecloths 7.8, quilts
   4.5); the phone clearly lower than the computer for tablecloths, quilts and napkins; about $7,112 missed on 24 weak
   product pages; `/collections/all` leads to 17 product pages per 100 views against 43.7 for collections.
+
 
 ## 2026-12-15 (Sync step 4: Shopify's reports move from Firebase into Flowmerce, switched off)
 
