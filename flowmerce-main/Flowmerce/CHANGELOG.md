@@ -2,6 +2,47 @@
 
 Format: newest first. Types: Added, Changed, Fixed, Removed, Architecture.
 
+## 2026-12-16 (CRO Page clicks, phase 2: "Did the fix work?")
+
+### Added
+- CRO › Page clicks › **"We changed this page"** under each weak product page and collection, and a **"Did our changes
+  work?"** card (owner's "Yes, build it", 16 Dec 2026; `docs/plans/cro-page-clicks.md`, phase 2). A mark is one CRO
+  change-log line that starts with the page ("[/collections/all] Sorted by best selling"; the owner chose this over a
+  new column, so no SQL). Each page marked in the last 120 days (newest 10) shows the 28 days before the change against
+  the days since. GA4 is read day by day, US visitors, and the change day is left out. The result allows for the whole
+  shop's own change in the same days. "Better" or "Worse" only when the two 95% ranges do not touch; "Too early" under
+  a week or 100 views since the change; "Too few views" under 100 views in the 28 days before.
+- **"Week by week"** under each weak page and change: the page's last 13 weeks against the whole shop,
+  `GET /api/cro/page-clicks/weeks`, read only when opened (0.6-1.7 s).
+- `cro/page_changes.py`, `components/croPageChanges.jsx`; tests `tests/unit/cro/test_page_changes.py` and more in
+  `frontend/tests/cro-page-clicks.test.mjs`; 45 deliberately broken copies of the code each made a test fail.
+- Reviewer fixes before commit: "Too few views" for a page quiet before the change (it said "Too early" for ever), one
+  read per store at a time with at most 2 GA4 requests at once, the 1000-character limit checked with the page, and
+  the docs' read times corrected.
+
+### Changed
+- `POST /api/cro/change-log` takes an optional `page` (a product, collection, search or own page of the shop; anything
+  else is a 400). `GET /api/cro/page-clicks` now includes `changes`, read alongside the rest. It is still one request;
+  cold 3 to 6 s, measured 16 Dec 2026 (GA4's speed varies), then a few ms. `page_clicks.site_pattern` is shared by both.
+- The weeks table shows the week's Monday ("7 Dec"), so it fits a phone without scrolling sideways.
+
+## 2026-12-15 (CRO Page clicks, phase 1)
+
+### Added
+- CRO › **Page clicks**, its own sidebar page after Customer interest (owner, 14 Dec 2026: "each page tracking click rate
+  product page landing page … more reliable and scalable"; `docs/plans/cro-page-clicks.md`). For the last 28 days GA4 has
+  finished (US visitors): each product page's Add to cart clicks per 100 views against products of its own kind (a quilt
+  against quilts), each collection's product pages opened per 100 views against all collections, the homepage and search,
+  phone against computer per kind, and about what the weak product pages cost (Shopify orders per add-to-cart x price).
+  A page is judged only with 100 views and when its whole 95% range is on one side, against the other pages of its kind
+  (itself left out). The money is a rough figure, likely high (GA4 counts clicks, Shopify counts visits).
+- `GET /api/cro/page-clicks` (`cro/page_clicks.py`): four GA4 reads, one Shopify read and the product list at once, kept
+  in memory per store for its days. One request when the page opens; measured cold 3.0 s (Ridhi), 1.5-2.7 s (CPC), then a
+  few ms. Nothing is stored and nothing is written anywhere.
+- First read (15 Nov - 12 Dec 2026), Ridhi: 6.7 Add to cart clicks per 100 product page views (tablecloths 7.8, quilts
+  4.5); the phone clearly lower than the computer for tablecloths, quilts and napkins; about $7,112 missed on 24 weak
+  product pages; `/collections/all` leads to 17 product pages per 100 views against 43.7 for collections.
+
 ## 2026-12-15 (Sync step 4: Shopify's reports move from Firebase into Flowmerce, switched off)
 
 ### Added

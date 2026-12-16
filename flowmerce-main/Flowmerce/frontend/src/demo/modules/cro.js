@@ -930,6 +930,84 @@ function demoJourney(brand, to) {
       row('/products/demo-indigo-quilt', 769, 762, 1011, 140, 82, 61, 3.2, 1.9), row('/blogs/news/care-guide', 1126, 26, 1490, 9, 4, 2, 6.8, null)] } };
 }
 
+/** CRO > Page clicks (owner, 14 Dec 2026): made-up pages in the /api/cro/page-clicks shape (modules/cro/page_clicks.py for_tab),
+ * the 28 days ending two days before `to`. */
+function demoPageClicks(brand, to) {
+  const k = brand === 'cpc' ? 0.4 : 1;
+  const last = shiftDate(to, -1);
+  const dev = (pcViews, pcHits, phViews, phHits, share) => {
+    const side = (n, h) => {
+      const r = n ? h / n : 0, half = share ? 1.96 * Math.sqrt(r * (1 - r) / Math.max(n, 1)) : 1.96 * Math.sqrt(Math.max(h, 1)) / Math.max(n, 1);
+      return { views: n, rate: n ? round(r * 100, 1) : null, lo: round(Math.max(0, r - half) * 100, 1), hi: round((r + half) * 100, 1) };
+    };
+    const desktop = side(Math.round(pcViews * k), Math.round(pcHits * k)), mobile = side(Math.round(phViews * k), Math.round(phHits * k));
+    const phone = desktop.views < 300 || mobile.views < 300 ? 'too_few' : mobile.hi < desktop.lo ? 'lower' : mobile.lo > desktop.hi ? 'higher' : 'same';
+    return { desktop, mobile, phone };
+  };
+  // [id, title, kind, views, add-to-carts, price]
+  const fix = [[901, 'Demo Rust Square Tablecloth', 'Tablecloths', 2138, 109, 62], [902, 'Demo Mixed Embroidered Napkins', 'Napkins', 915, 28, 38],
+    [903, 'Demo Prune Round Tablecloth', 'Tablecloths', 277, 9, 70], [904, 'Demo Indigo Floral Quilt', 'Quilts', 958, 25, 140]];
+  const best = [[911, 'Demo Ruby Stripe Tablecloth', 'Tablecloths', 1710, 205, 62], [912, 'Demo Sage Scallop Tablecloth', 'Tablecloths', 1420, 160, 64],
+    [913, 'Demo Ruby Stripe Napkins', 'Napkins', 402, 61, 36]];
+  const kinds = { Tablecloths: 7.8, Quilts: 4.5, Napkins: 8.1 };
+  const page = ([id, title, kind, v, c, price], below) => {
+    const views = Math.round(v * k), carts = Math.round(c * k), r = carts / views, half = 1.96 * Math.sqrt(r * (1 - r) / views), yard = kinds[kind] / 100;
+    const missed = below ? Math.round(views * (yard - r)) : 0;
+    return { product_id: id, title, handle: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'), category: kind, compared_with: kind, views, carts, rate: round(r * 100, 1), lo: round((r - half) * 100, 1), hi: round((r + half) * 100, 1),
+      yardstick: kinds[kind], verdict: below ? 'below' : 'above', missed_carts: missed, lost_cents: below ? Math.round(missed * 0.385 * price * 100) : null,
+      gain_carts: below ? 0 : Math.round(views * (r - yard)), devices: dev(views * 0.2, carts * 0.24, views * 0.75, carts * 0.72, true) };
+  };
+  const products = { views: Math.round(105948 * k), carts: Math.round(7143 * k), rate: 6.7, orders_per_cart: 38.5, judged: Math.round(202 * k), judged_views_share: 85.7,
+    too_few: Math.round(520 * k), unknown_views: 0, below_count: Math.round(23 * k), above_count: Math.round(25 * k),
+    kinds: [{ category: 'Tablecloths', products: 220, judged: 110, own_yardstick: true, views: Math.round(52517 * k), carts: Math.round(4096 * k), rate: 7.8, devices: dev(9900, 851, 40800, 3142, true) },
+      { category: 'Quilts', products: 90, judged: 45, own_yardstick: true, views: Math.round(24089 * k), carts: Math.round(1084 * k), rate: 4.5, devices: dev(4600, 290, 18700, 804, true) },
+      { category: 'Napkins', products: 40, judged: 12, own_yardstick: true, views: Math.round(7896 * k), carts: Math.round(640 * k), rate: 8.1, devices: dev(1500, 168, 6100, 470, true) },
+      { category: 'Pillow covers', products: 30, judged: 8, own_yardstick: true, views: Math.round(5078 * k), carts: Math.round(208 * k), rate: 4.1, devices: dev(1000, 30, 3900, 172, true) }],
+    fix: fix.map((x) => page(x, true)), best: best.map((x) => page(x, false)) };
+  products.lost_cents = Math.round(products.fix.reduce((a, x) => a + x.lost_cents, 0) * 2.6);
+  const col = (pg, v, o, below, yard = 0.437) => {
+    const views = Math.round(v * k), opens = Math.round(o * k), half = 1.96 * Math.sqrt(Math.max(opens, 1));
+    return { page: pg, kind: pg === '/' ? 'home' : pg === '/search' ? 'search' : 'collection', views, opens, per_100: round(opens / views * 100, 1),
+      lo: round((opens - half) / views * 100, 1), hi: round((opens + half) / views * 100, 1), verdict: below === null ? 'usual' : below ? 'below' : 'above', missed_opens: below ? Math.round(views * yard - opens) : 0 };
+  };
+  const colFix = [col('/collections/all', 2008, 341, true), col('/collections/all-pillow-covers', 2261, 631, true), col('/collections/fall-tablecloth', 4338, 1583, true)];
+  const colBest = [col('/collections/kitchen-towels', 179, 140, false), col('/collections/scallop-curtains', 323, 210, false), col('/collections/piping-scallop-stripe-tablecloth', 9054, 4980, false)];
+  const listings = { collection_views: Math.round(90287 * k), collection_opens: Math.round(39442 * k), collection_per_100: 43.7, collections_judged: Math.round(39 * k), collections_too_few: Math.round(54 * k),
+    collection_devices: dev(14433, 5398, 66403, 30944, false), below_count: Math.round(18 * k), fix: colFix, best: colBest,
+    home: col('/', 8125, 4420, null), search: col('/search', 8315, 3742, null), collections: [...colBest.slice(2), ...colFix], own_pages: [] };
+  // "Did our changes work?" (phase 2): one change that worked and one too new to tell, in the page_changes.follow shape
+  const figures = (kind, b, a, shop, days) => {
+    const side = ([views, hits]) => {
+      const r = hits / views, half = kind === 'product' ? 1.96 * Math.sqrt(r * (1 - r) / views) : 1.96 * Math.sqrt(hits) / views;
+      return { views, hits, rate: round(r * 100, 1), lo: round((r - half) * 100, 1), hi: round((r + half) * 100, 1) };
+    };
+    const before = side(b), after = side(a);
+    const verdict = days < 7 || after.views < 100 ? 'too_early' : after.lo > before.hi * (1 + shop / 100) ? 'better' : after.hi < before.lo * (1 + shop / 100) ? 'worse' : 'not_sure';
+    return { verdict, before, after, shop_change: shop, expected: round(before.rate * (1 + shop / 100), 1), days_after: days, before_from: shiftDate(last, -days - 28), after_to: last };
+  };
+  const changes = [
+    { id: 'demo-c1', page: '/collections/all', kind: 'collection', title: null, change: 'Sorted by best selling; sold-out products moved down', date: shiftDate(last, -21),
+      figures: figures('collection', [Math.round(1745 * k), Math.round(299 * k)], [Math.round(1530 * k), Math.round(452 * k)], 1.3, 21) },
+    { id: 'demo-c2', page: '/products/demo-rust-square-tablecloth', kind: 'product', title: 'Demo Rust Square Tablecloth', change: 'New first photo on the table', date: shiftDate(last, -4),
+      figures: figures('product', [Math.round(820 * k), Math.round(41 * k)], [Math.round(160 * k), Math.round(10 * k)], 2.0, 4) },
+  ];
+  return { brand, days: 28, min_views: 100, min_device_views: 300, from: shiftDate(last, -27), to: last, products, listings, changes, notes: {}, cut_off: [] };
+}
+
+/** CRO > Page clicks > Week by week: made-up 13 weeks (Monday to Sunday) in the /api/cro/page-clicks/weeks shape. */
+function demoPageWeeks(brand, page, to) {
+  const product = page.includes('/products/');
+  const last = shiftDate(to, -1);
+  const day = new Date(`${last}T00:00:00Z`);
+  const sunday = shiftDate(last, -((day.getUTCDay() + 7) % 7));
+  const weeks = Array.from({ length: 13 }, (_, i) => {
+    const from = shiftDate(sunday, -7 * (13 - i) + 1), views = Math.round((product ? 180 : 420) * (1 + i / 10));
+    const rate = product ? 5 + (i % 4) * 0.6 : 17 + (i > 9 ? 10 : 0) + (i % 3);
+    return { from, to: shiftDate(from, 6), views, hits: Math.round(views * rate / 100), rate: round(rate, 1), shop_rate: product ? round(6.5 + (i % 3) * 0.3, 1) : round(43 + (i % 2), 1) };
+  });
+  return { brand, page, kind: product ? 'product' : 'collection', weeks, note: null };
+}
+
 /** CRO > Customer interest (owner, 14 Dec 2026): made-up groups in the /api/cro/interest shape
  * (modules/cro/interest.py summary), the four weeks to the last whole week before `to` against the four before. */
 function demoInterest(brand, to) {
@@ -1165,6 +1243,12 @@ export const routes = [
   ['GET', '/cro/journey', ({ query, db }) => demoJourney(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
   ['GET', '/cro/homepage-ideas', ({ query, db }) => demoHomepage(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
   ['GET', '/cro/interest', ({ query, db }) => demoInterest(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
+  ['GET', '/cro/page-clicks', ({ query, db }) => demoPageClicks(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
+  ['GET', '/cro/page-clicks/weeks', ({ query, db }) => {
+    const page = String(query.page || '');
+    if (!/^\/(products|collections|pages)\/[^/]+$|^\/$|^\/search$/.test(page)) throw new DemoError(400, `'${page}' is not a product, collection or own page of the shop.`, 'bad_request');
+    return demoPageWeeks(storeOf(query).brand, page, complete(db, storeOf(query).brand).at(-1).date);
+  }],
   ['GET', '/cro/homepage-offers', ({ query, db }) => demoOffers(storeOf(query).brand, complete(db, storeOf(query).brand).at(-1).date)],
   ['PUT', '/cro/homepage-sites', ({ query, body }) => {
     const { brand } = storeOf(query);
@@ -1671,8 +1755,9 @@ export const routes = [
   }],
   ['POST', '/cro/change-log', ({ query, body, db }) => {
     const { store } = storeOf(query);
-    const change = String(body.change || '').trim();
+    let change = String(body.change || '').trim();
     if (!change || change.length > 1000) throw new DemoError(400, 'Describe the change in 1 to 1000 characters.', 'bad_request');
+    if (body.page) change = `[${String(body.page).toLowerCase()}] ${change}`;  // Page clicks: the page leads the line
     const entry = { id: nextId() + 1000, store, entry_date: body.entry_date || dayAgo(0), change,
       area: ['theme', 'app', 'price', 'promo', 'ad', 'other'].includes(body.area) ? body.area : 'other',
       owner: String(body.owner || '').trim() || null, created_by: 'demo', created_at: new Date().toISOString() };
