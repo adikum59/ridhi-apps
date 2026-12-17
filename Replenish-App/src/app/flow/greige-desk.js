@@ -373,7 +373,30 @@ function lmMigrate() {
  * An ES module. Its imports are worked out from the code by the split script. */
 var FAB_SKIP = null;  /* the row every balance leaves out while that is going on */
 /* A RECEIPT WAITING FOR APPROVAL (or turned down) is in the ledger but not in the stock. */
-function fabCounts(r) { return !(r && r.approval && r.approval.status !== 'approved'); }
+function fabCounts(r) {
+  if (fabIsOpeningOut(r) && !rtrOn()) return false;
+  return !(r && r.approval && r.approval.status !== 'approved');
+}
+
+/* ---- RFD TO RECEIVE: cloth already at a processor when counting began (Ravi, 17 Dec) ----------------------------------- *
+ *
+ * The dyeing and bleaching houses owe us cloth that was sent before this desk existed. Each amount is entered ONCE as a
+ * "Greige sent for RFD" row flagged openingOut, so it is a real entry of the ledger: Receive RFD then moves it onto the RFD
+ * shelf like any other lot. What the flag changes, and nothing else:
+ *   - it does not take greige out of the store (no "Greige received" row exists for it: the lot has nothing to take it from);
+ *   - while the cloth is still at the processor it is in no value, no total and no analysis (the lot's toReceive; the fabric's
+ *     withProcessor leaves it out). Value and analysis begin when "RFD received" puts it on the shelf.
+ * One switch, off until Ravi's PC and then everybody (localStorage rfdToReceive = '1', per computer, as the other desk
+ * switches are). With the switch off a flagged row counts nowhere (fabCounts), so the desk reads as it did before the rows were loaded.
+ * WHEN SOMETHING GOES WRONG: loading the rows fails loudly, in words (admin only; nothing is written while any line has a
+ * problem); a browser that blocks its saved settings reads the switch as off, with a console line. */
+var RTR_SWITCH_KEY = 'rfdToReceive';
+function rtrOn() {
+  try { return window.localStorage.getItem(RTR_SWITCH_KEY) === '1'; }   /* the page's own storage: the desk's local copy of localStorage is a stub */
+  catch (e) { console.warn('RFD to receive: this browser blocks saved settings, so the switch stays off.'); return false; }
+}
+/** The ledger row that records cloth already at a processor when counting began. */
+function fabIsOpeningOut(r) { return !!(r && r.txnType === 'ISSUE_TO_RFD' && r.openingOut === true); }
 function fabQty(r) { return parseFloat(r && r.qty) || 0; }
 function fabState(r) {
   return String((r && (FAB_TXN_STATE[r.txnType] || r.state)) || 'PRINTED').trim().toUpperCase();
@@ -497,8 +520,8 @@ function fabFlowRows(rows) {
   function bump(name) {
     var k = name.toUpperCase();
     if (!by[k]) {
-      by[k] = { fabricType: name, greigeIn: 0, toRfd: 0, rfdIn: 0, rfdOpen: 0, rfdBuy: 0, rfdOut: 0,
-        withProcessor: 0, lossSent: 0, lossBack: 0, dmgGreige: 0, dmgRfd: 0 };
+      by[k] = { fabricType: name, greigeIn: 0, toRfd: 0, openOut: 0, rfdIn: 0, rfdOpen: 0, rfdBuy: 0, rfdOut: 0,
+        withProcessor: 0, toReceive: 0, lossSent: 0, lossBack: 0, dmgGreige: 0, dmgRfd: 0 };
       order.push(k);
     }
     return by[k];
@@ -510,7 +533,7 @@ function fabFlowRows(rows) {
      * counted by ctsOf. The row still makes the fabric a line of the Inventory (bump), so its Cut to size cell has a home. */
     var g = bump(n), q = fabQty(r);
     if (r.txnType === 'RECEIVE_GREIGE') g.greigeIn += q;
-    else if (r.txnType === 'ISSUE_TO_RFD') g.toRfd += q;
+    else if (r.txnType === 'ISSUE_TO_RFD') { g.toRfd += q; if (fabIsOpeningOut(r)) g.openOut += q; }
     else if (r.txnType === 'RECEIVE_RFD') g.rfdIn += q;
     else if (r.txnType === 'OPENING_RFD') g.rfdOpen += q;
     else if (r.txnType === 'PURCHASE_RFD') g.rfdBuy += q;
@@ -524,13 +547,14 @@ function fabFlowRows(rows) {
   fabLots(rows).forEach(function (L) {
     var n = (fabRfdOfGreige(L.fabricType) || L.rfdFabric || L.fabricType || '').toUpperCase();
     if (!by[n]) return;
-    by[n].withProcessor += L.withProcessor;
+    by[n].withProcessor += L.withProcessorOwn;   /* the cloth we sent ourselves: the only part with a value and an analysis */
+    by[n].toReceive += L.toReceive;
     if (!L.closed) return;
     by[n].lossSent += L.toRfd; by[n].lossBack += L.rfdIn;
   });
   return order.map(function (k) {
     var g = by[k];
-    g.greigeLeft = g.greigeIn - g.toRfd - g.dmgGreige;
+    g.greigeLeft = g.greigeIn - (g.toRfd - g.openOut) - g.dmgGreige;   /* opening cloth never was in our greige store */
     g.damaged = g.dmgGreige + g.dmgRfd;
     g.loss = Math.max(0, g.lossSent - g.lossBack);
     g.lossPct = g.lossSent > 0 ? Math.round(((g.lossSent - g.lossBack) / g.lossSent) * 1000) / 10 : null;
@@ -554,6 +578,7 @@ var FAB_SHELF_MOVES = {
 };
 /** +1 when the entry puts cloth on this shelf, -1 when it takes cloth off, 0 when it is not this shelf's. */
 function fabShelfSign(r, shelf) {
+  if (fabIsOpeningOut(r)) return 0;   /* opening cloth was never on the greige shelf, and is not on the RFD shelf until it is received */
   if (r.txnType === 'DAMAGE') return (fabState(r) === 'GREIGE') === (shelf === 'greige') ? -1 : 0;
   return (FAB_SHELF_MOVES[shelf] || {})[r.txnType] || 0;
 }
@@ -599,7 +624,7 @@ function fabLots(rows) {
     var lot = String(r.lot || '').trim(); if (!lot) return;
     if (!by[lot]) {
       by[lot] = { lot: lot, fabricType: '', rfdFabric: '', mill: '', processor: '', bill: '', date: '',
-        poNo: '', greigeIn: 0, toRfd: 0, rfdIn: 0, rfdOpen: 0, rfdBuy: 0, rfdOut: 0,
+        poNo: '', greigeIn: 0, toRfd: 0, openOut: 0, rfdIn: 0, rfdOpen: 0, rfdBuy: 0, rfdOut: 0,
         dmgGreige: 0, dmgRfd: 0, dmgNotes: [], closed: false, n: 0 };
       order.push(lot);
     }
@@ -607,7 +632,12 @@ function fabLots(rows) {
     if (r.txnType === 'RECEIVE_GREIGE') {
       g.greigeIn += q; g.fabricType = g.fabricType || r.fabricType; g.mill = g.mill || r.party;
       g.bill = g.bill || r.bill; g.date = g.date || r.date; g.poNo = g.poNo || r.orderNo;
-    } else if (r.txnType === 'ISSUE_TO_RFD') { g.toRfd += q; g.processor = r.party || g.processor; }
+    } else if (r.txnType === 'ISSUE_TO_RFD') {
+      g.toRfd += q; g.processor = r.party || g.processor;
+      if (fabIsOpeningOut(r)) {   /* a lot made only of cloth that was already out: it names itself from this row */
+        g.openOut += q; g.fabricType = g.fabricType || r.fabricType; g.date = g.date || r.date;
+      }
+    }
     else if (r.txnType === 'RECEIVE_RFD') {
       g.rfdIn += q; g.rfdFabric = r.fabricType || g.rfdFabric;
       /* THE CHALLAN THAT CLOSES THE LOT. Until one says "that is the lot", sent-minus-back is cloth
@@ -629,7 +659,7 @@ function fabLots(rows) {
   });
   return order.map(function (k) {
     var g = by[k];
-    g.greigeLeft = g.greigeIn - g.toRfd - g.dmgGreige;
+    g.greigeLeft = g.greigeIn - (g.toRfd - g.openOut) - g.dmgGreige;
     g.rfdLeft = g.rfdOpen + g.rfdBuy + g.rfdIn - g.rfdOut - g.dmgRfd;
     g.damaged = g.dmgGreige + g.dmgRfd;
     g.dmgWhy = lmList(g.dmgNotes.filter(Boolean));
@@ -639,6 +669,10 @@ function fabLots(rows) {
      * factory ends up chasing 82 m that were never there. */
     var gap = Math.max(0, g.toRfd - g.rfdIn);
     g.withProcessor = g.closed ? 0 : gap;
+    /* OF WHICH STILL OWED AS OPENING CLOTH: what Receive RFD brings back is counted against the opening cloth first. The rest
+     * (withProcessorOwn) is cloth we sent ourselves, the only part that has a value and an analysis. */
+    g.toReceive = Math.min(g.withProcessor, Math.max(0, g.openOut - g.rfdIn));
+    g.withProcessorOwn = g.withProcessor - g.toReceive;
     g.loss = g.closed ? gap : 0;
     g.lossPct = g.closed && g.toRfd > 0 ? Math.round((gap / g.toRfd) * 1000) / 10 : null;
     return g;
@@ -1021,14 +1055,14 @@ function dashAlerts() {
 
   /* Cloth sitting at a processor is money off the shelf and not yet usable. */
   fabLots(DB.fab || []).forEach(function (g) {
-    if (g.withProcessor <= 0.05) return;
+    if (g.withProcessorOwn <= 0.05) return;   /* opening cloth still to receive has no alert: analysis starts at the RFD shelf */
     var sent = (DB.fab || []).filter(function (r) {
       return r.lot === g.lot && r.txnType === 'ISSUE_TO_RFD';
     }).map(function (r) { return r.date; }).sort().pop();
     var d = lmDays(sent);
     out.push({
       bad: d !== null && d > CHASE_PROCESSOR_DAYS,
-      what: nf(g.withProcessor) + ' m of ' + g.fabricType + ' at ' + (g.processor || 'a processor'),
+      what: nf(g.withProcessorOwn) + ' m of ' + g.fabricType + ' at ' + (g.processor || 'a processor'),
       who: 'lot ' + g.lot + (d === null ? '' : ', sent ' + daysWord(d) + ' ago'),
       go: 'lots'
     });
@@ -1100,7 +1134,7 @@ function dashProcessors() {
       order.push(p);
     }
     var e = by[p];
-    if (g.withProcessor > 0.05) { e.outM += g.withProcessor; e.outLots++; }
+    if (g.withProcessorOwn > 0.05) { e.outM += g.withProcessorOwn; e.outLots++; }
     if (!g.closed) return;
     e.sent += g.toRfd; e.back += g.rfdIn; e.lots++;
 
@@ -3191,6 +3225,73 @@ async function gdOpeningCutSave(lines) {
   return done;
 }
 
+/* ---- LOADING THE RFD TO RECEIVE (Ravi, 17 Dec) -------------------------------------------------------------------------- *
+ *
+ * One job: turn the list of what each processor still owes us ({ vendor, greige, metres }) into "Greige sent for RFD" rows
+ * flagged openingOut (see RFD TO RECEIVE above), once. Reading the list is a pure function (rtrPlan) that never writes and names
+ * every line it cannot place; saving is admin only and happens only when the list has no problem.
+ * It does NOT go through fabEntryCheck: that check refuses a send for a lot with no greige against it, which is exactly what
+ * opening cloth is. rtrPlan makes the checks that apply (the processor is in the vendor list, the greige name is in Masters, the
+ * metres are a positive number, no line twice).
+ * Run twice, the second load adds nothing: a line's id is made from its processor and greige name (OPEN-RTR-<vendor>-<greige>),
+ * and ids already in the desk are skipped; the database write is a compare-and-set, so two PCs cannot write one line twice.
+ * UNDO (an admin, in the database): remove the children of pt_gdTest/fab whose key starts OPEN-RTR-. */
+/** A key safe inside a database path: capitals and digits, the inch mark as IN, anything else a dash. */
+function rtrKey(text) { return String(text || '').toUpperCase().replace(/"/g, 'IN').replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+function rtrId(line) { return 'OPEN-RTR-' + rtrKey(line.vendor) + '-' + rtrKey(line.greige); }
+function rtrFind(list, name, field) {
+  var k = String(name || '').trim().toLowerCase();
+  return (list || []).filter(function (x) { return x && x.active !== false && String(x[field] || '').trim().toLowerCase() === k; })[0] || null;
+}
+/** What loading would do. lines = [{ vendor, greige, metres }]; newProcessors = names to add to the vendor list as RFD Processors
+ *  first (Ravi, 17 Dec: Monika Dyeing). Answers { rows, already, problems: [text], metres, newVendors: [vendor] }. */
+function rtrPlan(lines, newProcessors) {
+  var out = { rows: [], already: 0, problems: [], metres: 0, newVendors: [] }, seen = {}, who = meUser().name, at = new Date().toISOString();
+  var vendors = (DB.ven || []).slice();
+  (newProcessors || []).forEach(function (name) {
+    if (rtrFind(vendors, name, 'name')) return;   // already a vendor: not added twice
+    var v = { name: String(name).trim(), kind: 'RFD Processor', phone: '', email: '', addr: '', city: '', gstin: '', active: true, deskOnly: true };
+    out.newVendors.push(v); vendors.push(v);
+  });
+  (lines || []).forEach(function (ln, i) {
+    var where = 'Line ' + (i + 1) + ' (' + (ln && ln.vendor) + ', ' + (ln && ln.greige) + ')', qty = +(ln && ln.metres);
+    var ven = rtrFind(vendors, ln && ln.vendor, 'name'), pair = rtrFind(DB.mst, ln && ln.greige, 'greige');
+    if (!ven || ven.kind !== 'RFD Processor') return void out.problems.push(where + ': the processor is not in the vendor list as an RFD Processor.');
+    if (!pair) return void out.problems.push(where + ': the greige name is not in Masters, so nobody has said what it becomes.');
+    if (!pair.rfd) return void out.problems.push(where + ': Masters has no RFD fabric for this greige, so Receive RFD could not rename it.');
+    if (!(qty > 0)) return void out.problems.push(where + ': the metres are not a positive number.');
+    var id = rtrId({ vendor: ven.name, greige: pair.greige });
+    if (seen[id]) return void out.problems.push(where + ': this processor and greige are on the list twice.');
+    seen[id] = 1;
+    if ((DB.fab || []).some(function (r) { return r.id === id; })) { out.already++; return; }
+    out.rows.push({ id: id, date: lmToday(), lot: id, fabricType: pair.greige, txnType: 'ISSUE_TO_RFD', qty: r1(qty), party: ven.name,
+      bill: '', orderNo: '', openingOut: true, remark: 'Opening: cloth already at the processor when counting began', by: who, at: at });
+    out.metres += qty;
+  });
+  return out;
+}
+/** Writes the planned rows; answers { added, already } (already = another PC wrote that line first). Admin only; throws, in words. */
+async function rtrSave(lines, newProcessors) {
+  if (!isAdmin()) throw new Error('Only an admin may load the RFD to receive.');
+  if (GD_STATE !== 'ok' || !DB) throw new Error('The Greige Desk could not be read, so nothing was saved.');
+  var plan = rtrPlan(lines, newProcessors), done = { added: 0, already: plan.already, vendors: plan.newVendors.length };
+  if (plan.problems.length) throw new Error('Nothing was saved. ' + plan.problems.join(' '));
+  /* The vendor list first, so the rows never name a processor that is not in it. It is a desk-only entry until Setup → Master
+   * Database → Vendors has the same name; the desk keeps it while the ledger uses it (gdLinkMasters). */
+  if (plan.newVendors.length) { DB.ven = (DB.ven || []).concat(plan.newVendors); lmSaveDb(); }
+  try {
+    for (var i = 0; i < plan.rows.length; i++) {
+      var row = plan.rows[i];
+      if (await ptCas(GD_NODE + '/fab/' + row.id, null, row)) { done.already++; continue; }   // another PC wrote this line first: theirs stays
+      DB.fab.push(row); if (GD_SNAP) GD_SNAP.fab[row.id] = JSON.stringify(row);   // already in the database: not written again
+      done.added++;
+    }
+  } catch (e) {
+    throw new Error(done.added + ' of ' + plan.rows.length + ' lines were saved before the database stopped (' + ((e && e.message) || e) + '). Load again to save the rest; lines already saved are skipped.');
+  }
+  return done;
+}
+
 /** The RFD challan for a plan, then the desk's rows. Returns { err } when refused or failed, else { no }. */
 async function ctsSendWrite(v, fabric, plan, note) {
   var picks = plan.picks, z = plan.size;
@@ -3315,13 +3416,16 @@ function rrLotsOf(po) {
   return fabLots().filter(function (g) { return String(g.poNo).toUpperCase() === String(po.poNo).toUpperCase() && g.withProcessor > 0.05; });
 }
 function rrPendingOf(lot) { return (DB.fab || []).filter(function (r) { return r.lot === lot && r.txnType === 'RECEIVE_RFD' && r.approval && r.approval.status === 'pending'; })[0] || null; }
+/** The PO a Receive RFD is for. Opening cloth has none (it was out before the desk began): it is received under "opening cloth". */
+function rrPoOf(no) { return poFind(no) || (no === '' ? { poNo: '' } : null); }
+function rrPoWords(po) { return po.poNo || 'opening cloth'; }
 function rrOpen(no, onlyLot) {
-  var po = poFind(no); if (!po) return;
+  var po = rrPoOf(no); if (!po) return;
   var lots = rrLotsOf(po).filter(function (g) { return !onlyLot || g.lot === onlyLot; });
-  if (!lots.length) { lmSay('warn', 'Nothing from ' + po.poNo + ' is out at an RFD processor.'); return; }
+  if (!lots.length) { lmSay('warn', 'Nothing from ' + rrPoWords(po) + ' is out at an RFD processor.'); return; }
   RR = { po: po.poNo, lots: lots.map(function (g) { return g.lot; }), thans: {}, last: {} };
   lots.forEach(function (g) { RR.thans[g.lot] = [{ than: '', m: '' }]; });
-  $('rrTitle').textContent = 'Receive RFD · ' + po.poNo;
+  $('rrTitle').textContent = 'Receive RFD · ' + rrPoWords(po);
   /* the day the RFD came back can be put in (Vishesh, 23 Nov): today or earlier, not before the greige was sent */
   $('rrDate').value = lmToday(); $('rrDate').readOnly = false; $('rrDate').max = lmToday(); $('rrDate').min = rrSentOn(RR.lots) || '';
   $('rrDate').title = 'The day the RFD came back — today or earlier'; $('rrNo').value = '';
@@ -3410,7 +3514,7 @@ function rrSentOn(lots) {
     .filter(Boolean).sort()[0] || '';
 }
 function rrSave() {
-  var po = poFind(RR.po), no = $('rrNo').value.trim(), typed = $('rrDate').value, date = lmToday(), errs = [], rows = [], held = [];
+  var po = rrPoOf(RR.po), no = $('rrNo').value.trim(), typed = $('rrDate').value, date = lmToday(), errs = [], rows = [], held = [];
   if (!no) errs.push('Type the processor’s challan number.');
   var dErr = gdRecvDateErr(typed, rrSentOn(RR.lots), 'the greige was sent for RFD'); if (dErr) errs.push(dErr);
   RR.lots.forEach(function (lot) {
@@ -3433,7 +3537,7 @@ function rrSave() {
   lmSaveDb();
   $('lmRr').classList.add('hide');
   var m = rows.reduce(function (s, r) { return s + r.qty; }, 0);
-  lmSay(held.length ? 'warn' : 'ok', nf(m) + ' m of RFD received against ' + po.poNo + '.'
+  lmSay(held.length ? 'warn' : 'ok', nf(m) + ' m of RFD received against ' + rrPoWords(po) + '.'
     + (held.length ? ' Waiting for approval: ' + held.join(', ') + ' shrank more than ' + RR_SHRINK_LIMIT + '%.' : ''));
   RR = null; render();
 }
@@ -3991,9 +4095,10 @@ function invAll() {
     var chOut = invChallanOut(n), transit = invTransit(n);
     var cutCh = typeof flowCpList === 'function' && typeof FLOW !== 'undefined' && FLOW && FLOW.dem ? flowCpList(n) : [];
     var g = e.greigeLeft || 0, p = e.withProcessor || 0, r = Math.max(0, (e.rfdLeft || 0) - chOut), cut = ctsOf(n);
+    /* toReceive is shown beside the columns but is NOT in owned: it counts from the day "RFD received" puts it on the shelf. */
     /* The cloth cut to size and not yet sent to a printer is still ours: it is in the total though it left the RFD shelf. */
     return { fabric: n, type: invType(n), greige: fabGreigeOf(n), onOrder: o ? o.m : 0,
-      inStoreGreige: g, atProcessor: p, inStoreRfd: r, rfdToPrinters: chOut, transit: transit, cut: cut, cutCh: cutCh, owned: g + p + r + cut.leftM + cutCh.reduce(function (a, x) { return a + x.metres; }, 0),
+      inStoreGreige: g, atProcessor: p, toReceive: e.toReceive || 0, inStoreRfd: r, rfdToPrinters: chOut, transit: transit, cut: cut, cutCh: cutCh, owned: g + p + r + cut.leftM + cutCh.reduce(function (a, x) { return a + x.metres; }, 0),
       ppc: ppc && !ppc.__loading ? (ppc[n.toUpperCase()] || null) : null };
   }).filter(invWorthShowing)
     .sort(function (a, b) { return a.type.localeCompare(b.type) || a.fabric.localeCompare(b.fabric, undefined, { numeric: true }); });
@@ -4302,7 +4407,7 @@ function invNeedState(r) {
  *  comes back here with its Raise PO button. */
 function invWorthShowing(r) {
   if (invNeedState(r) === 'short' && !r.ppc.greige) return false;
-  return r.owned > 0.05 || r.onOrder > 0.05 || invTransitM(r) > 0.05 || invNeedState(r) !== 'none';
+  return r.owned > 0.05 || r.toReceive > 0.05 || r.onOrder > 0.05 || invTransitM(r) > 0.05 || invNeedState(r) !== 'none';
 }
 /** Does a printer hold free cloth of this fabric for its waiting PPC lines (metres or cut pieces)? Always false with the printer stock switch off. */
 function invAtPrinters(r) { var p = r && r.ppc; return !!p && ((p.atPrinters || 0) > 0.05 || (p.atPrintersPcs || 0) > 0); }
@@ -4358,9 +4463,9 @@ var INV_ACT = {
 INV_SHOW_LABEL.store = INV_ACT.store.label; INV_SHOW_LABEL.late = INV_ACT.late.label; INV_SHOW_LABEL.send = INV_ACT.send.label; INV_SHOW_LABEL.cut = INV_ACT.cut.label; INV_SHOW_LABEL.tocut = INV_ACT.tocut.label;
 /** The lots of a fabric at an RFD processor for longer than CHASE_PROCESSOR_DAYS: [{ lot, m, days, who }]. */
 function invLateOf(r) {
-  return invLotsOf(r.fabric).filter(function (g) { return g.withProcessor > 0.05; }).map(function (g) {
+  return invLotsOf(r.fabric).filter(function (g) { return g.withProcessorOwn > 0.05; }).map(function (g) {
     var out = invRowsOfLot(g.lot, 'ISSUE_TO_RFD'), d = lmDays(invLastDate(out));
-    return { lot: g.lot, m: g.withProcessor, days: d, who: invJoin(out.map(function (x) { return x.party; })) };
+    return { lot: g.lot, m: g.withProcessorOwn, days: d, who: invJoin(out.map(function (x) { return x.party; })) };
   }).filter(function (x) { return x.days !== null && x.days > CHASE_PROCESSOR_DAYS; });
 }
 /** Does a fabric need this to-do (store / late / send / cut)? */
@@ -4463,8 +4568,8 @@ function renderInv() {
   var rows = shown(UI.invShow).sort(function (a, b) {
     return INV_SHOW_ORDER[invNeedState(a)] - INV_SHOW_ORDER[invNeedState(b)] || (invLateOf(b).length ? 1 : 0) - (invLateOf(a).length ? 1 : 0);
   });
-  var byCut = invTransitColumn();
-  UI.invCols = (withPpc ? 9 : 8) + (byCut ? 1 : 0);
+  var byCut = invTransitColumn(), byOwed = rtrOn();   /* byOwed: the RFD to receive column, only with its switch on */
+  UI.invCols = (withPpc ? 9 : 8) + (byCut ? 1 : 0) + (byOwed ? 1 : 0);
   var tools = '<div class="row" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">'
     + (withPpc && !loading ? '<div class="seg" role="tablist" aria-label="Show">' + ['all', 'short', 'ok', 'none'].map(function (k) {
         return '<button type="button" role="tab" class="segbtn' + (UI.invShow === k ? ' on' : '') + '" aria-selected="' + (UI.invShow === k) + '" data-invshow="' + k + '">'
@@ -4477,11 +4582,11 @@ function renderInv() {
     + (withPpc ? '<button type="button" class="ghost" data-invview="custom" title="The made-to-order lines of the SHP board and the Online board, waiting for RFD">Custom orders · SHP / Online</button>' : '')
     + (withPpc ? '<button type="button" class="ghost" data-gdflow="drfd" title="Open the flow’s Demand → RFD">Demand → RFD</button>' : '')
     + '</div>';
-  var stockHeads = ['Greige ordered', 'Greige in store', 'At RFD processor', 'RFD on shelf', 'Cut to size'].concat(byCut ? ['In transit to printers'] : []);
+  var stockHeads = ['Greige ordered', 'Greige in store', 'At RFD processor', 'RFD on shelf'].concat(byOwed ? ['RFD to receive'] : [], ['Cut to size'], byCut ? ['In transit to printers'] : []);
   var group = '<tr><th class="frz"></th>' + (withPpc ? '<th></th>' : '') + '<th></th>'
     + '<th colspan="' + stockHeads.length + '" style="text-align:center;color:var(--muted);font-weight:600;border-bottom:0">Where the cloth is now →</th><th></th></tr>';
   var heads = th(withPpc ? ['Fabric', 'PPC need, covered by RFD', 'Next step'].concat(stockHeads, ['Total']) : ['Fabric', 'Next step'].concat(stockHeads, ['Total']),
-    (withPpc ? [3, 4, 5, 6, 7, 8] : [2, 3, 4, 5, 6, 7]).concat(byCut ? [withPpc ? 9 : 8] : [])).replace('<thead>', '<thead>' + group);
+    (withPpc ? [3, 4, 5, 6, 7, 8] : [2, 3, 4, 5, 6, 7]).concat(byCut || byOwed ? [withPpc ? 9 : 8] : [], byCut && byOwed ? [withPpc ? 10 : 9] : [])).replace('<thead>', '<thead>' + group);
   if (UI.invView === 'custom' && withPpc && !loading) return cuHtml();
   var table = INV_CSS + invTodoHtml(inView, withPpc, loading) + tools + '<div class="card"><div class="ff-grid"><table class="xl gdx-inv">' + heads
     + '<tbody>' + (rows.map(function (r) {
@@ -4493,6 +4598,7 @@ function renderInv() {
         + invCell(r, 'store', r.inStoreGreige, '')
         + invCell(r, 'proc', r.atProcessor, 'color:var(--proc-ink)')
         + invRfdCell(r)
+        + (byOwed ? invOwedCell(r) : '')
         + invCutCell(r)
         + (byCut ? invTransitCell(r) : '')
         + '<td class="num" style="font-weight:700">' + dash(r.owned) + '</td></tr>'
@@ -4569,18 +4675,21 @@ function invDetail(r, col) {
         + '<td>' + (g.poNo ? '<button type="button" class="jw-btn jw-wa" data-iss="' + esc(g.poNo) + '|' + esc(g.lot) + '">Issue to RFD</button>' : '') + '</td></tr>';
     });
     empty = 'No greige of ' + r.fabric + ' is in the store.';
-  } else if (col === 'proc') {
+  } else if (col === 'proc' || col === 'recv') {
+    /* proc: the cloth we sent. recv: the opening cloth still owed. A lot of opening cloth that is partly back shows in recv for what is
+     * left; its Still out is the whole of what is out, because that is what Receive RFD checks against. */
+    var owed = col === 'recv';
     head = ['Lot', 'RFD processor', 'Our challan', 'Sent on', 'Days out', 'Sent', 'Back so far', 'Still out', 'PO', 'Next step'];
-    body = invLotsOf(r.fabric).filter(function (g) { return g.withProcessor > 0.05; }).map(function (g) {
+    body = invLotsOf(r.fabric).filter(function (g) { return (owed ? g.toReceive : g.withProcessorOwn) > 0.05; }).map(function (g) {
       var out = invRowsOfLot(g.lot, 'ISSUE_TO_RFD'), sentOn = invLastDate(out), d = lmDays(sentOn);
       return '<tr><td class="tl mono b">' + esc(g.lot) + '</td><td class="tl b">' + esc(invJoin(out.map(function (x) { return x.party; }))) + '</td>'
         + '<td class="tl mono">' + (uniq(out.map(function (x) { return x.bill; }).filter(Boolean)).map(function (b) { return '<button type="button" class="link mono" style="padding:0" data-rfdpo="' + esc(b) + '" title="Open the RFD PO">' + esc(b) + '</button>'; }).join(', ') || '—') + '</td><td class="tl">' + esc(fmtD(sentOn)) + '</td>'
         + '<td class="num"' + (d > CHASE_PROCESSOR_DAYS ? ' style="color:var(--bad);font-weight:700"' : '') + '>' + (d === null ? '—' : d + ' d') + '</td>'
         + '<td class="num">' + nf(g.toRfd) + ' m</td><td class="num">' + (g.rfdIn ? nf(g.rfdIn) + ' m' : '—') + '</td><td class="num b">' + nf(g.withProcessor) + ' m</td>'
         + '<td class="tl">' + esc(g.poNo || '—') + '</td>'
-        + '<td>' + (g.poNo ? '<button type="button" class="jw-btn jw-wa" data-rr="' + esc(g.poNo) + '|' + esc(g.lot) + '">Receive RFD</button>' : '') + '</td></tr>';
+        + '<td>' + (g.poNo || g.openOut ? '<button type="button" class="jw-btn jw-wa" data-rr="' + esc(g.poNo) + '|' + esc(g.lot) + '">Receive RFD</button>' : '') + '</td></tr>';
     });
-    empty = 'Nothing of ' + r.fabric + ' is at an RFD processor.';
+    empty = owed ? 'No RFD of ' + r.fabric + ' is owed by a processor.' : 'Nothing of ' + r.fabric + ' is at an RFD processor.';
   } else if (col === 'transit' || col === 'tocut') {
     head = []; body = []; empty = col === 'tocut' ? 'Nothing of ' + r.fabric + ' is waiting to be cut.' : '';
   } else if (col === 'cut') {
@@ -4603,7 +4712,7 @@ function invDetail(r, col) {
     });
     empty = 'No RFD ' + r.fabric + ' is on the shelf.';
   }
-  var title = { order: 'Greige on order', store: 'Greige in the store', proc: 'At the RFD processor', rfd: 'RFD on the shelf', cut: 'Cut to size', transit: 'In transit to printers', tocut: 'Yet to be cut' }[col];
+  var title = { order: 'Greige on order', store: 'Greige in the store', proc: 'At the RFD processor', recv: 'RFD to receive', rfd: 'RFD on the shelf', cut: 'Cut to size', transit: 'In transit to printers', tocut: 'Yet to be cut' }[col];
   /* the products allotted to cutting; the cut-with-no-product table is left out when only these are there */
   var listed = col === 'tocut' ? flowCpYetToCut(r.cutCh) : col === 'cut' && (r.cutCh || []).length ? flowCpAlreadyCut(r.cutCh) : [];
   var pieces = listed.length ? flowCpTableHtml(listed) : '';
@@ -4676,6 +4785,12 @@ function invCellBtn(r, col, v, style) {
   var key = r.fabric + '|' + col, on = UI.invOpen === key;
   return '<button type="button" class="cellbtn' + (on ? ' on' : '') + '" data-invd="' + esc(key) + '" aria-expanded="' + on + '"'
     + (style ? ' style="' + style + '"' : '') + ' title="Show what makes this up">' + nf(v) + ' <span class="caret">' + (on ? '▴' : '▾') + '</span></button>';
+}
+/** RFD TO RECEIVE: cloth the dyeing houses already hold for us. The hover names who; the figure opens the lots. */
+function invOwedCell(r) {
+  if (!(r.toReceive > 0.05)) return '<td class="num"><span class="muted">&mdash;</span></td>';
+  var who = uniq(invLotsOf(r.fabric).filter(function (g) { return g.toReceive > 0.05; }).map(function (g) { return g.processor; }).filter(Boolean));
+  return '<td class="num" title="' + esc(who.join(', ')) + '">' + invCellBtn(r, 'recv', r.toReceive, 'color:var(--proc-ink)') + '</td>';
 }
 /** A PO opens on Greige POs, expanded -- and the challan inside it too, when there is one. */
 function invOpenPo(poNo, chId) {
@@ -6645,9 +6760,28 @@ function gdSendToPrinter(fabric) {
     if (GD_STATE === 'ok' && typeof gdLinkMasters === 'function') gdLinkMasters();
   }
   /* The Printer Ledger and the Send to printers window read cut sizes and the fabric Master through these, as the desk does. */
-  return { open: open, cutFresh: cutFresh, parseSize: ctsParseSize, sizeKey: ctsSizeKey, lineSize: ctsLineSize, master: mstOf, rfdWidth: ctsRfdWidth, openingCutLot: OCS_LOT, openingCutHeld: gdOpeningCutHeld, openingCutSave: gdOpeningCutSave, cutCheck: gdCutCheck, cutIssue: gdCutIssue, cutReturn: gdCutReturn, ensure: function () { return gdLoad(); }, dateAsks: function () { return GD_STATE === 'ok' && DB ? gdDateAskItems() : []; },
+  return { open: open, cutFresh: cutFresh, parseSize: ctsParseSize, sizeKey: ctsSizeKey, lineSize: ctsLineSize, master: mstOf, rfdWidth: ctsRfdWidth, openingCutLot: OCS_LOT, openingCutHeld: gdOpeningCutHeld, openingCutSave: gdOpeningCutSave, rfdToReceivePlan: rtrPlan, rfdToReceiveSave: rtrSave, rfdToReceiveOn: rtrOn, cutCheck: gdCutCheck, cutIssue: gdCutIssue, cutReturn: gdCutReturn, ensure: function () { return gdLoad(); }, dateAsks: function () { return GD_STATE === 'ok' && DB ? gdDateAskItems() : []; },
     /* the same, from the ledger rows alone as the bell reads them (pt_gdTest/fab) when the desk itself was never opened */
     dateAsksIn: function (fabNode) { return gdDateAskItems(Object.keys(fabNode || {}).map(function (k) { return Object.assign({ id: k }, fabNode[k]); })); }, fabNode: function () { return GD_NODE + '/fab'; }, dateDecide: function (id, ok, why) { return gdDateDecide(id, ok, why); }, rfdKnown: function (n) { return !!mstOf(n); }, rfdShelf: function (n) { return gdRfdShelf(n); }, rfdOpened: function (n) { return gdRfdOpened(n); }, state: function () { return GD_STATE; },
     /* Read the desk again (the flow's Refresh): what is on screen stays until the new read answers. */
     reload: function () { if (GD_READY) { var was = GD_READY; GD_READY = null; return was.then(function () { GD_READY = null; return gdLoad(); }); } return gdLoad(); } };
 })();
+
+/* ---- THE ONE-OFF LOAD OF THE RFD TO RECEIVE (Ravi, 17 Dec) ------------------------------------------------------------ *
+ * What the dyeing and bleaching houses owed us on 17 Dec, in metres, as Ravi listed it. An admin, signed in on the page, types
+ *   await rfdToReceive.plan()   the dry run: what would be added, and every line that cannot be placed (writes nothing)
+ *   await rfdToReceive.save()   saves it; refuses while any line has a problem; run twice, adds nothing
+ * Not here yet, waiting for Ravi: Voil 105" (Siddharth 8,407 and R.K. 1,801: no such greige in Masters) and Canvas 50" (R.K. 9,207:
+ * Masters gives that greige no RFD fabric). Delete this block once the cloth is loaded and received; git keeps it. */
+const RTR_OPENING_LINES = [
+  { vendor: 'Siddharth Dyeing', greige: '20\'s Sheeting 67" Greige 60x56', metres: 4261 },
+  { vendor: 'Siddharth Dyeing', greige: '20\'s Sheeting 120" Greige 60x56', metres: 294 },
+  { vendor: 'R.K. Bleaching', greige: '60\'s Cambric 48" Greige 92x80', metres: 5233 },
+  { vendor: 'R.K. Bleaching', greige: '40\'s Poplin 48" Greige 92x88', metres: 396 },
+  { vendor: 'Monika Dyeing', greige: '20\'s Sheeting 120" Greige 60x56', metres: 1801 },
+];
+const RTR_NEW_PROCESSORS = ['Monika Dyeing'];   // not in the vendor list yet; added as an RFD Processor by the load
+window.rfdToReceive = {
+  plan: async function () { await GD.ensure(); return GD.rfdToReceivePlan(RTR_OPENING_LINES, RTR_NEW_PROCESSORS); },
+  save: async function () { await GD.ensure(); return GD.rfdToReceiveSave(RTR_OPENING_LINES, RTR_NEW_PROCESSORS); },
+};
