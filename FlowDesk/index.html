@@ -435,7 +435,7 @@ async function fdPeople(){
    const n=nm.value.trim();if(!msg.textContent&&n&&typeof db!=='undefined'&&!db.users.includes(n)){db.users.push(n);save();chrome();render()}}}
  load()}
 const el0=i=>document.getElementById(i),say=t=>el0('amsg').textContent=t,fail=e=>say(e.message);
-el0('in').onclick=async()=>{say('');const pw=el0('ap').value;try{const r=await fdRpc('login',{p_email:el0('ae').value.trim(),p_password:pw});fdSet(r.token);enter(r,pw)}catch(e){fail(e)}};
+el0('in').onclick=async()=>{say('');const pw=el0('ap').value;try{const r=await fdRpc('login',{p_email:el0('ae').value.trim(),p_password:pw});if(r.error)throw new Error(r.error);fdSet(r.token);enter(r,pw)}catch(e){fail(e)}};
 el0('ae').onkeydown=el0('ap').onkeydown=e=>{if(e.key==='Enter')el0('in').click()};
 function mustChange(r,old){const a=el0('auth');
  a.innerHTML='<h1></h1><p id="amsg" role="alert"></p><p>Choose your own password (at least 10 characters).</p>'+(old==null?'<input id="n0" type="password" placeholder="Current (temporary) password" autocomplete="current-password">':'')+'<input id="n1" type="password" placeholder="New password" autocomplete="new-password"><input id="n2" type="password" placeholder="Repeat new password" autocomplete="new-password"><button class="pri" id="n3">Save password</button>';

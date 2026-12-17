@@ -141,7 +141,8 @@ begin
   delete from flowdesk.login_attempts where at < now() - interval '1 day';
   select count(*) into fails from flowdesk.login_attempts
    where lower(email) = p_email and at > now() - interval '15 minutes';
-  if fails >= 5 then raise exception 'locked: too many wrong tries, try again in 15 minutes'; end if;
+  -- A wrong login RETURNS {"error": ...} instead of raising: a raised error would roll back the attempt we just recorded.
+  if fails >= 5 then return jsonb_build_object('error', 'Too many wrong tries. Try again in 15 minutes.'); end if;
 
   select * into u from flowdesk.users where lower(email) = p_email and active;
   if found then
@@ -152,7 +153,7 @@ begin
 
   if not ok then
     insert into flowdesk.login_attempts (email) values (p_email);
-    raise exception 'wrong email or password';
+    return jsonb_build_object('error', 'Wrong email or password.');
   end if;
 
   delete from flowdesk.login_attempts where lower(email) = p_email;
