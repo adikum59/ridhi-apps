@@ -1,0 +1,88 @@
+# FLOWDESK ON THE DIGITALOCEAN DROPLET, at https://erp.ridhiblockprint.info/flowdesk/  (see FlowDesk/README.md).
+#
+# Pull requests that touch FlowDesk/ only run the page check. A DEPLOY is STARTED BY HAND ONLY (Actions > this workflow > Run
+# workflow, on main), so it never runs by itself. After the check, and after a person approves in the flowdesk-production
+# environment, the two page files (index.html, supabase-config.js) are sent to the Droplet. Nothing else is deployed: the database
+# (FlowDesk/03_table_auth.sql ...) is run by hand in Supabase.
+#
+# What the deploy needs (GitHub -> Settings -> Environments -> flowdesk-production, with a required reviewer, branch main only):
+#   DEPLOY_HOST         the Droplet's address
+#   DEPLOY_SSH_KEY      the private flowdesk_deploy key. It can only run /opt/flowdesk-site/deploy-flowdesk.sh <commit> as user deploy-flowdesk
+#   DEPLOY_KNOWN_HOSTS  the Droplet's ssh host key line, so the deploy can't be sent to a stranger
+# Without them the check still runs and nothing is deployed.
+name: FlowDesk on the Droplet - check, deploy
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'FlowDesk/**'
+      - '.github/workflows/flowdesk-droplet.yml'
+
+concurrency:
+  group: flowdesk-droplet-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The page is sound (scripts parse, no Firebase, every database call exists)
+        run: node FlowDesk/tests/check-page.js
+      - name: Shell scripts are valid
+        run: |
+          bash -n FlowDesk/droplet/deploy-flowdesk.sh
+          bash -n FlowDesk/droplet/setup-deploy-flowdesk-user.sh
+          bash -n FlowDesk/droplet/install-front-door.sh
+      - name: Assemble the site (the folder the server serves at /flowdesk/)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p site/flowdesk
+          cp FlowDesk/index.html FlowDesk/supabase-config.js site/flowdesk/
+          ls -l site/flowdesk
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: flowdesk-site
+          path: site
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: flowdesk-production
+    env:
+      HAS_KEYS: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_SSH_KEY != '' && secrets.DEPLOY_KNOWN_HOSTS != '' }}
+    steps:
+      - name: No deploy keys
+        if: env.HAS_KEYS != 'true'
+        run: echo "::warning::DEPLOY_HOST, DEPLOY_SSH_KEY or DEPLOY_KNOWN_HOSTS is missing in flowdesk-production - the check passed, nothing was deployed."
+      - uses: actions/download-artifact@v4
+        if: env.HAS_KEYS == 'true'
+        with:
+          name: flowdesk-site
+          path: site
+      - name: Send the site to the Droplet (it goes live there, or goes back by itself if the page doesn't come back)
+        if: env.HAS_KEYS == 'true'
+        shell: bash
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/flowdesk_deploy && chmod 600 ~/.ssh/flowdesk_deploy
+          printf '%s\n' "$HOSTS" > ~/.ssh/known_hosts
+          tar czf - -C site . | ssh -o BatchMode=yes -i ~/.ssh/flowdesk_deploy deploy-flowdesk@"$HOST" "${{ github.sha }}"
+          rm -f ~/.ssh/flowdesk_deploy
