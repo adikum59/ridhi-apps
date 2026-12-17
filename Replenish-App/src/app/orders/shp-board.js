@@ -389,9 +389,10 @@ function shpbStatusCell(r, k, rd, late, edit) {
     + (edit && left > 0 && have !== 0 && shpbIsShp() && shpbMay('stock') ? '<div><button type="button" class="ghost" data-shpb-act="stock" data-key="' + esc(k) + '" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="Complete this order from pieces already made and held in the India store">From stock' + (have ? ' (' + nf(have) + ')' : '') + '</button></div>' : '')
     /* SHIP BY MCF / BACK TO SALES (Ravi, 14 Nov: "ek option or add krna h back to sales team ya direct ek option that show ki ye order MCF me
      * baha se ship karo jisase ye order yaha se close ho sake"). MCF closes the line here with that reason (orders/close-lines.js); Back to
-     * sales puts it with the sales team (flow/flow-back.js) — it leaves the board until they send it again. */
-    + (r.open && shpbIsShp() && (shpbCanMcf() || shpbCanBack()) ? '<div style="display:flex;gap:4px;margin-top:2px">'
-      + (shpbCanMcf() ? '<button type="button" class="ghost" data-shpb-act="mcf" data-key="' + esc(k) + '" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="Ship this line from Amazon by MCF — it closes here">Ship by MCF</button>' : '')
+     * sales puts it with the sales team (flow/flow-back.js) — it leaves the board until they send it again.
+     * Back to sales is on EVERY board (Ravi, 17 Dec: "back to sale wala option sabhi board par add kardo"); Ship by MCF stays on the SHP board. */
+    + (r.open && ((shpbIsShp() && shpbCanMcf()) || shpbCanBack()) ? '<div style="display:flex;gap:4px;margin-top:2px">'
+      + (shpbIsShp() && shpbCanMcf() ? '<button type="button" class="ghost" data-shpb-act="mcf" data-key="' + esc(k) + '" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="Ship this line from Amazon by MCF — it closes here">Ship by MCF</button>' : '')
       + (shpbCanBack() ? '<button type="button" class="ghost" data-shpb-act="back" data-key="' + esc(k) + '" style="width:auto;padding:0 7px;font-size:10.5px;line-height:18px" title="Send to the sales team with what is wrong">Back to sales</button>' : '')
       + '</div>' : '')
     + '</td>';
