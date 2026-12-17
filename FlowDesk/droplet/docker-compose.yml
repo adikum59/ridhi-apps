@@ -1,0 +1,25 @@
+# Flowdesk page on the Droplet: ONE tiny web server that only hands out two files (index.html, supabase-config.js).
+# No "ports:" line: it is reached only through the shared front door ("edge" network), never directly.
+# Lives at /opt/flowdesk-site/docker-compose.yml next to site.conf and site/flowdesk/ (the page files).
+name: flowdesksite
+
+services:
+  site:
+    image: nginx:1.27-alpine
+    container_name: flowdesk-site
+    restart: unless-stopped
+    volumes:
+      - /opt/flowdesk-site/site:/srv:ro
+      - /opt/flowdesk-site/site.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [edge]
+    mem_limit: 16m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  edge:
+    external: true

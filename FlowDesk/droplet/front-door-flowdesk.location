@@ -1,0 +1,8 @@
+    # FLOWDESK (begin) — added by /opt/flowdesk-site/install-front-door.sh; master copy: droplet/front-door-flowdesk.location
+    # The path is NOT removed: the page lives under /flowdesk/. The address is looked up per request (the variable), so a stopped
+    # Flowdesk gives a 502 for /flowdesk only and can never stop the front door for the other projects.
+    location ~ ^/flowdesk(/|$) {
+        set $flowdesk_site http://flowdesk-site:8080;
+        proxy_pass $flowdesk_site;
+    }
+    # FLOWDESK (end)
