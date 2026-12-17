@@ -80,20 +80,18 @@ console.log('== switch on: owed cloth, not stock ==');
 
 console.log('== the Inventory page ==');
 {
-  const cols = html => (html.match(/<th[ >]/g) || []).length;
   const on = desk(true); load(on, [owed(4261)]);
   const off = desk(false); load(off, [owed(4261)]);
   const withSwitch = on.renderInv(), without = off.renderInv();
-  ok('switch on: a column "RFD to receive" after RFD on shelf', /RFD on shelf<\/th><th[^>]*>RFD to receive<\/th><th[^>]*>Cut to size/.test(withSwitch));
-  ok('...and the figure is in the Sheeting 62 row', /data-invd="Sheeting 62\|recv"[^>]*>4,261/.test(withSwitch));
-  ok('...its hover names the processor', /title="Test Dyeing"/.test(withSwitch));
-  ok('switch off: no such column, no such row', !/RFD to receive/.test(without) && !/Sheeting 62/.test(without));
-  ok('one more heading cell with the switch on than off', cols(withSwitch) === cols(without) + 1 || /Sheeting 62/.test(withSwitch), cols(withSwitch) + ' vs ' + cols(without));
+  ok('no new column: the headings are the same with the switch on', !/RFD to receive<\/th>/.test(withSwitch) && /At RFD processor<\/th><th[^>]*>RFD on shelf<\/th><th[^>]*>Cut to size<\/th>/.test(withSwitch), (withSwitch.match(/At RFD processor.{0,80}/) || [''])[0]);
+  ok('the owed metres are in the At RFD processor column of the Sheeting 62 row', /data-invd="Sheeting 62\|proc"[^>]*>4,261/.test(withSwitch));
+  ok('...its hover says how much is RFD to receive, from whom, and that it is not in the Total yet', /title="4,261 m of this is RFD to receive from Test Dyeing, not in the Total until received"/.test(withSwitch));
+  ok('switch off: no such row', !/Sheeting 62/.test(off.renderInv()) && !/Sheeting 62/.test(without));
   const r = on.invAll().filter(x => x.fabric === 'Sheeting 62')[0];
-  const d = on.invDetail(r, 'recv');
+  ok('the Total leaves the owed cloth out', r.atProcessor === 4261 && r.toReceive === 4261 && r.owned === 0, JSON.stringify([r.atProcessor, r.owned]));
+  const d = on.invDetail(r, 'proc');
   ok('clicking the figure lists the lot, the processor and the metres', /OPEN-RTR-TEST-DYEING/.test(d) && /Test Dyeing/.test(d) && /4,261 m/.test(d));
   ok('...with a Receive RFD button that opens for the lot with no PO', /data-rr="\|OPEN-RTR-TEST-DYEING-GREIGE-SHEETING-67"/.test(d), d.slice(0, 300));
-  ok('the At RFD processor drop-down does not list owed cloth', /Nothing of Sheeting 62 is at an RFD processor/.test(on.invDetail(r, 'proc')));
 }
 
 console.log('== receiving it brings it into stock and value ==');

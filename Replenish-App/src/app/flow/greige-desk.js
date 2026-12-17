@@ -4095,10 +4095,10 @@ function invAll() {
     var chOut = invChallanOut(n), transit = invTransit(n);
     var cutCh = typeof flowCpList === 'function' && typeof FLOW !== 'undefined' && FLOW && FLOW.dem ? flowCpList(n) : [];
     var g = e.greigeLeft || 0, p = e.withProcessor || 0, r = Math.max(0, (e.rfdLeft || 0) - chOut), cut = ctsOf(n);
-    /* toReceive is shown beside the columns but is NOT in owned: it counts from the day "RFD received" puts it on the shelf. */
+    /* The opening cloth still owed (toReceive) is shown in At RFD processor but is NOT in owned: it counts from the day "RFD received" puts it on the shelf. */
     /* The cloth cut to size and not yet sent to a printer is still ours: it is in the total though it left the RFD shelf. */
     return { fabric: n, type: invType(n), greige: fabGreigeOf(n), onOrder: o ? o.m : 0,
-      inStoreGreige: g, atProcessor: p, toReceive: e.toReceive || 0, inStoreRfd: r, rfdToPrinters: chOut, transit: transit, cut: cut, cutCh: cutCh, owned: g + p + r + cut.leftM + cutCh.reduce(function (a, x) { return a + x.metres; }, 0),
+      inStoreGreige: g, atProcessor: p + (e.toReceive || 0), toReceive: e.toReceive || 0, inStoreRfd: r, rfdToPrinters: chOut, transit: transit, cut: cut, cutCh: cutCh, owned: g + p + r + cut.leftM + cutCh.reduce(function (a, x) { return a + x.metres; }, 0),
       ppc: ppc && !ppc.__loading ? (ppc[n.toUpperCase()] || null) : null };
   }).filter(invWorthShowing)
     .sort(function (a, b) { return a.type.localeCompare(b.type) || a.fabric.localeCompare(b.fabric, undefined, { numeric: true }); });
@@ -4568,8 +4568,8 @@ function renderInv() {
   var rows = shown(UI.invShow).sort(function (a, b) {
     return INV_SHOW_ORDER[invNeedState(a)] - INV_SHOW_ORDER[invNeedState(b)] || (invLateOf(b).length ? 1 : 0) - (invLateOf(a).length ? 1 : 0);
   });
-  var byCut = invTransitColumn(), byOwed = rtrOn();   /* byOwed: the RFD to receive column, only with its switch on */
-  UI.invCols = (withPpc ? 9 : 8) + (byCut ? 1 : 0) + (byOwed ? 1 : 0);
+  var byCut = invTransitColumn();
+  UI.invCols = (withPpc ? 9 : 8) + (byCut ? 1 : 0);
   var tools = '<div class="row" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">'
     + (withPpc && !loading ? '<div class="seg" role="tablist" aria-label="Show">' + ['all', 'short', 'ok', 'none'].map(function (k) {
         return '<button type="button" role="tab" class="segbtn' + (UI.invShow === k ? ' on' : '') + '" aria-selected="' + (UI.invShow === k) + '" data-invshow="' + k + '">'
@@ -4582,11 +4582,11 @@ function renderInv() {
     + (withPpc ? '<button type="button" class="ghost" data-invview="custom" title="The made-to-order lines of the SHP board and the Online board, waiting for RFD">Custom orders · SHP / Online</button>' : '')
     + (withPpc ? '<button type="button" class="ghost" data-gdflow="drfd" title="Open the flow’s Demand → RFD">Demand → RFD</button>' : '')
     + '</div>';
-  var stockHeads = ['Greige ordered', 'Greige in store', 'At RFD processor', 'RFD on shelf'].concat(byOwed ? ['RFD to receive'] : [], ['Cut to size'], byCut ? ['In transit to printers'] : []);
+  var stockHeads = ['Greige ordered', 'Greige in store', 'At RFD processor', 'RFD on shelf', 'Cut to size'].concat(byCut ? ['In transit to printers'] : []);
   var group = '<tr><th class="frz"></th>' + (withPpc ? '<th></th>' : '') + '<th></th>'
     + '<th colspan="' + stockHeads.length + '" style="text-align:center;color:var(--muted);font-weight:600;border-bottom:0">Where the cloth is now →</th><th></th></tr>';
   var heads = th(withPpc ? ['Fabric', 'PPC need, covered by RFD', 'Next step'].concat(stockHeads, ['Total']) : ['Fabric', 'Next step'].concat(stockHeads, ['Total']),
-    (withPpc ? [3, 4, 5, 6, 7, 8] : [2, 3, 4, 5, 6, 7]).concat(byCut || byOwed ? [withPpc ? 9 : 8] : [], byCut && byOwed ? [withPpc ? 10 : 9] : [])).replace('<thead>', '<thead>' + group);
+    (withPpc ? [3, 4, 5, 6, 7, 8] : [2, 3, 4, 5, 6, 7]).concat(byCut ? [withPpc ? 9 : 8] : [])).replace('<thead>', '<thead>' + group);
   if (UI.invView === 'custom' && withPpc && !loading) return cuHtml();
   var table = INV_CSS + invTodoHtml(inView, withPpc, loading) + tools + '<div class="card"><div class="ff-grid"><table class="xl gdx-inv">' + heads
     + '<tbody>' + (rows.map(function (r) {
@@ -4596,9 +4596,8 @@ function renderInv() {
         + (withPpc ? invNeedCell(r, loading) : '') + invNextCell(r, loading)
         + invCell(r, 'order', r.onOrder, 'color:var(--warn-ink)')
         + invCell(r, 'store', r.inStoreGreige, '')
-        + invCell(r, 'proc', r.atProcessor, 'color:var(--proc-ink)')
+        + invProcCell(r)
         + invRfdCell(r)
-        + (byOwed ? invOwedCell(r) : '')
         + invCutCell(r)
         + (byCut ? invTransitCell(r) : '')
         + '<td class="num" style="font-weight:700">' + dash(r.owned) + '</td></tr>'
@@ -4675,12 +4674,9 @@ function invDetail(r, col) {
         + '<td>' + (g.poNo ? '<button type="button" class="jw-btn jw-wa" data-iss="' + esc(g.poNo) + '|' + esc(g.lot) + '">Issue to RFD</button>' : '') + '</td></tr>';
     });
     empty = 'No greige of ' + r.fabric + ' is in the store.';
-  } else if (col === 'proc' || col === 'recv') {
-    /* proc: the cloth we sent. recv: the opening cloth still owed. A lot of opening cloth that is partly back shows in recv for what is
-     * left; its Still out is the whole of what is out, because that is what Receive RFD checks against. */
-    var owed = col === 'recv';
+  } else if (col === 'proc') {
     head = ['Lot', 'RFD processor', 'Our challan', 'Sent on', 'Days out', 'Sent', 'Back so far', 'Still out', 'PO', 'Next step'];
-    body = invLotsOf(r.fabric).filter(function (g) { return (owed ? g.toReceive : g.withProcessorOwn) > 0.05; }).map(function (g) {
+    body = invLotsOf(r.fabric).filter(function (g) { return g.withProcessor > 0.05; }).map(function (g) {
       var out = invRowsOfLot(g.lot, 'ISSUE_TO_RFD'), sentOn = invLastDate(out), d = lmDays(sentOn);
       return '<tr><td class="tl mono b">' + esc(g.lot) + '</td><td class="tl b">' + esc(invJoin(out.map(function (x) { return x.party; }))) + '</td>'
         + '<td class="tl mono">' + (uniq(out.map(function (x) { return x.bill; }).filter(Boolean)).map(function (b) { return '<button type="button" class="link mono" style="padding:0" data-rfdpo="' + esc(b) + '" title="Open the RFD PO">' + esc(b) + '</button>'; }).join(', ') || '—') + '</td><td class="tl">' + esc(fmtD(sentOn)) + '</td>'
@@ -4689,7 +4685,7 @@ function invDetail(r, col) {
         + '<td class="tl">' + esc(g.poNo || '—') + '</td>'
         + '<td>' + (g.poNo || g.openOut ? '<button type="button" class="jw-btn jw-wa" data-rr="' + esc(g.poNo) + '|' + esc(g.lot) + '">Receive RFD</button>' : '') + '</td></tr>';
     });
-    empty = owed ? 'No RFD of ' + r.fabric + ' is owed by a processor.' : 'Nothing of ' + r.fabric + ' is at an RFD processor.';
+    empty = 'Nothing of ' + r.fabric + ' is at an RFD processor.';
   } else if (col === 'transit' || col === 'tocut') {
     head = []; body = []; empty = col === 'tocut' ? 'Nothing of ' + r.fabric + ' is waiting to be cut.' : '';
   } else if (col === 'cut') {
@@ -4712,7 +4708,7 @@ function invDetail(r, col) {
     });
     empty = 'No RFD ' + r.fabric + ' is on the shelf.';
   }
-  var title = { order: 'Greige on order', store: 'Greige in the store', proc: 'At the RFD processor', recv: 'RFD to receive', rfd: 'RFD on the shelf', cut: 'Cut to size', transit: 'In transit to printers', tocut: 'Yet to be cut' }[col];
+  var title = { order: 'Greige on order', store: 'Greige in the store', proc: 'At the RFD processor', rfd: 'RFD on the shelf', cut: 'Cut to size', transit: 'In transit to printers', tocut: 'Yet to be cut' }[col];
   /* the products allotted to cutting; the cut-with-no-product table is left out when only these are there */
   var listed = col === 'tocut' ? flowCpYetToCut(r.cutCh) : col === 'cut' && (r.cutCh || []).length ? flowCpAlreadyCut(r.cutCh) : [];
   var pieces = listed.length ? flowCpTableHtml(listed) : '';
@@ -4786,11 +4782,13 @@ function invCellBtn(r, col, v, style) {
   return '<button type="button" class="cellbtn' + (on ? ' on' : '') + '" data-invd="' + esc(key) + '" aria-expanded="' + on + '"'
     + (style ? ' style="' + style + '"' : '') + ' title="Show what makes this up">' + nf(v) + ' <span class="caret">' + (on ? '▴' : '▾') + '</span></button>';
 }
-/** RFD TO RECEIVE: cloth the dyeing houses already hold for us. The hover names who; the figure opens the lots. */
-function invOwedCell(r) {
-  if (!(r.toReceive > 0.05)) return '<td class="num"><span class="muted">&mdash;</span></td>';
+/** AT RFD PROCESSOR: the cloth we sent, plus the opening cloth the dyeing houses already held (RFD to receive). The Total leaves the
+ *  opening part out; the hover says how much it is and who holds it. */
+function invProcCell(r) {
+  var cell = invCell(r, 'proc', r.atProcessor, 'color:var(--proc-ink)');
+  if (!(r.toReceive > 0.05)) return cell;
   var who = uniq(invLotsOf(r.fabric).filter(function (g) { return g.toReceive > 0.05; }).map(function (g) { return g.processor; }).filter(Boolean));
-  return '<td class="num" title="' + esc(who.join(', ')) + '">' + invCellBtn(r, 'recv', r.toReceive, 'color:var(--proc-ink)') + '</td>';
+  return cell.replace('<td class="num">', '<td class="num" title="' + esc(nf(r.toReceive) + ' m of this is RFD to receive from ' + who.join(', ') + ', not in the Total until received') + '">');
 }
 /** A PO opens on Greige POs, expanded -- and the challan inside it too, when there is one. */
 function invOpenPo(poNo, chId) {
